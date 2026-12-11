@@ -9,6 +9,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
@@ -137,7 +138,7 @@ class MainScreenStateFlowMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_connected)).assertIsDisplayed()
-        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertIsDisplayed()
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).performScrollTo().assertIsDisplayed()
         composeRule
             .onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25))
             .assertCountEquals(0)

@@ -2,6 +2,7 @@ package hev
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -81,6 +82,18 @@ class TProxyServiceCoverageTest {
 
         assertFalse(TProxyService.libraryLoaded)
         assertTrue(TProxyService.loadError == "UnsatisfiedLinkError")
+    }
+
+    @Test
+    fun redactProcMapsLineKeepsOnlyMappedFileName() {
+        assertEquals("libvendor.so", redactProcMapsLine("1000-2000 r-xp 0 00:00 0 /vendor/lib/libvendor.so"))
+        assertEquals("[anonymous]", redactProcMapsLine("1000-2000 r-xp 0 00:00 0"))
+    }
+
+    private fun redactProcMapsLine(line: String): String {
+        val method = TProxyService::class.java.getDeclaredMethod("redactProcMapsLine", String::class.java)
+        method.isAccessible = true
+        return method.invoke(TProxyService, line) as String
     }
 
     private fun TProxyService.resetForTest() {

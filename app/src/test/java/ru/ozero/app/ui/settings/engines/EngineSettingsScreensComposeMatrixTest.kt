@@ -120,9 +120,8 @@ class EngineSettingsScreensComposeMatrixTest {
         refresh.assertIsNotEnabled()
         composeRule.runOnIdle { state.value = state.value.copy(isRefreshing = emptySet()) }
         composeRule.waitForIdle()
-        ping.performClick()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_probe_all_privacy_confirm)).performClick()
-        refresh.performClick()
+        ping.performScrollTo().performClick()
+        refresh.performScrollTo().performClick()
         verify { viewModel.onPing() }
         verify { viewModel.onRefresh() }
 

@@ -25,11 +25,17 @@ jobs:
         run: |
           set -o pipefail
           python -m pip install coverage==7.6.12
+          test_status=0
           python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' \
-            -m unittest discover -s desktop/tests -p 'test_*.py'
-          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+            -m unittest discover -s desktop/tests -p 'test_*.py' || test_status=$?
           python -m coverage xml
           python -m coverage json -o coverage.json
+          report_status=0
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95 || report_status=$?
+          if [[ "$test_status" -ne 0 ]]; then
+            exit "$test_status"
+          fi
+          exit "$report_status"
       - name: Print Python line and branch percentages from XML
         if: always()
         run: |
@@ -154,7 +160,8 @@ jobs:
 
           reports = sorted(Path(".").glob("**/build/reports/jacoco/**/jacocoTestReport.xml"))
           for report in reports:
-              counters = {node.attrib["type"]: node.attrib for node in ET.parse(report).getroot().findall("./counter")}
+              root = ET.parse(report).getroot()
+              counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
               values = []
               for kind in ("LINE", "BRANCH"):
                   count = counters.get(kind, {})
@@ -163,6 +170,22 @@ jobs:
                   pct = 100.0 * covered / total if total else 100.0
                   values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
               print(f"{report}: {', '.join(values)}")
+              class_gaps = []
+              for class_node in root.findall(".//class"):
+                  class_counters = {
+                      node.attrib["type"]: node.attrib for node in class_node.findall("./counter")
+                  }
+                  line = class_counters.get("LINE", {})
+                  branch = class_counters.get("BRANCH", {})
+                  lines_missed = int(line.get("missed", "0"))
+                  branches_missed = int(branch.get("missed", "0"))
+                  if lines_missed or branches_missed:
+                      class_gaps.append((lines_missed, branches_missed, class_node.attrib["name"]))
+              for lines_missed, branches_missed, class_name in sorted(class_gaps, reverse=True)[:5]:
+                  print(
+                      f"Android class gap {class_name}: "
+                      f"lines missed {lines_missed}, branches missed {branches_missed}"
+                  )
           if not reports:
               print("No JaCoCo XML reports found")
           PY
@@ -205,7 +228,8 @@ jobs:
 
           reports = sorted(Path("engine-gfvpn").glob("build/reports/jacoco/**/jacocoTestReport.xml"))
           for report in reports:
-              counters = {node.attrib["type"]: node.attrib for node in ET.parse(report).getroot().findall("./counter")}
+              root = ET.parse(report).getroot()
+              counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
               values = []
               for kind in ("LINE", "BRANCH"):
                   count = counters.get(kind, {})
@@ -214,6 +238,22 @@ jobs:
                   pct = 100.0 * covered / total if total else 100.0
                   values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
               print(f"{report}: {', '.join(values)}")
+              class_gaps = []
+              for class_node in root.findall(".//class"):
+                  class_counters = {
+                      node.attrib["type"]: node.attrib for node in class_node.findall("./counter")
+                  }
+                  line = class_counters.get("LINE", {})
+                  branch = class_counters.get("BRANCH", {})
+                  lines_missed = int(line.get("missed", "0"))
+                  branches_missed = int(branch.get("missed", "0"))
+                  if lines_missed or branches_missed:
+                      class_gaps.append((lines_missed, branches_missed, class_node.attrib["name"]))
+              for lines_missed, branches_missed, class_name in sorted(class_gaps, reverse=True):
+                  print(
+                      f"GFVPN class gap {class_name}: "
+                      f"lines missed {lines_missed}, branches missed {branches_missed}"
+                  )
           if not reports:
               print("No GFVPN JaCoCo XML reports found")
           PY
