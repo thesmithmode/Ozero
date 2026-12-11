@@ -498,6 +498,67 @@ class DesktopPolicyRuntimeTest {
     }
 
     @Test
+    fun `cancel request is rejected before connect and while disconnect is stopping runner`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-cancel-admission-")
+        val events = mutableListOf<String>()
+        val stopEntered = CountDownLatch(1)
+        val finishStop = CountDownLatch(1)
+        val process = object : PolicyTunProcess {
+            @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+
+            override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State =
+                PolicyTunProcess.State.Running(99).also { current = it }
+
+            override fun state(): PolicyTunProcess.State = current
+            override fun exitSignal(): CompletableFuture<Int>? = null
+
+            override fun stop(): PolicyTunProcess.State {
+                stopEntered.countDown()
+                check(finishStop.await(5, TimeUnit.SECONDS))
+                return PolicyTunProcess.State.Stopped.also { current = it }
+            }
+        }
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = {
+                SingboxPolicyTunRunner(
+                    process = process,
+                    deviceFactory = PolicyTunDeviceLeaseFactory { AutoCloseable {} },
+                    routeFactory = PolicyTunRouteLeaseFactory { _, _ -> AutoCloseable {} },
+                    privateDataDirectory = directory,
+                    interfaceProbe = PolicyTunInterfaceProbe { true },
+                    pollIntervalMillis = 1,
+                )
+            },
+        )
+
+        try {
+            assertFalse(runtime.cancelConnect())
+            assertEquals(
+                DesktopProxyConnection.StartOutcome.Started,
+                runtime.startTargets(
+                    targets = listOf(TestTarget("masque", 24001, events)),
+                    bypassLan = false,
+                ).get(5, TimeUnit.SECONDS),
+            )
+
+            val disconnect = runtime.disconnect()
+            assertTrue(stopEntered.await(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STOPPING, runtime.snapshot().state)
+            assertTrue(runtime.snapshot().disconnecting)
+            assertFalse(runtime.cancelConnect())
+
+            finishStop.countDown()
+            assertTrue(disconnect.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        } finally {
+            finishStop.countDown()
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
     fun `empty and overlapping starts are rejected and disconnect cannot race startup`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-admission-test-")
         val events = mutableListOf<String>()
