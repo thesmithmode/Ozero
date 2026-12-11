@@ -2,6 +2,7 @@ package hev
 
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
+import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -38,50 +39,62 @@ class TProxyServiceCoverageTest {
 
     @Test
     fun loadOnceRecordsSuccessfulNativeLoad() {
-        TProxyService.resetForTest()
-        val loader: (String) -> Unit = { library -> assertTrue(library == "hev-ozero-socks5-tunnel") }
-        setField("libraryLoader", loader)
+        val state = loadWithLibrary {
+            val directory = if (File.separatorChar == '/') "lib" else "bin"
+            File(System.getProperty("java.home"), "$directory/${System.mapLibraryName("javajpeg")}").absolutePath
+        }
 
-        TProxyService.loadOnce()
-
-        assertTrue(TProxyService.libraryLoaded)
-        assertTrue(TProxyService.loadError == null)
+        assertTrue(state.loaded, state.error)
+        assertEquals(null, state.error)
     }
 
     @Test
     fun loadOnceRecordsSecurityFailure() {
-        TProxyService.resetForTest()
-        val loader: (String) -> Unit = { throw SecurityException("blocked") }
-        setField("libraryLoader", loader)
+        val state = loadWithLibrary { throw SecurityException("blocked") }
 
-        TProxyService.loadOnce()
-
-        assertFalse(TProxyService.libraryLoaded)
-        assertTrue(TProxyService.loadError == "blocked")
+        assertFalse(state.loaded)
+        assertEquals("blocked", state.error)
     }
 
     @Test
     fun loadOnceRecordsUnexpectedFailureWithoutMessage() {
-        TProxyService.resetForTest()
-        val loader: (String) -> Unit = { throw IllegalStateException() }
-        setField("libraryLoader", loader)
+        val state = loadWithLibrary { throw IllegalStateException() }
 
-        TProxyService.loadOnce()
-
-        assertFalse(TProxyService.libraryLoaded)
-        assertTrue(TProxyService.loadError == "IllegalStateException: no message")
+        assertFalse(state.loaded)
+        assertEquals("IllegalStateException: no message", state.error)
     }
 
     @Test
     fun loadOnceUsesExceptionTypeWhenNativeLinkErrorHasNoMessage() {
-        TProxyService.resetForTest()
-        val loader: (String) -> Unit = { throw UnsatisfiedLinkError() }
-        setField("libraryLoader", loader)
+        val state = loadWithLibrary { throw UnsatisfiedLinkError() }
 
-        TProxyService.loadOnce()
+        assertFalse(state.loaded)
+        assertEquals("UnsatisfiedLinkError", state.error)
+    }
 
-        assertFalse(TProxyService.libraryLoaded)
-        assertTrue(TProxyService.loadError == "UnsatisfiedLinkError")
+    private data class LoadState(val loaded: Boolean, val error: String?)
+
+    private fun loadWithLibrary(resolve: () -> String): LoadState {
+        val service = TProxyService::class.java
+        val requests = mutableListOf<String>()
+        val loader = object : ClassLoader(service.classLoader) {
+            override fun findLibrary(libname: String): String {
+                requests += libname
+                return resolve()
+            }
+
+            fun defineService(): Class<*> {
+                val bytes = checkNotNull(service.getResourceAsStream("TProxyService.class")).use { it.readBytes() }
+                return defineClass(service.name, bytes, 0, bytes.size)
+            }
+        }
+        val isolated = loader.defineService()
+        isolated.getMethod("loadOnce").invoke(null)
+        assertEquals(listOf("hev-ozero-socks5-tunnel"), requests)
+        return LoadState(
+            loaded = isolated.getMethod("getLibraryLoaded").invoke(null) as Boolean,
+            error = isolated.getMethod("getLoadError").invoke(null) as String?,
+        )
     }
 
     @Test
@@ -100,7 +113,6 @@ class TProxyServiceCoverageTest {
         setField("libraryLoaded", false)
         setField("loadError", null)
         setField("loadAttempted", false)
-        setField("libraryLoader", { library: String -> System.loadLibrary(library) })
     }
 
     private fun setField(name: String, value: Any?) {

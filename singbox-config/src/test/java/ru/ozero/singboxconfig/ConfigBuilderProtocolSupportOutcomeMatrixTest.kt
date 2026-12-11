@@ -1,6 +1,7 @@
 package ru.ozero.singboxconfig
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.ShadowsocksBean
@@ -33,7 +34,16 @@ class ConfigBuilderProtocolSupportOutcomeMatrixTest {
 
         supported.forEach { bean ->
             assertEquals(BeanSupportDecision.Supported, ConfigBuilder.supportDecision(bean), bean.javaClass.simpleName)
-            assertEquals(true, ConfigBuilder.buildChainConfig(bean, socksPort = 18_080).isNotBlank())
+            val config = ConfigBuilder.buildChainConfig(bean, socksPort = 18_080)
+            val protocol = when (bean) {
+                is VMessBean -> "vmess"
+                is TrojanBean -> "trojan"
+                is ShadowsocksBean -> "shadowsocks"
+                else -> error("Unexpected protocol")
+            }
+            assertTrue(config.contains("\"type\":\"$protocol\""))
+            assertTrue(config.contains("\"server\":\"${bean.serverAddress}\""))
+            assertTrue(config.contains("\"server_port\":${bean.serverPort}"))
         }
     }
 
@@ -51,6 +61,29 @@ class ConfigBuilderProtocolSupportOutcomeMatrixTest {
                 BeanSupportError.UNSUPPORTED_SHADOWSOCKS_PLUGIN,
                 (decision as BeanSupportDecision.Unsupported).error,
             )
+        }
+    }
+
+    @Test
+    fun `missing credentials prevent config generation for every non VLESS protocol`() {
+        val cases = listOf(
+            VMessBean().apply { uuid = " " },
+            TrojanBean().apply { password = " " },
+            shadowsocks().apply { method = " " },
+            shadowsocks().apply { password = " " },
+        )
+        cases.forEach { bean ->
+            bean.serverAddress = "proxy.example"
+            bean.serverPort = 443
+
+            assertEquals(
+                BeanSupportDecision.Unsupported(BeanSupportError.MISSING_CREDENTIALS),
+                ConfigBuilder.supportDecision(bean),
+                bean.javaClass.simpleName,
+            )
+            assertThrows(IllegalArgumentException::class.java) {
+                ConfigBuilder.buildChainConfig(bean, socksPort = 18_080)
+            }
         }
     }
 

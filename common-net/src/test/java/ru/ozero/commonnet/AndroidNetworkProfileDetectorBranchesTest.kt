@@ -34,6 +34,7 @@ class AndroidNetworkProfileDetectorBranchesTest {
             val (context, manager, network) = networkContext()
             val capabilities = mockk<NetworkCapabilities>()
             every { manager.getNetworkCapabilities(network) } returns capabilities
+            every { manager.getLinkProperties(network) } returns null
             stubTransports(capabilities, flags)
 
             assertEquals(expected, AndroidNetworkProfileDetector(context).current().transport)

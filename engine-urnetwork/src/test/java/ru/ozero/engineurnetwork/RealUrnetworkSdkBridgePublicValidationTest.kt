@@ -80,6 +80,15 @@ class RealUrnetworkSdkBridgePublicValidationTest {
         assertEquals("San Francisco", token.city)
         assertEquals(true, token.bestAvailable)
 
+        every { location.region } returns ""
+        every { location.city } returns ""
+        every { location.connectLocationId } returns null
+        val countryOnly = SdkLocationToken(location)
+        assertEquals("us", countryOnly.countryCode)
+        assertNull(countryOnly.region)
+        assertNull(countryOnly.city)
+        assertFalse(countryOnly.bestAvailable)
+
         val brokenLocation = mockk<ConnectLocation>()
         every { brokenLocation.countryCode } throws IllegalStateException("country unavailable")
         every { brokenLocation.region } throws IllegalStateException("region unavailable")

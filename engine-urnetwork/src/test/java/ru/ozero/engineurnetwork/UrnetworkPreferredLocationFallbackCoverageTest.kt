@@ -2,7 +2,6 @@ package ru.ozero.engineurnetwork
 
 import com.bringyour.sdk.ConnectViewController
 import com.bringyour.sdk.DeviceLocal
-import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
@@ -15,6 +14,7 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class UrnetworkPreferredLocationFallbackCoverageTest {
@@ -33,8 +33,12 @@ class UrnetworkPreferredLocationFallbackCoverageTest {
     @Test
     fun `missing locations controller falls back to best available and allows next attempt`() =
         runTest(mainDispatcher) {
-            val device = mockk<DeviceLocal>()
-            every { device.openLocationsViewController() } returns null
+            var attempts = 0
+            val device = DeviceLocal(openLocations = {
+                attempts++
+                if (attempts == 3) error("SDK controller unavailable")
+                null
+            })
             val connectViewController = mockk<ConnectViewController>(relaxed = true)
             val connector = UrnetworkPreferredLocationConnector(
                 CoroutineScope(SupervisorJob() + mainDispatcher),
@@ -44,7 +48,11 @@ class UrnetworkPreferredLocationFallbackCoverageTest {
             connector.connect(selection, device, connectViewController)
             connector.connect(selection, device, connectViewController)
 
-            verify(exactly = 2) { device.openLocationsViewController() }
+            assertEquals(2, attempts)
             verify(exactly = 2) { connectViewController.connectBestAvailable() }
+
+            connector.connect(selection, device, connectViewController)
+            assertEquals(3, attempts)
+            verify(exactly = 3) { connectViewController.connectBestAvailable() }
         }
 }

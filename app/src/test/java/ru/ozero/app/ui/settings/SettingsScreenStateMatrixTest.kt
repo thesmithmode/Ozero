@@ -3,14 +3,22 @@ package ru.ozero.app.ui.settings
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -39,18 +47,33 @@ class SettingsScreenStateMatrixTest {
             onKillswitchToggle = { changes += "kill:$it" },
         )
 
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performScrollTo()
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performScrollTo()
-        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performClick()
+        scrollToSecurity()
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(SettingsTestTags.AUTO_START_SWITCH)))
+            .performScrollTo().assertIsOff().performClick()
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(SettingsTestTags.KILLSWITCH_SWITCH)))
+            .performScrollTo().assertIsOn().performClick()
 
         assertEquals(listOf("auto:true", "kill:false"), changes)
+    }
+
+    @Test
+    fun networkSwitchDisablesEnabledIpv6() {
+        val changes = mutableListOf<Boolean>()
+        render(SettingsModel.DEFAULT.copy(ipv6Enabled = true), onIpv6Toggle = { changes += it })
+
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToNode(hasTestTag(SettingsTestTags.SECTION_NETWORK))
+        composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(SettingsTestTags.IPV6_SWITCH)))
+            .performScrollTo().assertIsOn().performClick()
+
+        assertEquals(listOf(false), changes)
     }
 
     @Test
     fun alwaysOnBannerIsShownOnlyForActiveUndismissedKillswitch() {
         val cases = listOf(
             Triple(false, false, false),
+            Triple(false, true, false),
             Triple(true, true, false),
             Triple(true, false, true),
         )
@@ -79,6 +102,7 @@ class SettingsScreenStateMatrixTest {
                 )
             }
             composeRule.waitForIdle()
+            scrollToSecurity()
             val titleNode = composeRule.onNodeWithText(bannerTitle)
             if (shouldShow) {
                 composeRule.onNodeWithText(bannerTitle).performScrollTo()
@@ -91,8 +115,15 @@ class SettingsScreenStateMatrixTest {
         }
     }
 
+    private fun scrollToSecurity() {
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToNode(hasTestTag(SettingsTestTags.SECTION_SECURITY))
+        composeRule.onNodeWithTag(SettingsTestTags.SECTION_SECURITY).assertIsDisplayed()
+    }
+
     private fun render(
         model: SettingsModel,
+        onIpv6Toggle: (Boolean) -> Unit = {},
         onAutoStartToggle: (Boolean) -> Unit = {},
         onKillswitchToggle: (Boolean) -> Unit = {},
     ) {
@@ -101,7 +132,7 @@ class SettingsScreenStateMatrixTest {
                 SettingsScreenContent(
                     state = SettingsUiState.Content(model),
                     onBack = {},
-                    onIpv6Toggle = {},
+                    onIpv6Toggle = onIpv6Toggle,
                     onAutoStartToggle = onAutoStartToggle,
                     onKillswitchToggle = onKillswitchToggle,
                     onManualEngineSelect = {},

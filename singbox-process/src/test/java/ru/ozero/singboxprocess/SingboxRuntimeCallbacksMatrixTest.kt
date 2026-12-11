@@ -55,7 +55,7 @@ class SingboxRuntimeCallbacksMatrixTest {
         assertEquals("", owner.readProperty("userName", "getUserName"))
         assertFalse((platform.call("getInterfaces") as io.nekohasekai.libbox.NetworkInterfaceIterator).hasNext())
 
-        val tunOptions = Class.forName("io.nekohasekai.libbox.TunOptions").getDeclaredConstructor().newInstance()
+        val tunOptions = mockk<io.nekohasekai.libbox.TunOptions>(relaxed = true)
         assertEquals(73, platform.call("openTun", tunOptions))
         assertEquals(TunFdOwnershipState.PROVIDED_TO_LIBBOX, detached.state)
         platform.call("closeTunFd")
@@ -70,7 +70,7 @@ class SingboxRuntimeCallbacksMatrixTest {
         val context = mockk<Context>()
         every { context.getSystemService(ConnectivityManager::class.java) } returns connectivity
         val platform = newPlatform(context, 91, detached = null)
-        val tunOptions = Class.forName("io.nekohasekai.libbox.TunOptions").getDeclaredConstructor().newInstance()
+        val tunOptions = mockk<io.nekohasekai.libbox.TunOptions>(relaxed = true)
 
         assertEquals(91, platform.call("openTun", tunOptions))
     }

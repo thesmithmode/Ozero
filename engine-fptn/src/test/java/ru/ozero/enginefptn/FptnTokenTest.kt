@@ -315,6 +315,21 @@ class FptnTokenTest {
     }
 
     @Test
+    fun `readBounded enforces the cumulative limit across short reads`() {
+        val payload = byteArrayOf(1, 2, 3, 4)
+        fun stream() = object : ByteArrayInputStream(payload) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int =
+                super.read(buffer, offset, min(length, 1))
+        }
+
+        assertContentEquals(payload, FptnToken.readBounded(stream(), payload.size))
+        val failure = assertFailsWith<IllegalStateException> {
+            FptnToken.readBounded(stream(), payload.size - 1)
+        }
+        assertEquals("decompressed payload exceeds 3 bytes", failure.message)
+    }
+
+    @Test
     fun `readBounded throws when payload exceeds limit`() {
         val oversized = ByteArray(200) { it.toByte() }
         assertFailsWith<IllegalStateException> {

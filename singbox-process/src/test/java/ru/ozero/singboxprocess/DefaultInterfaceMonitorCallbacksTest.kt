@@ -6,7 +6,6 @@ import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.os.Handler
-import android.os.Looper
 import io.nekohasekai.libbox.InterfaceUpdateListener
 import io.mockk.every
 import io.mockk.just
@@ -85,6 +84,8 @@ class DefaultInterfaceMonitorCallbacksTest {
 
         val callback = callbackSlot.captured
         assertNotNull(callback)
+        every { connectivity.activeNetwork } returns null
+        every { connectivity.allNetworks } returns emptyArray()
         callback.onLost(network)
 
         verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }

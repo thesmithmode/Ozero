@@ -1,7 +1,11 @@
 package ru.ozero.commonnet
 
+import io.mockk.every
+import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
+import okhttp3.Call
 import okhttp3.OkHttpClient
+import okhttp3.Response
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.jupiter.api.Test
@@ -49,15 +53,26 @@ class IpInfoProviderCoverageMatrixTest {
 
     @Test
     fun `successful response without body is handled as an empty payload`() = runTest {
+        val response = mockk<Response>()
+        every { response.isSuccessful } returns true
+        every { response.body } returns null
+        every { response.close() } returns Unit
+        val call = mockk<Call>()
+        every { call.execute() } returns response
+        val client = mockk<OkHttpClient>()
+        every { client.newCall(any()) } returns call
+        val provider = OkHttpIpInfoProvider(client = client, endpoint = "https://example.org/empty")
+
+        assertEquals("empty body", provider.fetch().exceptionOrNull()?.message)
+    }
+
+    @Test
+    fun `http 204 is handled as an empty payload`() = runTest {
         val server = MockWebServer()
         server.start()
         try {
             server.enqueue(MockResponse().setResponseCode(204))
-            val client = OkHttpClient.Builder()
-                .addNetworkInterceptor { chain ->
-                    chain.proceed(chain.request()).newBuilder().body(null).build()
-                }
-                .build()
+            val client = OkHttpClient()
             val provider = OkHttpIpInfoProvider(
                 client = client,
                 endpoint = server.url("/empty").toString(),

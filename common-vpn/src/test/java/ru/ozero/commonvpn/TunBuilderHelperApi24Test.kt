@@ -2,6 +2,7 @@ package ru.ozero.commonvpn
 
 import android.app.Application
 import android.net.VpnService
+import android.os.Build
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
@@ -9,6 +10,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import org.robolectric.util.ReflectionHelpers
 import ru.ozero.enginescore.TunSpec
 
 @RunWith(RobolectricTestRunner::class)
@@ -37,12 +39,18 @@ class TunBuilderHelperApi24Test {
     }
 
     @Test
-    @Config(sdk = [21], manifest = "common-vpn/src/test/AndroidManifest-sdk21.xml")
-    fun applyUnderlyingLockdownReturnsBeforeMarshmallow() {
+    fun applyUnderlyingLockdownReturnsBeforeLollipopMr1() {
         val builder = builder()
 
-        val result = helper(builder).buildTunBuilder(applyUnderlying = true)
+        val originalSdk = Build.VERSION.SDK_INT
+        val result = try {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", Build.VERSION_CODES.LOLLIPOP)
+            helper(builder).buildTunBuilder(applyUnderlying = true)
+        } finally {
+            ReflectionHelpers.setStaticField(Build.VERSION::class.java, "SDK_INT", originalSdk)
+        }
 
+        verify(exactly = 0) { builder.setUnderlyingNetworks(null) }
         org.junit.Assert.assertSame(builder, result)
         verify(exactly = 1) { builder.setSession("Ozero") }
     }

@@ -4,7 +4,6 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
-import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import io.mockk.every
 import io.mockk.mockk
@@ -14,6 +13,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], manifest = Config.NONE)
@@ -35,10 +35,14 @@ class RemoteAwgRuntimeBehaviorTest {
         val diedCallbacks = mutableListOf<Unit>()
         val runtime = RemoteAwgRuntime(context, serviceComponent) { diedCallbacks += Unit }
 
+        assertEquals("disconnected", runtime.version())
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
         assertEquals("fake-warp", runtime.version())
         assertEquals(1, connections.size)
         connections.single().onServiceDisconnected(serviceComponent)
 
+        assertEquals("disconnected", runtime.version())
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
         assertEquals("fake-warp", runtime.version())
         assertEquals(2, connections.size)
         assertEquals(1, diedCallbacks.size)
@@ -63,14 +67,52 @@ class RemoteAwgRuntimeBehaviorTest {
         }
         val runtime = RemoteAwgRuntime(context, serviceComponent)
 
+        assertEquals("disconnected", runtime.version())
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
         assertEquals("fake-warp", runtime.version())
         runtime.forceTerminate()
 
+        assertEquals("disconnected", runtime.version())
         assertEquals(1, process.forceTerminateCalls)
         verify(exactly = 1) { context.unbindService(connection) }
         verify(exactly = 1) {
             context.stopService(match<Intent> { it.action == WarpEngineServiceActions.STOP_SESSION })
         }
+    }
+
+    @Test
+    fun `failed binding releases the connection and permits a retry after binding death`() {
+        val context = mockk<Context>(relaxed = true)
+        val connections = mutableListOf<ServiceConnection>()
+        val process = FakeEngineProcess()
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            val connection = secondArg<ServiceConnection>()
+            connections += connection
+            if (connections.size == 1) {
+                false
+            } else {
+                connection.onServiceConnected(serviceComponent, process)
+                true
+            }
+        }
+        var deaths = 0
+        val runtime = RemoteAwgRuntime(context, serviceComponent) { deaths++ }
+
+        assertFailsWith<IllegalStateException> { runtime.startProxy("warp", "ini", "uapi", 1080) { true } }
+        verify(exactly = 1) { context.unbindService(connections.first()) }
+        assertEquals(0, deaths)
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
+        assertEquals(2, connections.size)
+
+        connections.last().onBindingDied(serviceComponent)
+        assertEquals(1, deaths)
+        assertEquals("disconnected", runtime.version())
+        verify(exactly = 1) { context.unbindService(connections.last()) }
+        assertEquals(1, runtime.startProxy("warp", "ini", "uapi", 1080) { true })
+        assertEquals(3, connections.size)
+        runtime.close()
+        verify(exactly = 3) { context.unbindService(any()) }
     }
 
     private class FakeEngineProcess : IWarpEngineProcess.Stub() {

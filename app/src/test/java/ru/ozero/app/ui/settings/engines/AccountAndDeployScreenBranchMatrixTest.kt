@@ -2,21 +2,30 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
 import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.coVerify
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Rule
@@ -27,11 +36,11 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
-import ru.ozero.enginemasque.MasqueTransport
-import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnTokenData
+import ru.ozero.enginemasque.MasqueTransport
+import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h900dp")
@@ -63,12 +72,12 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.onNodeWithTag("fptn_token_save").performClick()
         coVerify(exactly = 0) { viewModel.onTokenSave(any()) }
 
-        composeRule.onNodeWithTag("fptn_server_list").performClick()
+        composeRule.onNodeWithTag("fptn_server_list").performScrollTo().performClick()
         composeRule.onNodeWithTag("fptn_server_Test node").assertIsDisplayed()
         composeRule.onNodeWithTag("fptn_server_Test node").performClick()
         verify { viewModel.onServerSelect("Test node") }
 
-        composeRule.onNodeWithTag("fptn_bypass_card").performClick()
+        composeRule.onNodeWithTag("fptn_bypass_card").performScrollTo().performClick()
         composeRule.onNodeWithTag("fptn_sni_field").assertIsDisplayed()
         composeRule.onNodeWithTag("fptn_sni_field").performTextClearance()
         composeRule.onNodeWithTag("fptn_sni_field").performTextInput("  changed.example  ")
@@ -76,8 +85,24 @@ class AccountAndDeployScreenBranchMatrixTest {
         verify { viewModel.onSniDomainChange("changed.example") }
         composeRule.onNodeWithTag("fptn_close").performClick()
 
-        composeRule.onNodeWithTag("fptn_experimental_button").performClick()
-        composeRule.onNodeWithTag("fptn_exp_reconnect_ip").performClick()
+        val experimental = composeRule.onNodeWithTag("fptn_experimental_button")
+        experimental.performScrollTo().performClick()
+        val network = composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("fptn_exp_reconnect_network")))
+        val ip = composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("fptn_exp_reconnect_ip")))
+        val reset = composeRule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("fptn_exp_reset_server")))
+        network.assertIsOn().performClick()
+        reset.assertIsOn().performClick()
+        network.assertIsOff()
+        reset.assertIsOff()
+        composeRule.onNodeWithTag("fptn_exp_cancel").performClick()
+        verify(exactly = 0) { viewModel.onReconnectNetworkChange(any()) }
+        verify(exactly = 0) { viewModel.onResetServerChange(any()) }
+
+        experimental.performClick()
+        network.assertIsOn()
+        reset.assertIsOn()
+        ip.assertIsOff().performClick()
+        ip.assertIsOn()
         composeRule.onNodeWithTag("fptn_exp_save").performClick()
         verify { viewModel.onReconnectIpChange(true) }
         verify { viewModel.onReconnectNetworkChange(true) }
@@ -87,8 +112,8 @@ class AccountAndDeployScreenBranchMatrixTest {
 
         composeRule.runOnIdle { state.value = FptnSettingsUiState() }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("fptn_no_token").assertIsDisplayed()
-        composeRule.onNodeWithTag("fptn_server_list").performClick()
+        composeRule.onNodeWithTag("fptn_no_token").performScrollTo().assertIsDisplayed()
+        composeRule.onNodeWithTag("fptn_server_list").assertHasNoClickAction()
         composeRule.onAllNodesWithTag("fptn_server_auto").assertCountEquals(0)
     }
 
@@ -120,9 +145,11 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_registered)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_error)).assertIsDisplayed()
-        composeRule.onAllNodesWithText(composeRule.appString(R.string.masque_clear)).onLast().performClick()
+        composeRule.onNodeWithText(composeRule.appString(R.string.masque_clear)).performClick()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_clear_warning)).assertIsDisplayed()
-        composeRule.onAllNodesWithText(composeRule.appString(R.string.masque_clear)).onLast().performClick()
+        composeRule.onNode(
+            hasText(composeRule.appString(R.string.masque_clear)) and hasClickAction() and hasAnyAncestor(isDialog()),
+        ).performClick()
         verify { viewModel.clear() }
 
         composeRule.runOnIdle {

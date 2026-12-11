@@ -65,8 +65,7 @@ class JniContractTest {
     fun `loadLibrary имя совпадает с именем so-файла из release pipeline`() {
         val source = File(moduleRoot, "src/main/java/hev/TProxyService.kt").readText()
         assertTrue(
-            source.contains("private var libraryLoader: (String) -> Unit = { System.loadLibrary(it) }") &&
-                source.contains("libraryLoader(\"hev-ozero-socks5-tunnel\")"),
+            source.contains("System.loadLibrary(\"hev-ozero-socks5-tunnel\")"),
             "native loader должен по умолчанию загружать so из release pipeline по имени hev-ozero-socks5-tunnel.",
         )
     }
