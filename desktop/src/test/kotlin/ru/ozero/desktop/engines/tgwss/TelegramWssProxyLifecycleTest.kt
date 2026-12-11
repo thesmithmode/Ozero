@@ -367,7 +367,7 @@ class TelegramWssProxyLifecycleTest {
         val sessions = LinkedBlockingQueue<RecordingWebSocket>()
 
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
-            val session = RecordingWebSocket(request, listener)
+            val session = RecordingWebSocket(request, listener, queueSize, acceptPackets)
             sessions += session
             if (!deferOpen) session.open(protocol)
             return session
@@ -377,6 +377,8 @@ class TelegramWssProxyLifecycleTest {
     private class RecordingWebSocket(
         val request: Request,
         val listener: WebSocketListener,
+        private val queueSize: Long,
+        private val acceptPackets: Boolean,
     ) : WebSocket {
         val sent = LinkedBlockingQueue<ByteString>()
 
