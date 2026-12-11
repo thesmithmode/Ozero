@@ -40,7 +40,16 @@ class DesktopLinuxPackageSmokeTest {
             assertEquals(2, driver.authorizationChecks)
             assertEquals(2, driver.issuedTokens.size)
             assertTrue(driver.issuedTokens.all { token -> token.all { it == 0.toByte() } })
+            assertEquals(2, driver.startedLeaseIds.distinct().size)
             assertEquals(2, driver.stoppedLeaseIds.distinct().size)
+            assertEquals(driver.startedLeaseIds, driver.stoppedLeaseIds)
+            val unknown = driver.stopRequests.first()
+            val rejected = driver.rejectedLeaseIds.single()
+            assertEquals(4, (driver.startedLeaseIds + unknown + rejected).distinct().size)
+            assertEquals(
+                listOf(unknown, unknown, driver.startedLeaseIds.first(), rejected, rejected),
+                driver.stopRequests,
+            )
         } finally {
             directory.toFile().deleteRecursively()
         }
@@ -116,6 +125,7 @@ class DesktopLinuxPackageSmokeTest {
                     assertTrue(thrown?.message.orEmpty().contains(scenario.messagePart), "${scenario.name}: ${thrown?.message}")
                 }
                 assertTrue(scenario.driver.closed, "${scenario.name} should close the driver")
+                assertTrue(scenario.driver.issuedTokens.all { token -> token.all { it == 0.toByte() } })
             } finally {
                 directory.toFile().deleteRecursively()
             }
@@ -153,18 +163,22 @@ class DesktopLinuxPackageSmokeTest {
         var routesRequests = 0
         var authorizationChecks = 0
         val issuedTokens = mutableListOf<ByteArray>()
+        val startedLeaseIds = mutableListOf<String>()
         val stoppedLeaseIds = mutableListOf<String>()
+        val rejectedLeaseIds = mutableListOf<String>()
+        val stopRequests = mutableListOf<String>()
 
-        override fun stop(leaseId: String) { stoppedLeaseIds += leaseId }
+        override fun stop(leaseId: String) { stopRequests += leaseId }
         override fun verifyUnknownStopDidNotLaunch() = Unit
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             starts += 1
-            val token = ByteArray(readyTokenSize).also(issuedTokens::add)
+            startedLeaseIds += leaseId
+            val token = ByteArray(readyTokenSize) { 1 }.also(issuedTokens::add)
             return LinuxHelperSessionLease(
                 leaseId,
                 LinuxHelperReady(ready = "ready", pid = 1, port = readyPort, token = token),
                 CompletableFuture(),
-            ) {}
+            ) { stoppedLeaseIds += leaseId }
         }
         override fun cancelPendingSmokeStart(uid: Long): Boolean {
             cancellations += 1
@@ -174,6 +188,7 @@ class DesktopLinuxPackageSmokeTest {
         override fun verifySingleProductionLaunch(helperPath: Path) = Unit
         override fun startInvalidRequest(leaseId: String): Throwable? {
             invalidRequests += 1
+            if (!invalidRequestAccepted) rejectedLeaseIds += leaseId
             return if (invalidRequestAccepted) null else IllegalArgumentException("invalid payload")
         }
         override fun startInvalidRoutesRequest() { routesRequests += 1 }
