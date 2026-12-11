@@ -2,7 +2,7 @@ package ru.ozero.enginegfvpn
 
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -76,7 +76,7 @@ class GfVpnCaptchaStateTest {
     }
 
     @Test
-    fun `verification wait is bounded and scoped to the current owner`() = runBlocking {
+    fun `verification wait is bounded and scoped to the current owner`() = runTest {
         assertTrue(GfVpnCaptchaState.publish(owner, "http://localhost:1234/", Runnable {}))
         assertTrue(GfVpnCaptchaState.awaitResolution(replacement, 100L))
         assertFalse(GfVpnCaptchaState.awaitResolution(owner, 10L))

@@ -8,6 +8,7 @@ class CommandServer(
 ) {
     companion object {
         val calls = mutableListOf<String>()
+        var onLoad: ((PlatformInterface) -> Unit)? = null
         val failures = mutableMapOf<String, Exception>()
 
         private fun record(operation: String) {
@@ -27,6 +28,7 @@ class CommandServer(
     fun startOrReloadService(config: String, options: OverrideOptions?) {
         checkNotNull(options)
         record("load:$config")
+        onLoad?.invoke(platform)
     }
 
     fun closeService() = record("closeService")
