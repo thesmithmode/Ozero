@@ -1168,10 +1168,10 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private class WfpEngine(
+    internal class WfpEngine(
         dynamicSession: Boolean = false,
+        internal val api: WfpNativeApi = JnaWfpApi(),
     ) : AutoCloseable {
-        val api = WfpApi()
         val handle: Pointer
         private var closed = false
 
@@ -1443,17 +1443,22 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private class WfpApi {
+    internal interface WfpNativeApi {
+        fun fwpm(name: String, vararg args: Any?): Int
+        fun fwpmVoid(name: String, vararg args: Any?)
+    }
+
+    private class JnaWfpApi : WfpNativeApi {
         private val library = try {
             NativeLibrary.getInstance("fwpuclnt")
         } catch (failure: Throwable) {
             throw WindowsEgressGuardException("Could not load fwpuclnt.dll", failure)
         }
 
-        fun fwpm(name: String, vararg args: Any?): Int =
+        override fun fwpm(name: String, vararg args: Any?): Int =
             library.getFunction(name, Function.ALT_CONVENTION).invokeInt(args)
 
-        fun fwpmVoid(name: String, vararg args: Any?) {
+        override fun fwpmVoid(name: String, vararg args: Any?) {
             library.getFunction(name, Function.ALT_CONVENTION).invokeVoid(args)
         }
     }
