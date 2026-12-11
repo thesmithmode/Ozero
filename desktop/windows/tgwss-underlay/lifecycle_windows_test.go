@@ -162,6 +162,15 @@ func TestLoopbackRelayRejectsUnsupportedDestination(t *testing.T) {
 func TestStartupProtocol(t *testing.T) {
 	if os.Getenv("OZERO_UNDERLAY_TEST_CHILD") == "1" {
 		os.Args = []string{"helper", os.Getenv("OZERO_UNDERLAY_TEST_ACTION")}
+		switch os.Args[1] {
+		case "missing":
+			os.Args = os.Args[:1]
+		case "closed-output":
+			os.Args[1] = "run"
+			if err := os.Stdout.Close(); err != nil {
+				t.Fatal(err)
+			}
+		}
 		main()
 		os.Exit(0)
 	}
@@ -171,6 +180,12 @@ func TestStartupProtocol(t *testing.T) {
 		status              int
 	}{
 		{"usage", "bad", "", 2},
+		{"missing argument", "missing", "", 2},
+		{"closed output", "closed-output", valid, 1},
+		{"incomplete frame", "run", strings.TrimSpace(valid), 1},
+		{"negative index", "run", "{\"version\":1,\"interfaceIndex\":-1}\n", 1},
+		{"index type", "run", "{\"version\":1,\"interfaceIndex\":\"1\"}\n", 1},
+		{"padded frame", "run", strings.Repeat(" ", maxLine-len(valid)) + valid, 0},
 		{"empty", "run", "", 1},
 		{"malformed", "run", "{\n", 1},
 		{"unsupported version", "run", "{\"version\":2,\"interfaceIndex\":1}\n", 1},
