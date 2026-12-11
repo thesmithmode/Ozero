@@ -133,4 +133,45 @@ class WindowsUrnetworkInterfaceCleanupTest {
             }
         }
     }
+
+    @Test
+    fun `adapter identity requires a complete case sensitive success line before configuration`() {
+        var output = ""
+        val configurator = WindowsUrnetworkInterfaceConfigurator { script, environment ->
+            assertTrue("InterfaceDescription" in script)
+            assertEquals("ozero-sbox", environment["OZERO_TUN_ALIAS"])
+            assertEquals("expected adapter", environment["OZERO_TUN_DESCRIPTION"])
+            output
+        }
+        for (invalid in listOf("", "ok", "NOT OK", "OK: different interface")) {
+            output = invalid
+            assertThrows(java.io.IOException::class.java) {
+                configurator.requireExpectedWintunAdapter(options(), "expected adapter")
+            }
+        }
+        output = "adapter present\r\n OK \r\n"
+        configurator.requireExpectedWintunAdapter(options(), "expected adapter")
+    }
+
+    @Test
+    fun `malformed second MTU snapshot removes only newly added addresses`() {
+        val removed = mutableListOf<String>()
+        val configurator = WindowsUrnetworkInterfaceConfigurator { script, env ->
+            when {
+                "New-NetIPAddress" in script ->
+                    if (env.getValue("OZERO_TUN_ADDRESS") == "10.89.0.1") "EXISTING" else "note\nADDED"
+                "Get-NetIPInterface" in script -> if ("IPv6" in script) "unavailable" else "1500"
+                "Remove-NetIPAddress" in script -> {
+                    removed += env.getValue("OZERO_TUN_ADDRESS")
+                    "OK"
+                }
+                else -> error("MTU must not change before both snapshots are available")
+            }
+        }
+        val error = assertThrows(java.io.IOException::class.java) { configurator.configure(options()) }
+        assertEquals("Windows tunnel interface MTU snapshot is invalid", error.message)
+        configurator.cleanup(options())
+        configurator.cleanup(options())
+        assertEquals(listOf("fd89::1"), removed)
+    }
 }
