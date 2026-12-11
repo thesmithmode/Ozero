@@ -39,11 +39,11 @@ class SingboxUiRegistrationSentinelTest {
     @Test
     fun `should RootNavigation register composable for SingboxSettings`() {
         val root = locateRepoRoot()
-        val content = File(root, "app/src/main/java/ru/ozero/app/ui/RootNavigation.kt").readText()
+        val content = File(root, "app/src/main/java/ru/ozero/app/ui/RootNavigationScreens.kt").readText()
 
         assertTrue(
             content.contains("SingboxEngineSettingsScreen"),
-            "RootNavigation must composable-register SingboxEngineSettingsScreen",
+            "RootNavigationScreens must render SingboxEngineSettingsScreen for SingboxSettings",
         )
     }
 
