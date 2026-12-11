@@ -55,7 +55,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         onAllNodesWithText("Opera Proxy")[1].performScrollTo().performClick()
         onAllNodesWithText("gfVPN")[1].performScrollTo().performClick()
         onNodeWithText("DNS для TUN").performScrollTo().performClick()
-        onNodeWithText("Статистика трафика").performScrollTo().performClick()
+        onNodeWithText("История сессий").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
         onNodeWithText("Логи").performScrollTo().performClick()
         onAllNodesWithText("О приложении")[1].performScrollTo().performClick()
