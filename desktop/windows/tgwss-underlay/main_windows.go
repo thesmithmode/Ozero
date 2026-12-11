@@ -13,20 +13,22 @@ import (
 	"io"
 	"net"
 	"os"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
+	"unsafe"
 )
 
 const (
-	ipUnicastIf = 31
+	ipUnicastIf    = 31
 	connectTimeout = 8 * time.Second
 	controlTimeout = 12 * time.Second
-	maxLine = 4096
-	socksUser = "ozero-tgwss"
+	maxLine        = 4096
+	socksUser      = "ozero-tgwss"
 )
 
 type startupRequest struct {
@@ -203,12 +205,13 @@ func (r *relay) handle(client net.Conn) {
 	closed := make(chan struct{})
 	go func() {
 		_, _ = io.Copy(outbound, client)
-		if tcp, ok := outbound.(*net.TCPConn); ok {
-			_ = tcp.CloseWrite()
+		if socket, ok := outbound.(interface{ CloseWrite() error }); ok {
+			_ = socket.CloseWrite()
 		}
 		close(closed)
 	}()
 	_, _ = io.Copy(client, outbound)
+	_ = outbound.SetWriteDeadline(time.Now())
 	_ = client.Close()
 	<-closed
 }
@@ -316,65 +319,307 @@ func (r *relay) dialTelegram(remote *net.TCPAddr) (net.Conn, error) {
 	}
 	id := r.nextFlow.Add(1)
 	flow := &flowRequest{id: id, decision: make(chan bool, 1)}
-	dialer := net.Dialer{
-		Timeout: connectTimeout,
-		ControlContext: func(ctx context.Context, network, address string, raw syscall.RawConn) error {
-			var flowErr error
-			err := raw.Control(func(fd uintptr) {
-				handle := syscall.Handle(fd)
-				if flowErr = setPhysicalInterface(handle, r.interfaceIdx); flowErr != nil {
-					return
-				}
-				flowErr = syscall.Bind(handle, &syscall.SockaddrInet4{Port: 0, Addr: localAddress})
-				if flowErr != nil {
-					return
-				}
-				bound, boundErr := syscall.Getsockname(handle)
-				if boundErr != nil {
-					flowErr = boundErr
-					return
-				}
-				local, ok := bound.(*syscall.SockaddrInet4)
-				if !ok || local.Port == 0 {
-					flowErr = errors.New("bound socket did not return an IPv4 tuple")
-					return
-				}
-				if err := r.registerFlow(flow); err != nil {
-					flowErr = err
-					return
-				}
-				event := fmt.Sprintf("FLOW %d %d %s %d %s %d", id, r.interfaceIdx,
-					net.IP(local.Addr[:]).String(), local.Port, remote.IP.String(), remote.Port)
-				if err := r.writeLine(event); err != nil {
-					flowErr = err
-					r.unregisterFlow(id)
-					return
-				}
-				select {
-				case allowed := <-flow.decision:
-					if !allowed {
-						flowErr = errors.New("WFP denied the Telegram flow")
-					}
-				case <-ctx.Done():
-					flowErr = ctx.Err()
-				case <-r.ctx.Done():
-					flowErr = errors.New("underlay relay is shutting down")
-				}
-			})
+	dialer := flowDialer{
+		ControlContext: func(ctx context.Context, handle syscall.Handle) error {
+			if err := setPhysicalInterface(handle, r.interfaceIdx); err != nil {
+				return err
+			}
+			if err := syscall.Bind(handle, &syscall.SockaddrInet4{Addr: localAddress}); err != nil {
+				return err
+			}
+			bound, err := syscall.Getsockname(handle)
 			if err != nil {
 				return err
 			}
-			return flowErr
+			local, ok := bound.(*syscall.SockaddrInet4)
+			if !ok || local.Port == 0 || local.Addr != localAddress {
+				return errors.New("bound socket did not return the selected IPv4 tuple")
+			}
+			if err := r.registerFlow(flow); err != nil {
+				return err
+			}
+			defer r.unregisterFlow(id)
+			event := fmt.Sprintf("FLOW %d %d %s %d %s %d", id, r.interfaceIdx,
+				net.IP(local.Addr[:]).String(), local.Port, remote.IP.String(), remote.Port)
+			if err := r.writeLine(event); err != nil {
+				return err
+			}
+			select {
+			case allowed := <-flow.decision:
+				if !allowed {
+					return errors.New("WFP denied the Telegram flow")
+				}
+				return ctx.Err()
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		},
 	}
-	connection, err := dialer.DialContext(ctx, "tcp4", net.JoinHostPort(remote.IP.String(), strconv.Itoa(remote.Port)))
-	r.unregisterFlow(id)
+	connection, err := dialer.DialContext(ctx, "tcp4", remote)
+	if err == nil {
+		r.addConnection(connection)
+		if err = ctx.Err(); err == nil {
+			return &flowConn{Conn: connection, relay: r, id: id}, nil
+		}
+		r.removeConnection(connection)
+		_ = connection.Close()
+	}
+	_ = r.writeLine(fmt.Sprintf("CLOSED %d", id))
+	return nil, err
+}
+
+// net.Dialer binds again after ControlContext on Windows, invalidating an already bound WFP flow.
+type flowDialer struct {
+	ControlContext func(context.Context, syscall.Handle) error
+}
+
+func (d flowDialer) DialContext(ctx context.Context, network string, remote *net.TCPAddr) (net.Conn, error) {
+	if network != "tcp4" || remote.IP.To4() == nil {
+		return nil, errors.New("expected TCP over IPv4")
+	}
+	target := &syscall.SockaddrInet4{Port: remote.Port}
+	copy(target.Addr[:], remote.IP.To4())
+	handle, err := syscall.Socket(syscall.AF_INET, syscall.SOCK_STREAM, syscall.IPPROTO_TCP)
 	if err != nil {
-		_ = r.writeLine(fmt.Sprintf("CLOSED %d", id))
 		return nil, err
 	}
-	r.addConnection(connection)
-	return &flowConn{Conn: connection, relay: r, id: id}, nil
+	syscall.CloseOnExec(handle)
+	if err := d.ControlContext(ctx, handle); err != nil {
+		syscall.Closesocket(handle)
+		return nil, err
+	}
+	bound, err := syscall.Getsockname(handle)
+	if err != nil {
+		syscall.Closesocket(handle)
+		return nil, err
+	}
+	local, ok := bound.(*syscall.SockaddrInet4)
+	if !ok || local.Port == 0 {
+		syscall.Closesocket(handle)
+		return nil, errors.New("missing TCP binding")
+	}
+	c := &boundSocket{
+		socket: handle,
+		local:  &net.TCPAddr{IP: net.IP(local.Addr[:]), Port: local.Port},
+		remote: remote,
+	}
+	if err := c.connect(ctx, target); err != nil {
+		c.Close()
+		return nil, err
+	}
+	return c, nil
+}
+
+type socketOperation struct {
+	serial           sync.Mutex
+	op               syscall.Overlapped
+	deadline         time.Time
+	timer            *time.Timer
+	pending, expired bool
+}
+
+type boundSocket struct {
+	socket        syscall.Handle
+	local, remote *net.TCPAddr
+	read, write   socketOperation
+	mu            sync.Mutex
+	closed        bool
+}
+
+func (c *boundSocket) LocalAddr() net.Addr  { return c.local }
+func (c *boundSocket) RemoteAddr() net.Addr { return c.remote }
+
+var (
+	kernel32            = syscall.NewLazyDLL("kernel32.dll")
+	createEvent         = kernel32.NewProc("CreateEventW")
+	getOverlappedResult = kernel32.NewProc("GetOverlappedResult")
+)
+
+func (op *socketOperation) prepare() error {
+	event, _, err := createEvent.Call(0, 1, 0, 0)
+	if event == 0 {
+		return err
+	}
+	op.op = syscall.Overlapped{HEvent: syscall.Handle(event)}
+	return nil
+}
+
+// Cancellation only requests completion. Wait for this operation before releasing its pinned buffers.
+func (op *socketOperation) wait(socket syscall.Handle) (int, error) {
+	var count uint32
+	ok, _, err := getOverlappedResult.Call(uintptr(socket), uintptr(unsafe.Pointer(&op.op)), uintptr(unsafe.Pointer(&count)), 1)
+	if ok == 0 {
+		return 0, err
+	}
+	return int(count), nil
+}
+
+func (c *boundSocket) connect(ctx context.Context, target *syscall.SockaddrInet4) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if err := c.write.prepare(); err != nil {
+		return err
+	}
+	op := &c.write.op
+	defer syscall.CloseHandle(op.HEvent)
+	var pinned runtime.Pinner
+	pinned.Pin(op)
+	defer pinned.Unpin()
+	err := syscall.ConnectEx(c.socket, target, nil, 0, nil, op)
+	if err == syscall.ERROR_IO_PENDING {
+		done := make(chan struct{})
+		stop := context.AfterFunc(ctx, func() {
+			defer close(done)
+			_ = syscall.CancelIoEx(c.socket, op)
+		})
+		_, err = c.write.wait(c.socket)
+		if !stop() {
+			<-done
+		}
+	}
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	if err != nil {
+		return err
+	}
+	return syscall.Setsockopt(c.socket, syscall.SOL_SOCKET, syscall.SO_UPDATE_CONNECT_CONTEXT, nil, 0)
+}
+
+func (c *boundSocket) SetDeadline(t time.Time) error {
+	return c.setDeadline(t, &c.read, &c.write)
+}
+
+func (c *boundSocket) SetReadDeadline(t time.Time) error {
+	return c.setDeadline(t, &c.read)
+}
+
+func (c *boundSocket) SetWriteDeadline(t time.Time) error {
+	return c.setDeadline(t, &c.write)
+}
+
+func (c *boundSocket) setDeadline(t time.Time, ops ...*socketOperation) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	for _, op := range ops {
+		if op.timer != nil {
+			op.timer.Stop()
+			op.timer = nil
+		}
+		op.deadline = t
+		if !t.IsZero() {
+			op.timer = time.AfterFunc(time.Until(t), func() {
+				c.mu.Lock()
+				defer c.mu.Unlock()
+				if !c.closed && op.pending && op.deadline == t {
+					op.expired = true
+					_ = syscall.CancelIoEx(c.socket, &op.op)
+				}
+			})
+		}
+	}
+	return nil
+}
+
+func (c *boundSocket) Read(p []byte) (int, error) {
+	return c.transfer(&c.read, p)
+}
+
+func (c *boundSocket) Write(p []byte) (int, error) {
+	return c.transfer(&c.write, p)
+}
+
+func (c *boundSocket) transfer(op *socketOperation, p []byte) (int, error) {
+	op.serial.Lock()
+	defer op.serial.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return 0, net.ErrClosed
+	}
+	if len(p) == 0 {
+		return 0, nil
+	}
+	if !op.deadline.IsZero() && !time.Now().Before(op.deadline) {
+		return 0, os.ErrDeadlineExceeded
+	}
+	buf := syscall.WSABuf{Len: uint32(min(len(p), 1<<30)), Buf: &p[0]}
+	if err := op.prepare(); err != nil {
+		return 0, err
+	}
+	defer syscall.CloseHandle(op.op.HEvent)
+	var flags uint32
+	var pinned runtime.Pinner
+	pinned.Pin(&p[0])
+	pinned.Pin(&op.op)
+	pinned.Pin(&flags)
+	defer pinned.Unpin()
+	var err error
+	if op == &c.read {
+		err = syscall.WSARecv(c.socket, &buf, 1, nil, &flags, &op.op, nil)
+	} else {
+		err = syscall.WSASend(c.socket, &buf, 1, nil, 0, &op.op, nil)
+	}
+	if err != nil && err != syscall.ERROR_IO_PENDING {
+		return 0, err
+	}
+	op.pending, op.expired = true, false
+	c.mu.Unlock()
+	n, err := op.wait(c.socket)
+	c.mu.Lock()
+	op.pending = false
+	switch {
+	case c.closed:
+		return n, net.ErrClosed
+	case err != nil && op.expired:
+		return n, os.ErrDeadlineExceeded
+	case err != nil:
+		return n, err
+	case op == &c.read && n == 0:
+		return 0, io.EOF
+	case op == &c.write && n < len(p):
+		return n, io.ErrShortWrite
+	}
+	return n, nil
+}
+
+func (c *boundSocket) CloseWrite() error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		return net.ErrClosed
+	}
+	return syscall.Shutdown(c.socket, syscall.SHUT_WR)
+}
+
+func (c *boundSocket) Close() error {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return net.ErrClosed
+	}
+	c.closed = true
+	for _, op := range []*socketOperation{&c.read, &c.write} {
+		if op.timer != nil {
+			op.timer.Stop()
+		}
+		if op.pending {
+			_ = syscall.CancelIoEx(c.socket, &op.op)
+		}
+	}
+	c.mu.Unlock()
+
+	// Keep the socket alive until both cancelled operations have completed.
+	c.read.serial.Lock()
+	c.write.serial.Lock()
+	err := syscall.Closesocket(c.socket)
+	c.write.serial.Unlock()
+	c.read.serial.Unlock()
+	return err
 }
 
 func (r *relay) selectLocalAddress(ctx context.Context, remote *net.TCPAddr) ([4]byte, error) {
@@ -470,6 +715,13 @@ type flowConn struct {
 	relay *relay
 	id    uint64
 	once  sync.Once
+}
+
+func (c *flowConn) CloseWrite() error {
+	if conn, ok := c.Conn.(interface{ CloseWrite() error }); ok {
+		return conn.CloseWrite()
+	}
+	return errors.ErrUnsupported
 }
 
 func (c *flowConn) Close() error {
