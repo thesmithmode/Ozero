@@ -2,8 +2,10 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
@@ -24,6 +26,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppConnectPreflightTest {
@@ -47,7 +50,7 @@ class DesktopAppConnectPreflightTest {
     }
 
     @Test
-    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)
     fun `corrupt policy blocks configured singbox before tunnel startup`() {
         val groupId = DesktopSubscriptionStore.newGroupId()
         val profileJson = """
@@ -76,7 +79,7 @@ class DesktopAppConnectPreflightTest {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
                 appMode = DesktopAppMode.EXPERT,
-                lastEngineId = "SINGBOX",
+                lastEngineId = "singbox",
                 manualEngineId = "SINGBOX",
                 selectedServerId = "sb-${profile.id}",
             ),
@@ -91,26 +94,23 @@ class DesktopAppConnectPreflightTest {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content() }
-                mainClock.advanceTimeBy(600)
-                waitForIdle()
+                settle()
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-                // The preflight coroutine publishes its result on the Compose main dispatcher.
-                // With autoAdvance disabled, waitUntil waits on wall time without dispatching frames.
-                mainClock.autoAdvance = true
-                try {
-                    waitUntil(timeoutMillis = 10_000) {
-                        onAllNodesWithText(
-                            "Исправьте ошибки правил маршрутизации перед подключением.",
-                            substring = true,
-                        ).fetchSemanticsNodes().isNotEmpty()
-                    }
-                } finally {
-                    mainClock.autoAdvance = false
-                }
+                settle()
+                onNodeWithText("Подробнее").performClick()
+                onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextContains(
+                    "Не удалось подключиться: Исправьте ошибки правил маршрутизации перед подключением.",
+                )
             }
+            assertEquals(DesktopVpnController.State.STOPPED, fixture.connection.snapshot().state)
         }
 
         assertArrayEquals(corruptPolicy, Files.readAllBytes(policyFile))
         assertEquals(profile, DesktopSubscriptionStore().load().single().profiles.single())
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
     }
 }
