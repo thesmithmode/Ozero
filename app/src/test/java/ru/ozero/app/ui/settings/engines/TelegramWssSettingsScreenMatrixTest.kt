@@ -66,9 +66,10 @@ class TelegramWssSettingsScreenMatrixTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText(case.expected).assertIsDisplayed()
             val openButton = app.getString(R.string.tgwss_open)
-            if (case.mode == TrafficMode.PROXY && case.state is TunnelState.Connected &&
-                case.state.engineId == EngineId.TGWSS && case.state.socksPort > 0
-            ) {
+            val connected = case.state as? TunnelState.Connected
+            val shouldOfferOpenButton = case.mode == TrafficMode.PROXY &&
+                connected?.takeIf { it.engineId == EngineId.TGWSS && it.socksPort > 0 } != null
+            if (shouldOfferOpenButton) {
                 composeRule.onNodeWithText(openButton).assertIsDisplayed()
             } else {
                 composeRule.onNodeWithText(openButton).assertDoesNotExist()

@@ -94,59 +94,62 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
 
     def test_service_pipe_accept_observes_stop_and_restores_blocking_io(self):
         source = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
-        accept = source[source.index("private fun awaitPipeClient"):source.index("private fun activeConsoleCaller")]
+        accept = source[source.index("internal fun awaitPipeClient"):source.index("internal fun activeConsoleCaller")]
         self.assertIn("PIPE_NOWAIT", source)
         self.assertIn("while (!stopRequested.get())", accept)
         self.assertIn("ERROR_PIPE_LISTENING -> Thread.sleep(50)", accept)
         self.assertIn("ERROR_PIPE_CONNECTED -> return true", accept)
         self.assertIn("SetNamedPipeHandleState", source)
-        stop_check = source.index("if (!awaitPipeClient(pipe) || stopRequested.get()) return")
+        stop_check = source.index("if (!pipeIo.awaitClient(pipe) || stopRequested.get()) return")
         restore_mode = source.index("SetNamedPipeHandleState")
-        authenticate = source.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)")
+        authenticate = source.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)")
         self.assertLess(stop_check, restore_mode)
         self.assertLess(restore_mode, authenticate)
 
     def test_service_reads_only_bounded_frame_length_before_authenticating_each_request(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         protocol = (SERVICE_SOURCE / "WindowsNetworkBrokerProtocol.kt").read_text(encoding="utf-8")
-        serve_method = host[host.index("private fun serveOnePipe"):host.index("private fun awaitPipeClient")]
-        request_loop_start = host.index("while (true) {", host.index("private fun serveOnePipe"))
+        serve_method = host[host.index("internal fun serveOnePipe"):host.index("internal fun awaitPipeClient")]
+        decoder = host[host.index("internal fun decodeRequestFrameBody"):host.index("fun run()")]
+        request_loop_start = host.index("while (true) {", host.index("internal fun serveOnePipe"))
         request_loop = host[request_loop_start:host.index("val response = try")]
         self.assertIn("WindowsNetworkBrokerProtocol.readFrameLength(input)", request_loop)
-        self.assertIn("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)", request_loop)
-        self.assertIn("WindowsNetworkBrokerProtocol.readFrameBody(input, frameLength)", request_loop)
+        self.assertIn("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)", request_loop)
+        self.assertIn("decodeRequestFrameBody(input, frameLength)", request_loop)
         self.assertLess(
             request_loop.index("readFrameLength(input)"),
-            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
+            request_loop.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)"),
         )
         self.assertLess(
-            request_loop.index("authenticateCaller(pipe, allowedCaller, authenticatedProcessId)"),
-            request_loop.index("readFrameBody(input, frameLength)"),
+            request_loop.index("pipeIo.authenticate(pipe, allowedCaller, authenticatedProcessId)"),
+            request_loop.index("decodeRequestFrameBody(input, frameLength)"),
         )
-        self.assertLess(
-            request_loop.index("readFrameBody(input, frameLength)"),
-            request_loop.index("decodeRequest(requestBytes)"),
+        self.assertIn("decodeRequestFrameBody(input, frameLength)", request_loop)
+        self.assertRegex(
+            decoder,
+            r"decodeRequest\(\s*WindowsNetworkBrokerProtocol\.readFrameBody\(input, frameLength\)",
         )
-        self.assertLess(serve_method.index("decodeRequest(requestBytes)"), serve_method.index("when (request)"))
+        self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
         self.assertIn("if (caller == null) caller = authenticatedCaller", request_loop)
         self.assertIn("require(caller == authenticatedCaller)", request_loop)
         self.assertIn("fun readFrameLength(input: DataInputStream): Int", protocol)
         self.assertIn("length in 1..MAX_FRAME_BYTES", protocol)
         self.assertIn("fun readFrameBody(input: DataInputStream, length: Int): ByteArray", protocol)
-        self.assertIn("private fun requireWin32Success(stage: String, result: Int)", host)
+        self.assertIn("internal fun requireWin32Success(stage: String, result: Int)", host)
         self.assertIn("Native.getLastError()", host)
         authentication = host[
-            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+            host.index("internal fun authenticateCaller"):host.index("private fun sidToString")
         ]
         self.assertIn("val authentication = runCatching {", authentication)
-        self.assertLess(authentication.index("runCatching {"), authentication.index('a("RevertToSelf")'))
+        revert = 'nativeCalls.advapiInt("RevertToSelf", emptyArray())'
+        self.assertLess(authentication.index("runCatching {"), authentication.index(revert))
         self.assertLess(
-            authentication.index('a("RevertToSelf")'),
+            authentication.index(revert),
             authentication.index("authentication.getOrThrow()"),
         )
         self.assertIn("Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)", authentication)
         self.assertLess(
-            authentication.index('a("RevertToSelf")'),
+            authentication.index(revert),
             authentication.index("Runtime.getRuntime().halt(FATAL_IMPERSONATION_REVERT_EXIT_CODE)"),
         )
         self.assertLess(
@@ -164,7 +167,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             host.index("leases.recoverBeforeAcceptingClients"),
             host.index("serveOnePipe(leases, journal)"),
         )
-        self.assertIn("leases.releaseAfterPipeDisconnect(owner)", serve_method)
+        self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
 
     def test_installer_and_updater_enable_scm_restart_for_process_failures(self):
         installer = INSTALLER.read_text(encoding="utf-8")
@@ -182,9 +185,9 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
     def test_open_thread_token_uses_pointer_sized_current_thread_handle(self):
         host = (SERVICE_SOURCE / "WindowsNetworkServiceHost.kt").read_text(encoding="utf-8")
         authentication = host[
-            host.index("private fun authenticateCaller"):host.index("private fun sidToString")
+            host.index("internal fun authenticateCaller"):host.index("private fun sidToString")
         ]
-        self.assertIn("k(\"GetCurrentThread\").invokePointer(emptyArray())", authentication)
+        self.assertIn('nativeCalls.kernelPointer("GetCurrentThread", emptyArray())', authentication)
         self.assertIn("arrayOf(currentThread, 0x0008, 1, tokenOut)", authentication)
         self.assertNotIn("Pointer.createConstant(-2)", authentication)
 
@@ -310,11 +313,12 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("WindowsAmneziaWarpProcessWait.awaitAll", provider)
         self.assertIn("timeoutNanos - (nowNanos() - startedAtNanos)", provider)
         self.assertIn("SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS", provider)
-        inspector_start = provider.index("private object WindowsAmneziaWarpServiceProcessInspector")
+        inspector_start = provider.index("internal object WindowsAmneziaWarpServiceProcessInspector")
         capture_start = provider.index("fun captureOwnedServiceProcess", inspector_start)
         capture_process = provider[capture_start:provider.index("private fun queryServiceBinaryPath", capture_start)]
         self.assertLess(capture_process.index("queryServiceBinaryPath(service)"), capture_process.index('"OpenProcess"'))
-        self.assertLess(capture_process.index('"OpenProcess"'), capture_process.rindex("queryAmneziaWarpServiceStatus(service)"))
+        self.assertLess(capture_process.index("calls.queryStatus(service)"), capture_process.index("calls.openProcess(processId)"))
+        self.assertLess(capture_process.index("calls.openProcess(processId)"), capture_process.rindex("calls.queryStatus(service)"))
         self.assertIn("requireSameRunningProcess(processId, currentStatus)", capture_process)
         self.assertIn("requireSameRunningProcess", provider)
         self.assertIn("queryAmneziaWarpServiceStatus(service)", capture_process)
@@ -700,10 +704,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         smoke_path = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt"
         smoke = smoke_path.read_text(encoding="utf-8")
         route_query = smoke[
-            smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")
+            smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")
         ]
         service_query = smoke[
-            smoke.index("private fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
+            smoke.index("internal fun warpTunnelServiceExists"):smoke.index("private const val TUNNEL_ROUTE")
         ]
 
         self.assertIn('requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)', route_query)
@@ -766,7 +770,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         smoke = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/DesktopWindowsPackageSmoke.kt").read_text(
             encoding="utf-8",
         )
-        route_snapshot = smoke[smoke.index("private fun routeSnapshot"):smoke.index("private fun warpTunnelServiceExists")]
+        route_snapshot = smoke[smoke.index("internal fun routeSnapshot"):smoke.index("internal fun warpTunnelServiceExists")]
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         observer_script = (ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1").read_text(encoding="utf-8")
         self.assertIn("$lines[1] -notin @('ROUTES', 'SERVICES')", observer_script)

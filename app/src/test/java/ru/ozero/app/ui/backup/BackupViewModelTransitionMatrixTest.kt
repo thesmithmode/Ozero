@@ -124,7 +124,9 @@ class BackupViewModelTransitionMatrixTest {
 
     @ParameterizedTest(name = "confirm import: {0}")
     @MethodSource("confirmCases")
-    fun `confirmImport consumes pending data for each category selection and failure outcome`(case: ConfirmCase) = runTest(dispatcher) {
+    fun `confirmImport consumes pending data for each category selection and failure outcome`(
+        case: ConfirmCase,
+    ) = runTest(dispatcher) {
         val payloadBytes = byteArrayOf(4, 5, 6)
         val payload = backupData()
         every { AppBackupSerializer.deserializeAuto(payloadBytes) } returns payload
@@ -210,10 +212,22 @@ class BackupViewModelTransitionMatrixTest {
                 ExportCase("empty category set still serializes", emptySet(), byteArrayOf(1, 2)),
                 ExportCase("single category payload", selected, byteArrayOf(3)),
                 ExportCase("all categories payload", BackupCategory.ALL, byteArrayOf(0, 1, 2)),
-                ExportCase("manager exception", selected, byteArrayOf(), IllegalStateException("export failed"), expectedError = "export failed"),
-                ExportCase("manager exception without message", selected, byteArrayOf(), Throwable(), expectedError = "Unknown error"),
-                ExportCase("serializer exception", selected, byteArrayOf(), serializerFailure = IllegalArgumentException("cannot encode"), expectedError = "cannot encode"),
-                ExportCase("serializer exception without message", selected, byteArrayOf(), serializerFailure = IOException(), expectedError = "Unknown error"),
+                ExportCase(
+                    "manager exception", selected, byteArrayOf(), IllegalStateException("export failed"),
+                    expectedError = "export failed",
+                ),
+                ExportCase(
+                    "manager exception without message", selected, byteArrayOf(), Throwable(),
+                    expectedError = "Unknown error",
+                ),
+                ExportCase(
+                    "serializer exception", selected, byteArrayOf(),
+                    serializerFailure = IllegalArgumentException("cannot encode"), expectedError = "cannot encode",
+                ),
+                ExportCase(
+                    "serializer exception without message", selected, byteArrayOf(),
+                    serializerFailure = IOException(), expectedError = "Unknown error",
+                ),
                 ExportCase(
                     "missing output stream",
                     selected,
@@ -226,17 +240,27 @@ class BackupViewModelTransitionMatrixTest {
                     selected,
                     byteArrayOf(1),
                     expectedError = "disk full",
-                    outputFactory = { object : OutputStream() { override fun write(b: Int) { throw IOException("disk full") } } },
+                    outputFactory = {
+                        object : OutputStream() {
+                            override fun write(b: Int) {
+                                throw IOException("disk full")
+                            }
+                        }
+                    },
                 ),
                 ExportCase(
                     "close failure",
                     selected,
                     byteArrayOf(1),
                     expectedError = "close failed",
-                    outputFactory = { object : OutputStream() {
-                        override fun write(b: Int) = Unit
-                        override fun close() { throw IOException("close failed") }
-                    } },
+                    outputFactory = {
+                        object : OutputStream() {
+                            override fun write(b: Int) = Unit
+                            override fun close() {
+                                throw IOException("close failed")
+                            }
+                        }
+                    },
                 ),
             )
         }
@@ -258,16 +282,42 @@ class BackupViewModelTransitionMatrixTest {
                 splitRules = emptyList(),
             )
             return Stream.of(
-                ImportParseCase("empty payload can be parsed", byteArrayOf(), { ByteArrayInputStream(byteArrayOf()) }, emptyData, expectedCategories = emptySet()),
-                ImportParseCase("single available category", bytes, { ByteArrayInputStream(bytes) }, generalData, expectedCategories = setOf(BackupCategory.GENERAL_SETTINGS)),
-                ImportParseCase("corrupt format", bytes, { ByteArrayInputStream(bytes) }, parserFailure = IllegalArgumentException("invalid backup"), expectedError = "invalid backup"),
-                ImportParseCase("parser failure without message", bytes, { ByteArrayInputStream(bytes) }, parserFailure = IOException(), expectedError = "Unknown error"),
-                ImportParseCase("missing input stream", bytes, null, expectedError = "Cannot open input stream", shouldParse = false),
-                ImportParseCase("input read failure", bytes, { object : InputStream() {
-                    override fun read(): Int = throw IOException("read failed")
-                } }, expectedError = "read failed", shouldParse = false),
-                ImportParseCase("payload one byte over limit", byteArrayOf(), { SizedInputStream(BackupViewModel.MAX_IMPORT_BYTES + 1) }, expectedError = "larger", shouldParse = false),
-                ImportParseCase("payload exactly at limit reaches parser", ByteArray(BackupViewModel.MAX_IMPORT_BYTES), { SizedInputStream(BackupViewModel.MAX_IMPORT_BYTES) }, parserFailure = IOException("boundary payload rejected by parser"), expectedError = "boundary payload rejected by parser"),
+                ImportParseCase("empty payload can be parsed", byteArrayOf(), {
+                    ByteArrayInputStream(byteArrayOf())
+                }, emptyData, expectedCategories = emptySet()),
+                ImportParseCase("single available category", bytes, {
+                    ByteArrayInputStream(bytes)
+                }, generalData, expectedCategories = setOf(BackupCategory.GENERAL_SETTINGS)),
+                ImportParseCase("corrupt format", bytes, {
+                    ByteArrayInputStream(bytes)
+                }, parserFailure = IllegalArgumentException("invalid backup"), expectedError = "invalid backup"),
+                ImportParseCase("parser failure without message", bytes, {
+                    ByteArrayInputStream(bytes)
+                }, parserFailure = IOException(), expectedError = "Unknown error"),
+                ImportParseCase(
+                    "missing input stream",
+                    bytes,
+                    null,
+                    expectedError = "Cannot open input stream",
+                    shouldParse = false,
+                ),
+                ImportParseCase("input read failure", bytes, {
+                    object : InputStream() {
+                        override fun read(): Int = throw IOException("read failed")
+                    }
+                }, expectedError = "read failed", shouldParse = false),
+                ImportParseCase("payload one byte over limit", byteArrayOf(), {
+                    SizedInputStream(
+                        BackupViewModel.MAX_IMPORT_BYTES + 1
+                    )
+                }, expectedError = "larger", shouldParse = false),
+                ImportParseCase(
+                    "payload exactly at limit reaches parser",
+                    ByteArray(BackupViewModel.MAX_IMPORT_BYTES),
+                    { SizedInputStream(BackupViewModel.MAX_IMPORT_BYTES) },
+                    parserFailure = IOException("boundary payload rejected by parser"),
+                    expectedError = "boundary payload rejected by parser",
+                ),
             )
         }
 
@@ -276,7 +326,10 @@ class BackupViewModelTransitionMatrixTest {
             ConfirmCase("empty selection", emptySet()),
             ConfirmCase("one category", setOf(BackupCategory.WARP)),
             ConfirmCase("all categories", BackupCategory.ALL),
-            ConfirmCase("manager failure", setOf(BackupCategory.GENERAL_SETTINGS), IllegalStateException("restore failed"), "restore failed"),
+            ConfirmCase(
+                "manager failure", setOf(BackupCategory.GENERAL_SETTINGS),
+                IllegalStateException("restore failed"), "restore failed",
+            ),
             ConfirmCase("manager failure without message", BackupCategory.ALL, IOException(), "Unknown error"),
         )
 

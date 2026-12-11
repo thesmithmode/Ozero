@@ -105,7 +105,9 @@ class EngineSettingsScreenBranchMatrixTest {
             }
         }
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_disconnect_to_edit)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activityString(R.string.settings_split_tunnel_title)).assertIsNotEnabled()
+        composeRule.onNodeWithText(
+            composeRule.activityString(R.string.settings_split_tunnel_title),
+        ).assertIsNotEnabled()
         composeRule.runOnIdle { editableFlow.value = true }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.activityString(R.string.settings_split_tunnel_title)).performClick()
@@ -114,7 +116,9 @@ class EngineSettingsScreenBranchMatrixTest {
         verify { viewModel.updateOptions(any()) }
         composeRule.runOnIdle { editableFlow.value = false }
         composeRule.waitForIdle()
-        composeRule.onNodeWithContentDescription(composeRule.activityString(R.string.gfvpn_advanced_title)).performClick()
+        composeRule.onNodeWithContentDescription(
+            composeRule.activityString(R.string.gfvpn_advanced_title),
+        ).performClick()
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_trust_warning)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_managed_options)).assertDoesNotExist()
 

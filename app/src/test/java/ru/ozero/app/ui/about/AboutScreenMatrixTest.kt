@@ -40,5 +40,4 @@ class AboutScreenMatrixTest {
         composeRule.onNodeWithTag("about_telegram").assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.about_telegram_channel)).assertIsDisplayed()
     }
-
 }
