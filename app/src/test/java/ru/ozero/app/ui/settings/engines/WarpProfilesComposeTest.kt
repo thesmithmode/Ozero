@@ -1,6 +1,9 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
+import android.content.Intent
+import androidx.activity.OnBackPressedDispatcher
+import androidx.activity.compose.LocalOnBackPressedDispatcherOwner
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -27,6 +30,7 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
@@ -274,6 +278,90 @@ class WarpProfilesComposeTest {
                 draft(),
             )
         }
+    }
+
+    @Test
+    fun systemBackDiscardsFailedEditBeforeLeavingSettingsAndReopeningRestoresSavedSlot() {
+        val saved = draftFromSlot(reserve)
+        state.value = configured.copy(editDraft = saved)
+        every { model.uiState } returns state
+        every { model.cooldownRemainingMs } returns cooldown
+        every { model.onEditDraftChange(any()) } answers {
+            state.value = state.value.copy(editDraft = firstArg())
+        }
+        every { model.onEditCancel() } answers { state.value = configured }
+        lateinit var dispatcher: OnBackPressedDispatcher
+        var exits = 0
+        compose.setContent {
+            dispatcher = checkNotNull(LocalOnBackPressedDispatcherOwner.current).onBackPressedDispatcher
+            OzeroTheme { WarpEngineSettingsScreen(onBack = { exits++ }, viewModel = model) }
+        }
+        replace("name", "Not persisted")
+        replace("endpoint", "")
+        text(R.string.warp_edit_save).performClick()
+        update(state.value.copy(errorMessageRes = R.string.warp_validation_required_fields))
+        text(R.string.warp_validation_required_fields).assertExists()
+        assertEquals("", draft().endpoint)
+        replace("endpoint", "replacement.example:443")
+        text(R.string.warp_edit_save).performClick()
+        update(state.value.copy(errorMessageRes = null, errorMessage = "storage unavailable"))
+        text(R.string.warp_validation_required_fields).assertDoesNotExist()
+        compose.onNodeWithText("storage unavailable").assertExists()
+        compose.runOnIdle { dispatcher.onBackPressed() }
+        compose.onNodeWithText(reserve.name).assertIsNotSelected()
+        compose.onNodeWithText(primary.name).assertIsSelected()
+        assertEquals(0, exits)
+        verify(exactly = 1) { model.onEditCancel() }
+        verify(exactly = 2) { model.onSaveEdit() }
+
+        update(configured.copy(editDraft = saved))
+        compose.onNodeWithText("storage unavailable").assertDoesNotExist()
+        compose.onNodeWithText("Not persisted").assertDoesNotExist()
+        compose.onNodeWithText(reserve.name).assertExists()
+        assertEquals(reserve.config.peerEndpoint, draft().endpoint)
+        verify(exactly = 0) { model.onSetActive(any()) }
+    }
+
+    @Test
+    fun helpLinksLaunchViewIntentsWithoutClosingHelpOrReplacingProfile() {
+        render(configured)
+        tag("warp_info_button").performClick()
+        for (url in listOf("https://ptechgithub.github.io/wg/", "https://warp-mirrors.vercel.app/")) {
+            tag("warp_info_link_$url").performClick()
+            compose.runOnIdle {
+                val started = checkNotNull(shadowOf(app).nextStartedActivity)
+                assertEquals(Intent.ACTION_VIEW, started.action)
+                assertEquals(url, started.dataString)
+                assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, started.flags and Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            text(R.string.warp_info_title).assertExists()
+        }
+        text(R.string.warp_info_close).performClick()
+        compose.onNodeWithText(primary.name).assertIsSelected()
+        verify(exactly = 0) { model.onGenerate() }
+    }
+
+    @Test
+    fun partialAwgMatchesStayUnselectedAndReselectingPresetRestoresAllJunkSizes() {
+        val preset = AwgPresets.CLICKABLE.first()
+        val selector = "warp_tweaks_awg_${preset.id}"
+        val params = preset.params
+        val initial = draftFromSlot(primary).copy(
+            jc = params.junkPacketCount.toString(),
+            jmin = params.junkPacketMinSize.toString(),
+            jmax = params.junkPacketMaxSize.toString(),
+        )
+        render(configured.copy(editDraft = initial))
+        tag(selector).assertIsSelected()
+        for (field in listOf("jmax", "jmin", "jc")) {
+            replace(field, "")
+            tag(selector).assertIsNotSelected()
+            select(selector, radio = false)
+            assertEquals(initial.jc, draft().jc)
+            assertEquals(initial.jmin, draft().jmin)
+            assertEquals(initial.jmax, draft().jmax)
+        }
+        verify(exactly = 0) { model.onSaveEdit() }
     }
 
     private fun replace(field: String, value: String) {

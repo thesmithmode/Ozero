@@ -23,12 +23,12 @@ import org.robolectric.shadows.ShadowToast
 import ru.ozero.app.R
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1200dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1200dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SavedStrategyComposeTest : StrategyScreenFixture() {
     @Test
     fun savedAndHistoryExpansionAreIndependentAndRestoredWithTheSheet() {
-        val restoration = render()
+        renderForRecreation()
         click("saved_strategies_btn")
         tag("saved_strategies_sheet").assertIsDisplayed()
         text(R.string.saved_strategies_empty).assertIsDisplayed()
@@ -37,7 +37,7 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         section(R.string.saved_strategies_title, expanded = true).performClick()
         text(R.string.saved_strategies_empty).assertDoesNotExist()
         text(R.string.usage_history_empty).assertIsDisplayed()
-        restoration.emulateSavedInstanceStateRestore()
+        recreateWithSheet()
         tag("saved_strategies_sheet").assertIsDisplayed()
         section(R.string.saved_strategies_title, expanded = false).assertIsDisplayed()
         text(R.string.saved_strategies_empty).assertDoesNotExist()

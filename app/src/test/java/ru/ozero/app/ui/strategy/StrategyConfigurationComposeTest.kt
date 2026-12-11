@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1100dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1200dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StrategyConfigurationComposeTest : StrategyScreenFixture() {
     private val fields = listOf(
@@ -77,12 +77,12 @@ class StrategyConfigurationComposeTest : StrategyScreenFixture() {
 
     @Test
     fun restoredSettingsSheetKeepsUnsavedNumbersAndValidationWithoutCommitting() {
-        val restoration = render()
+        renderForRecreation()
         click("strategy_settings_btn")
         tag(fields[0]).performTextReplacement("9")
         tag(fields[1]).performTextClearance()
         assertFieldErrors(1)
-        restoration.emulateSavedInstanceStateRestore()
+        recreateWithSheet()
 
         tag("strategy_settings_sheet").assertIsDisplayed()
         tag(fields[0]).assertTextContains("9")
