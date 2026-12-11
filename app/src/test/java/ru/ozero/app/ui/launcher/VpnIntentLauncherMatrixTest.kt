@@ -3,14 +3,15 @@ package ru.ozero.app.ui.launcher
 import android.Manifest
 import android.app.Activity
 import android.app.Application
-import android.content.ComponentName
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.VpnService
 import androidx.activity.ComponentActivity
 import androidx.activity.result.ActivityResultLauncher
 import androidx.core.content.ContextCompat
+import io.mockk.Runs
 import io.mockk.every
+import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
@@ -205,8 +206,7 @@ class VpnIntentLauncherMatrixTest {
         every { viewModel.trafficMode } returns MutableStateFlow(mode)
         val vpnPermissionLauncher = mockk<ActivityResultLauncher<Intent>>(relaxed = true)
         val notificationLauncher = mockk<ActivityResultLauncher<String>>(relaxed = true)
-        every { ContextCompat.startForegroundService(activity, any()) } returns
-            ComponentName("ru.ozero.app", OzeroVpnService::class.java.name)
+        every { ContextCompat.startForegroundService(activity, any()) } just Runs
         val started = AtomicInteger()
         return Fixture(
             activity = activity,
