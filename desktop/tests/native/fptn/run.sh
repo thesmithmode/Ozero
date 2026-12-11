@@ -12,7 +12,9 @@ flags=(-std=c++20 -pthread -I"$tests/stubs" -I"$overlay")
 for name in fptn_host_api fptn_host_runner; do
   g++ "${flags[@]}" --coverage -fprofile-abs-path -fprofile-update=atomic -c "$overlay/$name.cpp"
 done
-g++ "${flags[@]}" --coverage fptn_host_api.o fptn_host_runner.o -lcrypto -o runner
+g++ "${flags[@]}" -c "$tests/runner_faults.cpp"
+g++ "${flags[@]}" --coverage fptn_host_api.o fptn_host_runner.o runner_faults.o \
+  -Wl,--wrap=fptn_host_session_set_exit_callback -lcrypto -o runner
 g++ "${flags[@]}" -c "$tests/api.cpp"
 g++ "${flags[@]}" --coverage fptn_host_api.o api.o -lcrypto -o api
 timeout 15 ./api

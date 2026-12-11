@@ -3,6 +3,8 @@
 #include <arpa/inet.h>
 #include <atomic>
 #include <cassert>
+#include <chrono>
+#include <future>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -11,6 +13,12 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+namespace fixture {
+inline int fail_config_allocation = -1;
+inline thread_local int allocations_left = -1;
+inline bool allocation_failed = false;
+}
 
 namespace fptn::logger {
 inline int initializations = 0;
@@ -34,6 +42,11 @@ struct IPv4Address {
   std::string text;
   static IPv4Address Create(std::string ip) { return {ip}; }
   bool IsValid() const {
+    // Arm once per test after the worker starts, before copying config.
+    if (fixture::fail_config_allocation >= 0) {
+      fixture::allocations_left = fixture::fail_config_allocation;
+      fixture::fail_config_allocation = -1;
+    }
     in_addr address{};
     return inet_pton(AF_INET, text.c_str(), &address) == 1;
   }
@@ -73,6 +86,7 @@ struct Endpoint {
 inline Endpoint endpoint;
 inline Response response;
 inline bool handshake = true, throw_download = false;
+inline bool fail_handshake = false, fail_constructor = false;
 inline int downloads = 0, timeout = 0;
 inline std::string path, payload, content_type;
 struct ApiClient {
@@ -80,10 +94,12 @@ struct ApiClient {
       : ApiClient(host, port, "", "", strategy) {}
   ApiClient(std::string host, int port, std::string sni, std::string fingerprint,
             CensorshipStrategy strategy) {
+    if (fail_constructor) throw std::runtime_error("client unavailable");
     endpoint = {host, port, sni, fingerprint, strategy};
   }
   bool TestHandshake(int seconds) {
     assert(seconds == 10);
+    if (fail_handshake) throw std::runtime_error("timeout");
     return handshake;
   }
   Response Get(std::string handle, int seconds) {
@@ -124,13 +140,21 @@ inline ConnectionStrategy selected;
 inline https::ConnectionConfig config;
 inline std::binary_semaphore started{0};
 inline bool retry = false, ready = true;
-inline bool fail_factory = false;
+inline bool fail_factory = false, null_factory = false, expire_window = false;
+inline thread_local std::chrono::seconds offset{};
+inline std::promise<void>* worker_exited = nullptr;
 inline int attempts = 0, send_error = 0;
 inline common::network::IPPacketData sent;
 struct Connection {
   std::atomic<bool> stopped{false};
   void Start() {
+    fixture::allocations_left = -1;
     ++attempts;
+    if (worker_exited && attempts == 1) worker_exited->set_value_at_thread_exit();
+    if (expire_window && attempts <= 2) {
+      if (attempts == 1) offset += std::chrono::seconds(61);
+      throw std::runtime_error("connection lost");
+    }
     if (retry) {
       if (attempts == 1) throw std::runtime_error("start");
       throw 1;
@@ -154,6 +178,7 @@ template<ConnectionStrategy strategy>
 struct Factory {
   static StrategyConnectionPtr Create(std::string credential, https::ConnectionConfig input) {
     assert(credential == "fixture");
+    if (null_factory) return nullptr;
     if (fail_factory) throw std::runtime_error("factory");
     selected = strategy;
     config = std::move(input);

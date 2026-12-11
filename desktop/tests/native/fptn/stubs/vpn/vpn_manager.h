@@ -27,7 +27,9 @@ struct VpnManager {
   int polls = 0;
   bool stopped = false;
 
-  explicit VpnManager(Config input) : config(std::move(input)) {}
+  explicit VpnManager(Config input) : config(std::move(input)) {
+    if (fixture::scenario == "manager_throw") throw std::runtime_error("manager");
+  }
 
   bool Start() {
     starter = std::this_thread::get_id();
@@ -43,6 +45,7 @@ struct VpnManager {
 
   bool IsTerminal() {
     if (starter == std::this_thread::get_id()) {
+      if (fixture::scenario == "status_throw") throw std::runtime_error("status");
       return fixture::scenario.starts_with("immediate");
     }
     if (fixture::scenario == "late_exit") {
@@ -65,7 +68,9 @@ struct VpnManager {
   }
 
   std::string GetInterfaceName() {
+    if (stopped && fixture::scenario == "cleanup_name_throw") throw std::runtime_error("cleanup");
     if (stopped) return {};
+    if (fixture::scenario == "name_throw") throw std::runtime_error("name");
     if (fixture::scenario.starts_with("route_exit")) {
       fixture::preparing_routes = true;
       fixture::notified.wait(false);
