@@ -10,7 +10,11 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
@@ -178,6 +182,40 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             }
         }
         assertEquals(cases.size, dialogs.passwords.size)
+    }
+
+    @Test
+    fun `encrypted round trip restores MASQUE transport and resolves the FPTN server from the recovered token`() {
+        val target = home.resolve("engines.ozbk")
+        val dialogs = Dialogs(target)
+        val masque = saveLocalMasqueProfile()
+        saveLocalFptnToken()
+        val tokens = DesktopFptnTokenStore()
+        val saved = checkNotNull(tokens.load())
+        val profiles = DesktopMasqueProfileStore()
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            click(EXPORT)
+            awaitMessage("Зашифрованная резервная копия сохранена.")
+        }
+        profiles.clear()
+        tokens.clear()
+        DesktopPreferencesStore().save(DesktopUserPreferences(fptnServerId = "fptn-" + "0".repeat(64)))
+        assertNull(profiles.load().profile)
+        assertNull(tokens.load())
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            click(IMPORT)
+            awaitMessage(RESTORED)
+            val restored = profiles.load()
+            assertEquals(MasqueTransport.H2, restored.transport)
+            assertEquals(masque.exportJson(), restored.profile?.exportJson())
+            assertEquals(saved.rawToken, tokens.load()?.rawToken)
+            assertEquals(
+                FptnDesktopServerSelection.serverId(saved.token.servers.single()),
+                DesktopPreferencesStore().load().fptnServerId,
+            )
+        }
+        assertEquals(listOf("save", "confirm", "open", "unlock"), dialogs.operations)
+        assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })
     }
 
     private companion object {

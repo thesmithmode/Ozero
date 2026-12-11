@@ -38,6 +38,8 @@ class GfVpnSocksProbeProtocolMatrixTest {
 
     @Test void rejectsConnectErrorAndUnknownReplyAddressType() throws Exception {
         assertProtocolFailure(new byte[]{5, 2}, new byte[]{1, 0}, new byte[]{5, 5, 0, 1});
+        assertProtocolFailure(new byte[]{5, 2}, new byte[]{1, 0}, new byte[]{4, 0, 0, 1});
+        assertProtocolFailure(new byte[]{5, 2}, new byte[]{1, 0}, new byte[]{5, 0, 1, 1});
         assertProtocolFailure(new byte[]{5, 2}, new byte[]{1, 0}, new byte[]{5, 0, 0, 2});
     }
 

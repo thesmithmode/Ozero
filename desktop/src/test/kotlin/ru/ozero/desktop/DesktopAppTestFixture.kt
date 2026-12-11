@@ -61,13 +61,13 @@ internal class DesktopAppTestFixture(
     private val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     private val warpConnection: DesktopWarpConnection = DesktopWarpConnection(),
     private val fptnConnection: FptnDesktopConnection = FptnDesktopConnection(),
+    private val policyRuntime: DesktopPolicyRuntime = DesktopPolicyRuntime(routingPolicyStore),
+    private val urNetworkConnection: UrnetworkDesktopConnection = UrnetworkDesktopConnection(
+        UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+    ),
 ) : AutoCloseable {
     val connection = SingboxDesktopConnection()
-    private val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
-    private val urNetworkConnection = UrnetworkDesktopConnection(
-        UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
-    )
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
 

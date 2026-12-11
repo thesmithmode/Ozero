@@ -1,0 +1,289 @@
+package ru.ozero.app.ui.settings.engines.singbox
+
+import android.app.Application
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasParent
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.text.AnnotatedString
+import androidx.test.core.app.ApplicationProvider
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.SubscriptionGroup
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
+import java.text.DateFormat
+import java.util.Date
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SingboxProfilesComposeTest {
+    @get:Rule
+    val compose = createComposeRule()
+
+    private val app get() = ApplicationProvider.getApplicationContext<Application>()
+    private val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+    private val group = SubscriptionGroup(id = 8, name = "Routes", subscriptionUrl = "https://example.org/list")
+    private val state = MutableStateFlow(SingboxSettingsUiState(groups = listOf(group)))
+
+    private fun render(initial: SingboxSettingsUiState = state.value) {
+        state.value = initial
+        every { model.state } returns state
+        compose.setContent {
+            OzeroTheme { SingboxEngineSettingsScreen(onBack = {}, viewModel = model) }
+        }
+    }
+
+    private fun update(change: SingboxSettingsUiState.() -> SingboxSettingsUiState) {
+        compose.runOnIdle { state.value = state.value.change() }
+        compose.waitForIdle()
+    }
+
+    private fun profile(id: Long, name: String, latency: Int = -1, error: String? = null) =
+        ProxyProfile(id, group.id, name, byteArrayOf(), 0, latencyMs = latency, probeError = error)
+
+    private fun text(id: Int) = compose.onNodeWithText(app.getString(id))
+
+    @Test
+    fun `chain excludes active and missing entries and offers only unused profiles`() {
+        val active = profile(1, "Active")
+        val first = profile(2, "First")
+        val second = profile(3, "Second")
+        val spare = profile(4, "Spare")
+        render(
+            state.value.copy(
+                allProfiles = listOf(active, first, second, spare),
+                selectedProfileId = active.id,
+                chainProfileIds = listOf(99L, active.id, first.id, second.id),
+            ),
+        )
+
+        compose.onNodeWithText(app.getString(R.string.singbox_current_server, active.name)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 1)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 2)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_chain_step, 3)).assertDoesNotExist()
+        val remove = compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove))
+        remove.assertCountEquals(2)
+        remove[1].performClick()
+        verify(exactly = 1) { model.onChainProfileRemove(second.id) }
+
+        val add = compose.onNodeWithTag("singbox_chain_add")
+        add.assertIsEnabled().performClick()
+        compose.onNodeWithText(active.name).assertDoesNotExist()
+        compose.onAllNodesWithText(first.name).assertCountEquals(1)
+        compose.onNodeWithText(spare.name).assertIsDisplayed()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onChainProfileAdd(any()) }
+        add.performClick()
+        compose.onNodeWithText(spare.name).performClick()
+        verify(exactly = 1) { model.onChainProfileAdd(spare) }
+
+        update { copy(chainProfileIds = listOf(first.id, second.id, spare.id)) }
+        add.assertIsNotEnabled()
+        update { copy(chainProfileIds = emptyList(), isAutoSelectMode = true) }
+        text(R.string.singbox_chain_empty).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_current_server, active.name)).assertDoesNotExist()
+        compose.onNodeWithTag("singbox_auto_mode_item").performClick()
+        verify { model.onSetAutoSelect(true) }
+    }
+
+    @Test
+    fun `expanded profiles hide stale latency during a probe and dispatch the original profile`() {
+        val target = profile(1, "West | SNI: edge.example | Fast", 37)
+        val pending = profile(2, "Queued", 89)
+        val profiles = listOf(target, pending, profile(3, "New"))
+        render(
+            state.value.copy(
+                expandedGroupId = group.id,
+                groupProfiles = mapOf(group.id to profiles),
+                selectedProfileId = pending.id,
+                testingProfileIds = setOf(target.id),
+                pendingProfileIds = setOf(pending.id),
+            ),
+        )
+        compose.onNodeWithText("37 ms").assertDoesNotExist()
+        compose.onNodeWithText("89 ms").assertDoesNotExist()
+        text(R.string.singbox_latency_untested).assertIsDisplayed()
+        compose.onNodeWithText("West · Fast").assertIsDisplayed()
+        compose.onNodeWithText("edge.example").performClick()
+        verify { model.onProfileSelect(target) }
+
+        update { copy(testingProfileIds = emptySet(), pendingProfileIds = emptySet()) }
+        compose.onNodeWithText("37 ms").assertIsDisplayed()
+        compose.onNodeWithText("89 ms").assertIsDisplayed()
+        compose.onNodeWithText(group.name).performClick()
+        verify { model.onGroupExpand(group.id) }
+        update { copy(expandedGroupId = null) }
+        compose.onNodeWithText("edge.example").assertDoesNotExist()
+    }
+
+    @Test
+    fun `failed probes distinguish protocol timeout busy and certificate errors from generic failures`() {
+        val cases = listOf(
+            SingboxProbeService.PROBE_ERROR_UNSUPPORTED to R.string.singbox_latency_unsupported,
+            SingboxProbeService.PROBE_ERROR_TIMEOUT to R.string.singbox_latency_timeout,
+            SingboxProbeService.PROBE_ERROR_RUNTIME_BUSY to R.string.singbox_latency_runtime_busy,
+            SingboxProbeService.PROBE_ERROR_TLS to R.string.singbox_latency_tls,
+            SingboxProbeService.PROBE_ERROR_FAILED to R.string.singbox_latency_failed,
+            null to R.string.singbox_latency_failed,
+        )
+        val profiles = cases.mapIndexed { index, (error, _) ->
+            profile(index + 1L, "Route $index", SingboxProbeService.LATENCY_FAILED, error)
+        }
+        render(state.value.copy(expandedGroupId = group.id, groupProfiles = mapOf(group.id to profiles)))
+
+        cases.groupingBy { it.second }.eachCount().forEach { (resource, count) ->
+            compose.onAllNodesWithText(app.getString(resource)).assertCountEquals(count)
+        }
+        text(R.string.singbox_no_profiles_hint).assertDoesNotExist()
+    }
+
+    @Test
+    fun `subscription errors retain previous update details while the active failure takes precedence`() {
+        val timestamp = 1_700_000_000_000L
+        val updated = DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(timestamp))
+        val cases = listOf(
+            SubscriptionRefreshErrorCode.TLS_CERTIFICATE to R.string.singbox_refresh_error_tls_certificate,
+            SubscriptionRefreshErrorCode.DNS to R.string.singbox_refresh_error_dns,
+            SubscriptionRefreshErrorCode.TIMEOUT to R.string.singbox_refresh_error_timeout,
+            SubscriptionRefreshErrorCode.HTTP to R.string.singbox_refresh_error_http,
+            SubscriptionRefreshErrorCode.NO_PROFILES to R.string.singbox_refresh_error_no_profiles,
+            SubscriptionRefreshErrorCode.BODY_TOO_LARGE to R.string.singbox_refresh_error_body_too_large,
+            SubscriptionRefreshErrorCode.INVALID_URL to R.string.singbox_refresh_error_invalid_url,
+            SubscriptionRefreshErrorCode.NETWORK to R.string.singbox_refresh_error_network,
+            "other" to R.string.singbox_refresh_error_unknown,
+        )
+        val groups = cases.mapIndexed { index, (code, _) ->
+            group.copy(id = index + 1L, name = "List $index", lastUpdated = timestamp, lastServerCount = index, lastRefreshErrorCode = code)
+        }
+        render(state.value.copy(groups = groups, expandedGroupId = 1, groupRefreshErrors = mapOf(1L to "dns")))
+        cases.forEachIndexed { index, (_, resource) ->
+            compose.onNodeWithText(
+                app.getString(R.string.singbox_group_status_error_after_update, updated, index, app.getString(resource)),
+            ).assertExists()
+        }
+        compose.onNodeWithText(
+            app.getString(R.string.singbox_refresh_error, app.getString(R.string.singbox_refresh_error_dns)),
+        ).assertExists()
+        text(R.string.singbox_no_profiles_hint).assertDoesNotExist()
+        update {
+            copy(groups = listOf(groups.first().copy(lastRefreshErrorCode = null)), groupRefreshErrors = emptyMap())
+        }
+        compose.onNodeWithText(app.getString(R.string.singbox_group_status_updated, updated, 0)).assertExists()
+        text(R.string.singbox_no_profiles_hint).assertIsDisplayed()
+    }
+
+    @Test
+    fun `group refresh and probe cancellation are separate and deletion needs confirmation`() {
+        render(state.value.copy(expandedGroupId = group.id))
+        text(R.string.singbox_group_status_never).assertExists()
+        compose.onNodeWithContentDescription(app.getString(R.string.singbox_group_refresh)).performClick()
+        verify { model.onRefresh(group.id) }
+        compose.onNode(hasText(app.getString(R.string.singbox_group_ping)) and hasParent(hasText(group.name))).performClick()
+        verify { model.onPing(group.id) }
+        update { copy(isRefreshing = setOf(group.id)) }
+        text(R.string.singbox_no_profiles_hint).assertDoesNotExist()
+        compose.onNodeWithTag("singbox_cancel_refresh_button").performClick()
+        verify { model.onCancel(refresh = true) }
+        update { copy(isRefreshing = emptySet(), isPinging = setOf(group.id)) }
+        compose.onNodeWithTag("singbox_cancel_ping_button").performClick()
+        verify { model.onCancel(ping = true) }
+        update { copy(isPinging = emptySet()) }
+        val delete = compose.onNodeWithTag("singbox_delete_group_${group.id}")
+        delete.performClick()
+        compose.onNodeWithText(app.getString(R.string.singbox_group_delete_confirm_message, group.name)).assertIsDisplayed()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onDeleteGroup(any()) }
+        delete.performClick()
+        text(R.string.singbox_group_delete).performClick()
+        verify(exactly = 1) { model.onDeleteGroup(group) }
+        text(R.string.singbox_group_delete_confirm_title).assertDoesNotExist()
+    }
+
+    @Test
+    fun `bulk probes and insecure refresh use distinct confirmation paths`() {
+        render()
+        val ping = compose.onNodeWithTag("singbox_ping_all_button")
+        ping.performClick()
+        text(R.string.singbox_probe_all_privacy_message).assertIsDisplayed()
+        text(R.string.singbox_cancel).performClick()
+        verify(exactly = 0) { model.onPing() }
+        ping.performClick()
+        text(R.string.singbox_probe_all_privacy_confirm).performClick()
+        verify(exactly = 1) { model.onPing() }
+        compose.onNodeWithTag("singbox_refresh_all_button").performClick()
+        verify { model.onRefresh() }
+
+        update { copy(pendingInsecureRefreshGroupId = group.id) }
+        text(R.string.singbox_insecure_retry_message).assertIsDisplayed()
+        text(R.string.singbox_cancel).performClick()
+        verify { model.onConfirmInsecureRefresh(false) }
+        verify(exactly = 0) { model.onConfirmInsecureRefresh(true) }
+        text(R.string.singbox_insecure_retry_confirm).performClick()
+        verify(exactly = 1) { model.onConfirmInsecureRefresh(true) }
+    }
+
+    @Test
+    fun `manual import routes name and content separately and explains each validation failure`() {
+        render(state.value.copy(showAddManualLinksDialog = true))
+        val fields = compose.onAllNodes(hasSetTextAction())
+        fields.assertCountEquals(2)
+        fields[0].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("Manual")) }
+        fields[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString("invalid input")) }
+        verify { model.onManualLinksFieldChanged(groupName = "Manual") }
+        verify { model.onManualLinksFieldChanged(input = "invalid input") }
+        listOf(
+            "empty" to R.string.singbox_manual_links_error_empty,
+            "unsupported" to R.string.singbox_manual_links_error_unsupported,
+            "malformed" to R.string.singbox_manual_links_error_parse,
+        ).forEach { (error, resource) ->
+            update { copy(manualLinksError = error) }
+            text(resource).assertExists()
+        }
+        text(R.string.singbox_save_button).performClick()
+        verify { model.onConfirmManualLinks() }
+        text(R.string.singbox_cancel).performClick()
+        verify { model.onShowAddManualLinksDialog(false) }
+    }
+
+    @Test
+    fun `subscription form distinguishes empty input and forwards field changes to the view model`() {
+        render(state.value.copy(showAddGroupDialog = true, addGroupError = "empty"))
+        text(R.string.singbox_add_error_empty_fields).assertExists()
+        compose.onNodeWithTag("singbox_add_group_name").performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString("Weekly"))
+        }
+        compose.onNodeWithTag("singbox_add_group_url").performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString(group.subscriptionUrl))
+        }
+        verify { model.onAddGroupFieldChanged(name = "Weekly") }
+        verify { model.onAddGroupFieldChanged(url = group.subscriptionUrl) }
+        update { copy(addGroupError = null, addGroupName = "Weekly", addGroupUrl = group.subscriptionUrl) }
+        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
+        compose.onNodeWithTag("singbox_add_group_confirm").performClick()
+        verify { model.onAddGroupConfirm() }
+    }
+}

@@ -1298,6 +1298,105 @@ class StartSequenceCoordinatorBehaviorTest {
         verify(exactly = 0) { fixture.statsLogger.start() }
     }
 
+    @Test
+    fun `chain timeout reports the engine and never opens a tunnel`() = runTest {
+        val engine = FakeEnginePlugin(
+            EngineId.BYEDPI,
+            capabilities = tunnelCapabilities(),
+            onStart = { kotlinx.coroutines.awaitCancellation() },
+        )
+        val fixture = startFixture(
+            engine,
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, manualEngine = engine.id),
+        )
+
+        fixture.coordinator.run()
+
+        assertTrue(fixture.stopRequested.get())
+        assertIs<TunnelState.Failed>(fixture.tunnelController.state.value)
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(engine.id, "timeout") }
+        verify(exactly = 0) { fixture.tunnelGateway.start(any()) }
+        verify(exactly = 0) { fixture.statsLogger.start() }
+    }
+
+    @Test
+    fun `stop during successful attachment closes the original descriptor and prevents connected state`() = runTest {
+        lateinit var fixture: StartFixture
+        val engine = CustomTunEngine(EngineId.WARP, 0, onAttach = {
+            fixture.state.stopping.set(true)
+            TunAttachResult.Success
+        })
+        fixture = startFixture(
+            engine,
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, manualEngine = engine.id),
+        )
+        val original = mockk<ParcelFileDescriptor>(relaxed = true)
+        val duplicate = mockk<ParcelFileDescriptor>()
+        every { original.dup() } returns duplicate
+        every { duplicate.detachFd() } returns 3302
+        val builder = mockk<VpnService.Builder> { every { establish() } returns original }
+        every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns builder
+
+        fixture.coordinator.run()
+
+        assertEquals(listOf(3302), engine.attachedFds)
+        assertEquals(null, fixture.state.tunFdRef.get())
+        verify(exactly = 1) { original.close() }
+        verify(exactly = 0) { fixture.statsLogger.start() }
+        verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+        assertFalse(fixture.tunnelController.state.value is TunnelState.Connected)
+    }
+
+    @Test
+    fun `automatic retry keeps failed custom tunnel blocking until replacement is established`() = runTest {
+        for (throws in listOf(false, true)) {
+            val first = CustomTunEngine(EngineId.WARP, 0, onAttach = {
+                if (throws) error("attach lost")
+                TunAttachResult.Failure("refused")
+            })
+            val second = FakeEnginePlugin(EngineId.BYEDPI, capabilities = tunnelCapabilities())
+            val fixture = startFixture(
+                first,
+                second,
+                settings = SettingsModel(
+                    trafficMode = TrafficMode.TUN,
+                    killswitchEnabled = true,
+                    manualEngine = null,
+                    engineAutoPriority = listOf(first.id, second.id),
+                ),
+            )
+            val startup = mockk<ParcelFileDescriptor>(relaxed = true)
+            val original = mockk<ParcelFileDescriptor>(relaxed = true)
+            val replacement = mockk<ParcelFileDescriptor>(relaxed = true)
+            val duplicate = mockk<ParcelFileDescriptor>()
+            every { original.dup() } returns duplicate
+            every { duplicate.detachFd() } returns 3303
+            val custom = mockk<VpnService.Builder> { every { establish() } returns original }
+            every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), any()) } returns custom
+            val standard = mockk<VpnService.Builder>()
+            var calls = 0
+            every { standard.establish() } answers {
+                if (++calls == 1) startup else {
+                    assertTrue(fixture.state.tunFdRef.get() === original)
+                    replacement
+                }
+            }
+            every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), any()) } returns standard
+            every { fixture.tunnelGateway.start(any()) } returns 0
+
+            fixture.coordinator.run()
+
+            assertEquals(listOf(3303), first.attachedFds)
+            assertEquals(2, calls)
+            verify(exactly = 1) { startup.close() }
+            verify(exactly = 1) { original.close() }
+            verify(exactly = 0) { replacement.close() }
+            verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(any(), any()) }
+            assertTrue(fixture.state.tunFdRef.get() === replacement)
+            assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        }
+    }
+
     private fun startFixture(
         vararg engines: EnginePlugin,
         settings: SettingsModel,
@@ -1428,7 +1527,7 @@ class StartSequenceCoordinatorBehaviorTest {
         private val startResult: StartResult = StartResult.Success(socksPort),
         private val readyResult: EnginePlugin.ReadyResult = EnginePlugin.ReadyResult.Ready,
         private val preflightResult: EnginePreflight.Result? = null,
-        private val onStart: () -> Unit = {},
+        private val onStart: suspend () -> Unit = {},
         private val onStop: () -> Unit = {},
     ) : EnginePlugin {
         val startedConfigs = mutableListOf<EngineConfig>()
@@ -1524,6 +1623,7 @@ class StartSequenceCoordinatorBehaviorTest {
         override val id: EngineId,
         private val socksPort: Int,
         private val tunSpec: TunSpec? = defaultTunSpec(),
+        private val onAttach: () -> TunAttachResult = { TunAttachResult.Success },
     ) : EnginePlugin, TunFdAcceptor {
         override val capabilities: EngineCapabilities = EngineCapabilities(
             supportsTcp = true,
@@ -1552,7 +1652,7 @@ class StartSequenceCoordinatorBehaviorTest {
 
         override suspend fun attachTun(fd: Int): TunAttachResult {
             attachedFds += fd
-            return TunAttachResult.Success
+            return onAttach()
         }
 
         private fun engineConfig(): EngineConfig = when (id) {
