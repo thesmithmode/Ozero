@@ -82,6 +82,30 @@ class MasterDnsBinaryResolverTest {
         assertEquals(binary.absolutePath, wrapper.binary.absolutePath)
     }
 
+    @Test
+    fun `whitespace library directory is rejected before checking split packages`() {
+        val info = ApplicationInfo().apply { nativeLibraryDir = "  " }
+        val error = assertThrows(FileNotFoundException::class.java) { MasterDnsBinaryResolver(info).resolve() }
+        assertEquals("masterdns_native_library_dir_missing", error.message)
+    }
+
+    @Test
+    fun `split package distinguishes unextracted binary from non executable native file`() {
+        val binary = File(tempDir, MasterDnsClientWrapper.BINARY_NAME)
+        binary.writeText("not executable")
+        check(binary.setExecutable(false, false))
+        val resources = File(tempDir, "resources.apk")
+        writeApk(resources, "assets/example")
+        val split = File(tempDir, "native.apk")
+        writeApk(split, "lib/arm64-v8a/${MasterDnsClientWrapper.BINARY_NAME}")
+        val info = ApplicationInfo().apply {
+            nativeLibraryDir = tempDir.absolutePath
+            splitSourceDirs = arrayOf(resources.absolutePath, split.absolutePath)
+        }
+        val error = assertThrows(FileNotFoundException::class.java) { MasterDnsBinaryResolver(info).resolve() }
+        assertEquals("masterdns_binary_not_extracted", error.message)
+    }
+
     private fun writeApk(apk: File, entryName: String) {
         ZipOutputStream(apk.outputStream()).use { zip ->
             zip.putNextEntry(ZipEntry(entryName))

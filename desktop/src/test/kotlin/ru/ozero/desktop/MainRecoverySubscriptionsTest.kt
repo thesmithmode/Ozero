@@ -1,0 +1,239 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performTextReplacement
+import com.sun.net.httpserver.HttpServer
+import java.net.InetSocketAddress
+import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionGroup
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
+    private lateinit var server: HttpServer
+    private val store by lazy { DesktopSubscriptionStore() }
+    private val preferences by lazy { DesktopPreferencesStore() }
+    private val requests = AtomicInteger()
+    private val entered = CountDownLatch(1)
+    private val release = CountDownLatch(1)
+    private val served = CountDownLatch(1)
+    private val base get() = "http://127.0.0.1:${server.address.port}"
+
+    @BeforeEach
+    fun serveSubscriptions() {
+        val link = "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
+            "encryption=none&security=tls&sni=fresh.example#Replacement"
+        val body = Base64.getEncoder().encode(link.toByteArray())
+        server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
+        server.createContext("/") { exchange ->
+            exchange.use {
+                requests.incrementAndGet()
+                if (exchange.requestURI.path == "/wait") {
+                    entered.countDown()
+                    check(release.await(30, TimeUnit.SECONDS))
+                }
+                if (exchange.requestURI.path == "/fail") {
+                    exchange.sendResponseHeaders(503, -1)
+                } else {
+                    exchange.sendResponseHeaders(200, body.size.toLong())
+                    exchange.responseBody.use { it.write(body) }
+                    served.countDown()
+                }
+            }
+        }
+        server.start()
+    }
+
+    @AfterEach
+    fun stopServer() {
+        release.countDown()
+        if (::server.isInitialized) server.stop(0)
+    }
+
+    private fun select(group: DesktopSubscriptionGroup): DesktopUserPreferences {
+        val settings = DesktopUserPreferences(
+            lastEngineId = "singbox",
+            manualEngineId = "SINGBOX",
+            selectedServerId = "sb-${group.profiles.first().id}",
+        )
+        preferences.save(settings)
+        return settings
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `batch retry retains failed source data and clears only a replaced selection`(retain: Boolean) {
+        val first = cachedSource("First").copy(url = "$base/fresh")
+        val second = cachedSource("Second", 1).copy(url = "$base/fail")
+        val original = listOf(first, second)
+        store.save(original)
+        val before = select(if (retain) second else first)
+        app(SettingsDestination.Singbox) {
+            blockWrites(DesktopPaths.current.subscriptions()) {
+                click("Обновить все")
+                awaitMessage("Не удалось безопасно сохранить обновлённые подписки.")
+            }
+            assertEquals(original, store.load())
+            assertEquals(before, preferences.load())
+            click("Обновить все")
+            awaitMessage("Не удалось обновить подписок: 1 из 2.")
+            awaitMessage("Replacement")
+            val (fresh, failed) = store.load()
+            assertEquals(listOf("Replacement"), fresh.profiles.map { it.name })
+            assertEquals(second.profiles, failed.profiles)
+            assertEquals("http", failed.lastRefreshErrorCode)
+            assertEquals(if (retain) before else before.copy(selectedServerId = null), preferences.load())
+            assertEquals(4, requests.get())
+        }
+    }
+
+    @Test
+    fun `batch preference failure reports the stale selection without discarding the new cache`() {
+        val group = cachedSource("Previous").copy(url = "$base/fresh")
+        store.save(listOf(group))
+        val before = select(group)
+        app(SettingsDestination.Singbox) {
+            blockWrites(DesktopPaths.current.preferences()) {
+                click("Обновить все")
+                awaitMessage("Обновите выбор sing-box: сервер из подписки изменился.")
+            }
+            assertEquals(before, preferences.load())
+            assertEquals("Replacement", store.load().single().profiles.single().name)
+            click("Выбрать")
+            assertEquals("sb-${store.load().single().profiles.single().id}", preferences.load().selectedServerId)
+        }
+    }
+
+    @Test
+    fun `adding then replacing a selected source resets its selection and keeps the unrelated source`() {
+        val cached = cachedSource("Stable").copy(url = "$base/fail")
+        store.save(listOf(cached))
+        app(SettingsDestination.Singbox) {
+            onNode(hasSetTextAction() and hasText("Название")).performTextReplacement("New")
+            settle()
+            onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("$base/fresh")
+            settle()
+            click("Добавить подписку")
+            awaitMessage("Replacement")
+            val saved = store.load().last()
+            click(onAllNodesWithText("Выбрать")[2])
+            assertEquals("sb-${saved.profiles.single().id}", preferences.load().selectedServerId)
+            click(onAllNodesWithText("Изменить")[1])
+            onNode(hasSetTextAction() and hasText("$base/fresh")).performTextReplacement("$base/changed")
+            settle()
+            click("Сохранить подписку")
+            awaitState { requests.get() == 2 && store.load().last().profiles.isNotEmpty() }
+            assertNull(preferences.load().selectedServerId)
+            val (unchanged, edited) = store.load()
+            assertEquals(cached, unchanged)
+            assertEquals(saved.id, edited.id)
+            assertEquals("$base/changed", edited.url)
+        }
+    }
+
+    @Test
+    fun `a failed single refresh retains both groups and the cached selection until retry`() {
+        val cached = cachedSource("Original").copy(url = "$base/fresh")
+        val unrelated = cachedSource("Other", 1).copy(url = "$base/fail")
+        val saved = listOf(cached, unrelated)
+        store.save(saved)
+        val before = select(cached)
+        app(SettingsDestination.Singbox) {
+            blockWrites(DesktopPaths.current.subscriptions()) {
+                click(onAllNodesWithText("Обновить")[0])
+                awaitMessage("Не удалось безопасно сохранить обновлённую подписку.")
+            }
+            assertEquals(saved, store.load())
+            assertEquals(before, preferences.load())
+            click(onAllNodesWithText("Обновить")[0])
+            awaitMessage("Replacement")
+            assertEquals(unrelated, store.load().last())
+            assertEquals(before.copy(selectedServerId = null), preferences.load())
+            assertEquals(2, requests.get())
+        }
+    }
+
+    @Test
+    fun `TLS retry waits for explicit confirmation and durable preferences before issuing a request`() {
+        val group = cachedSource("Local").copy(url = "$base/fresh", lastAttemptAt = 1, lastRefreshErrorCode = "tls_certificate")
+        store.save(listOf(group))
+        app(SettingsDestination.Singbox) {
+            val review = "Повторить без проверки сертификата"
+            val accept = "Доверять и повторить"
+            click(review)
+            click("Отмена")
+            assertEquals(group, store.load().single())
+            blockWrites(DesktopPaths.current.subscriptions()) {
+                click(review)
+                click(accept)
+                awaitMessage("Не удалось сохранить настройку TLS.")
+            }
+            assertEquals(0, requests.get())
+            assertEquals(group, store.load().single())
+            click(review)
+            click(accept)
+            awaitMessage("Replacement")
+            val fresh = store.load().single()
+            assertTrue(fresh.allowInsecureTls)
+            assertNull(fresh.lastRefreshErrorCode)
+            assertEquals(1, requests.get())
+            onNodeWithText(review).assertDoesNotExist()
+        }
+    }
+
+    @Test
+    fun `removal warns when saved chain cleanup fails after the source has been removed`() {
+        val group = cachedSource("Selected").copy(url = "$base/fresh")
+        store.save(listOf(group))
+        val before = select(group).copy(singboxChainProfileIds = listOf(group.profiles.last().id))
+        preferences.save(before)
+        app(SettingsDestination.Singbox) {
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(onNodeWithTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"))
+                click(onAllNodesWithText("Удалить")[1])
+                awaitMessage("Не удалось очистить удалённые профили из цепочки sing-box.")
+            }
+            assertTrue(store.load().isEmpty())
+            assertEquals(before, preferences.load())
+        }
+    }
+
+    @Test
+    fun `disposing the application cancels a late refresh before it can replace the selected source`() {
+        val group = cachedSource("Pending").copy(url = "$base/wait")
+        store.save(listOf(group))
+        val before = select(group)
+        try {
+            app(SettingsDestination.Singbox) {
+                click("Обновить")
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertEquals(1L, served.count)
+            }
+        } finally {
+            release.countDown()
+        }
+        assertTrue(served.await(5, TimeUnit.SECONDS))
+        assertEquals(group, store.load().single())
+        assertEquals(before, preferences.load())
+    }
+}
