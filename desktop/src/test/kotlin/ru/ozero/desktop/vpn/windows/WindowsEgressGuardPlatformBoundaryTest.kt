@@ -11,13 +11,15 @@ class WindowsEgressGuardPlatformBoundaryTest {
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `invalid bridge identities fail before global semaphore or native guard acquisition`() {
+        // Resolve JNA for the host before changing the platform reported to the guard.
+        val guard = WindowsEgressGuard
         val original = System.getProperty("os.name")
         val invalid = listOf((1..17).toList(), listOf(1, 1), listOf(2, 0), listOf(-1), listOf(2, 7))
         try {
             System.setProperty("os.name", "Windows 11")
             for (interfaces in invalid) {
                 val failure = assertThrows(IllegalArgumentException::class.java) {
-                    WindowsEgressGuard.acquire(
+                    guard.acquire(
                         tunnelInterfaceIndex = 7,
                         bypassEndpoints = listOf(WindowsEgressGuard.BypassEndpoint("8.8.8.8", 2, true)),
                         ownedRoutes = emptyList(),
@@ -87,5 +89,29 @@ class WindowsEgressGuardPlatformBoundaryTest {
             WindowsEgressGuard.underlayInterfaceIndex()
         }
         assertEquals("A Windows underlay flow requires an active egress guard", interfaceFailure.message)
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `differential test filters reject non global or non IPv4 destinations before installation`() {
+        assumeFalse(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+        // Resolve JNA for the host before changing the platform reported to the guard.
+        val guard = WindowsEgressGuard
+        val original = System.getProperty("os.name")
+        try {
+            System.setProperty("os.name", "Windows 11")
+            for (address in listOf("127.0.0.1", "192.0.2.1", "2606:4700:4700:0:0:0:0:1111")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    guard.installDifferentialBlockForTest(address)
+                }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                guard.permitUnderlayFlowForTest(
+                    WindowsEgressGuard.UnderlayFlow(2, "192.168.1.10", 12345, "192.0.2.1", 443),
+                )
+            }.also { assertEquals("Underlay flow remote address must be globally routable", it.message) }
+        } finally {
+            if (original == null) System.clearProperty("os.name") else System.setProperty("os.name", original)
+        }
     }
 }
