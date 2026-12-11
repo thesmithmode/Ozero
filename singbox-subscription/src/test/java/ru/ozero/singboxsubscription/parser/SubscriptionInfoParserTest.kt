@@ -122,4 +122,14 @@ class SubscriptionInfoParserTest {
         assertEquals(56L, info.totalBytes)
         assertEquals(78L, info.expiryTimestamp)
     }
+
+    @Test
+    fun `overflowing numeric fields default independently while valid sibling fields survive`() {
+        val info = SubscriptionInfoParser.parse("upload=9223372036854775808; download=7; total=999999999999999999999")
+
+        assertNotNull(info)
+        assertEquals(0L, info!!.uploadBytes)
+        assertEquals(7L, info.downloadBytes)
+        assertEquals(0L, info.totalBytes)
+    }
 }

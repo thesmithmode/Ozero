@@ -37,7 +37,7 @@ class TunBuilderHelperApi24Test {
     }
 
     @Test
-    @Config(sdk = [21], manifest = "src/test/AndroidManifest-sdk21.xml")
+    @Config(sdk = [21], manifest = "common-vpn/src/test/AndroidManifest-sdk21.xml")
     fun applyUnderlyingLockdownReturnsBeforeMarshmallow() {
         val builder = builder()
 

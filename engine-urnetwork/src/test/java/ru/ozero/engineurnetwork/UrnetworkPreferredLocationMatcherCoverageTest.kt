@@ -101,9 +101,9 @@ class UrnetworkPreferredLocationMatcherCoverageTest {
 
     private fun locations(vararg entries: ConnectLocation?): ConnectLocationList {
         val result = mockk<ConnectLocationList>()
-        every { result.len() } returns entries.size
+        every { result.len() } returns entries.size.toLong()
         entries.forEachIndexed { index, location ->
-            every { result.get(index) } returns location
+            every { result.get(index.toLong()) } returns location
         }
         return result
     }
