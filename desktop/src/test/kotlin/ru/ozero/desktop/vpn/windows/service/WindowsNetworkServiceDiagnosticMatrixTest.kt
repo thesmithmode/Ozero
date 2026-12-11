@@ -56,7 +56,7 @@ class WindowsNetworkServiceDiagnosticMatrixTest {
         )
         val rendered = journal.invokePrivate("renderFailure", "HEV_NATIVE", failure) as String
 
-        listOf("tok", "pw", "creds", "private.example", "alice", "blob", "data").forEach {
+        listOf("=tok", "=pw", "=creds", "private.example", "alice", "=blob", "=data").forEach {
             assertFalse(rendered.contains(it), "diagnostic leaked $it")
         }
         assertTrue(rendered.contains("token=<redacted>"))
