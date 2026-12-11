@@ -3,8 +3,12 @@ package ru.ozero.app.ui.strategy
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.Arguments
 import java.io.File
 import java.nio.file.Files
+import java.util.stream.Stream
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
@@ -12,6 +16,70 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SavedStrategyStoreTest {
+
+    data class LoadCase(
+        val name: String,
+        val contents: String? = null,
+        val directoryInsteadOfFile: Boolean = false,
+        val expected: List<SavedStrategy>,
+    )
+
+    @ParameterizedTest(name = "load matrix: {0}")
+    @MethodSource("loadCases")
+    fun `load handles valid empty repeated malformed and IO inputs`(case: LoadCase) {
+        val file = File(tempDir, "saved_strategies.json")
+        if (case.directoryInsteadOfFile) {
+            file.mkdir()
+        } else if (case.contents != null) {
+            file.writeText(case.contents)
+        }
+
+        assertEquals(case.expected, store.load())
+    }
+
+    @Test
+    fun `save handles IO error without escaping`() {
+        val file = File(tempDir, "saved_strategies.json")
+        file.mkdir()
+
+        store.save(listOf(SavedStrategy(id = "io", command = "--io")))
+
+        assertTrue(file.isDirectory)
+    }
+
+    companion object {
+        @JvmStatic
+        fun loadCases(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                LoadCase(
+                    name = "normal with all fields",
+                    contents = """[{"id":"a","command":"--a","name":"Alpha","isPinned":true,"addedAt":7,"lastVerifiedAtMs":9,"bestNetworks":["wifi","cell"]}]""",
+                    expected = listOf(
+                        SavedStrategy("a", "--a", "Alpha", true, 7L, 9L, setOf("wifi", "cell")),
+                    ),
+                ),
+            ),
+            Arguments.of(LoadCase(name = "empty array", contents = "[]", expected = emptyList())),
+            Arguments.of(
+                LoadCase(
+                    name = "repeated network values collapse",
+                    contents = """[{"id":"b","command":"--b","bestNetworks":["wifi","wifi"]}]""",
+                    expected = listOf(SavedStrategy("b", "--b", addedAt = 0L, bestNetworks = setOf("wifi"))),
+                ),
+            ),
+            Arguments.of(LoadCase(name = "malformed JSON", contents = "{bad}", expected = emptyList())),
+            Arguments.of(
+                LoadCase(
+                    name = "malformed row missing required command",
+                    contents = """[{"id":"missing-command"}]""",
+                    expected = emptyList(),
+                ),
+            ),
+            Arguments.of(
+                LoadCase(name = "read IO error", directoryInsteadOfFile = true, expected = emptyList()),
+            ),
+        )
+    }
 
     private lateinit var tempDir: File
     private lateinit var store: FileSavedStrategyStore
