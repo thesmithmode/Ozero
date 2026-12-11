@@ -73,6 +73,58 @@ public class GfVpnSdkStartupMatrixTest {
         assertEquals(2, Binding.stops);
     }
 
+    @Test public void failedRollbackRequestsProcessTerminationWithoutExposingEitherFailure() throws Exception {
+        set("api", FailedRollback.class);
+        org.robolectric.shadows.ShadowProcess.clearKilledProcesses();
+        try {
+            GfVpnSdk.StartupFailure failure = assertThrows(GfVpnSdk.StartupFailure.class, () -> start("RU"));
+            assertEquals("NATIVE_START: IOException", failure.getMessage());
+            assertEquals(true, org.robolectric.shadows.ShadowProcess.wasKilled(android.os.Process.myPid()));
+            assertThrows(IOException.class, sdk::requireSession);
+            assertThrows(IllegalStateException.class, sdk::probe);
+        } finally {
+            org.robolectric.shadows.ShadowProcess.clearKilledProcesses();
+        }
+    }
+
+    public static final class FailedRollback {
+        public static Response start(GfVpnClientDefaultsTest.FakeBinding input) throws IOException {
+            throw new IOException("private startup failure");
+        }
+        public static void stop() { throw new IllegalStateException("private cleanup failure"); }
+    }
+
+    @Test public void blockedWorkDirectoryFailsBeforeNativeStartThenRecovers() throws Exception {
+        java.io.File parent = java.nio.file.Files.createTempDirectory("gf-work").toFile();
+        java.io.File work = new java.io.File(parent, "gfvpn-state");
+        android.content.Context isolated = new android.content.ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public android.content.Context getApplicationContext() { return this; }
+            @Override public java.io.File getFilesDir() { return parent; }
+        };
+        sdk = new GfVpnSdk(isolated, ignored -> {});
+        set("api", Binding.class);
+        set("configType", GfVpnClientDefaultsTest.FakeBinding.class);
+        try {
+            java.nio.file.Files.createFile(work.toPath());
+            GfVpnSdk.StartupFailure failure = assertThrows(GfVpnSdk.StartupFailure.class, () -> start("RU"));
+            assertEquals("CONFIGURE: IOException", failure.getMessage());
+            assertEquals(0, Binding.stops);
+            java.nio.file.Files.delete(work.toPath());
+            assertEquals(1080, start("RU").port);
+            sdk.stop();
+            assertEquals(1, Binding.stops);
+        } finally {
+            java.nio.file.Files.deleteIfExists(work.toPath());
+            java.nio.file.Files.deleteIfExists(parent.toPath());
+        }
+    }
+
+    @Test public void reflectiveFailureWithoutCauseStillHasSafeDiagnostic() {
+        GfVpnSdk.StartupFailure failure = new GfVpnSdk.StartupFailure(
+            GfVpnSdk.StartupStage.CONFIGURE, new java.lang.reflect.InvocationTargetException(null));
+        assertEquals("CONFIGURE: InvocationTargetException", failure.getMessage());
+    }
+
     private GfVpnSdk.Session start(String country) throws Exception {
         return sdk.start(country, "client", GfVpnOptions.DEFAULT);
     }

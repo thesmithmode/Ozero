@@ -143,6 +143,72 @@ public class GfVpnProcessControlTest {
         }
     }
 
+    @Test public void verificationDismissalCanRunDuringStartupButCannotOverlapOrReviveDeadSdk() throws Exception {
+        own();
+        set("pending", true);
+        GfVpnSdk sdk = (GfVpnSdk) get("sdk");
+        Field api = GfVpnSdk.class.getDeclaredField("api");
+        api.setAccessible(true);
+        api.set(sdk, Dismissal.class);
+        Dismissal.entered = new java.util.concurrent.CountDownLatch(1);
+        Dismissal.release = new java.util.concurrent.CountDownLatch(1);
+        Dismissal.calls.set(0);
+        Dismissal.fail = false;
+        try {
+            dispatch(message(GfVpnProcessService.CAPTCHA_DISMISS, client));
+            assertTrue(Dismissal.entered.await(5, java.util.concurrent.TimeUnit.SECONDS));
+            dispatch(message(GfVpnProcessService.CAPTCHA_DISMISS, client));
+            assertEquals(1, Dismissal.calls.get());
+            assertTrue(flag("dismissingCaptcha"));
+        } finally {
+            Dismissal.release.countDown();
+        }
+        awaitDismissal();
+        assertFalse(flag("closing"));
+        assertTrue(replies.isEmpty());
+
+        Dismissal.fail = true;
+        dispatch(message(GfVpnProcessService.CAPTCHA_DISMISS, client));
+        awaitDismissal();
+        assertEquals(2, Dismissal.calls.get());
+        assertTrue(flag("closing"));
+        assertTrue(replies.isEmpty());
+    }
+
+    private void awaitDismissal() throws Exception {
+        long end = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(5);
+        while (flag("dismissingCaptcha") && System.nanoTime() < end) Thread.sleep(2);
+        assertFalse(flag("dismissingCaptcha"));
+    }
+
+    public static final class Dismissal {
+        static java.util.concurrent.CountDownLatch entered, release;
+        static final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        static volatile boolean fail;
+
+        public static void vktDismissPendingCaptcha() throws Exception {
+            calls.incrementAndGet();
+            entered.countDown();
+            if (!release.await(5, java.util.concurrent.TimeUnit.SECONDS) || fail) {
+                throw new java.io.IOException("dismissal failed");
+            }
+        }
+    }
+
+    @Test public void ownerDyingBeforeDeathRegistrationCannotAcquireTheRuntime() throws Exception {
+        android.os.IBinder dead = (android.os.IBinder) java.lang.reflect.Proxy.newProxyInstance(
+            getClass().getClassLoader(), new Class<?>[]{android.os.IBinder.class}, (proxy, method, args) -> {
+                if (method.getName().equals("linkToDeath")) throw new android.os.DeadObjectException();
+                if (method.getName().equals("queryLocalInterface")) return null;
+                throw new AssertionError(method.getName());
+            });
+        dispatch(message(GfVpnProcessService.START, new Messenger(dead)));
+        assertTrue(flag("closing"));
+        assertNull(get("owner"));
+        assertNull(get("ownerTarget"));
+        assertTrue(replies.isEmpty());
+    }
+
     private void own() throws Exception {
         client.getBinder().linkToDeath((android.os.IBinder.DeathRecipient) get("ownerDeath"), 0);
         set("owner", client.getBinder());
