@@ -16,7 +16,7 @@ class AesGcmProviderTest {
     @Test
     fun rejectsMissingAndWrongSizedProviderNoncesBeforeEncrypting() {
         val spi = InvalidNonceCipher()
-        val provider = object : Provider("InvalidNonce", "1.0", "Invalid nonce test") {
+        val provider = object : Provider("InvalidNonce", 1.0, "Invalid nonce test") {
             init {
                 putService(TestService(this, "Cipher", "AES/GCM/NoPadding", spi))
             }
