@@ -295,4 +295,69 @@ class OperaProxyRuntimeTest {
         )
         assertEquals(StartResult.Failure("opera startup failed"), runtime.start(OperaProxyConfig()))
     }
+
+    @Test
+    fun `health checks distinguish pending readiness routed failure and dead process`() = runTest {
+        val process = FakeProcess()
+        val failure = IOException("route lost")
+        var probes = 0
+        val runtime = OperaProxyRuntime(
+            launcher = OperaProxyLauncher { _, _ -> process },
+            routedProbe = { if (++probes == 1) 7L else throw failure },
+        )
+
+        val started = runtime.start(OperaProxyConfig()) { port ->
+            assertTrue(port in 1..65535)
+            assertTrue(runtime.probe() is ProbeResult.Failure)
+        }
+        assertTrue(started is StartResult.Success)
+        val failed = runtime.probe() as ProbeResult.Failure
+        assertEquals(ProbeResult.Failure.Code.ROUTED_PROBE_FAILED, failed.code)
+        assertTrue(failed.cause === failure)
+        process.alive = false
+        assertEquals(ProbeResult.Failure("opera process unavailable"), runtime.probe())
+        assertEquals(2, probes)
+        runtime.stop()
+    }
+
+    @Test
+    fun `process exit during failed route probe suppresses further probes`() = runTest {
+        val process = FakeProcess()
+        var attempts = 0
+        val runtime = OperaProxyRuntime(
+            launcher = OperaProxyLauncher { _, _ -> process },
+            routedProbe = {
+                attempts++
+                process.alive = false
+                throw IOException("closed")
+            },
+            allocatePort = { 12345 },
+        )
+
+        val result = runtime.start(OperaProxyConfig())
+
+        assertEquals(StartResult.Failure("opera process exited before readiness"), result)
+        assertEquals(1, attempts)
+    }
+
+    @Test
+    fun `random selection survives fallback and second DNS failure ends startup`() = runTest {
+        val configs = mutableListOf<OperaProxyConfig>()
+        val processes = mutableListOf<FakeProcess>()
+        val runtime = OperaProxyRuntime(
+            launcher = OperaProxyLauncher { config, _ ->
+                configs += config
+                FakeProcess().also { processes += it }
+            },
+            routedProbe = { 4L },
+            allocatePort = { 12345 },
+        )
+        val initial = OperaProxyConfig(selection = OperaServerSelection.RANDOM)
+
+        val result = runtime.start(initial) { throw IOException("DNS unavailable") }
+
+        assertEquals(StartResult.Failure("opera routed DNS unavailable"), result)
+        assertEquals(listOf(initial, initial.copy(alternateBootstrap = true)), configs)
+        assertTrue(processes.none { it.alive })
+    }
 }

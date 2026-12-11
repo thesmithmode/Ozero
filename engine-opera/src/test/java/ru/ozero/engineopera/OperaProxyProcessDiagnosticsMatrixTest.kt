@@ -69,4 +69,25 @@ class OperaProxyProcessDiagnosticsMatrixTest {
         writeText("#!/bin/sh\n$body")
         check(setExecutable(true))
     }
+
+    @Test
+    fun `stop escalates when child ignores termination and removes the manual endpoint`() {
+        val ready = CountDownLatch(1)
+        val launcher = SubprocessOperaProxyLauncher(
+            binary = executable("trap '' TERM\necho 'CRITICAL Failed to start: fixture'\nexec sleep 30\n"),
+            workDir = File(temp, "work"),
+            reportNativeOutput = { ready.countDown() },
+        )
+        val process = launcher.launch(OperaProxyConfig(serverAddress = "example.com,192.0.2.7:443"), 18082)
+
+        try {
+            assertTrue(ready.await(3, TimeUnit.SECONDS))
+            assertTrue(process.alive)
+        } finally {
+            process.stop()
+        }
+
+        assertFalse(process.alive)
+        assertTrue(temp.listFiles().orEmpty().none { it.extension == "csv" })
+    }
 }

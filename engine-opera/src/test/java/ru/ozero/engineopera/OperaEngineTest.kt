@@ -248,4 +248,24 @@ class OperaEngineTest {
         assertTrue(runCatching { plugin.attachTun(42) }.exceptionOrNull() is CancellationException)
         assertFalse(process.alive)
     }
+
+    @Test
+    fun `session stopped during DNS health check cannot return a stale success`() = runTest {
+        lateinit var plugin: OperaEngine
+        var checks = 0
+        plugin = engine(
+            closeFd = { throw IOException("already closed") },
+            dnsProbe = { if (++checks == 2) plugin.stop() },
+        )
+        assertTrue(plugin.attachTun(12) is TunAttachResult.Failure)
+        assertEquals(StartResult.Success(12000), plugin.start(EngineConfig.Opera(), Upstream.None))
+        assertTrue(plugin.exitNodeStrategy(12000) is ExitNodeStrategy.Unavailable)
+        assertEquals(TunAttachResult.Success, plugin.attachTun(12))
+        assertTrue(plugin.attachTun(13) is TunAttachResult.Failure)
+        assertTrue(plugin.exitNodeStrategy(12001) is ExitNodeStrategy.Unavailable)
+
+        assertEquals(ProbeResult.Failure("Opera session changed"), plugin.probe())
+        assertTrue(plugin.exitNodeStrategy(12000) is ExitNodeStrategy.Unavailable)
+        assertEquals(2, checks)
+    }
 }

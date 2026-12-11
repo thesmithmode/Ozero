@@ -47,4 +47,16 @@ class OperaProxyCommandTest {
             }
         }
     }
+
+    @Test
+    fun `alternate discovery adds bootstrap and benchmark without overriding a manual endpoint`() {
+        val csv = File("endpoint.csv")
+        val config = OperaProxyConfig(selection = OperaServerSelection.RANDOM, alternateBootstrap = true)
+        val args = OperaProxyCommand.build(File("opera"), config, 1, csv)
+
+        assertTrue("-bootstrap-dns" in args)
+        assertTrue("-server-selection-test-url" in args)
+        assertEquals("first", args[args.indexOf("-server-selection") + 1])
+        assertEquals(csv.absolutePath, args[args.indexOf("-discover-csv") + 1])
+    }
 }

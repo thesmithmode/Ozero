@@ -50,4 +50,19 @@ class OperaDnsResponseTest {
 
     private fun response(headers: String, body: ByteArray) =
         ByteArrayInputStream(headers.toByteArray(Charsets.US_ASCII) + body)
+
+    @Test
+    fun `validates both bytes of DNS transaction question and answer counts`() {
+        for (index in listOf(0, 4)) {
+            val invalid = answer.copyOf().apply { this[index] = 1 }
+            assertThrows(IOException::class.java) {
+                OperaSocksProbe.validateDnsResponse(response(headers, invalid))
+            }
+        }
+        val manyAnswers = answer.copyOf().apply {
+            this[6] = 1
+            this[7] = 0
+        }
+        OperaSocksProbe.validateDnsResponse(response(headers, manyAnswers))
+    }
 }
