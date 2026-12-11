@@ -127,7 +127,7 @@ fun SplitTunnelContent(
         return
     }
 
-    val selectedMode = options.firstOrNull { it.id == selectedModeId }
+    val selectedMode = options.firstOrNull { it.id.equals(selectedModeId, ignoreCase = true) }
     Column(modifier = modifier) {
         if (!editable) DisabledBanner(labels.disabled)
         if (modePresentation == RoutingModePresentation.Segmented) {
