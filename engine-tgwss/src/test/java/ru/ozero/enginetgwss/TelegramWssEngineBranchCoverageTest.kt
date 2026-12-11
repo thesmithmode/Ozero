@@ -75,7 +75,10 @@ class TelegramWssEngineBranchCoverageTest {
         engine = TelegramWssEngine(
             warp,
             { port, _ -> TelegramWssProxy(FakeTelegramWebSockets(), WarpSocksRelay(port)) {} },
-            { engine.stop(); true },
+            {
+                engine.stop()
+                true
+            },
         )
         assertIs<StartResult.Success>(engine.start(EngineConfig.TelegramWss(0), Upstream.None))
 

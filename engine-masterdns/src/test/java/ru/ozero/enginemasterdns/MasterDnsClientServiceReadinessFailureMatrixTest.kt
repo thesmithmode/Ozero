@@ -26,7 +26,7 @@ class MasterDnsClientServiceReadinessFailureMatrixTest {
             tmp = tmp,
             process = FakeProcess(),
             dispatcher = StandardTestDispatcher(testScheduler),
-            probe = { throw RuntimeException(null as String?) },
+            probe = { throw IllegalStateException() },
         )
 
         service.start(runtime(timeoutMs = 5, pollMs = 1))

@@ -42,8 +42,8 @@ class MasterDnsSocksPayloadProbeCoverageTest {
 
     @Test
     fun `probe accepts domain and IPv6 bound addresses and rejects unsupported address type`() = runTest {
-        ScriptedSocksServer(connectReply = socksConnectReply(atyp = 0x03, body = byteArrayOf(3, 0x61, 0x62, 0x63, 0, 80)))
-            .use { assertTrue(it.probe() >= 0) }
+        val domainReply = socksConnectReply(atyp = 0x03, body = byteArrayOf(3, 0x61, 0x62, 0x63, 0, 80))
+        ScriptedSocksServer(connectReply = domainReply).use { assertTrue(it.probe() >= 0) }
         ScriptedSocksServer(connectReply = socksConnectReply(atyp = 0x04, body = ByteArray(18)))
             .use { assertTrue(it.probe() >= 0) }
         ScriptedSocksServer(connectReply = socksConnectReply(atyp = 0x02, body = byteArrayOf(0, 80)))
@@ -63,7 +63,10 @@ class MasterDnsSocksPayloadProbeCoverageTest {
 
     private suspend fun assertFailsWithIo(block: suspend () -> Unit) {
         val error = runCatching { block() }.exceptionOrNull()
-        assertTrue(error is IllegalArgumentException || error is IOException, "Expected validation or protocol IOException, got $error")
+        assertTrue(
+            error is IllegalArgumentException || error is IOException,
+            "Expected validation or protocol IOException, got $error",
+        )
     }
 
     private class ScriptedSocksServer(
@@ -97,7 +100,6 @@ class MasterDnsSocksPayloadProbeCoverageTest {
             worker.join(1_000)
         }
     }
-
 }
 
 private fun socksConnectReply(

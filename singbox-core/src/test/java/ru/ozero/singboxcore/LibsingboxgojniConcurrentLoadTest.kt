@@ -9,7 +9,6 @@ import ru.ozero.enginescore.PersistentLogger
 import ru.ozero.enginescore.PersistentLoggers
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
-import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class LibsingboxgojniConcurrentLoadTest {

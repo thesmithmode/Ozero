@@ -60,7 +60,7 @@ class AndroidFptnTunIoTest {
     }
 
     @Test
-    fun `duplication failure returns caller ownership and preserves original error`() = withDescriptors { _, source, _ ->
+    fun `failed duplication preserves caller ownership and original error`() = withDescriptors { _, source, _ ->
         val failure = IOException("dup")
         every { ParcelFileDescriptor.dup(source.fd) } throws failure
 
