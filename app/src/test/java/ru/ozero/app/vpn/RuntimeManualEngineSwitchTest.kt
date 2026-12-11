@@ -7,6 +7,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
@@ -192,6 +193,112 @@ class RuntimeManualEngineSwitchTest {
         assertFalse(coordinator.restartInProgress())
         assertEquals(null, controller.switching.value)
         assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
+    }
+
+    @Test
+    fun `automatic proxy budget counts preflight once per eligible distinct engine`() = runTest {
+        val session = startAutoSwitch(
+            listOf(EngineId.TGWSS, EngineId.BYEDPI, EngineId.BYEDPI),
+            TrafficMode.PROXY,
+        )
+        session.controller.setState(TunnelState.Probing(EngineId.BYEDPI))
+        runCurrent()
+
+        advanceTimeBy(66_999L)
+        runCurrent()
+        assertTrue(session.coordinator.restartInProgress())
+        advanceTimeBy(1L)
+        runCurrent()
+
+        session.assertFinished()
+    }
+
+    @Test
+    fun `automatic restart clears queued requests after fallback stops making progress`() = runTest {
+        val session = startAutoSwitch(listOf(EngineId.BYEDPI, EngineId.MASQUE))
+        session.controller.setState(TunnelState.Probing(EngineId.BYEDPI))
+        runCurrent()
+        assertTrue(session.coordinator.restartVpnIfRunning("queued change"))
+        session.controller.setState(TunnelState.Idle)
+        runCurrent()
+        advanceTimeBy(14_999L)
+        runCurrent()
+        assertTrue(session.coordinator.restartInProgress())
+
+        advanceTimeBy(1L)
+        runCurrent()
+        session.assertFinished()
+        session.controller.setState(TunnelState.Connected(EngineId.MASQUE, 1080))
+        runCurrent()
+        assertEquals(1, session.actions.size)
+    }
+
+    @Test
+    fun `automatic restart observes fallback progress after idle and propagates terminal failure`() = runTest {
+        val session = startAutoSwitch(listOf(EngineId.BYEDPI, EngineId.MASQUE))
+        session.controller.setState(TunnelState.Connecting(EngineId.BYEDPI))
+        runCurrent()
+        session.controller.setState(TunnelState.Idle)
+        runCurrent()
+        advanceTimeBy(14_000L)
+        session.controller.setState(TunnelState.Probing(EngineId.MASQUE))
+        runCurrent()
+        advanceTimeBy(2_000L)
+        runCurrent()
+        assertTrue(session.coordinator.restartInProgress())
+
+        val failure = TunnelState.Failed(EngineId.MASQUE, "unavailable")
+        session.controller.setState(failure)
+        runCurrent()
+        session.assertFinished()
+        assertEquals(failure, session.controller.state.value)
+    }
+
+    @Test
+    fun `empty automatic selection finishes on immediate terminal failure without waiting for progress`() = runTest {
+        val session = startAutoSwitch(emptyList())
+        val failure = TunnelState.Failed(EngineId.WARP, "no candidates")
+        session.controller.setState(failure)
+        runCurrent()
+        session.assertFinished()
+        assertEquals(failure, session.controller.state.value)
+    }
+
+    private class AutoSession(
+        val coordinator: RuntimeConfigRestartCoordinator,
+        val controller: TunnelController,
+        val actions: List<String?>,
+    )
+
+    private fun AutoSession.assertFinished() {
+        assertFalse(coordinator.restartInProgress())
+        assertEquals(null, controller.switching.value)
+        assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
+    }
+
+    private fun TestScope.startAutoSwitch(
+        candidates: List<EngineId>,
+        trafficMode: TrafficMode = TrafficMode.TUN,
+    ): AutoSession {
+        val actions = mutableListOf<String?>()
+        val settings = MutableStateFlow(SettingsModel(manualEngine = EngineId.WARP))
+        val controller = TunnelController(watchdogScope = backgroundScope)
+        controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(actions) { controller.onDisconnecting() },
+            observer = EngineRuntimeConfigRestartObserver(emptySet()),
+            tunnelController = controller,
+            settingsRepository = fakeSettingsRepository(settings),
+        )
+        coordinator.start(backgroundScope)
+        runCurrent()
+        settings.value = SettingsModel(engineAutoPriority = candidates, trafficMode = trafficMode)
+        advanceTimeBy(EngineSettingsRestartObserver.RESTART_DEBOUNCE_MS_FOR_TESTS)
+        runCurrent()
+        assertTrue(coordinator.restartInProgress())
+        assertEquals(EngineId.WARP, controller.switching.value?.from)
+        assertEquals(null, controller.switching.value?.to)
+        return AutoSession(coordinator, controller, actions)
     }
 
     private fun recordingContext(
