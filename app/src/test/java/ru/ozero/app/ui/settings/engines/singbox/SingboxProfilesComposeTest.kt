@@ -6,6 +6,10 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.isDialog
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollAction
 import androidx.compose.ui.test.hasParent
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -38,7 +42,7 @@ import java.text.DateFormat
 import java.util.Date
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w720dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class SingboxProfilesComposeTest {
     @get:Rule
@@ -232,7 +236,9 @@ class SingboxProfilesComposeTest {
         text(R.string.singbox_cancel).performClick()
         verify(exactly = 0) { model.onPing() }
         ping.performClick()
-        text(R.string.singbox_probe_all_privacy_confirm).performClick()
+        compose.onNode(
+            hasText(app.getString(R.string.singbox_probe_all_privacy_confirm)) and hasAnyAncestor(isDialog()),
+        ).performClick()
         verify(exactly = 1) { model.onPing() }
         compose.onNodeWithTag("singbox_refresh_all_button").performClick()
         verify { model.onRefresh() }
@@ -285,5 +291,103 @@ class SingboxProfilesComposeTest {
         text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
         compose.onNodeWithTag("singbox_add_group_confirm").performClick()
         verify { model.onAddGroupConfirm() }
+    }
+
+    @Test
+    fun restoredChainCanBeReorderedBeforeGroupsFinishLoading() {
+        val first = profile(11, "First")
+        val middle = profile(12, "Middle")
+        val last = profile(13, "Last")
+        val ids = listOf(first.id, middle.id, last.id)
+        render(
+            state.value.copy(
+                groups = emptyList(),
+                allProfiles = listOf(first, middle, last),
+                chainProfileIds = ids,
+            ),
+        )
+        // Each step has up, down and remove in that order. The final action is Add.
+        val controls = compose.onAllNodes(hasClickAction() and hasAnyAncestor(hasScrollAction()))
+        controls.assertCountEquals(10)
+        controls[0].assertIsNotEnabled()
+        controls[7].assertIsNotEnabled()
+        controls[9].assertIsNotEnabled()
+        controls[3].assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        verify(exactly = 1) { model.onChainProfileMove(middle.id, -1) }
+        update { copy(chainProfileIds = listOf(middle.id, first.id, last.id)) }
+        controls[1].assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        verify(exactly = 1) { model.onChainProfileMove(middle.id, 1) }
+        verify(exactly = 0) { model.onChainProfileRemove(any()) }
+        update { copy(chainProfileIds = ids, groups = listOf(group), selectedProfileId = middle.id) }
+        compose.onNodeWithText(app.getString(R.string.singbox_current_server, middle.name)).assertExists()
+        compose.onNodeWithText(middle.name).assertDoesNotExist()
+        compose.onAllNodesWithContentDescription(app.getString(R.string.singbox_chain_remove)).assertCountEquals(2)
+    }
+
+    @Test
+    fun rowCancellationPrioritizesRefreshThenProbeAndRestoresCachedProfiles() {
+        val failed = group.copy(lastRefreshErrorCode = SubscriptionRefreshErrorCode.NETWORK)
+        val cached = profile(17, "Cached", 0)
+        render(
+            state.value.copy(
+                groups = listOf(failed),
+                expandedGroupId = group.id,
+                groupProfiles = mapOf(group.id to listOf(cached)),
+                isRefreshing = setOf(group.id),
+                isPinging = setOf(group.id),
+            ),
+        )
+        val controls = compose.onAllNodes(hasClickAction() and hasParent(hasText(group.name)))
+        val network = app.getString(R.string.singbox_refresh_error_network)
+        val error = compose.onNodeWithText(app.getString(R.string.singbox_refresh_error, network))
+        error.assertExists()
+        controls.assertCountEquals(2)
+        controls[0].performSemanticsAction(SemanticsActions.OnClick)
+        verify(exactly = 1) { model.onCancel(refresh = true) }
+        verify(exactly = 0) { model.onCancel(ping = true) }
+        update { copy(isRefreshing = emptySet(), pendingProfileIds = setOf(cached.id)) }
+        compose.onNodeWithText("0 ms").assertDoesNotExist()
+        controls[0].performSemanticsAction(SemanticsActions.OnClick)
+        verify(exactly = 1) { model.onCancel(ping = true) }
+        update {
+            copy(
+                groups = listOf(group.copy(subscriptionUrl = "")),
+                isPinging = emptySet(),
+                pendingProfileIds = emptySet(),
+            )
+        }
+        error.assertDoesNotExist()
+        compose.onNodeWithContentDescription(app.getString(R.string.singbox_group_refresh)).assertDoesNotExist()
+        compose.onNodeWithText("0 ms").assertIsDisplayed()
+        compose.onNodeWithText(cached.name).performClick()
+        verify(exactly = 1) { model.onProfileSelect(cached) }
+    }
+
+    @Test
+    fun manualMenuOpensFormAndRetainsCorrectedTextAfterFailedValidation() {
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        every { model.onShowAddManualLinksDialog(any()) } answers {
+            state.value = state.value.copy(showAddMenu = false, showAddManualLinksDialog = firstArg())
+        }
+        render()
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        text(R.string.singbox_add_menu_manual).performClick()
+        val inputs = compose.onAllNodes(hasSetTextAction())
+        inputs.assertCountEquals(2)
+        text(R.string.singbox_save_button).performClick()
+        update { copy(manualLinksError = "empty") }
+        text(R.string.singbox_manual_links_error_empty).assertExists()
+        val corrected = "fixture://example.invalid"
+        inputs[1].performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(corrected)) }
+        verify { model.onManualLinksFieldChanged(input = corrected) }
+        update { copy(manualLinksError = null, manualLinksInput = corrected) }
+        text(R.string.singbox_manual_links_error_empty).assertDoesNotExist()
+        compose.onNodeWithText(corrected).assertExists()
+        text(R.string.singbox_cancel).performClick()
+        inputs.assertCountEquals(0)
+        verify(exactly = 1) { model.onConfirmManualLinks() }
+        verify(exactly = 0) { model.onAddGroupConfirm() }
     }
 }

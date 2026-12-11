@@ -1,6 +1,7 @@
 package ru.ozero.app.ui.strategy
 
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -30,7 +31,7 @@ abstract class StrategyScreenFixture {
     protected val model = mockk<StrategyTestViewModel>(relaxUnitFun = true)
     protected var backCount = 0
 
-    protected fun render(): StateRestorationTester {
+    private fun bindModel() {
         every { model.isRunning } returns running
         every { model.strategies } returns results
         every { model.domainLists } returns domains
@@ -45,7 +46,10 @@ abstract class StrategyScreenFixture {
         every { model.onErrorDismiss() } answers { error.value = null }
         every { model.onStart() } answers { running.value = true }
         every { model.onStop() } answers { running.value = false }
+    }
 
+    protected fun render(): StateRestorationTester {
+        bindModel()
         return StateRestorationTester(compose).also { tester ->
             tester.setContent {
                 OzeroTheme {
@@ -54,6 +58,27 @@ abstract class StrategyScreenFixture {
             }
             tag("strategy_test_screen").assertIsDisplayed()
         }
+    }
+
+    protected fun renderForRecreation() {
+        bindModel()
+        attachScreen()
+    }
+
+    protected fun recreateWithSheet() {
+        compose.activityRule.scenario.recreate()
+        attachScreen()
+    }
+
+    private fun attachScreen() {
+        compose.activityRule.scenario.onActivity { activity ->
+            activity.setContent {
+                OzeroTheme {
+                    StrategyTestScreen(onBack = { backCount++ }, viewModel = model)
+                }
+            }
+        }
+        compose.waitForIdle()
     }
 
     protected fun tag(value: String) = compose.onNodeWithTag(value)

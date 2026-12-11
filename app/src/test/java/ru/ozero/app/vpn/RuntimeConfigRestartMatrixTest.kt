@@ -52,7 +52,8 @@ class RuntimeConfigRestartMatrixTest {
     fun matchingChangeRestartsConnectedEngine() = checkRestart(configChanged = true, activeEngine = EngineId.WARP)
 
     @Test
-    fun unrelatedChangeDoesNotRestartConnectedEngine() = checkRestart(configChanged = true, activeEngine = EngineId.FPTN)
+    fun unrelatedChangeDoesNotRestartConnectedEngine() =
+        checkRestart(configChanged = true, activeEngine = EngineId.FPTN)
 
     private fun checkRestart(
         configChanged: Boolean,
