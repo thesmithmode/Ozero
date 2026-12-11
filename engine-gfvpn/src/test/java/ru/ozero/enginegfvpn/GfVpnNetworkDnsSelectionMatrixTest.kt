@@ -13,7 +13,6 @@ import org.robolectric.Shadows
 import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowConnectivityManager
 import org.robolectric.shadows.ShadowNetwork
-import org.robolectric.shadows.ShadowNetworkCapabilities
 import java.net.Inet6Address
 import java.net.InetAddress
 
@@ -48,10 +47,10 @@ class GfVpnNetworkDnsSelectionMatrixTest {
         val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val shadow = Shadows.shadowOf(connectivity) as ShadowConnectivityManager
         val vpn = ShadowNetwork.newInstance(321)
-        val vpnCaps = ShadowNetworkCapabilities.newInstance().apply {
-            addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            addTransportType(NetworkCapabilities.TRANSPORT_VPN)
-        }
+        val vpnCaps = NetworkCapabilities.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addTransportType(NetworkCapabilities.TRANSPORT_VPN)
+            .build()
         shadow.addNetwork(vpn, null)
         shadow.setNetworkCapabilities(vpn, vpnCaps)
         shadow.setLinkProperties(vpn, properties("10.0.0.53"))
@@ -85,13 +84,14 @@ class GfVpnNetworkDnsSelectionMatrixTest {
         shadow.setLinkProperties(network, properties(*dns))
     }
 
-    private fun physical(validated: Boolean): NetworkCapabilities =
-        ShadowNetworkCapabilities.newInstance().apply {
-            addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
-            addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
-            if (validated) addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
-            addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
-        }
+    private fun physical(validated: Boolean): NetworkCapabilities {
+        val builder = NetworkCapabilities.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
+        if (validated) builder.addCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+        return builder.build()
+    }
 
     private fun properties(vararg dns: String) = LinkProperties().apply {
         setDnsServers(dns.map { InetAddress.getByName(it) })

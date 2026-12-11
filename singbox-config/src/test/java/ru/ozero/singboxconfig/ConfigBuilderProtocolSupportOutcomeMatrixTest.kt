@@ -1,7 +1,7 @@
 package ru.ozero.singboxconfig
 
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertIs
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.TrojanBean
@@ -45,8 +45,12 @@ class ConfigBuilderProtocolSupportOutcomeMatrixTest {
         )
 
         cases.forEach { bean ->
-            val decision = assertIs<BeanSupportDecision.Unsupported>(ConfigBuilder.supportDecision(bean))
-            assertEquals(BeanSupportError.UNSUPPORTED_SHADOWSOCKS_PLUGIN, decision.error)
+            val decision = ConfigBuilder.supportDecision(bean)
+            assertTrue(decision is BeanSupportDecision.Unsupported)
+            assertEquals(
+                BeanSupportError.UNSUPPORTED_SHADOWSOCKS_PLUGIN,
+                (decision as BeanSupportDecision.Unsupported).error,
+            )
         }
     }
 

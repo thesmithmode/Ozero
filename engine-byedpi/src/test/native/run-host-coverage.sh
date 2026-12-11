@@ -37,11 +37,15 @@ JNI_FLAGS=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux")
 "$CC_BIN" "${COMMON_FLAGS[@]}" "${JNI_FLAGS[@]}" -I"$STUB_DIR" -I"$CPP_DIR" \
   -Dmain=byedpi_main -c "$CPP_DIR/native-lib.c" \
   -o "$OUTPUT_DIR/native-lib/native-lib.o"
+"$CC_BIN" "${COMMON_FLAGS[@]}" -I"$CPP_DIR" \
+  -c "$CPP_DIR/listener-control.c" \
+  -o "$OUTPUT_DIR/native-lib/listener-control.o"
 "$CC_BIN" "${COMMON_FLAGS[@]}" "${JNI_FLAGS[@]}" -I"$STUB_DIR" -I"$CPP_DIR" \
   -c "$SCRIPT_DIR/native-lib-test.c" \
   -o "$OUTPUT_DIR/native-lib/native-lib-test.o"
 "$CC_BIN" --coverage -pthread \
   "$OUTPUT_DIR/native-lib/native-lib.o" \
+  "$OUTPUT_DIR/native-lib/listener-control.o" \
   "$OUTPUT_DIR/native-lib/native-lib-test.o" \
   -Wl,--wrap=calloc -Wl,--wrap=strdup \
   -o "$OUTPUT_DIR/native-lib/native-lib-test"

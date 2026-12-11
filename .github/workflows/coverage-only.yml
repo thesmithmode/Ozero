@@ -242,7 +242,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Run gfVPN tests and enforce JaCoCo thresholds
         run: |
-          ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
+          ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
             -Pozero.gfvpn.unitTestsOnly=true \
             :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification
       - name: Print GFVPN line and branch percentages from JaCoCo XML
