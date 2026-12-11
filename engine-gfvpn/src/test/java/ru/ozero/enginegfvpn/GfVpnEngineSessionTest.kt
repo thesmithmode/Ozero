@@ -1,0 +1,335 @@
+package ru.ozero.enginegfvpn
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.content.ServiceConnection
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+import android.os.Message
+import android.os.Messenger
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.yield
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.shadows.ShadowNetwork
+import ru.ozero.enginescore.EnginePlugin
+import ru.ozero.enginescore.EngineStats
+import ru.ozero.enginescore.ExitNodeStrategy
+import ru.ozero.enginescore.ProbeResult
+import ru.ozero.enginescore.TunAttachResult
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.TimeUnit
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], manifest = Config.NONE)
+class GfVpnEngineSessionTest {
+    private lateinit var connection: ServiceConnection
+    private lateinit var runtime: GfVpnRuntime
+    private lateinit var engine: GfVpnEngine
+    private lateinit var remote: Messenger
+    private lateinit var replies: Messenger
+    private lateinit var context: Context
+    private val component get() = ComponentName(context, GfVpnProcessService::class.java)
+    private val main get() = shadowOf(Looper.getMainLooper())
+    private val requests = mutableListOf<Int>()
+    private var unbinds = 0
+    private var respond = true
+    private var rejected = -1
+    private var latency = 17L
+
+    @Before
+    fun setUp() {
+        context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+            override fun getApplicationContext(): Context = this
+            override fun bindService(intent: Intent, conn: ServiceConnection, flags: Int): Boolean {
+                connection = conn
+                return true
+            }
+
+            override fun unbindService(conn: ServiceConnection) {
+                unbinds++
+            }
+        }
+        runtime = GfVpnRuntime(context)
+        engine = GfVpnEngine(context)
+        remote = Messenger(Handler(Looper.getMainLooper()) { request ->
+            requests += request.what
+            replies = request.replyTo
+            if (respond && request.what !in listOf(GfVpnProcessService.ABORT, GfVpnProcessService.CAPTCHA_DISMISS)) {
+                replies.send(Message.obtain(null, GfVpnProcessService.RESULT).apply {
+                    data = Bundle().apply {
+                        putInt("requestId", request.arg1)
+                        putBoolean("ok", request.what != rejected)
+                        putString("error", "rejected")
+                        putInt("port", 1080)
+                        putString("username", "user")
+                        putString("password", "pass")
+                        putLong("latencyMs", latency)
+                        putLong("bytesIn", 400)
+                        putLong("bytesOut", 250)
+                    }
+                })
+            }
+            true
+        })
+    }
+
+    @After
+    fun tearDown() {
+        runtime.close()
+        main.idle()
+    }
+
+    @Test
+    fun `probe records evidence and retains last counters across a remote failure`() = runBlocking {
+        attachSession()
+        assertEquals(ProbeResult.Success(17), drain { engine.probe() })
+        assertEquals(EngineStats(bytesIn = 400, bytesOut = 250), engine.stats().value)
+        rejected = GfVpnProcessService.PROBE_TUN
+        assertTrue(drain { engine.probe() } is ProbeResult.Failure)
+        assertEquals(400L, engine.stats().value.bytesIn)
+        rejected = -1
+        assertEquals(EnginePlugin.ReadyResult.Ready, drain { engine.awaitReady() })
+        assertEquals(TunAttachResult.Failure("TUN already attached"), engine.attachTun(-1))
+        assertEquals(ExitNodeStrategy.Unavailable("gfVPN session unavailable"), engine.exitNodeStrategy(1))
+        drain { engine.stop() }
+        assertEquals(EngineStats(), engine.stats().value)
+        assertEquals(1, unbinds)
+        assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+    }
+
+    @Test
+    fun `stop aborts pending probe without waiting for remote and releases exactly once`() = runBlocking {
+        attachSession()
+        respond = false
+        val probe = async(start = CoroutineStart.UNDISPATCHED) { engine.probe() }
+        main.idle()
+        assertFalse(probe.isCompleted)
+        drain { engine.stop() }
+        assertTrue(probe.await() is ProbeResult.Failure)
+        engine.stop()
+        main.idle()
+        assertEquals(1, requests.count { it == GfVpnProcessService.ABORT })
+        assertEquals(1, unbinds)
+        assertEquals(EngineStats(), engine.stats().value)
+    }
+
+    @Test
+    fun `network callbacks retry after rejected refresh and are removed on failed stop`() = runBlocking {
+        attachSession()
+        val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val connectivity = shadowOf(manager)
+        val before = connectivity.networkCallbacks.toSet()
+        GfVpnEngine::class.java.getDeclaredMethod("observeNetworks", GfVpnRuntime::class.java).apply {
+            isAccessible = true
+        }.invoke(engine, runtime)
+        val listeners = connectivity.networkCallbacks - before
+        assertEquals(2, listeners.size)
+        val network = ShadowNetwork.newInstance(901)
+        rejected = GfVpnProcessService.NETWORK_CHANGED
+        listeners.forEach { it.onLinkPropertiesChanged(network, LinkProperties()) }
+        awaitRefreshes(1)
+        rejected = -1
+        listeners.forEach { it.onAvailable(network) }
+        awaitRefreshes(2)
+        listeners.forEach { it.onLost(network) }
+        awaitRefreshes(3)
+        rejected = GfVpnProcessService.STOP
+        drain { engine.stop() }
+        assertEquals(before, connectivity.networkCallbacks)
+        assertEquals(1, unbinds)
+        assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+    }
+
+    @Test
+    fun `binding failures release before late callbacks can reconnect`() {
+        val failures = listOf<Pair<String, (ServiceConnection) -> Unit>>(
+            "gfVPN process disconnected" to { conn: ServiceConnection -> conn.onServiceDisconnected(component) },
+            "gfVPN process binding died" to { conn: ServiceConnection -> conn.onBindingDied(component) },
+            "gfVPN process returned no binder" to { conn: ServiceConnection -> conn.onNullBinding(component) },
+        )
+        failures.forEachIndexed { index, (reason, disconnect) ->
+            runtime = GfVpnRuntime(context)
+            val started = runtime.start("RU", "client")
+            main.idle()
+            disconnect(connection)
+            connection.onServiceConnected(component, remote.binder)
+            main.idle()
+            assertEquals(reason, failure(started))
+            assertEquals(index + 1, unbinds)
+            assertTrue(requests.isEmpty())
+        }
+    }
+
+    @Test
+    fun `challenge extends startup deadline only once and clears on expiry`() {
+        respond = false
+        val started = start()
+        challenge("http://localhost:1234/")
+        assertEquals("http://localhost:1234/", GfVpnCaptchaState.challenge.value?.url)
+        main.idleFor(125, TimeUnit.SECONDS)
+        assertFalse(started.isDone)
+        main.idleFor(180, TimeUnit.SECONDS)
+        assertEquals("gfVPN verification startup timed out", failure(started))
+        assertNull(GfVpnCaptchaState.challenge.value)
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `invalid challenge and user dismissal notify worker but resolution does not`() {
+        start().get(1, TimeUnit.SECONDS)
+        challenge("https://example.invalid:443/")
+        assertNull(GfVpnCaptchaState.challenge.value)
+        challenge("http://localhost:1234/")
+        GfVpnCaptchaState.cancel(requireNotNull(GfVpnCaptchaState.challenge.value))
+        main.idle()
+        challenge("http://localhost:1234/")
+        challenge("")
+        challenge(null)
+        assertNull(GfVpnCaptchaState.challenge.value)
+        assertEquals(2, requests.count { it == GfVpnProcessService.CAPTCHA_DISMISS })
+    }
+
+    @Test
+    fun `failed startup aborts and a fresh runtime can reconnect`() {
+        rejected = GfVpnProcessService.START
+        assertEquals("gfVPN: rejected", failure(start()))
+        assertEquals(1, unbinds)
+        runtime = GfVpnRuntime(context)
+        rejected = -1
+        assertEquals(1080, start().get(1, TimeUnit.SECONDS).port)
+        val repeated = runtime.start("RU", "client")
+        main.idle()
+        assertEquals("Invalid runtime state", failure(repeated))
+        val probe = runtime.probe()
+        main.idle()
+        assertEquals(17L, probe.get(1, TimeUnit.SECONDS).toLong())
+        latency = -1
+        val invalid = runtime.probe()
+        main.idle()
+        assertEquals("Invalid SDK probe evidence", failure(invalid))
+    }
+
+    @Test
+    fun `unanswered probe expires and overlapping requests cannot replace it`() {
+        start().get(1, TimeUnit.SECONDS)
+        respond = false
+        val probe = runtime.probe()
+        val overlapping = runtime.networkChanged()
+        main.idle()
+        assertEquals("Invalid runtime state", failure(overlapping))
+        main.idleFor(15, TimeUnit.SECONDS)
+        assertEquals("gfVPN probe timed out", failure(probe))
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `cancelling pending operations releases the process and discards late results`() {
+        val operations = listOf<(GfVpnRuntime) -> CompletableFuture<*>>(
+            { it.probe() },
+            { it.probeWithStats() },
+            { it.networkChanged() },
+            { it.stop() },
+        )
+        operations.forEachIndexed { index, operation ->
+            respond = true
+            runtime = GfVpnRuntime(context)
+            start().get(1, TimeUnit.SECONDS)
+            respond = false
+            val pending = operation(runtime)
+            main.idle()
+            assertTrue(pending.cancel(true))
+            main.idle()
+            replies.send(Message.obtain(null, GfVpnProcessService.RESULT).apply {
+                data = Bundle().apply {
+                    putInt("requestId", 2)
+                    putBoolean("ok", true)
+                }
+            })
+            main.idle()
+            assertTrue(pending.isCancelled)
+            assertEquals(index + 1, unbinds)
+        }
+    }
+
+    @Test
+    fun `cancelled startup prevents late binding and challenge delivery`() {
+        respond = false
+        val pending = start()
+        assertTrue(pending.cancel(true))
+        main.idle()
+        connection.onServiceConnected(component, remote.binder)
+        challenge("http://localhost:1234/")
+        assertNull(GfVpnCaptchaState.challenge.value)
+        assertEquals(1, unbinds)
+        assertEquals(1, requests.count { it == GfVpnProcessService.START })
+    }
+
+    private fun start(): CompletableFuture<GfVpnRuntime.Session> {
+        val started = runtime.start("RU", "client")
+        main.idle()
+        connection.onServiceConnected(component, remote.binder)
+        main.idle()
+        return started
+    }
+
+    private fun challenge(url: String?) {
+        replies.send(Message.obtain(null, GfVpnProcessService.CAPTCHA_EVENT).apply {
+            data = Bundle().apply { putString("url", url) }
+        })
+        main.idle()
+    }
+
+    private fun attachSession() {
+        val session = start().get(1, TimeUnit.SECONDS)
+        for ((key, value) in mapOf("runtime" to runtime, "sdkSession" to session, "attached" to true)) {
+            GfVpnEngine::class.java.getDeclaredField(key).apply { isAccessible = true }.set(engine, value)
+        }
+    }
+
+    private suspend fun awaitRefreshes(count: Int) = withTimeout(5000L) {
+        while (requests.count { it == GfVpnProcessService.NETWORK_CHANGED } < count) {
+            main.idle()
+            yield()
+        }
+    }
+
+    private suspend fun <T> drain(block: suspend () -> T): T = coroutineScope {
+        withTimeout(5000L) {
+            val result = async(start = CoroutineStart.UNDISPATCHED) { block() }
+            while (!result.isCompleted) {
+                main.idle()
+                yield()
+            }
+            main.idle()
+            result.await()
+        }
+    }
+
+    private fun failure(result: CompletableFuture<*>): String? = try {
+        result.get(1, TimeUnit.SECONDS)
+        throw AssertionError("Expected failed request")
+    } catch (error: ExecutionException) {
+        error.cause?.message
+    }
+}
