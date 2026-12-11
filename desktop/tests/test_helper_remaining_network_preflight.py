@@ -288,7 +288,8 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", side_effect=[[], early_rule]), \
-                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None),
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 self.assertRaises(helper.ResidualRoutingPolicyError):
             helper.validate_route_network_state("ozero0")
 
@@ -296,7 +297,8 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", return_value=[]), \
-                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None),
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict",
                                   side_effect=[("main", "tun9", "vpn"), None]), \
                 mock.patch.object(helper, "active_network_manager_vpns",
@@ -324,7 +326,8 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
         with mock.patch.object(helper, "FAMILIES", (4,)), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", return_value=[]), \
-                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
+                mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None),
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict", side_effect=[conflict, None]), \
                 mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
                 mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
