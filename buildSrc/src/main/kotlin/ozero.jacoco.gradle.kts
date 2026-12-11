@@ -79,7 +79,6 @@ val excludedClasses = listOf(
     "**/app/warp/WarpEngineService*.*",
     "**/ui/settings/engines/singbox/SingboxProbeService*.*",
     "**/ui/settings/engines/singbox/SingboxServiceProfileProbe*.*",
-    "**/ui/strategy/*Store*.*",
     "**/ui/servers/ServersUiState*.*",
     "**/logging/LogcatReader*.*",
     "**/relay/UrnetworkRelayCoordinator*.*",
