@@ -84,6 +84,14 @@ class DefaultInterfaceMonitorCallbacksTest {
 
         val callback = callbackSlot.captured
         assertNotNull(callback)
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns false
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED) } returns false
+        callback.onCapabilitiesChanged(network, capabilities)
+        callback.onLinkPropertiesChanged(network, linkProperties)
+        verify(exactly = 2) {
+            listener.updateDefaultInterface(availableInterface.name, availableInterface.index, true, true)
+        }
+
         every { connectivity.activeNetwork } returns null
         every { connectivity.allNetworks } returns emptyArray()
         callback.onLost(network)
@@ -91,6 +99,10 @@ class DefaultInterfaceMonitorCallbacksTest {
         verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
         assertEquals(null, monitor.currentPhysicalNetwork())
         monitor.close(listener)
+        callback.onLost(network)
+        callback.onAvailable(network)
+        monitor.close(listener)
+        verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
         verify(exactly = 1) { connectivity.unregisterNetworkCallback(callback) }
     }
 }
