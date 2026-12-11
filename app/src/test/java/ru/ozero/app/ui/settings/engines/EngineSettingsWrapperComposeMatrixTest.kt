@@ -5,8 +5,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -102,14 +102,14 @@ class EngineSettingsWrapperComposeMatrixTest {
         val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())
         every { viewModel.state } returns state
-        // The text field cursor uses an infinite animation; pause the Compose clock so
-        // Robolectric's idling strategy can inspect the dialog semantics.
-        composeRule.mainClock.autoAdvance = false
+        val dialogRequests = mutableListOf<Boolean>()
         every { viewModel.onShowAddMenu(any()) } answers {
             state.value = state.value.copy(showAddMenu = firstArg())
         }
         every { viewModel.onAddGroupDialog(any()) } answers {
-            state.value = state.value.copy(showAddGroupDialog = firstArg())
+            val show = firstArg<Boolean>()
+            dialogRequests += show
+            if (!show) state.value = state.value.copy(showAddGroupDialog = false, addGroupError = null)
         }
         var advancedCalls = 0
         composeRule.setContent {
@@ -125,24 +125,23 @@ class EngineSettingsWrapperComposeMatrixTest {
         val addButton = composeRule.onNodeWithTag("singbox_add_button")
         composeRule.onNodeWithTag("singbox_ping_all_button").assertIsNotEnabled()
         addButton.assertIsDisplayed().performClick()
-        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).performClick()
-        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf(true), dialogRequests)
+            state.value = state.value.copy(showAddGroupDialog = dialogRequests.single())
+        }
         composeRule.onNodeWithTag("singbox_add_group_name").assertIsDisplayed()
 
         composeRule.runOnIdle {
-            state.value = state.value.copy(
-                showAddGroupDialog = true,
-                addGroupError = "invalid_url",
-            )
+            state.value = state.value.copy(addGroupError = "invalid_url")
         }
-        composeRule.mainClock.advanceTimeBy(500L)
         val invalidUrl = app.getString(R.string.singbox_refresh_error_invalid_url)
         composeRule.onNodeWithText(invalidUrl).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_cancel)).performClick()
-        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithTag("singbox_add_group_name").assertDoesNotExist()
+        assertEquals(listOf(true, false), dialogRequests)
         composeRule.runOnIdle {
             state.value = state.value.copy(
                 addGroupError = null,
@@ -151,7 +150,6 @@ class EngineSettingsWrapperComposeMatrixTest {
                 groupRefreshErrors = mapOf(9L to "invalid_url"),
             )
         }
-        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText("Matrix group").assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_group_status_error, invalidUrl)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error, invalidUrl)).assertIsDisplayed()

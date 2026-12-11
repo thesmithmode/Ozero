@@ -5,8 +5,10 @@ import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -23,6 +25,7 @@ import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class RawUpdaterErrorClassifierCoverageTest {
@@ -55,12 +58,20 @@ class RawUpdaterErrorClassifierCoverageTest {
             600 to false,
         )
 
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val status = request.requestUrl?.pathSegments?.lastOrNull()?.toIntOrNull() ?: 404
+                return MockResponse().setResponseCode(status)
+            }
+        }
+
         for ((status, transient) in cases) {
-            server.enqueue(MockResponse().setResponseCode(status))
-            val group = addGroup()
+            val group = addGroup(path = "/sub/$status")
             val failure = updater.refresh(group).exceptionOrNull()
 
             assertNotNull(failure, "HTTP $status should fail refresh")
+            assertEquals("Subscription HTTP $status", failure.message)
+            assertEquals(SubscriptionRefreshErrorCode.HTTP, groupDao.getById(group.id)?.lastRefreshErrorCode)
             assertEquals(transient, isTransientSubscriptionRefreshFailure(failure), "HTTP $status")
         }
     }
@@ -166,7 +177,7 @@ class RawUpdaterErrorClassifierCoverageTest {
             val group = addGroup()
             val failure = RawUpdater(client, groupDao, profileDao).refresh(group).exceptionOrNull()
             assertTrue(failure is SSLHandshakeException)
-            assertEquals(error, failure.cause)
+            assertTransportFailure(error, failure.cause)
             assertEquals(SubscriptionRefreshErrorCode.TLS_CERTIFICATE, groupDao.getById(group.id)?.lastRefreshErrorCode)
             assertFalse(isTransientSubscriptionRefreshFailure(failure))
         }
@@ -182,7 +193,7 @@ class RawUpdaterErrorClassifierCoverageTest {
             val updater = RawUpdater(client, groupDao, profileDao, fallbackClient = { attempts++; null })
             val group = addGroup()
 
-            assertEquals(error, updater.refresh(group).exceptionOrNull())
+            assertTransportFailure(error, updater.refresh(group).exceptionOrNull())
             assertEquals(0, attempts)
             assertEquals(SubscriptionRefreshErrorCode.NETWORK, groupDao.getById(group.id)?.lastRefreshErrorCode)
         }
@@ -208,12 +219,21 @@ class RawUpdaterErrorClassifierCoverageTest {
         assertEquals("Nord", profileDao.profiles.single().name)
     }
 
-    private fun addGroup(id: Long = groupDao.groups.size.toLong() + 1L): SubscriptionGroup =
-        SubscriptionGroup(
-            id = id,
-            name = "Test $id",
-            subscriptionUrl = server.url("/sub").toString(),
-        ).also { groupDao.groups += it }
+    private fun assertTransportFailure(expected: IOException, actual: Throwable?) {
+        val failure = assertNotNull(actual)
+        assertEquals(expected.javaClass.name, failure.javaClass.name)
+        assertEquals(expected.message, failure.message)
+        assertSame(expected, if (failure === expected) failure else failure.cause)
+    }
+
+    private fun addGroup(
+        id: Long = groupDao.groups.size.toLong() + 1L,
+        path: String = "/sub",
+    ): SubscriptionGroup = SubscriptionGroup(
+        id = id,
+        name = "Test $id",
+        subscriptionUrl = server.url(path).toString(),
+    ).also { groupDao.groups += it }
 
     private suspend fun assertRefreshCode(
         client: OkHttpClient,

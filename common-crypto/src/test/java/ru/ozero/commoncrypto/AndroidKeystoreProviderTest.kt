@@ -30,7 +30,7 @@ class AndroidKeystoreProviderTest {
     fun generatesRandomizedAesKeyOnceAndReopensExistingPayload() {
         val store = MemoryStore()
         val generator = Generator(store)
-        val provider = object : Provider("AndroidKeyStore", "1.0", "In-memory Android keystore") {
+        val provider = object : Provider("AndroidKeyStore", 1.0, "In-memory Android keystore") {
             init {
                 putService(TestService(this, "KeyStore", name, store))
                 putService(TestService(this, "KeyGenerator", "AES", generator))

@@ -149,9 +149,12 @@ class RawUpdaterRefreshRaceTest {
         }
     }
 
+    // A group-specific exception retains its identity during coroutine stack trace recovery.
+    private class DownloadFailure(val groupId: Long) : IOException("offline")
+
     @Test
     fun `failure to record status preserves original cause and avoids self suppression`() = runBlocking {
-        val primary = IOException("offline")
+        val primary = DownloadFailure(group.id)
         val secondary = IllegalStateException("storage unavailable")
         for (statusError in listOf(primary, secondary)) {
             val dao = object : SubscriptionGroupDao by groups {
