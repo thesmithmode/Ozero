@@ -47,7 +47,8 @@ class DeviceLocal(
     val windowStatus = WindowStatus()
     fun openLocationsViewController(): LocationsViewController? = openLocations()
     fun openConnectViewController(): ConnectViewController? = controller
-    fun openWalletViewController(): WalletViewController? = null
+    var walletController: WalletViewController? = null
+    fun openWalletViewController(): WalletViewController? = walletController
     fun addContractStatusChangeListener(listener: ContractStatusChangeListener): Sub {
         contractListener = listener
         return Sub { contractListener = null }

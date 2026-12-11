@@ -18,6 +18,48 @@ import kotlin.test.assertTrue
 
 class DefaultInterfaceEnumerationTest {
     @Test
+    fun `stale networks missing capabilities or link details are skipped independently`() {
+        val connectivity = mockk<ConnectivityManager>()
+        val networks = List(8) { mockk<Network>() }
+        val eligible = capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            emptySet(),
+        )
+        every { connectivity.allNetworks } returns networks.toTypedArray()
+        every { connectivity.getNetworkCapabilities(any()) } returns eligible
+        every { connectivity.getNetworkCapabilities(networks[0]) } throws SecurityException()
+        every { connectivity.getNetworkCapabilities(networks[1]) } returns capabilities(emptySet(), emptySet())
+        every { connectivity.getLinkProperties(networks[2]) } throws SecurityException()
+        every { connectivity.getLinkProperties(networks[3]) } returns null
+        every { connectivity.getNetworkCapabilities(networks[4]) } returns eligible andThen null
+        every { connectivity.getNetworkCapabilities(networks[5]) } returns eligible andThenThrows SecurityException()
+        for (index in 4..7) {
+            val props = mockk<LinkProperties>()
+            every { connectivity.getLinkProperties(networks[index]) } returns props
+            every { props.interfaceName } returns if (index == 7) "  " else null
+        }
+        assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
+    }
+
+    @Test
+    fun `interface name lost during conversion invalidates the previously resolved link`() {
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val props = mockk<LinkProperties>()
+        val physical = NetworkInterface.getNetworkInterfaces().nextElement()
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getNetworkCapabilities(network) } returns capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            emptySet(),
+        )
+        every { connectivity.getLinkProperties(network) } returns props
+        for (missing in listOf(null, "   ")) {
+            every { props.interfaceName } returns physical.name andThen missing
+            assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
+        }
+    }
+
+    @Test
     fun `enumerates an eligible physical interface with dns and transport flags`() {
         val javaInterface = NetworkInterface.getNetworkInterfaces()
             ?.let(Collections::list)

@@ -14,6 +14,25 @@ class WalletViewController : Sub {
     var onUpdate: (Id) -> Unit = {}
     var listener: AccountWalletsListener? = null
     var releases = 0
+    var unpaidListener: UnpaidByteCountListener? = null
+    var starts = 0
+    var statsRequests = 0
+    var failStats = false
+    var failClose = false
+
+    fun addUnpaidByteCountListener(next: UnpaidByteCountListener): Sub {
+        unpaidListener = next
+        return Sub { unpaidListener = null }
+    }
+
+    fun start() {
+        starts++
+    }
+
+    fun fetchTransferStats() {
+        statsRequests++
+        check(!failStats)
+    }
 
     fun addAccountWalletsListener(next: AccountWalletsListener): Sub {
         check(listener == null)
@@ -28,6 +47,8 @@ class WalletViewController : Sub {
     fun addExternalWallet(address: String, chain: String) = onAdd(address, chain)
     fun updatePayoutWallet(id: Id) = onUpdate(id)
     override fun close() {
+        unpaidListener = null
+        check(!failClose)
         listener = null
     }
 }

@@ -1,5 +1,9 @@
 package ru.ozero.enginegfvpn;
 
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.res.AssetManager;
+import android.content.res.Resources;
 import android.os.Build;
 import java.io.IOException;
 import java.lang.reflect.InvocationTargetException;
@@ -48,14 +52,20 @@ public class GfVpnSdkCallbackTest {
     }
 
     @Test public void missingSdkAndIncompatibleAbiReportOnlyLoadingStage() {
+        // System assets are independent of whether the app build bundles the optional SDK.
+        Context noSdk = new ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public AssetManager getAssets() { return Resources.getSystem().getAssets(); }
+        };
+        GfVpnSdk missingSdk = new GfVpnSdk(noSdk, events::add);
         String[] abis = Build.SUPPORTED_64_BIT_ABIS;
         try {
             for (String abi : new String[]{"x86_64", "arm64-v8a"}) {
                 ShadowBuild.setSupported64BitAbis(new String[]{abi});
                 GfVpnSdk.StartupFailure failure = assertThrows(GfVpnSdk.StartupFailure.class,
-                    () -> sdk.start("RU", "client", GfVpnOptions.DEFAULT));
+                    () -> missingSdk.start("RU", "client", GfVpnOptions.DEFAULT));
                 assertEquals("LOAD_SDK: IOException", failure.getMessage());
-                assertThrows(IOException.class, sdk::requireSession);
+                assertThrows(IOException.class, missingSdk::requireSession);
             }
         } finally {
             ShadowBuild.setSupported64BitAbis(abis);

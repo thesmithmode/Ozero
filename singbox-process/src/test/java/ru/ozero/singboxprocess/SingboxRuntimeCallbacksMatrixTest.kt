@@ -7,11 +7,31 @@ import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Constructor
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
 class SingboxRuntimeCallbacksMatrixTest {
+
+    @Test
+    fun `every unprotected descriptor fails but only the first failure reaches diagnostics`() {
+        val context = mockk<Context>()
+        val connectivity = mockk<ConnectivityManager>()
+        every { context.getSystemService(ConnectivityManager::class.java) } returns connectivity
+        val protector = mockk<SingboxProtectorBridge>()
+        every { protector.protect(any()) } returnsMany listOf(false, false, true)
+        val emitted = mutableListOf<String>()
+        val platform = newPlatform(context, 71, null, protector, NativeFailureDiagnostics(emitted::add))
+        for (fd in listOf(72, 73)) {
+            val error = assertFailsWith<java.lang.reflect.InvocationTargetException> {
+                platform.call("autoDetectInterfaceControl", fd)
+            }
+            assertEquals("active VPN protect failed", error.cause?.message)
+        }
+        platform.call("autoDetectInterfaceControl", 74)
+        assertTrue(emitted.single().contains("outbound=platform category=PROTECT_FAILED"))
+    }
 
     @Test
     fun `command server handler keeps system proxy disabled and records native messages`() {
@@ -83,16 +103,22 @@ class SingboxRuntimeCallbacksMatrixTest {
         return constructor.newInstance(ownerId, role, diagnostics)
     }
 
-    private fun newPlatform(context: Context, tunFd: Int, detached: DetachedTunFd?): Any {
+    private fun newPlatform(
+        context: Context,
+        tunFd: Int,
+        detached: DetachedTunFd?,
+        protector: SingboxProtectorBridge = SingboxProtectorBridge(mockk(relaxed = true)),
+        diagnostics: NativeFailureDiagnostics = NativeFailureDiagnostics {},
+    ): Any {
         val type = Class.forName("ru.ozero.singboxprocess.SingboxRuntime\$OzeroPlatformInterface")
         val constructor: Constructor<*> = type.declaredConstructors.single { it.parameterCount == 5 }
         constructor.isAccessible = true
         return constructor.newInstance(
             context,
             tunFd,
-            SingboxProtectorBridge(mockk(relaxed = true)),
+            protector,
             detached,
-            NativeFailureDiagnostics {},
+            diagnostics,
         )
     }
 

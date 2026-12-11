@@ -21,6 +21,7 @@ import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
 import org.robolectric.annotation.Implementation;
 import org.robolectric.annotation.Implements;
+import org.robolectric.util.ReflectionHelpers;
 import static org.junit.Assert.*;
 
 @RunWith(RobolectricTestRunner.class)
@@ -54,11 +55,26 @@ public class GfVpnTunNativeBoundaryTest {
             assertArrayEquals(new long[]{1, 2, 3, 4}, tun.counters());
             Mapped.running = false;
             assertEquals("gfVPN HEV stopped", assertThrows(IOException.class, tun::counters).getMessage());
-            Poll.events = (short) OsConstants.POLLHUP;
-            assertEquals("TUN descriptor unavailable", assertThrows(IOException.class, tun::counters).getMessage());
             tun.stop();
             assertFalse(fd.valid());
             assertFalse(Mapped.config.exists());
+        }
+    }
+
+    @Test public void descriptorHangupWhileMappedTunnelIsRunning() throws Exception {
+        try (ParcelFileDescriptor descriptor = descriptor()) {
+            tun.start(descriptor, session);
+            // Robolectric 4.13 leaves POLLHUP at zero. Use the Android/Linux poll.h value.
+            int original = OsConstants.POLLHUP;
+            try {
+                ReflectionHelpers.setStaticField(OsConstants.class, "POLLHUP", 0x10);
+                assertEquals(0x10, OsConstants.POLLHUP);
+                Poll.events = (short) OsConstants.POLLHUP;
+                assertEquals("TUN descriptor unavailable", assertThrows(IOException.class, tun::counters).getMessage());
+            } finally {
+                ReflectionHelpers.setStaticField(OsConstants.class, "POLLHUP", original);
+                tun.stop();
+            }
         }
     }
 

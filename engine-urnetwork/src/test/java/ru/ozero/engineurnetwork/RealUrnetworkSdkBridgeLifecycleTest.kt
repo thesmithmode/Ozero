@@ -4,29 +4,28 @@ import android.app.Application
 import com.bringyour.sdk.AccountPoint
 import com.bringyour.sdk.AccountPointsList
 import com.bringyour.sdk.AccountPointsResult
+import com.bringyour.sdk.AccountWallet
+import com.bringyour.sdk.AccountWalletsList
 import com.bringyour.sdk.Api
 import com.bringyour.sdk.ConnectLocation
+import com.bringyour.sdk.ConnectViewController
 import com.bringyour.sdk.ContractStatus
 import com.bringyour.sdk.DeviceLocal
 import com.bringyour.sdk.GetNetworkReferralCodeResult
 import com.bringyour.sdk.GetNetworkReliabilityResult
+import com.bringyour.sdk.Id
 import com.bringyour.sdk.LocalState
+import com.bringyour.sdk.LocationsViewController
 import com.bringyour.sdk.NetworkSpace
+import com.bringyour.sdk.ProvideSecretKeyList
 import com.bringyour.sdk.ReliabilityWindow
+import com.bringyour.sdk.Sub
 import com.bringyour.sdk.Subscription
 import com.bringyour.sdk.SubscriptionBalanceResult
+import com.bringyour.sdk.WalletViewController
 import io.mockk.every
 import io.mockk.mockk
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ExperimentalCoroutinesApi
-import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.test.UnconfinedTestDispatcher
-import kotlinx.coroutines.test.resetMain
-import kotlinx.coroutines.test.runTest
-import kotlinx.coroutines.test.setMain
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeout
-import org.junit.jupiter.api.Test
+import io.mockk.spyk
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -35,6 +34,20 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class RealUrnetworkSdkBridgeLifecycleTest {
@@ -64,6 +77,285 @@ class RealUrnetworkSdkBridgeLifecycleTest {
     }
 
     private suspend fun start() = bridge.start("", "", "", "session")
+
+    @Test
+    fun `SDK access failures isolate telemetry from routing and shutdown`() = session {
+        val active = spyk(DeviceLocal(networkSpace = space))
+        val cv = spyk(ConnectViewController())
+        active.controller = cv
+        space.deviceFactory = { active }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        val unavailable = IllegalStateException("device unavailable")
+        every { active.provideEnabled } throws unavailable
+        every { active.providePaused } throws unavailable
+        every { active.tunnelStarted } throws unavailable
+        every { active.provideMode } throws unavailable
+        every { active.provideControlMode } throws unavailable
+        every { active.provideNetworkMode } throws unavailable
+        every { active.connectEnabled } throws unavailable
+        every { active.offline } throws unavailable
+        every { active.windowStatus } throws unavailable
+        every { active.providePaused = any() } throws unavailable
+        every { active.performanceProfile = any() } throws unavailable
+        every { active.performanceProfile = null } throws unavailable
+        every { active.tunnelStarted = any() } throws unavailable
+        every { cv.grid } throws unavailable
+        every { cv.connectionStatus } throws unavailable
+        every { cv.selectedLocation } throws unavailable
+        bridge.setProvidePaused(false)
+        bridge.applyPerformanceProfile(UrnetworkWindowType.SPEED, true, false)
+        bridge.applyPerformanceProfile(UrnetworkWindowType.AUTO, false, true)
+        assertTrue(bridge.isProvidePaused())
+        assertNull(bridge.selectedLocation())
+        assertNull(bridge.selectedLocationInfo())
+        assertNull(bridge.connectionStatus())
+        assertEquals(0, bridge.peerCount())
+        assertEquals(UrnetworkSdkBridge.RuntimeSnapshot(), bridge.runtimeSnapshot())
+        assertEquals(
+            "running=true provideEnabled=null providePaused=null tunnelStarted=null provideMode=null " +
+                "provideControlMode=null provideNetworkMode=null connectEnabled=null offline=null unpaidBytes=0",
+            bridge.relayDiagnostics(),
+        )
+        assertEquals(UrnetworkSdkBridge.AttachResult.Success, bridge.attachRelayTun(13))
+        assertFalse(bridge.runtimeSnapshot().tunnelStarted)
+        bridge.stop()
+        assertTrue(cv.closed)
+        assertEquals(1, active.closeCount)
+        assertTrue(deaths.isEmpty())
+    }
+
+    @Test
+    fun `failed listener registration leaves routing usable and permits clean teardown`() = session {
+        val active = spyk(DeviceLocal(networkSpace = space))
+        val cv = spyk(ConnectViewController())
+        active.controller = cv
+        val unavailable = IllegalStateException("listener unavailable")
+        every { active.addJwtRefreshListener(any()) } throws unavailable
+        every { active.addContractStatusChangeListener(any()) } throws unavailable
+        every { active.contractStatus } throws unavailable
+        every { active.initProvideSecretKeys() } throws unavailable
+        every { cv.addConnectionStatusListener(any()) } throws unavailable
+        every { cv.addSelectedLocationListener(any()) } throws unavailable
+        space.deviceFactory = { active }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        assertNull(active.refreshListener)
+        assertNull(active.contractListener)
+        assertNull(cv.locationListener)
+        assertNull(cv.statusListener)
+        assertEquals(UrnetworkSdkBridge.ContractStatusSnapshot.UNKNOWN, bridge.contractStatus().value)
+        bridge.setPreferredLocation(UrnetworkLocationSelection("CA", null, null))
+        bridge.connectPreferredLocation()
+        assertTrue(bridge.runtimeSnapshot().connectIssued)
+        assertEquals(1, cv.bestAttempts)
+        bridge.stop()
+        assertEquals(1, active.closeCount)
+    }
+
+    @Test
+    fun `close failures never prevent subsequent SDK resources from receiving release`() = session {
+        val active = spyk(DeviceLocal(networkSpace = space))
+        val cv = spyk(ConnectViewController())
+        active.controller = cv
+        val calls = mutableListOf<String>()
+        fun failing(name: String) = Sub {
+            calls.add(name)
+            error("close failed")
+        }
+        every { active.addJwtRefreshListener(any()) } returns failing("credentials")
+        every { active.addContractStatusChangeListener(any()) } returns failing("contract")
+        every { cv.addConnectionStatusListener(any()) } returns failing("status")
+        every { cv.addSelectedLocationListener(any()) } returns failing("location")
+        every { cv.close() } answers { calls.add("controller"); error("controller closed") }
+        every { active.close() } answers { calls.add("device"); error("device closed") }
+        space.deviceFactory = { active }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        bridge.stop()
+        bridge.stop()
+        assertEquals(listOf("contract", "status", "location", "credentials", "controller", "device"), calls)
+        assertFalse(bridge.isDeviceAvailable())
+        assertFalse(bridge.isRunning())
+        assertNull(UrnetworkRuntime.space())
+    }
+
+    @Test
+    fun `local state write failures preserve the requested route and contract fallback`() = session {
+        val state = spyk(LocalState())
+        val failure = IllegalStateException("state unavailable")
+        every { state.byClientJwt = any() } throws failure
+        every { state.instanceId } throws failure
+        every { state.provideSecretKeys = any() } throws failure
+        every { state.provideControlMode = any() } throws failure
+        every { state.provideNetworkMode = any() } throws failure
+        every { state.provideMode = any() } throws failure
+        every { state.connectLocation } throws failure
+        every { state.defaultLocation } throws failure
+        every { state.connectLocation = any() } throws failure
+        every { state.defaultLocation = any() } throws failure
+        space.asyncLocalState.localState = state
+        val active = spyk(DeviceLocal(networkSpace = space))
+        every { active.providePaused = any() } throws failure
+        every { active.connectLocation = any() } throws failure
+        every { active.defaultLocation = any() } throws failure
+        space.deviceFactory = { active }
+        val status = mockk<ContractStatus>()
+        every { status.insufficientBalance } throws failure
+        every { status.noPermission } throws failure
+        every { status.premium } throws failure
+        active.contractStatus = status
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        assertEquals(UrnetworkSdkBridge.ContractStatusSnapshot(false, false, false), bridge.contractStatus().value)
+        val location = ConnectLocation().apply { city = "Toronto" }
+        bridge.connectTo(SdkLocationToken(location))
+        assertSame(location, controller.requested)
+        assertTrue(bridge.runtimeSnapshot().connectIssued)
+        assertNull(active.keysListener)
+        assertNull(active.defaultLocation)
+        assertNull(active.connectLocation)
+    }
+
+    @Test
+    fun `stopping before main dispatch cancels the queued start and queued attach`() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val starting = launch(start = CoroutineStart.UNDISPATCHED) { start() }
+            val attaching = launch(start = CoroutineStart.UNDISPATCHED) { bridge.attachTun(42) }
+            bridge.stop()
+            starting.join()
+            attaching.join()
+            assertTrue(starting.isCancelled)
+            assertTrue(attaching.isCancelled)
+            assertFalse(bridge.isDeviceAvailable())
+            assertFalse(bridge.isRunning())
+            assertNull(UrnetworkRuntime.space())
+            assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+            assertEquals(UrnetworkSdkBridge.AttachResult.Success, bridge.attachRelayTun(43))
+        } finally {
+            bridge.stop()
+            Dispatchers.resetMain()
+        }
+    }
+
+    @Test
+    fun `browse restores cached keys and a device can start after local storage disappears`() = session {
+        val keys = ProvideSecretKeyList()
+        local.provideSecretKeys = keys
+        val locations = LocationsViewController()
+        space.deviceFactory = { DeviceLocal(openLocations = { locations }, networkSpace = space) }
+        assertNull(bridge.openLocationsViewController())
+        assertTrue(bridge.initDeviceForLocations("session", ""))
+        assertSame(keys, device.provideSecretKeys)
+        assertSame(locations, bridge.openLocationsViewController())
+        space.asyncLocalState.localState = null
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        bridge.setProvideControlMode(UrnetworkProvideControlMode.ALWAYS)
+        bridge.setProvideNetworkMode(UrnetworkProvideNetworkMode.ALL)
+        assertEquals("all", device.provideNetworkMode)
+        assertEquals("always", device.provideControlMode)
+        bridge.connectTo(SdkLocationToken(ConnectLocation().apply { region = "North" }))
+        assertSame(controller.requested, device.defaultLocation)
+        assertEquals("North", device.connectLocation?.region)
+        assertSame(locations, bridge.openLocationsViewController())
+        bridge.stop()
+        assertNull(bridge.openLocationsViewController())
+    }
+
+    @Test
+    fun `foreign tokens and empty selections leave the connection untouched`() = session {
+        val foreign = object : UrnetworkSdkBridge.LocationToken {
+            override val countryCode = "CA"
+        }
+        bridge.connectTo(foreign)
+        bridge.connectBestAvailable()
+        bridge.connectPreferredLocation()
+        bridge.fetchTransferStats()
+        bridge.applyPerformanceProfile(UrnetworkWindowType.SPEED, true, false)
+        space.deviceFactory = { DeviceLocal(openLocations = { error("closed") }, networkSpace = space) }
+        local.connectLocation = ConnectLocation()
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        assertTrue(assertNotNull(device.connectLocation?.connectLocationId).bestAvailable)
+        bridge.setPreferredLocation(null)
+        bridge.connectPreferredLocation()
+        bridge.connectTo(foreign)
+        bridge.fetchTransferStats()
+        assertNull(bridge.openLocationsViewController())
+        assertNull(bridge.selectedLocationInfo())
+        assertNull(bridge.selectedLocation())
+        assertFalse(bridge.runtimeSnapshot().connectIssued)
+        assertNull(controller.requested)
+        assertEquals(0, controller.bestAttempts)
+        controller.selectedLocation = ConnectLocation().apply { name = "  " }
+        assertEquals(UrnetworkSdkBridge.LocationInfo(null, null, null), bridge.selectedLocationInfo())
+        val listener = assertNotNull(controller.locationListener)
+        listOf(
+            ConnectLocation().apply { region = "North" },
+            ConnectLocation().apply { countryCode = "CA" },
+            ConnectLocation().apply { name = "Toronto" },
+        ).forEach { location ->
+            controller.selectedLocation = location
+            listener.selectedLocationChanged(location)
+            assertSame(location, local.connectLocation)
+        }
+    }
+
+    @Test
+    fun `unreadable selected fields and balance counters degrade independently`() = session {
+        val api = Api()
+        space.deviceFactory = { DeviceLocal(readApi = { api }, networkSpace = space) }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
+        val broken = mockk<ConnectLocation>()
+        every { broken.country } throws IllegalStateException()
+        every { broken.countryCode } throws IllegalStateException()
+        every { broken.name } throws IllegalStateException()
+        every { broken.connectLocationId } throws IllegalStateException()
+        val previous = local.connectLocation
+        controller.selectedLocation = broken
+        controller.locationListener!!.selectedLocationChanged(broken)
+        assertSame(previous, local.connectLocation)
+        assertEquals(UrnetworkSdkBridge.LocationInfo(null, null, null), bridge.selectedLocationInfo())
+        assertFalse(assertNotNull(bridge.selectedLocation()).bestAvailable)
+        val unreadable = mockk<SubscriptionBalanceResult>()
+        every { unreadable.balanceByteCount } throws IllegalStateException()
+        every { unreadable.openTransferByteCount } throws IllegalStateException()
+        every { unreadable.startBalanceByteCount } throws IllegalStateException()
+        every { unreadable.currentSubscription } throws IllegalStateException()
+        api.balance = { it.result(unreadable, null) }
+        assertEquals(UrnetworkSdkBridge.SubscriptionBalanceSnapshot(0, 0, 0, 0, null, null), bridge.fetchSubscriptionBalance())
+        val sub = mockk<Subscription>()
+        every { sub.plan } throws IllegalStateException()
+        every { sub.store } throws IllegalStateException()
+        api.balance = { it.result(SubscriptionBalanceResult(40, 4, 100, sub), null) }
+        assertEquals(UrnetworkSdkBridge.SubscriptionBalanceSnapshot(40, 4, 100, 56, null, null), bridge.fetchSubscriptionBalance())
+    }
+
+    @Test
+    fun `transfer listener tracks each counter and refresh failures do not block release`() = session {
+        val wallet = WalletViewController()
+        val id = Id()
+        val bound = CompletableDeferred<Id>()
+        wallet.wallets = AccountWalletsList(AccountWallet("target", id))
+        wallet.onFetch = { wallet.listener!!.accountWalletsChanged() }
+        wallet.onUpdate = { bound.complete(it) }
+        space.deviceFactory = { DeviceLocal(networkSpace = space).apply { walletController = wallet } }
+        assertEquals(UrnetworkSdkBridge.StartResult.Success, bridge.start("target", "", "", "session"))
+        assertSame(id, withContext(Dispatchers.IO) { withTimeout(5000) { bound.await() } })
+        assertEquals(1, wallet.starts)
+        assertEquals(1, wallet.statsRequests)
+        for (bytes in listOf(0L, 24L, 47L, 0L)) {
+            wallet.unpaidListener!!.stateChanged(bytes)
+            assertEquals(bytes, bridge.unpaidByteCount())
+        }
+        wallet.failStats = true
+        bridge.fetchTransferStats()
+        assertEquals(2, wallet.statsRequests)
+        wallet.failClose = true
+        val active = device
+        bridge.stop()
+        bridge.fetchTransferStats()
+        assertEquals(2, wallet.statsRequests)
+        assertNull(wallet.unpaidListener)
+        assertEquals(1, active.closeCount)
+        assertFalse(bridge.isRunning())
+    }
 
     @Test
     fun `browse promotes one device to a running session and closes all subscriptions once`() = session {
