@@ -1,0 +1,115 @@
+function Reset-Fixture {
+    $root = Join-Path $sandbox 'files'
+    $exe = Join-Path $root 'Ozero/Ozero.exe'
+    $global:ozFake = @{
+        identity = 'fixture'
+        principal = [pscustomobject]@{}
+        admin = $true
+        ProgramFiles = $root
+        ProgramData = Join-Path $sandbox 'data'
+        JAVA_HOME = $sandbox
+        TEMP = $sandbox
+        RUNNER_TEMP = $sandbox
+        deadline = [datetime]::UtcNow.AddMinutes(1)
+        queries = [Collections.Queue]::new()
+        log = [Collections.Generic.List[string]]::new()
+        paths = @{}
+        manifest = @("$hash  Ozero.exe")
+        files = @('Ozero.exe','package.sha256')
+        pin = $pin
+        status = 'Stopped'
+        image = '"{0}" --windows-network-service' -f $exe
+        executable = $exe
+        pid = 123
+        dump = 'threads'
+    }
+    $global:ozFake.principal | Add-Member ScriptMethod IsInRole { $global:ozFake.admin }
+}
+function global:Mock-Get-AuthenticodeSignature($LiteralPath) {
+    @{ Status = 'Valid'; SignerCertificate = @{Thumbprint = $global:ozFake.pin} }
+}
+function global:Mock-Resolve-Path($LiteralPath) { @{Path = $LiteralPath} }
+function global:Mock-Test-Path($LiteralPath, $PathType) {
+    $leaf = Split-Path $LiteralPath -Leaf
+    if ($leaf -eq 'package.sha256') { return !$global:ozFake.missing }
+    return [bool]$global:ozFake.paths[$leaf]
+}
+function global:Mock-Get-FileHash($Algorithm,$LiteralPath) { @{Hash = 'A' * 64} }
+function global:Mock-Get-ChildItem($LiteralPath,[switch]$File,[switch]$Force,[switch]$Recurse) {
+    foreach ($leaf in $global:ozFake.files) {
+        @{FullName = Join-Path $LiteralPath $leaf; Attributes = [int]$global:ozFake.attributes}
+    }
+}
+function global:Mock-Get-Content($LiteralPath,$Tail,$TotalCount) {
+    switch (Split-Path (@($LiteralPath)[0]) -Leaf) {
+        "package.sha256" { $global:ozFake.manifest }
+        'startup-stage.txt' { if ($global:ozFake.readError) { throw 'read failed' }; 'boot' }
+        'service-diagnostics.log' { if ($global:ozFake.readError) { throw 'read failed' }; 'diagnosis' }
+        default { $global:ozFake.dump }
+    }
+}
+function global:Mock-New-Item($Path,$ItemType,[switch]$Force) {
+    if ($global:ozFake.mkdirError) { throw 'mkdir failed' }
+    $global:ozFake.paths[(Split-Path $Path -Leaf)] = $true
+}
+function global:Mock-Copy-Item($Destination,[switch]$Recurse,[switch]$Force) {
+    process { $global:ozFake.log.Add("copy $(Split-Path $Destination -Leaf)") }
+}
+function global:Mock-Move-Item($LiteralPath,$Destination) {
+    $from = Split-Path $LiteralPath -Leaf
+    $to = Split-Path $Destination -Leaf
+    if ($from -eq $global:ozFake.failMove) { throw 'move failed' }
+    $global:ozFake.log.Add("move $from $to")
+    $global:ozFake.paths[$from] = $false
+    $global:ozFake.paths[$to] = $true
+}
+function global:Mock-Remove-Item($LiteralPath,[switch]$Recurse,[switch]$Force) {
+    foreach ($path in $LiteralPath) {
+        $leaf = Split-Path $path -Leaf
+        $global:ozFake.log.Add("remove $leaf")
+        $global:ozFake.paths[$leaf] = $false
+    }
+}
+function global:Mock-sc.exe {
+    $f = $global:ozFake
+    $f.log.Add($args[0])
+    if ($args[0] -eq "create") { $f.status = "Running" }
+    $global:LASTEXITCODE = if ($args[0] -in $f.fail) { 1 }
+        elseif ($args[0] -ne 'query') { 0 }
+        elseif ($f.queries.Count) { $f.queries.Dequeue() } else { 1060 }
+}
+function global:Mock-icacls.exe {
+    $global:ozFake.log.Add($args[1])
+    $global:LASTEXITCODE = [int]($args[1] -eq $global:ozFake.failAcl)
+}
+function global:Mock-Start-Sleep { $global:ozFake.log.Add("sleep") }
+function global:Mock-Get-Service($Name) {
+    if (!$global:ozFake.status) { return }
+    $service = [pscustomobject]@{Status = $global:ozFake.status}
+    $service | Add-Member ScriptMethod WaitForStatus {
+        if ($global:ozFake.timeout) { throw 'wait failed' }
+        $global:ozFake.status = $args[0]
+    }
+    $service
+}
+function global:Mock-Start-Service { $global:ozFake.log.Add('restart') }
+function global:Mock-Stop-Service {
+    $global:ozFake.log.Add('stop')
+    if ($global:ozFake.stopError) {
+        $global:ozFake.noSnapshot = $global:ozFake.loseSnapshot
+        throw 'stop failed'
+    }
+}
+function global:Mock-Get-CimInstance($ClassName,$Filter) {
+    $f = $global:ozFake
+    if ($f.noSnapshot) { return }
+    if ($ClassName -eq 'Win32_Process') { return @{ExecutablePath = $f.executable} }
+    @{Name = 'OzeroNetworkBroker'; State = $f.status; ProcessId = $f.pid; PathName = $f.image}
+}
+function global:Mock-Start-Process {
+    if ($global:ozFake.launchError) { throw 'launch failed' }
+    $p = [pscustomobject]@{}
+    $p | Add-Member ScriptMethod WaitForExit { !$global:ozFake.hung }
+    $p | Add-Member ScriptMethod Kill { $global:ozFake.log.Add('kill') }
+    $p
+}

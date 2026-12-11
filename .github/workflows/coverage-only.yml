@@ -329,6 +329,26 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  powershell:
+    name: Windows service scripts isolated line and branch coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ''
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run mocked PowerShell service tests
+        run: pwsh -NoProfile -NonInteractive -File desktop/tests/powershell-coverage/run.ps1 -Report "$RUNNER_TEMP/powershell.json"
+      - name: Upload PowerShell coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-powershell
+          path: ${{ runner.temp }}/powershell.json
+          if-no-files-found: error
+          retention-days: 7
+
   windows-go:
     name: Go helper line and branch coverage
     runs-on: windows-2022
@@ -547,7 +567,7 @@ jobs:
   whole-repository-coverage:
     name: Whole-repository line and branch coverage summary
     if: always()
-    needs: [android, gfvpn, desktop, python-helper, native-c, native-fptn, windows-go]
+    needs: [android, gfvpn, desktop, python-helper, native-c, native-fptn, windows-go, powershell]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
