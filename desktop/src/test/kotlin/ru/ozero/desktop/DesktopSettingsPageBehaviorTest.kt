@@ -57,13 +57,17 @@ class DesktopSettingsPageBehaviorTest {
         }
 
         onNodeWithText("Режим интерфейса").assertIsDisplayed()
-        onNodeWithText("Экспертный").performScrollTo().performClick()
+        val modeBounds = onNodeWithText("Экспертный").performScrollTo().fetchSemanticsNode().boundsInRoot
+        onNodeWithText("Экспертный").performClick()
         onNodeWithText("ByeDPI").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
         onNodeWithText("Серверы / Double-hop").performScrollTo().performClick()
         onNodeWithText("Раздельное туннелирование").performScrollTo().performClick()
-        onNodeWithText("Статистика трафика").performScrollTo().performClick()
-        onNodeWithText("Светлая").performScrollTo().performClick()
+        onNodeWithText("История сессий").performScrollTo().performClick()
+        val themeBounds = onNodeWithText("Светлая").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertEquals(modeBounds.left, themeBounds.left)
+        assertEquals(modeBounds.right, themeBounds.right)
+        onNodeWithText("Светлая").performClick()
         onNodeWithText("Не удалось сохранить оформление").performScrollTo().assertIsDisplayed()
 
         runOnIdle {
