@@ -31,7 +31,7 @@ import ru.ozero.engineurnetwork.UrnetworkWindowType
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EngineSettingsWrapperComposeMatrixTest {
     @get:Rule

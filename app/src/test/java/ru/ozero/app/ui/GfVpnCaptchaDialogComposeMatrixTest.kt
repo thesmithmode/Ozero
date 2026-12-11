@@ -24,7 +24,7 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginegfvpn.GfVpnCaptchaState
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h900dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class GfVpnCaptchaDialogComposeMatrixTest {
     @get:Rule

@@ -682,8 +682,7 @@ private fun SectionHeader(
         color = MaterialTheme.colorScheme.primary,
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(tag),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     )
 }
 
@@ -740,7 +739,11 @@ private fun SwitchRow(
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
             )
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            modifier = Modifier.testTag(tag),
+        )
     }
 }
 

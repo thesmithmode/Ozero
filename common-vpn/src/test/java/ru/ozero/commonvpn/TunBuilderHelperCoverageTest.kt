@@ -143,6 +143,45 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
+    fun `applyEngineTunSpec continues when a valid cidr route is rejected`() {
+        val builder = builder()
+        every { builder.addRoute("8.8.8.0", 24) } throws IllegalArgumentException("bad route")
+
+        helper(builder).applyEngineTunSpec(
+            spec = baseSpec(routeAllV4 = false, routeCidrsV4 = listOf("8.8.8.0/24")),
+            ipv6Enabled = false,
+        )
+
+        verify(exactly = 1) { builder.addRoute("8.8.8.0", 24) }
+    }
+
+    @Test
+    fun `blackholeIpv6 adds address and default route`() {
+        val builder = builder()
+        invokeBlackholeIpv6(helper(builder), builder)
+
+        verify(exactly = 1) {
+            builder.addAddress(TunBuilderHelper.TUN_ADDRESS_V6, TunBuilderHelper.TUN_PREFIX_LENGTH_V6)
+        }
+        verify(exactly = 1) { builder.addRoute("::", 0) }
+    }
+
+    @Test
+    fun `blackholeIpv6 catches builder failure and does not add route`() {
+        val builder = builder()
+        every {
+            builder.addAddress(TunBuilderHelper.TUN_ADDRESS_V6, TunBuilderHelper.TUN_PREFIX_LENGTH_V6)
+        } throws IllegalArgumentException("bad address")
+
+        invokeBlackholeIpv6(helper(builder), builder)
+
+        verify(exactly = 1) {
+            builder.addAddress(TunBuilderHelper.TUN_ADDRESS_V6, TunBuilderHelper.TUN_PREFIX_LENGTH_V6)
+        }
+        verify(exactly = 0) { builder.addRoute("::", 0) }
+    }
+
+    @Test
     fun `applyEngineTunSpec adds ipv6 address default route and cidr routes from spec`() {
         val defaultBuilder = builder()
         helper(defaultBuilder).applyEngineTunSpec(
@@ -383,6 +422,16 @@ class TunBuilderHelperCoverageTest {
         every { addDisallowedApplication(any()) } returns this@mockk
         every { setMetered(any()) } returns this@mockk
         every { setUnderlyingNetworks(any()) } returns this@mockk
+    }
+
+    private fun invokeBlackholeIpv6(helper: TunBuilderHelper, builder: VpnService.Builder) {
+        val method = TunBuilderHelper::class.java.getDeclaredMethod(
+            "blackholeIpv6",
+            VpnService.Builder::class.java,
+            String::class.java,
+        )
+        method.isAccessible = true
+        method.invoke(helper, builder, "test")
     }
 
     private fun baseSpec(

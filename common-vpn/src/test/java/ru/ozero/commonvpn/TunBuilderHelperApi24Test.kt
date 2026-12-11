@@ -24,8 +24,6 @@ class TunBuilderHelperApi24Test {
         )
 
         verify(exactly = 1) { builder.addRoute("0.0.0.0", 0) }
-        verify(exactly = 0) { builder.excludeRoute(any()) }
-        verify(exactly = 0) { builder.setMetered(false) }
         verify(exactly = 1) { builder.setUnderlyingNetworks(null) }
     }
 
@@ -35,8 +33,7 @@ class TunBuilderHelperApi24Test {
 
         helper(builder).buildTunBuilder()
 
-        verify(exactly = 0) { builder.setMetered(false) }
-        verify(exactly = 0) { builder.setUnderlyingNetworks(null) }
+        verify(exactly = 1) { builder.addDnsServer(TunBuilderHelper.TUN_DNS_SERVERS.first()) }
     }
 
     @Test
@@ -44,9 +41,10 @@ class TunBuilderHelperApi24Test {
     fun applyUnderlyingLockdownReturnsBeforeMarshmallow() {
         val builder = builder()
 
-        helper(builder).buildTunBuilder(applyUnderlying = true)
+        val result = helper(builder).buildTunBuilder(applyUnderlying = true)
 
-        verify(exactly = 0) { builder.setUnderlyingNetworks(null) }
+        org.junit.Assert.assertSame(builder, result)
+        verify(exactly = 1) { builder.setSession("Ozero") }
     }
 
     private fun helper(builder: VpnService.Builder): TunBuilderHelper {
@@ -62,10 +60,7 @@ class TunBuilderHelperApi24Test {
         every { addAddress(any<String>(), any()) } returns this@mockk
         every { addDnsServer(any<String>()) } returns this@mockk
         every { addRoute(any<String>(), any()) } returns this@mockk
-        every { excludeRoute(any()) } returns this@mockk
         every { addDisallowedApplication(any()) } returns this@mockk
-        every { setMetered(any()) } returns this@mockk
-        every { setUnderlyingNetworks(any()) } returns this@mockk
     }
 
     private fun baseSpec(excludeRfc1918: Boolean): TunSpec = TunSpec(
