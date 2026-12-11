@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -13,7 +14,8 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -63,19 +65,20 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
             }
             waitForIdle()
 
-            onNodeWithText(expectedStatus).assertIsDisplayed()
+            onNodeWithText(expectedStatus).performScrollTo().assertIsDisplayed()
             val action = if (nextState == DesktopVpnController.State.STOPPED) {
                 onNodeWithText("Подключить ByeDPI")
             } else {
                 onNodeWithText("Отключить ByeDPI")
             }
-            action.assertIsEnabled().performClick()
+            action.performScrollTo().assertIsDisplayed().assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             assertEquals(
                 if (nextState == DesktopVpnController.State.STOPPED) "connect" else "disconnect",
                 actions.last(),
             )
             if (nextState == DesktopVpnController.State.FAILED) {
-                onNodeWithText("Tunnel failed").assertIsDisplayed()
+                onNodeWithText("Tunnel failed").performScrollTo().assertIsDisplayed()
             } else {
                 onAllNodesWithText("Tunnel failed").assertCountEquals(0)
             }
@@ -126,7 +129,7 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
             available = false
         }
         waitForIdle()
-        onNodeWithText(unavailable).assertIsDisplayed()
+        onNodeWithText(unavailable).performScrollTo().assertIsDisplayed()
         onNodeWithText("Подключить ByeDPI").assertIsNotEnabled()
 
         runOnIdle { state = DesktopVpnController.State.VERIFIED }
@@ -162,7 +165,7 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
         }
 
         onAllNodesWithText(" ").assertCountEquals(0)
-        onNodeWithText("Не удалось сохранить параметры.").assertIsDisplayed()
+        onNodeWithText("Не удалось сохранить параметры.").performScrollTo().assertIsDisplayed()
         onNodeWithText("Сохранить параметры").assertIsNotEnabled()
 
         runOnIdle {
@@ -170,8 +173,9 @@ class ByeDpiDesktopSettingsScreenMatrixTest {
             editable = true
         }
         waitForIdle()
-        onNodeWithText("System TUN startup failed").assertIsDisplayed()
-        onNodeWithText("Сохранить параметры").assertIsEnabled().performClick()
+        onNodeWithText("System TUN startup failed").performScrollTo().assertIsDisplayed()
+        onNodeWithText("Сохранить параметры").assertIsEnabled()
+            .performSemanticsAction(SemanticsActions.OnClick)
 
         assertEquals(listOf(settings), savedSettings)
     }
