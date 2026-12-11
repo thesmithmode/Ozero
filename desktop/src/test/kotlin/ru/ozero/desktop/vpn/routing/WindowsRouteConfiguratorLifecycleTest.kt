@@ -380,6 +380,82 @@ class WindowsRouteConfiguratorLifecycleTest {
         )
     }
 
+    @Test
+    fun `WARP route rejects any conflicting host tuple even when a matching one exists`() {
+        val expected = RouteEntry("149.154.175.50/32", 12, "0.0.0.0", 10)
+        for (conflict in listOf(expected.copy(interfaceIndex = 7), expected.copy(nextHop = "192.0.2.1"))) {
+            val backend = FakeBackend(
+                existing = listOf(expected, conflict),
+                bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-warp|Up|False"),
+            )
+            val configurator = WindowsRouteConfigurator(
+                isWindows = { true },
+                backendFactory = { backend },
+                recoverOrphanedGuard = {},
+                acquireEgressGuard = { error("Conflicts must be detected before guard acquisition") },
+            )
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                configurator.activate(warpPlan())
+            }
+            assertEquals("Existing route for 149.154.175.50/32 conflicts with its WARP route", failure.message)
+            assertTrue(backend.added.isEmpty())
+            assertTrue(backend.removed.isEmpty())
+        }
+    }
+
+    @Test
+    fun `WARP prefix or tunnel drift retains the guard until the failed host removal succeeds`() {
+        val selected = UpstreamRoute(7, 12, "0.0.0.0", "149.154.175.50/32", false)
+        for (drift in listOf(selected.copy(tunnelIfIndex = 8), selected.copy(selectedPrefix = "149.154.175.0/24"))) {
+            val backend = FakeBackend(
+                bridgeAdapters = mapOf("ozero-warp" to "BRIDGE|12|ozero-warp|Up|False"),
+                upstreamsByAddress = mapOf("149.154.175.50" to drift),
+                failRemoveOnceFor = selected.selectedPrefix,
+            )
+            var released = 0
+            val configurator = WindowsRouteConfigurator(
+                isWindows = { true },
+                backendFactory = { backend },
+                recoverOrphanedGuard = {},
+                acquireEgressGuard = { AutoCloseable { released++ } },
+            )
+            val failure = assertThrows(RouteConfigurationException::class.java) {
+                configurator.activate(warpPlan())
+            }
+            assertTrue(failure.cause?.message.orEmpty().contains("Could not prove Telegram endpoint"))
+            assertEquals(backend.added.reversed(), backend.removed)
+            assertEquals(0, released)
+            val retry = checkNotNull(failure.pendingCleanup)
+            retry.close()
+            retry.close()
+            assertEquals(backend.added.reversed() + backend.added.last(), backend.removed)
+            assertEquals(1, released)
+        }
+    }
+
+    @Test
+    fun `WARP preflight rejects unguarded policies and disallowed targets before querying Windows`() {
+        val configurator = WindowsRouteConfigurator(
+            isWindows = { true },
+            backendFactory = { error("Invalid plans must fail before route lookup") },
+            recoverOrphanedGuard = {},
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            configurator.activate(warpPlan().copy(tunnelRoutes = listOf("198.18.0.0/15")))
+        }
+        assertThrows(IllegalArgumentException::class.java) { configurator.verifyEgressTarget(warpPlan()) }
+        for (address in listOf("2001:db8::1", "192.0.2.1")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                configurator.verifyWarpTelegramRoute("ozero-warp", address)
+            }
+        }
+    }
+
+    private fun warpPlan() = plan().copy(
+        tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1"),
+        warpTelegramRoutes = listOf(WarpTelegramRoute("ozero-warp", "149.154.175.50/32")),
+    )
+
     private fun configurator(backend: FakeBackend) = WindowsRouteConfigurator(
         isWindows = { true },
         backendFactory = { backend },

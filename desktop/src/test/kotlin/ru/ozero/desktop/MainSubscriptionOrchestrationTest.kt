@@ -2,11 +2,12 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOn
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.isOn
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
@@ -128,6 +129,17 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         }
     }
 
+    private fun ComposeUiTest.switchFor(label: String) = onNode(
+        isToggleable() and SemanticsMatcher("switch in the row labelled '$label'") { toggle ->
+            val top = toggle.positionInRoot.y
+            val bottom = top + toggle.size.height
+            val sameRow = SemanticsMatcher("overlaps the switch vertically") { text ->
+                text.positionInRoot.y < bottom && text.positionInRoot.y + text.size.height > top
+            }
+            hasAnySibling(hasText(label) and sameRow).matches(toggle)
+        },
+    )
+
     @Test
     fun `sorting and per source switches retry failed writes while retaining the offline cache`() {
         val group = cachedSource("Local").copy(allowInsecureTls = true)
@@ -136,7 +148,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences())
         app(SettingsDestination.Singbox) {
-            val sort = onNode(isToggleable() and hasAnySibling(hasText("Сортировать серверы по имени")))
+            val sort = switchFor("Сортировать серверы по имени")
             blockWrites(DesktopPaths.current.preferences()) {
                 click(sort)
                 onNodeWithText("Не удалось сохранить порядок серверов sing-box.").assertExists()
@@ -151,7 +163,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             click(sort)
             assertFalse(preferences.load().singboxSortByName)
 
-            val tls = onNode(isOn() and hasAnySibling(hasText("Не проверять сертификат TLS")))
+            val tls = switchFor("Не проверять сертификат TLS").assertIsOn()
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(tls)
                 onNodeWithText("Не удалось включить проверку TLS.").assertExists()
@@ -159,7 +171,7 @@ internal class MainSubscriptionOrchestrationTest : MainOrchestrationFixture() {
             assertTrue(store.load().single().allowInsecureTls)
             click(tls)
             assertFalse(store.load().single().allowInsecureTls)
-            val auto = onNode(isToggleable() and hasAnySibling(hasText("Обновлять автоматически")))
+            val auto = switchFor("Обновлять автоматически")
             blockWrites(DesktopPaths.current.subscriptions()) {
                 click(auto)
                 onNodeWithText("Не удалось сохранить Auto-обновление подписки.").assertExists()

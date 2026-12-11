@@ -17,7 +17,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
     @TempDir
     lateinit var storage: Path
 
-    private class FakeNative(
+    internal class FakeNative(
         val loginError: String? = null,
         val loginResult: String? = null,
         val guestResult: String = """{"network":{"by_jwt":"guest-jwt"}}""",
