@@ -1,3 +1,4 @@
+import gzip
 import json
 import tempfile
 import unittest
@@ -91,7 +92,8 @@ class AggregateTest(unittest.TestCase):
             (windows / shard / "test.exec").write_bytes(b"data")
         _, missing = coverage.collect_reports(self.root)
         self.assertFalse(any("Windows Desktop" in item for item in missing))
-        self.assertTrue(set(coverage.UNMEASURED_TARGETS).issubset(missing))
+        for group in coverage.FPTN_ROOTS:
+            self.assertTrue(any(group in item for item in missing))
         (windows / "remaining-tests/test.exec").write_bytes(b"")
         _, missing = coverage.collect_reports(self.root)
         self.assertTrue(any("Windows Desktop remaining-tests" in item for item in missing))
@@ -113,6 +115,57 @@ class AggregateTest(unittest.TestCase):
         report.write_text(json.dumps({"files": files}))
         with self.assertRaisesRegex(ValueError, "incomplete Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
+
+    def gcov(self, name, source, counts):
+        report = self.root / f"{name}.gcov.json.gz"
+        item = {
+            "line_number": 12, "function_name": "fn", "count": sum(counts),
+            "branches": [
+                {"count": value, "throw": False, "fallthrough": index == 0}
+                for index, value in enumerate(counts)
+            ],
+        }
+        with gzip.open(report, "wt") as stream:
+            json.dump({"files": [{"file": source, "lines": [item]}]}, stream)
+        return report
+
+    def test_gcov_inline_hits_union_and_ignore_test_sources(self):
+        source = "engine-fptn/src/main/cpp/src/censorship_strategy.h"
+        reports = [
+            self.gcov("first", "/checkout/" + source, [1, 0]),
+            self.gcov("second", source, [0, 1]),
+            self.gcov("test", "test-" + source, [1, 1]),
+        ]
+        measured = coverage.add_gcov_lines(reports, self.lines, self.branches, {source})
+        self.assertEqual(measured, {source})
+        self.assertEqual(self.lines, {(source, 12): [True]})
+        self.assertEqual(self.branches, {(source, 12): [(2, 2)]})
+
+    def test_gcov_inconsistent_or_invalid_reports_fail_closed(self):
+        source = "desktop/scripts/native/fptn/overlay/fptn_host_api.cpp"
+        first = self.gcov("first", source, [0, 1])
+        for counts in ([1], [], [-1, 1], [True, 1]):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                second = self.gcov("second", source, counts)
+                coverage.add_gcov_lines([first, second], self.lines, self.branches, {source})
+        self.assertFalse(self.lines)
+
+    def test_fptn_requires_all_production_sources_and_branch_reports(self):
+        for group, root in coverage.FPTN_ROOTS.items():
+            sources = sorted(root.rglob("*.cpp"))
+            self.assertEqual(len(sources), 7 if group == "fptn-android" else 2)
+            reports = [self.gcov(path.stem, str(path), [0, 1]) for path in sources]
+            with self.assertRaisesRegex(ValueError, sources[-1].name):
+                coverage.add_native_reports(group, reports[:-1], defaultdict(list), defaultdict(list))
+            if group == "fptn-android":
+                with self.assertRaisesRegex(ValueError, "censorship_strategy.h"):
+                    coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
+                for name in coverage.FPTN_INLINE_HEADERS:
+                    reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
+            coverage.add_native_reports(group, reports, self.lines, self.branches)
+            self.gcov(sources[0].stem, str(sources[0]), [])
+            with self.assertRaisesRegex(ValueError, "missing gcov branch"):
+                coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
 
     def test_exact_threshold_and_empty_denominators(self):
         lines = {i: [i < 19] for i in range(20)}
