@@ -17,9 +17,18 @@ class CoverageRegressionMatrixTest {
             VMessBean().apply { uuid = "id" } to true,
             TrojanBean().apply { password = "" } to false,
             TrojanBean().apply { password = "secret" } to true,
-            ShadowsocksBean().apply { method = ""; password = "secret" } to false,
-            ShadowsocksBean().apply { method = "aes-128-gcm"; password = "" } to false,
-            ShadowsocksBean().apply { method = "aes-128-gcm"; password = "secret" } to true,
+            ShadowsocksBean().apply {
+                method = ""
+                password = "secret"
+            } to false,
+            ShadowsocksBean().apply {
+                method = "aes-128-gcm"
+                password = ""
+            } to false,
+            ShadowsocksBean().apply {
+                method = "aes-128-gcm"
+                password = "secret"
+            } to true,
             OtherBean() to true,
         )
 
