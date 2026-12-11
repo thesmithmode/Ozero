@@ -127,6 +127,10 @@ val desktopCoverageClasses = files(
 val desktopCoverageData = files(
     layout.buildDirectory.file("jacoco/test.exec"),
     sharedRoutingUi.layout.buildDirectory.file("jacoco/jvmTest.exec"),
+    // Windows test shards contribute branches that cannot execute on the Linux coverage runner.
+    fileTree(layout.buildDirectory.dir("jacoco/windows")) {
+        include("**/*.exec")
+    },
 )
 val sharedRoutingUiTests = sharedRoutingUi.tasks.named("jvmTest")
 
