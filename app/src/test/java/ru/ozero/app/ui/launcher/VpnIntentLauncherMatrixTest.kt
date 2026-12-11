@@ -133,7 +133,8 @@ class VpnIntentLauncherMatrixTest {
     }
 
     private fun verifyPermissionOutcome(fixture: Fixture, case: PermissionCase) {
-        val shouldStart = case.mode == TrafficMode.PROXY || !case.preparedIntent ||
+        val shouldStart = case.mode == TrafficMode.PROXY ||
+            !case.preparedIntent ||
             case.permissionResult == Activity.RESULT_OK
         val expectedCalls = if (shouldStart) 1 else 0
         verify(exactly = expectedCalls) { fixture.viewModel.onVpnPermissionGranted() }
