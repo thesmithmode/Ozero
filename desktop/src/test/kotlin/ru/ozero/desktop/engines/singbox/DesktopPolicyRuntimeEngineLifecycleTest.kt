@@ -229,6 +229,4 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
             engineCloseCount++
             events += "engine:close:$id"
         }
-    }
-
 }
