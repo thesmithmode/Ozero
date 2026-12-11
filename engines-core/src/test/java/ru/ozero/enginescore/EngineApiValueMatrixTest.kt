@@ -255,9 +255,11 @@ class EngineApiValueMatrixTest {
     @Test
     fun `tun acceptor matrix dispatches file descriptors and returns either outcome`() = runTest {
         val received = mutableListOf<Int>()
-        val acceptor = TunFdAcceptor { fd ->
-            received += fd
-            if (fd < 0) TunAttachResult.Failure("invalid fd") else TunAttachResult.Success
+        val acceptor = object : TunFdAcceptor {
+            override suspend fun attachTun(tunFd: Int): TunAttachResult {
+                received += tunFd
+                return if (tunFd < 0) TunAttachResult.Failure("invalid fd") else TunAttachResult.Success
+            }
         }
 
         assertSame(TunAttachResult.Success, acceptor.attachTun(0))

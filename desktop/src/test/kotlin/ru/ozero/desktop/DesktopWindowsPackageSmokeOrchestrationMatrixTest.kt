@@ -69,6 +69,47 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
         assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
     }
 
+    @ParameterizedTest(name = "retry after {0}")
+    @MethodSource("retryableFailureNames")
+    fun `orchestration can be retried after a failed package check`(caseName: String) {
+        val case = retryableFailures().single { it.name == caseName }
+        val dependencies = FakeDependencies(temporaryDirectory).apply { failAt = case.point }
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            DesktopWindowsPackageSmoke.runWith(dependencies)
+        }
+
+        assertEquals(case.message, failure.message)
+        assertFalse(Files.exists(dependencies.outputPath))
+        dependencies.failAt = null
+
+        val stages = mutableListOf<String>()
+        DesktopWindowsPackageSmoke.runWith(dependencies, stages::add)
+
+        assertEquals(stagesThroughHev, stages)
+        assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
+        assertEquals(
+            case.expectedSteps + listOf("warp", "health", "rollback", "hev", "write"),
+            dependencies.completedSteps,
+        )
+    }
+
+    @Test
+    fun `repeated successful invocation preserves the original result marker`() {
+        val dependencies = FakeDependencies(temporaryDirectory)
+        DesktopWindowsPackageSmoke.runWith(dependencies)
+
+        assertThrows(FileAlreadyExistsException::class.java) {
+            DesktopWindowsPackageSmoke.runWith(dependencies)
+        }
+
+        assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(dependencies.outputPath))
+        assertEquals(
+            listOf("warp", "health", "rollback", "hev", "write", "warp", "health", "rollback", "hev", "write"),
+            dependencies.completedSteps,
+        )
+    }
+
     @ParameterizedTest(name = "{0}")
     @MethodSource("failureCaseNames")
     fun `orchestration stops at each failing boundary and preserves completed diagnostics`(caseName: String) {
@@ -91,6 +132,42 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
     }
 
     fun failureCaseNames(): Stream<String> = failureCases().stream().map { it.name }
+
+    fun retryableFailureNames(): Stream<String> = retryableFailures().stream().map { it.name }
+
+    private fun retryableFailures(): List<RetryableFailure> = listOf(
+        RetryableFailure(
+            "generated WARP process",
+            FailurePoint.GENERATED_WARP,
+            "generated WARP failure",
+            listOf("warp"),
+        ),
+        RetryableFailure(
+            "broker package health check",
+            FailurePoint.HEALTH_CHECK,
+            "broker health failure",
+            listOf("warp", "health"),
+        ),
+        RetryableFailure(
+            "WARP lease rollback",
+            FailurePoint.ROLLBACK,
+            "WARP rollback failure",
+            listOf("warp", "health", "rollback"),
+        ),
+        RetryableFailure(
+            "HEV package traffic",
+            FailurePoint.HEV,
+            "HEV traffic failure",
+            listOf("warp", "health", "rollback", "hev"),
+        ),
+    )
+
+    private data class RetryableFailure(
+        val name: String,
+        val point: FailurePoint,
+        val message: String,
+        val expectedSteps: List<String>,
+    )
 
     private fun failureCases(): List<FailureCase> = listOf(
         FailureCase(

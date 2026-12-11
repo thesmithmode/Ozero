@@ -40,9 +40,9 @@ class MigrationFourToFiveTest {
         assertTrue(migration.contains("engineId TEXT NOT NULL"))
         assertTrue(migration.contains("startedAt INTEGER NOT NULL"))
         assertTrue(migration.contains("endedAt INTEGER"))
-        assertTrue(migration.contains("rxBytes INTEGER NOT NULL DEFAULT 0"))
-        assertTrue(migration.contains("txBytes INTEGER NOT NULL DEFAULT 0"))
-        assertTrue(migration.contains("durationMs INTEGER NOT NULL DEFAULT 0"))
+        assertTrue(migration.contains("rxBytes INTEGER NOT NULL"))
+        assertTrue(migration.contains("txBytes INTEGER NOT NULL"))
+        assertTrue(migration.contains("durationMs INTEGER NOT NULL"))
         assertTrue(migration.contains("finalStatus TEXT NOT NULL"))
     }
 

@@ -119,7 +119,9 @@ class MainScreenIpInfoCardMatrixTest {
             composeRule.runOnIdle { peers.value = case }
             composeRule.waitForIdle()
             if (case.expected == null) {
-                composeRule.onAllNodesWithText(context.getString(R.string.engine_status_peers_title)).assertCountEquals(0)
+                composeRule
+                    .onAllNodesWithText(context.getString(R.string.engine_status_peers_title))
+                    .assertCountEquals(0)
                 composeRule.onAllNodesWithText(unavailable).assertCountEquals(0)
             } else {
                 composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_title)).assertIsDisplayed()

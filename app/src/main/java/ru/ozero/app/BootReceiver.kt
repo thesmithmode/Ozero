@@ -11,6 +11,7 @@ import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -20,6 +21,7 @@ import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
 import javax.inject.Inject
+import kotlin.coroutines.EmptyCoroutineContext
 
 @AndroidEntryPoint
 class BootReceiver : BroadcastReceiver() {
@@ -27,11 +29,12 @@ class BootReceiver : BroadcastReceiver() {
     lateinit var settingsDataStore: DataStore<Preferences>
 
     internal var coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO
+    internal var coroutineExceptionHandler: CoroutineExceptionHandler? = null
 
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val pendingResult = goAsync()
-        CoroutineScope(coroutineDispatcher).launch {
+        CoroutineScope(coroutineDispatcher + (coroutineExceptionHandler ?: EmptyCoroutineContext)).launch {
             try {
                 if (!isAutoStartEnabled(context)) return@launch
                 if (currentTrafficMode() == TrafficMode.TUN && VpnService.prepare(context) != null) {

@@ -392,5 +392,4 @@ class BackupViewModelTransitionMatrixTest {
             return count
         }
     }
-
 }

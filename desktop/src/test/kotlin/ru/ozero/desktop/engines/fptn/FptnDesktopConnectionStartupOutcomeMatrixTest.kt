@@ -142,8 +142,15 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
         throw AssertionError("FPTN did not reach $expected: ${connection.snapshot()}")
     }
 
-    private fun invokePrivate(instance: Any, name: String, parameterTypes: Array<Class<*>>, vararg args: Any): Any =
-        instance.javaClass.getDeclaredMethod(name, *parameterTypes).apply { isAccessible = true }.invoke(instance, *args)
+    private fun invokePrivate(
+        instance: Any,
+        name: String,
+        parameterTypes: Array<Class<*>>,
+        vararg args: Any,
+    ): Any =
+        instance.javaClass.getDeclaredMethod(name, *parameterTypes)
+            .apply { isAccessible = true }
+            .invoke(instance, *args)
 
     private class SessionFixture(failRouteCloseCount: Int = 0) {
         val workspace: Path = Files.createTempDirectory("ozero-fptn-startup-outcome")

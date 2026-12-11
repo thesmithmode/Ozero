@@ -5,7 +5,9 @@ import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import java.nio.file.Files
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -14,6 +16,53 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class MainPrivateHelpersTest {
+    @Test
+    fun `owned sing-box resources close engine before runtime and preserve both failures`() {
+        val events = mutableListOf<String>()
+        val engineFailure = IllegalStateException("engine")
+        val runtimeFailure = IllegalArgumentException("runtime")
+
+        val wrapper = assertThrows(IllegalStateException::class.java) {
+            invokeMainHelper(
+                "closeOwnedSingboxResources",
+                { events += "engine"; throw engineFailure },
+                { events += "runtime"; throw runtimeFailure },
+            )
+        }
+
+        assertEquals(listOf("engine", "runtime"), events)
+        assertEquals("The sing-box proxy runtime did not close cleanly", wrapper.message)
+        assertEquals(engineFailure, wrapper.cause)
+        assertEquals(listOf(runtimeFailure), engineFailure.suppressed.toList())
+    }
+
+    @Test
+    fun `owned sing-box resources close runtime even when engine close succeeds`() {
+        val events = mutableListOf<String>()
+
+        invokeMainHelper("closeOwnedSingboxResources", { events += "engine" }, { events += "runtime" })
+
+        assertEquals(listOf("engine", "runtime"), events)
+    }
+
+    @Test
+    fun `healthcheck stage appends complete stage records and tolerates write errors`() {
+        val path = Files.createTempFile("health-stage", ".log")
+        try {
+            invokeMainHelper("appendWindowsHealthcheckStage", path, "main-entered")
+            invokeMainHelper("appendWindowsHealthcheckStage", path, "service-ready")
+            assertEquals(
+                "main-entered${System.lineSeparator()}service-ready${System.lineSeparator()}",
+                Files.readString(path),
+            )
+
+            invokeMainHelper("appendWindowsHealthcheckStage", path.resolve("missing"), "ignored")
+            assertEquals(2, Files.readAllLines(path).size)
+        } finally {
+            Files.deleteIfExists(path)
+        }
+    }
+
     @Test
     fun `ByeDPI sing-box chain setup reports deterministic failure for each startup option combination`() {
         val profile = profile(1080, listOf("upstream.example"))
@@ -173,10 +222,10 @@ class MainPrivateHelpersTest {
         val ipv6Enabled: Boolean,
     )
 
-    private fun invokeMainHelper(name: String, argument: Any): Any? {
+    private fun invokeMainHelper(name: String, vararg arguments: Any): Any? {
         val owner = Class.forName("ru.ozero.desktop.MainKt")
         val method = owner.declaredMethods.single { it.name == name }
         method.isAccessible = true
-        return method.invoke(null, argument)
+        return method.invoke(null, *arguments)
     }
 }

@@ -64,6 +64,25 @@ class DesktopWindowsPackageSmokeObserverRouteRowsMatrixTest {
     }
 
     @Test
+    fun `registry snapshot distinguishes absent and installed tunnel services`() {
+        val tunnelName = "ozeroABC123456"
+        val expectedService = "AmneziaWGTunnel\$${tunnelName}"
+
+        val absentDirectory = observerDirectory()
+        val absent = withObserverRows(absentDirectory, emptyList()) {
+            DesktopWindowsPackageSmoke.warpTunnelServiceExists(tunnelName, absentDirectory)
+        }
+
+        val installedDirectory = observerDirectory()
+        val installed = withObserverRows(installedDirectory, listOf(expectedService)) {
+            DesktopWindowsPackageSmoke.warpTunnelServiceExists(tunnelName, installedDirectory)
+        }
+
+        assertEquals(false, absent)
+        assertEquals(true, installed)
+    }
+
+    @Test
     fun `package smoke preflight rejects empty route snapshots and malformed tunnel identities`() {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopWindowsPackageSmoke.routeSnapshot(emptySet())

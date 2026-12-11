@@ -15,6 +15,12 @@ class WarpEngineServiceLoadOnceSentinelTest {
         assertTrue(f.exists(), "WarpEngineService.kt не найден: $f")
         f.readText()
     }
+    private val lifecycleSource by lazy {
+        File(
+            System.getProperty("user.dir") ?: ".",
+            "src/main/java/ru/ozero/app/warp/WarpEngineServiceLifecycle.kt",
+        ).readText()
+    }
 
     @Test
     fun `ensureLibraryLoaded не держит double-checked synchronized — System loadLibrary сам идемпотентен`() {
@@ -65,19 +71,20 @@ class WarpEngineServiceLoadOnceSentinelTest {
             "Stop WARP foreground не должен удалять основной VPN notification с traffic stats.",
         )
         assertTrue(
-            source.contains("val foreground =") && source.contains("if (!foreground) stopSelf()"),
+            lifecycleSource.contains("if (!runCatching(startSession).getOrDefault(false)) stopSelf(null)"),
             "Если startForeground rejected, service обязан self-stop, иначе Android O+ убьёт его по FGS timeout.",
         )
     }
 
     @Test
     fun `WARP service releases active runtime for explicit and process teardown`() {
-        val stopSession = source.substringAfter("ACTION_STOP_SESSION ->").substringBefore("else ->")
         val onDestroy = source.substringAfter("override fun onDestroy()")
             .substringBefore("private fun startForegroundSession")
 
-        assertTrue(stopSession.contains("shutdownCoordinator.request()"))
-        assertTrue(onDestroy.contains("shutdownCoordinator.request()"))
+        assertTrue(lifecycleSource.contains("WarpEngineServiceActions.STOP_SESSION ->"))
+        assertTrue(lifecycleSource.contains("requestShutdown()"))
+        assertTrue(onDestroy.contains("lifecycle.onServiceDestroyed()"))
+        assertTrue(source.contains("requestShutdown = shutdownCoordinator::request"))
         assertTrue(source.contains("cleanup = ::stopActiveRuntime"))
         assertTrue(source.contains("activeTunHandles.releaseAll()"))
         assertTrue(source.contains("synchronized(runtimeLock)"))
@@ -116,8 +123,8 @@ class WarpEngineServiceLoadOnceSentinelTest {
         val terminate = source.substringAfter("private fun terminateCurrentProcess()")
             .substringBefore("private fun turnOffNative")
 
-        assertTrue(onUnbind.contains("shutdownCoordinator.request()"))
-        assertTrue(onUnbind.contains("stopSelf()"))
+        assertTrue(onUnbind.contains("lifecycle.onClientDisconnected()"))
+        assertTrue(lifecycleSource.contains("stopSelf(null)"))
         assertFalse(onUnbind.contains("stopActiveRuntime()"))
         assertTrue(source.contains("override fun forceTerminate() = terminateCurrentProcess()"))
         assertTrue(terminate.contains("Process.killProcess(Process.myPid())"))

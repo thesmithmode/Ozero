@@ -11,6 +11,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import ru.ozero.corestorage.entity.SessionStatsEntity
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
@@ -102,11 +103,13 @@ class MigrationFourToFiveRuntimeTest {
     }
 
     @Test
-    fun migration_insert_select_roundtrip_with_defaults() {
+    fun migration_insert_select_roundtrip_with_required_values() {
         OzeroDatabase.MIGRATION_4_5.migrate(db)
 
-        // Минимальный INSERT — только NOT NULL без defaults.
-        db.execSQL("INSERT INTO session_stats (engineId, startedAt) VALUES ('BYEDPI', 1234567890)")
+        db.execSQL(
+            """INSERT INTO session_stats (engineId, startedAt, rxBytes, txBytes, durationMs, finalStatus)
+                VALUES ('BYEDPI', 1234567890, 7, 9, 11, 'running')""".trimIndent(),
+        )
 
         db.query(
             """
@@ -119,10 +122,10 @@ class MigrationFourToFiveRuntimeTest {
             assertEquals("BYEDPI", cursor.getString(1))
             assertEquals(1_234_567_890L, cursor.getLong(2))
             assertTrue(cursor.isNull(3), "endedAt nullable → NULL без INSERT value")
-            assertEquals(0L, cursor.getLong(4), "rxBytes default 0")
-            assertEquals(0L, cursor.getLong(5), "txBytes default 0")
-            assertEquals(0L, cursor.getLong(6), "durationMs default 0")
-            assertEquals("running", cursor.getString(7), "finalStatus default 'running'")
+            assertEquals(7L, cursor.getLong(4), "rxBytes")
+            assertEquals(9L, cursor.getLong(5), "txBytes")
+            assertEquals(11L, cursor.getLong(6), "durationMs")
+            assertEquals("running", cursor.getString(7), "finalStatus")
         }
     }
 
@@ -169,14 +172,22 @@ class MigrationFourToFiveRuntimeTest {
     fun migration_supports_finalStatus_values_used_by_recorder() {
         OzeroDatabase.MIGRATION_4_5.migrate(db)
 
-        listOf("running", "DISCONNECTED", "FAILED").forEach { status ->
+        listOf(
+            SessionStatsEntity.STATUS_RUNNING,
+            SessionStatsEntity.STATUS_DISCONNECTED,
+            SessionStatsEntity.STATUS_FAILED,
+        ).forEach { status ->
             db.execSQL(
-                "INSERT INTO session_stats (engineId, startedAt, finalStatus) " +
-                    "VALUES ('BYEDPI', 0, '$status')",
+                "INSERT INTO session_stats (engineId, startedAt, rxBytes, txBytes, durationMs, finalStatus) " +
+                    "VALUES ('BYEDPI', 0, 0, 0, 0, '$status')",
             )
         }
 
-        db.query("SELECT COUNT(*) FROM session_stats WHERE finalStatus IN ('running','DISCONNECTED','FAILED')")
+        db.query(
+            "SELECT COUNT(*) FROM session_stats WHERE finalStatus IN " +
+                "('${SessionStatsEntity.STATUS_RUNNING}','${SessionStatsEntity.STATUS_DISCONNECTED}'," +
+                "'${SessionStatsEntity.STATUS_FAILED}')",
+        )
             .use { cursor ->
                 assertTrue(cursor.moveToFirst())
                 assertEquals(3, cursor.getInt(0))

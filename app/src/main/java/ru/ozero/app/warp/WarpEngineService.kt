@@ -13,7 +13,6 @@ import org.amnezia.awg.ProxyGoBackend
 import org.amnezia.awg.backend.SocketProtector
 import ru.ozero.commonvpn.OzeroNotificationFactory
 import ru.ozero.enginewarp.IWarpEngineProcess
-import ru.ozero.enginewarp.WarpEngineServiceActions
 import ru.ozero.enginewarp.WarpTurnOnResult
 
 class WarpEngineService : Service() {
@@ -23,24 +22,21 @@ class WarpEngineService : Service() {
         cleanup = ::stopActiveRuntime,
         terminateProcess = ::terminateCurrentProcess,
     )
+    private val lifecycle by lazy {
+        WarpEngineServiceLifecycle(
+            startSession = { startForegroundSession() },
+            requestShutdown = shutdownCoordinator::request,
+            leaveForeground = ::leaveForeground,
+            stopSelf = { startId -> if (startId == null) stopSelf() else stopSelf(startId) },
+            notSticky = START_NOT_STICKY,
+        )
+    }
 
     @Volatile private var proxyStarted = false
     private var lastRuntimeStopElapsedMs = NO_RUNTIME_STOP
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        return when (intent?.action) {
-            ACTION_START_SESSION -> startForegroundSession()
-            ACTION_STOP_SESSION -> {
-                shutdownCoordinator.request()
-                leaveForeground()
-                stopSelf(startId)
-                START_NOT_STICKY
-            }
-            else -> {
-                stopSelf(startId)
-                START_NOT_STICKY
-            }
-        }
+        return lifecycle.onStartCommand(intent?.action, startId)
     }
 
     private val binder = object : IWarpEngineProcess.Stub() {
@@ -168,22 +164,18 @@ class WarpEngineService : Service() {
     override fun onBind(intent: Intent): IBinder = binder
 
     override fun onUnbind(intent: Intent?): Boolean {
-        shutdownCoordinator.request()
-        leaveForeground()
-        stopSelf()
+        lifecycle.onClientDisconnected()
         return false
     }
 
     override fun onDestroy() {
-        shutdownCoordinator.request()
-        leaveForeground()
+        lifecycle.onServiceDestroyed()
         super.onDestroy()
     }
 
-    private fun startForegroundSession(): Int {
+    private fun startForegroundSession(): Boolean {
         val foreground = OzeroNotificationFactory(this).enterForeground(this)
-        if (!foreground) stopSelf()
-        return START_NOT_STICKY
+        return foreground
     }
 
     private fun leaveForeground() {
@@ -276,8 +268,6 @@ class WarpEngineService : Service() {
 
     private companion object {
         const val TAG = "WarpEngineService"
-        const val ACTION_START_SESSION = WarpEngineServiceActions.START_SESSION
-        const val ACTION_STOP_SESSION = WarpEngineServiceActions.STOP_SESSION
         const val CLEANUP_ATTEMPTS = 2
         const val RUNTIME_RESTART_COOLDOWN_MS = 300L
         const val NO_RUNTIME_STOP = -1L
