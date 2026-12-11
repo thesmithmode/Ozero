@@ -29,51 +29,66 @@ class TelegramWssProxyRaceCoverageTest {
             upstream.soTimeout = 3000
             val executor = Executors.newSingleThreadExecutor()
             try {
-                val server = executor.submit(Callable {
-                    upstream.accept().use { socket ->
-                        socket.soTimeout = 3000
-                        val input = DataInputStream(socket.getInputStream())
-                        val greeting = ByteArray(3).also { input.readFully(it) }
-                        assertContentEquals(byteArrayOf(5, 1, 0), greeting)
-                        socket.getOutputStream().write(byteArrayOf(5, 0))
-                        val request = ByteArray(10).also { input.readFully(it) }
-                        assertArrayEquals(
-                            byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 41, 1, 187.toByte()),
-                            request,
-                        )
-                        socket.getOutputStream().write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 1))
-                        assertArrayEquals(header, ByteArray(header.size).also { input.readFully(it) })
-                        assertArrayEquals(packet, ByteArray(packet.size).also { input.readFully(it) })
-                        socket.getOutputStream().apply {
-                            write(response)
-                            flush()
-                        }
-                    }
-                })
-
-                TelegramWssProxy(ThrowingFactory(), WarpSocksRelay(upstream.localPort)) {}.use { proxy ->
-                    Socket(loopback, proxy.start()).use { client ->
-                        client.soTimeout = 3000
-                        val input = DataInputStream(client.getInputStream())
-                        client.getOutputStream().apply {
-                            write(socksRequest())
-                            flush()
-                        }
-                        assertArrayEquals(
-                            byteArrayOf(5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0),
-                            ByteArray(12).also { input.readFully(it) },
-                        )
-                        client.getOutputStream().apply {
-                            write(header)
-                            write(packet)
-                            flush()
-                        }
-                        assertArrayEquals(response, ByteArray(response.size).also { input.readFully(it) })
-                    }
-                }
+                val server = executor.submit(Callable { serveWarp(upstream, header, packet, response) })
+                exchangeWithProxy(upstream.localPort, header, packet, response)
                 server.get(5, TimeUnit.SECONDS)
             } finally {
                 executor.shutdownNow()
+            }
+        }
+    }
+
+    private fun serveWarp(
+        upstream: ServerSocket,
+        header: ByteArray,
+        packet: ByteArray,
+        response: ByteArray,
+    ) {
+        upstream.accept().use { socket ->
+            socket.soTimeout = 3000
+            val input = DataInputStream(socket.getInputStream())
+            val greeting = ByteArray(3).also { input.readFully(it) }
+            assertContentEquals(byteArrayOf(5, 1, 0), greeting)
+            socket.getOutputStream().write(byteArrayOf(5, 0))
+            val request = ByteArray(10).also { input.readFully(it) }
+            assertArrayEquals(
+                byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 41, 1, 187.toByte()),
+                request,
+            )
+            socket.getOutputStream().write(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1, 0, 1))
+            assertArrayEquals(header, ByteArray(header.size).also { input.readFully(it) })
+            assertArrayEquals(packet, ByteArray(packet.size).also { input.readFully(it) })
+            socket.getOutputStream().apply {
+                write(response)
+                flush()
+            }
+        }
+    }
+
+    private fun exchangeWithProxy(
+        upstreamPort: Int,
+        header: ByteArray,
+        packet: ByteArray,
+        response: ByteArray,
+    ) {
+        TelegramWssProxy(ThrowingFactory(), WarpSocksRelay(upstreamPort)) {}.use { proxy ->
+            Socket(loopback, proxy.start()).use { client ->
+                client.soTimeout = 3000
+                val input = DataInputStream(client.getInputStream())
+                client.getOutputStream().apply {
+                    write(socksRequest())
+                    flush()
+                }
+                assertArrayEquals(
+                    byteArrayOf(5, 0, 5, 0, 0, 1, 0, 0, 0, 0, 0, 0),
+                    ByteArray(12).also { input.readFully(it) },
+                )
+                client.getOutputStream().apply {
+                    write(header)
+                    write(packet)
+                    flush()
+                }
+                assertArrayEquals(response, ByteArray(response.size).also { input.readFully(it) })
             }
         }
     }
