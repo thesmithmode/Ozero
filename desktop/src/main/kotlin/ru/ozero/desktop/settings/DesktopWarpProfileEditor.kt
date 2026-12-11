@@ -14,8 +14,7 @@ internal fun editDesktopWarpProfile(
     val name = draft.name.trim()
     if (draft.slotId != slot.id) return null
 
-    if (!hasRequiredFields(draft) ||
-        !validNumericFields(draft) ||
+    if (!hasRequiredFieldsAndValidNumbers(draft) ||
         !validAddressFamilies(draft) ||
         !isSafeDesktopWarpProfileName(name)
     ) {
@@ -39,6 +38,9 @@ internal fun editDesktopWarpProfile(
         null
     }
 }
+
+private fun hasRequiredFieldsAndValidNumbers(draft: WarpEditDraft): Boolean =
+    hasRequiredFields(draft) && validNumericFields(draft)
 
 private fun validAddressFamilies(draft: WarpEditDraft): Boolean = try {
     RouteInputs.addressPrefix(draft.addressV4.trim()).address.family == 4 &&
