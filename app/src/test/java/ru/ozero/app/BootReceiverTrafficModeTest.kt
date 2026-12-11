@@ -3,6 +3,7 @@ package ru.ozero.app
 import android.app.Application
 import android.content.Intent
 import android.content.IntentFilter
+import android.net.Uri
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
@@ -149,7 +150,8 @@ class BootReceiverTrafficModeTest {
 
     private fun sendBroadcastTo(receiver: BootReceiver, app: Application, intent: Intent) {
         (app as BootReceiverTestApplication).store = receiver.settingsDataStore
-        val filter = IntentFilter(intent.action)
+        val filter = IntentFilter(intent.action).apply { addDataScheme("ozero-test") }
+        intent.data = Uri.parse("ozero-test://boot-receiver")
         ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         try {
             app.sendBroadcast(intent)

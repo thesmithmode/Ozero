@@ -16,8 +16,12 @@ class ExchangeContext {
 class NetworkInterface {
     lateinit var name: String
     lateinit var addresses: StringIterator
+    @get:JvmName("getDNSServer")
+    @set:JvmName("setDNSServer")
     lateinit var dnsServer: StringIterator
     var index = 0
+    @get:JvmName("getMTU")
+    @set:JvmName("setMTU")
     var mtu = 0
     var type = -1
     var flags = 0

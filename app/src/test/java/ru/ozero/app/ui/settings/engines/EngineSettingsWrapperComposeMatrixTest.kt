@@ -9,11 +9,11 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -74,7 +74,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(connectFirst).assertIsDisplayed()
         composeRule.onNodeWithText(sharedTraffic).performClick()
-        assert(sharedTrafficCalls.size == 1)
+        assertEquals(1, sharedTrafficCalls.size)
 
         composeRule.runOnIdle {
             locationState.value = UrnetworkSettingsUiState.Ready(
@@ -90,7 +90,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_location_best_available)).assertIsDisplayed()
         composeRule.onAllNodesWithText(connectFirst).assertCountEquals(0)
         composeRule.onNodeWithText(sharedTraffic).performClick()
-        assert(sharedTrafficCalls.size == 2)
+        assertEquals(2, sharedTrafficCalls.size)
 
         composeRule.runOnIdle { insufficientBalance.value = true }
         composeRule.waitForIdle()
@@ -124,9 +124,11 @@ class EngineSettingsWrapperComposeMatrixTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val addButton = composeRule.onNodeWithTag("singbox_add_button")
         composeRule.onNodeWithTag("singbox_ping_all_button").assertIsNotEnabled()
-        addButton.performScrollTo().performClick()
+        addButton.assertIsDisplayed().performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithTag("singbox_add_group_name").assertIsDisplayed()
 
         composeRule.runOnIdle {
@@ -135,22 +137,25 @@ class EngineSettingsWrapperComposeMatrixTest {
                 addGroupError = "invalid_url",
             )
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error_invalid_url)).assertIsDisplayed()
+        composeRule.mainClock.advanceTimeBy(500L)
+        val invalidUrl = app.getString(R.string.singbox_refresh_error_invalid_url)
+        composeRule.onNodeWithText(invalidUrl).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_cancel)).performClick()
+        composeRule.mainClock.advanceTimeBy(500L)
+        composeRule.onNodeWithTag("singbox_add_group_name").assertDoesNotExist()
         composeRule.runOnIdle {
             state.value = state.value.copy(
-                showAddGroupDialog = false,
                 addGroupError = null,
                 groups = listOf(SubscriptionGroup(id = 9, name = "Matrix group", lastRefreshErrorCode = "invalid_url")),
                 expandedGroupId = 9,
                 groupRefreshErrors = mapOf(9L to "invalid_url"),
             )
         }
-        composeRule.waitForIdle()
+        composeRule.mainClock.advanceTimeBy(500L)
         composeRule.onNodeWithText("Matrix group").assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error_invalid_url)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.singbox_group_status_error, invalidUrl)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error, invalidUrl)).assertIsDisplayed()
         composeRule.onNodeWithTag("singbox_advanced_settings_button").performClick()
-        assert(advancedCalls == 1)
+        assertEquals(1, advancedCalls)
     }
 }
