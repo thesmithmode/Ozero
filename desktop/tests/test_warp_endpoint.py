@@ -51,6 +51,7 @@ class ExtractedWarpEndpointValidationTest(WarpEndpointValidationTest):
         cases = (
             (None, "endpoint is invalid"),
             ("[2001:db8::8", "endpoint is invalid"),
+            ("[2001:db8::8]2408", "endpoint is invalid"),
             ("2001:db8::8:2408", "resolved numeric address"),
         )
         for endpoint, message in cases:
