@@ -2,6 +2,7 @@ package ru.ozero.enginewarp
 
 import io.mockk.every
 import io.mockk.mockk
+import java.io.DataInputStream
 import java.net.ServerSocket
 import java.util.concurrent.atomic.AtomicReference
 import kotlin.concurrent.thread
@@ -30,7 +31,7 @@ class EngineWarpSocksProbeBehaviorTest {
             try {
                 server.accept().use { socket ->
                     val greeting = ByteArray(3)
-                    socket.getInputStream().readFully(greeting)
+                    DataInputStream(socket.getInputStream()).readFully(greeting)
                     acceptedGreeting.set(greeting)
                     socket.getOutputStream().write(byteArrayOf(0x05, 0x00))
                     socket.getOutputStream().flush()

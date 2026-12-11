@@ -98,19 +98,20 @@ class MasterDnsSocksPayloadProbeCoverageTest {
         }
     }
 
-    private fun socksConnectReply(
-        version: Int = 0x05,
-        reply: Int = 0x00,
-        atyp: Int = 0x01,
-        body: ByteArray = byteArrayOf(127, 0, 0, 1, 0, 80),
-    ): ByteArray = byteArrayOf(version.toByte(), reply.toByte(), 0x00, atyp.toByte()) + body
+}
 
-    private fun java.io.InputStream.readFully(buffer: ByteArray) {
-        var offset = 0
-        while (offset < buffer.size) {
-            val read = read(buffer, offset, buffer.size - offset)
-            if (read < 0) throw IOException("eof")
-            offset += read
-        }
+private fun socksConnectReply(
+    version: Int = 0x05,
+    reply: Int = 0x00,
+    atyp: Int = 0x01,
+    body: ByteArray = byteArrayOf(127, 0, 0, 1, 0, 80),
+): ByteArray = byteArrayOf(version.toByte(), reply.toByte(), 0x00, atyp.toByte()) + body
+
+private fun java.io.InputStream.readFully(buffer: ByteArray) {
+    var offset = 0
+    while (offset < buffer.size) {
+        val read = read(buffer, offset, buffer.size - offset)
+        if (read < 0) throw IOException("eof")
+        offset += read
     }
 }

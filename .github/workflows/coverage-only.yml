@@ -78,6 +78,27 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+  native-c:
+    name: ByeDPI native C line and branch coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run host C coverage fixtures for first-party JNI sources
+        run: bash engine-byedpi/src/test/native/run-host-coverage.sh coverage-native
+      - name: Upload native C gcov JSON reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-native
+          path: coverage-native/**/*.gcov.json.gz
+          if-no-files-found: warn
+          retention-days: 7
+
   android:
     name: Android module line and branch coverage >= 95%
     runs-on: ubuntu-latest
@@ -196,6 +217,11 @@ jobs:
           name: coverage-android
           path: |
             **/build/reports/jacoco/**
+            **/build/jacoco/**
+            **/build/intermediates/javac/**/classes/**
+            **/build/tmp/kotlin-classes/debug/**
+            **/build/classes/kotlin/main/**
+            **/build/classes/java/main/**
             **/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
@@ -264,6 +290,11 @@ jobs:
           name: coverage-gfvpn
           path: |
             engine-gfvpn/build/reports/jacoco/**
+            engine-gfvpn/build/jacoco/**
+            engine-gfvpn/build/intermediates/javac/**/classes/**
+            engine-gfvpn/build/tmp/kotlin-classes/debug/**
+            engine-gfvpn/build/classes/kotlin/main/**
+            engine-gfvpn/build/classes/java/main/**
             engine-gfvpn/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
@@ -279,6 +310,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Stage sing-box Linux runtime for Desktop coverage tests
+        run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
       - name: Run desktop Kotlin tests and enforce JaCoCo thresholds
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
@@ -311,6 +344,32 @@ jobs:
           name: coverage-desktop
           path: |
             desktop/**/build/reports/jacoco/**
+            desktop/**/build/jacoco/**
+            desktop/**/build/classes/**
+            shared-routing-ui/build/jacoco/**
+            shared-routing-ui/build/classes/**
             desktop/**/build/test-results/**
           if-no-files-found: warn
           retention-days: 7
+
+  whole-repository-coverage:
+    name: Whole-repository line and branch coverage summary
+    if: always()
+    needs: [android, gfvpn, desktop, python-helper, native-c]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage-artifacts
+          merge-multiple: false
+          if-no-artifact-found: warn
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download JaCoCo CLI for execution-data merge
+        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.12/org.jacoco.cli-0.8.12-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+      - name: Print whole-repository coverage or an explicit incomplete status
+        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --jacoco-cli /tmp/jacococli.jar

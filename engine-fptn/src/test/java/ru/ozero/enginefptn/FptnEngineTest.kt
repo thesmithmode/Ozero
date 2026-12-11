@@ -758,7 +758,7 @@ class FptnEngineTest {
         assertTrue(failure.reason.contains("ownership transfer failed"))
         assertTrue(attachAborted)
         assertEquals(listOf(11L), ws.destroyedHandles)
-        assertEquals(null, engine.getPrivate("_pfd"))
+        assertNull(engine.getPrivate("_pfd"))
     }
 
     @Test
@@ -1808,6 +1808,10 @@ class FptnEngineTest {
         }
         return predicate()
     }
+
+    private fun Any.getPrivate(name: String): Any? = javaClass.getDeclaredField(name).apply {
+        isAccessible = true
+    }.get(this)
 
     private fun Any.setPrivate(name: String, value: Any?) {
         val field = javaClass.getDeclaredField(name)

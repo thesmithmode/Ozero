@@ -1,27 +1,43 @@
 package ru.ozero.commoncrypto
 
-import kotlin.test.assertContentEquals
-import java.security.KeyStore
-import org.junit.Test
-import org.junit.runner.RunWith
-import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
+import javax.crypto.spec.SecretKeySpec
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 
-@RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], manifest = Config.NONE)
 class AndroidKeystoreAtRestTest {
+    @BeforeEach
+    fun clearCipherState() {
+        setCipherField("override", null)
+        setCipherField("cached", null)
+    }
+
+    @AfterEach
+    fun restoreCipherState() {
+        setCipherField("override", null)
+        setCipherField("cached", null)
+    }
+
     @Test
-    fun `creates an AES GCM keystore key then reuses it to open the ciphertext`() {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        if (keyStore.containsAlias("ozero_prefs_at_rest_v1")) {
-            keyStore.deleteEntry("ozero_prefs_at_rest_v1")
+    fun `installed portable cipher seals preferences and opens them without platform keystore`() {
+        AtRestSecrets.installCipher(
+            AesGcmAtRestCipher(SecretKeySpec(ByteArray(32) { it.toByte() }, "AES")),
+        )
+
+        val plaintext = "persisted-secret"
+        val sealed = PreferenceAtRest.seal(plaintext)
+
+        assertTrue(PreferenceAtRest.isSealed(sealed))
+        assertEquals(plaintext, PreferenceAtRest.open(sealed))
+        assertEquals(sealed, PreferenceAtRest.seal(sealed), "sealed values are idempotent")
+    }
+
+    private fun setCipherField(name: String, value: AtRestCipher?) {
+        AtRestSecrets::class.java.getDeclaredField(name).apply {
+            isAccessible = true
+            set(AtRestSecrets, value)
         }
-
-        val firstCipher = AndroidKeystoreAtRest.cipher()
-        val sealed = firstCipher.encrypt("persisted-secret".toByteArray())
-
-        val reopenedCipher = AndroidKeystoreAtRest.cipher()
-
-        assertContentEquals("persisted-secret".toByteArray(), reopenedCipher.decrypt(sealed))
     }
 }

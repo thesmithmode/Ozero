@@ -69,8 +69,8 @@ class DohResolverCoverageMatrixTest {
     fun `default OkHttp client applies the requested connect and call timeouts`() {
         val client = DohResolver.defaultClient(timeoutMs = 321L)
 
-        assertEquals(321L, client.connectTimeoutMillis().toLong())
-        assertEquals(321L, client.callTimeoutMillis().toLong())
+        assertEquals(321, client.connectTimeoutMillis)
+        assertEquals(321, client.callTimeoutMillis)
     }
 
     private fun dnsResponse(qtype: Int, rdata: ByteArray): ByteArray = buildList<Byte> {
