@@ -3,6 +3,7 @@ package ru.ozero.engineopera
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -267,5 +268,29 @@ class OperaEngineTest {
         assertEquals(ProbeResult.Failure("Opera session changed"), plugin.probe())
         assertTrue(plugin.exitNodeStrategy(12000) is ExitNodeStrategy.Unavailable)
         assertEquals(2, checks)
+    }
+
+    @Test
+    fun `active tunnel reports DNS failure and skips DNS after process exit`() = runTest {
+        val process = FakeProcess()
+        val outage = IOException("DNS transport interrupted")
+        var probes = 0
+        val plugin = engine(
+            launcher = OperaProxyLauncher { _, _ -> process },
+            dnsProbe = { if (++probes > 1) throw outage },
+        )
+        assertEquals(0L, plugin.stats().first().connectedSince)
+        try {
+            assertEquals(StartResult.Success(12000), plugin.start(EngineConfig.Opera(), Upstream.None))
+            assertEquals(TunAttachResult.Success, plugin.attachTun(42))
+            assertTrue(plugin.stats().first().connectedSince > 0L)
+            assertEquals(ProbeResult.Failure("Opera routed DNS unavailable: IOException", cause = outage), plugin.probe())
+            process.alive = false
+            assertEquals(ProbeResult.Failure("opera process unavailable"), plugin.probe())
+            assertEquals(2, probes)
+        } finally {
+            plugin.stop()
+        }
+        assertEquals(0L, plugin.stats().first().connectedSince)
     }
 }
