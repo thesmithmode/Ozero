@@ -1,0 +1,58 @@
+import org.gradle.api.GradleException
+import org.gradle.api.tasks.TaskProvider
+import org.gradle.api.tasks.testing.Test
+import org.gradle.testing.jacoco.tasks.JacocoReport
+
+gradle.projectsEvaluated {
+    gradle.rootProject.allprojects.each { project ->
+        def tasks = project.tasks
+        def report = tasks.findByName('jacocoTestReport')
+        if (!(report instanceof JacocoReport)) return
+        def tests = tasks.findByName('testDebugUnitTest') ?: tasks.findByName('test')
+        if (!(tests instanceof Test)) return
+
+        def buildDir = project.layout.buildDirectory.get().asFile
+        def exec = new File(buildDir, "jacoco/${tests.name}.exec")
+        def xml = report.reports.xml.outputLocation.get().asFile
+        def gate = tasks.named('jacocoTestCoverageVerification')
+
+        // An ordering edge survives a failed test under --continue. Keep every other prerequisite.
+        report.setDependsOn(report.dependsOn.findAll { dependency ->
+            dependency != tests.name && dependency != tests &&
+                !(dependency instanceof TaskProvider && dependency.name == tests.name)
+        })
+        tests.outputs.upToDateWhen { false }
+        report.mustRunAfter(tests)
+        report.executionData.setFrom(exec)
+        gate.configure { verification -> verification.executionData.setFrom(exec) }
+
+        def inputsReady = tasks.register('validateJacocoRunInputs') { check ->
+            check.mustRunAfter(tests)
+            check.dependsOn(report.classDirectories.buildDependencies)
+            check.doLast {
+                if (!tests.state.executed || tests.state.skipped || !exec.isFile() || exec.length() == 0) {
+                    throw new GradleException("Missing fresh JaCoCo data from ${tests.path}: ${exec}")
+                }
+                if (!report.classDirectories.asFileTree.files.any { it.name.endsWith('.class') }) {
+                    throw new GradleException("No production classes for ${report.path}")
+                }
+            }
+        }
+        report.dependsOn(inputsReady)
+        report.doLast {
+            if (!xml.isFile() || xml.length() == 0) {
+                throw new GradleException("Missing JaCoCo XML from ${report.path}: ${xml}")
+            }
+        }
+
+        gradle.taskGraph.whenReady { graph ->
+            if (!graph.hasTask(report)) return
+            if (!graph.hasTask(tests)) {
+                throw new GradleException("${report.path} requires an explicit ${tests.path} in this run")
+            }
+            project.delete(project.fileTree(buildDir) {
+                include 'jacoco/*.exec', 'outputs/unit_test_code_coverage/**/*.exec'
+            }, new File(buildDir, 'reports/jacoco'))
+        }
+    }
+}

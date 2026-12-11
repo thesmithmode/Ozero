@@ -276,6 +276,84 @@ class AggregateTest(unittest.TestCase):
         lines[0] = [False]
         self.assertEqual(coverage.check_totals(lines, branches), 1)
 
+    def test_jacoco_source_inventory_uses_packages_and_detects_missing_executable_bodies(self):
+        src = self.root / "example/src/main/kotlin/moved"
+        src.mkdir(parents=True)
+        for name, body in {
+            "Contract.kt": 'interface Contract { fun load(): Int }',
+            "Marker.kt": 'typealias Marker = String\nconst val HELP = "fun load() = 0"',
+            "Simple.java": 'interface Simple { int get(); /* int value() { return 1; } */ }',
+            "Logic.kt": 'interface Logic { fun value(): Int = 42 }',
+            "Real.java": 'class Real { int read() { return 1; } }',
+            "New.kt": 'fun compute(value: Int) = value * 2',
+        }.items():
+            (src / name).write_text("package actual.pkg;\n" + body)
+        tests = self.root / "example/src/test/java"
+        tests.mkdir(parents=True)
+        (tests / "Test.kt").write_text("fun test() = true")
+        report = self.root / "report.xml"
+        report.write_text(
+            '<report><package name="actual/pkg"><sourcefile name="Logic.kt"/>'
+            '<sourcefile name="Real.java"><line nr="2" ci="0"/></sourcefile></package></report>'
+        )
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        self.assertEqual(len(sources), 6)
+        self.assertEqual(sources["actual/pkg/Real.java"], src / "Real.java")
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertEqual(len(missing), 2)
+        self.assertIn("Logic.kt", missing[0])
+        self.assertIn("New.kt", missing[1])
+
+        duplicate = self.root / "other/src/commonMain/kotlin/New.kt"
+        duplicate.parent.mkdir(parents=True)
+        duplicate.write_text("package actual.pkg\nfun other() = false")
+        coverage.production_sources(self.root, missing)
+        self.assertIn("Ambiguous JaCoCo source actual/pkg/New.kt", missing[-1])
+
+    def test_jacoco_recovers_unexecuted_implementation_once_and_filters_bridge(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        source = self.root / "example/src/main/java/api/Routes.java"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "package api;\n"
+            "public interface Routes<T> {\n"
+            "  T select(boolean fast);\n"
+            "  final class DefaultImpls implements Routes<String> {\n"
+            "    public String select(boolean fast) { return fast ? \"fast\" : \"slow\"; }\n"
+            "  }\n"
+            "}\n"
+        )
+        generated = self.root / "Generated.java"
+        generated.write_text("package api; class Generated { int value() { return 2; } }")
+        for group in ("android", "desktop"):
+            classes = self.root / f"coverage-{group}/example/build/classes/java/main"
+            classes.mkdir(parents=True)
+            subprocess.run(["javac", "-g", "-d", str(classes), str(source), str(generated)], check=True)
+        execution = self.root / "empty.exec"
+        execution.touch()
+        missing = []
+        known = {"api/Routes"}
+        sources = coverage.production_sources(self.root, missing)
+        recovered = coverage.additional_production_classes(
+            self.root, sources, known, cli, execution, self.root, missing,
+        )
+        self.assertEqual(recovered, {"api/Routes$DefaultImpls"})
+        staged = self.root / "staged"
+        coverage.stage_production_classes(self.root, known | recovered, {}, staged, missing)
+        report = coverage.create_merged_jacoco_report(
+            cli, execution, staged, [], self.root / "merged.xml", missing,
+        )
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertFalse(missing)
+        self.assertEqual(coverage.jacoco_classes(report), (known | recovered, recovered, set()))
+        coverage.add_jacoco_lines(report, self.lines, self.branches)
+        self.assertEqual(self.branches[("api/Routes.java", 5)], [(0, 2)])
+        methods = ET.parse(report).findall(".//class/method[@name='select']")
+        self.assertEqual([m.get("desc") for m in methods], ["(Z)Ljava/lang/String;"])
+
     def test_jacoco_stages_only_executed_variant_and_rejects_lost_hits(self):
         for group in ("android", "desktop"):
             file = self.root / f"coverage-{group}/build/classes/kotlin/main/pkg/Foo.class"
@@ -305,6 +383,74 @@ class AggregateTest(unittest.TestCase):
         hits = coverage.production_hits(Path("cli"), inputs, missing)
         self.assertEqual(hits, {"pkg/Foo": {"1111111111111111", "4444444444444444"}})
         self.assertEqual(missing, ["JaCoCo Windows: no production hits"])
+
+    def test_jacoco_javac_unit_test_cannot_supply_a_missing_production_class(self):
+        base = self.root / "coverage-gfvpn/module/build/intermediates/javac"
+        for variant in ("debug", "debugUnitTest"):
+            (base / variant / "compile/classes").mkdir(parents=True)
+        (base / "debugUnitTest/compile/classes/Entry.class").write_bytes(b"test")
+        missing = []
+        coverage.stage_production_classes(self.root, {"Entry"}, {}, self.root / "out", missing)
+        self.assertIn("Production class file missing", missing[0])
+        self.assertFalse((self.root / "out/Entry.class").exists())
+
+    @patch.object(coverage, "exec_class_ids")
+    def test_jacoco_verifies_shadow_origin_and_keeps_unexecuted_original(self, inspect):
+        name = "hev/htproxy/TProxyService"
+        _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
+        test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
+        shadow = f"{test}${suffix}"
+        test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
+                                "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
+
+        def fixture(base, cls):
+            path = base / (cls + ".class")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(cls.encode())
+            return coverage.jacoco_id(path)
+
+        original = fixture(self.root / directory, name)
+        other = "pkg/Other"
+        records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
+                   name: {shadow_id}, other: {fixture(self.root / directory, other)}}
+        with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
+            for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
+                         "wrong_original", "no_real_hits"):
+                with self.subTest(case=case):
+                    ids = {key: value.copy() for key, value in records.items()}
+                    if case == "both":
+                        ids[name].add(original)
+                    if case == "unknown":
+                        ids[name].add("0000000000000001")
+                    if case == "wrong_test":
+                        ids.pop(test)
+                    if case == "wrong_shadow":
+                        ids[shadow] = {"0000000000000002"}
+                    if case == "no_real_hits":
+                        ids.pop(other)
+                    if case == "wrong_original":
+                        (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
+                    else:
+                        fixture(self.root / directory, name)
+                    inspect.return_value = ids
+                    label = "Android" if case == "foreign" else "GFVPN"
+                    missing, raw = [], {}
+                    hits = coverage.production_hits(
+                        Path("cli"), [(label, Path("input"), {name, other})], missing,
+                        root=self.root, raw=raw, measured={name, other},
+                    )
+                    self.assertIn(shadow_id, raw[name])
+                    out = self.root / case
+                    incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
+                    if case in ("shadow", "both", "no_real_hits"):
+                        self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
+                        self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
+                        self.assertFalse(incompatible)
+                        self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
+                                         if case == "no_real_hits" else [])
+                    else:
+                        self.assertEqual(incompatible, {name})
+                        self.assertIn("incompatible", missing[0])
 
     def test_jacoco_rejects_missing_lines_and_lost_branches_with_same_class_names(self):
         source = self.root / "source.xml"

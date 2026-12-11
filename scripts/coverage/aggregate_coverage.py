@@ -237,16 +237,62 @@ def jacoco_id(path: Path) -> str:
     return f"{crc:016x}"
 
 
+# Robolectric rewrites these JNI entry points in GfVpnTunNativeBoundaryTest.
+# Pin both bytecodes, not just class names. A rebuild that changes either CRC
+# requires fresh evidence before its execution data can be classified.
+GFVPN_SHADOWS = {
+    # original ID, instrumented ID, shadow suffix, production artifact path
+    "hev/htproxy/TProxyService": (
+        "e720d23cbf15986f", "3a7d665f0402b880", "Mapped",
+        "coverage-gfvpn/engine-gfvpn/build/intermediates/javac/debug/compileDebugJavaWithJavac/classes",
+    ),
+    "hev/TProxyService": (
+        "2ae16d0efc27a175", "1f202021e1352180", "Legacy",
+        "coverage-android/common-vpn/build/tmp/kotlin-classes/debug",
+    ),
+}
+
+
+def verified_gfvpn_shadows(root: Path, ids: dict[str, set[str]]) -> dict[str, str]:
+    tests = root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
+                    "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
+    test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
+
+    def executed(name: str) -> bool:
+        path = tests / (name + ".class")
+        return path.is_file() and ids.get(name) == {jacoco_id(path)}
+
+    verified = {}
+    for name, (original, instrumented, suffix, directory) in GFVPN_SHADOWS.items():
+        path = root / directory / (name + ".class")
+        if (instrumented in ids.get(name, set()) and path.is_file() and jacoco_id(path) == original
+                and executed(test) and executed(f"{test}${suffix}")):
+            verified[name] = instrumented
+    return verified
+
+
 def production_hits(
-    cli: Path, inputs: list[tuple[str, Path | None, set[str]]], missing: list[str]
+    cli: Path, inputs: list[tuple[str, Path | None, set[str]]], missing: list[str],
+    *, root: Path | None = None, raw: dict[str, set[str]] | None = None,
+    measured: set[str] | None = None,
 ) -> dict[str, set[str]]:
     hits = defaultdict(set)
     for label, path, names in inputs:
         ids = exec_class_ids(cli, path, missing, label)
-        if not names.intersection(ids):
+        # Keep the complete input union for the merge check, including shadows
+        # and dependencies that only appear in another group's XML.
+        if raw is not None and measured is not None:
+            for name in measured.intersection(ids):
+                raw.setdefault(name, set()).update(ids[name])
+        if label == "GFVPN" and root is not None:
+            for name, instrumented in verified_gfvpn_shadows(root, ids).items():
+                ids[name].remove(instrumented)
+                print(f"JaCoCo GFVPN: verified Robolectric shadow {name} {instrumented}")
+        if not any(ids.get(name) for name in names):
             missing.append(f"JaCoCo {label}: no production hits")
-        for name in names.intersection(ids):
-            hits[name].update(ids[name])
+        for name in (measured if measured is not None else names).intersection(ids):
+            if ids[name]:
+                hits[name].update(ids[name])
     return hits
 
 
@@ -279,7 +325,7 @@ def verify_jacoco_reports(reports: list[Path], merged: Path, missing: list[str])
 def class_roots(root: Path) -> list[Path]:
     patterns = (
         "**/build/intermediates/classes/debug/transformDebugClassesWithAsm/dirs",
-        "**/build/intermediates/javac/**/classes",
+        "**/build/intermediates/javac/debug/**/classes",
         "**/build/tmp/kotlin-classes/debug",
         "**/build/classes/kotlin/main",
         "**/build/classes/java/main",
@@ -363,15 +409,97 @@ def stage_production_classes(
 
 def source_roots(repo: Path) -> list[Path]:
     roots = set()
-    for module in (*ANDROID_MODULES, "engine-gfvpn", "desktop", "shared-routing-ui"):
-        base = repo / module
-        if not base.exists():
+    for base in repo.iterdir():
+        if not base.is_dir() or base.name == "buildSrc":
             continue
         for source_set in ("src/main/java", "src/main/kotlin", "src/commonMain/kotlin", "src/jvmMain/kotlin"):
             path = base / source_set
             if path.is_dir():
                 roots.add(path)
     return sorted(roots)
+
+
+def production_sources(repo: Path, missing: list[str]) -> dict[str, Path]:
+    """JaCoCo keys use declared packages, not necessarily source-tree paths."""
+    sources = {}
+    for base in source_roots(repo):
+        for path in base.rglob("*"):
+            if path.suffix not in {".kt", ".java"} or not path.is_file():
+                continue
+            text = path.read_text(encoding="utf-8-sig")
+            package = re.search(r"^\s*package\s+([\w.]+)", text, re.MULTILINE)
+            prefix = package[1].replace(".", "/") + "/" if package else ""
+            key = prefix + path.name
+            if key in sources and sources[key] != path:
+                missing.append(f"Ambiguous JaCoCo source {key}: {sources[key]} and {path}")
+            sources[key] = path
+    return sources
+
+
+def has_executable_body(path: Path) -> bool:
+    # Only a fallback for sources absent from the report. Do not infer executable
+    # lines from an interface signature, type alias, comment or literal constant.
+    text = re.sub(
+        r'(?s)/\*.*?\*/|//[^\n]*|""".*?"""|"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'',
+        '""', path.read_text(encoding="utf-8-sig"),
+    )
+    if path.suffix == ".java":
+        return bool(re.search(r"\)\s*(?:throws\s+[\w.,\s]+)?\{|\bstatic\s*\{", text))
+    return bool(re.search(
+        r"\b(?:fun\s+[^;{}()]+|constructor|get|set)\s*\([^{};]*?\)"
+        r"\s*(?::\s*[^\n={};]+)?\s*[={]|\binit\s*\{|\bdata\s+class\b"
+        r"|\b(?:val|var)\s+\w+[^\n;=]*=\s*[\w.]+\s*\(",
+        text,
+    ))
+
+
+def verify_production_sources(sources: dict[str, Path], report: Path, missing: list[str]) -> None:
+    root = ET.parse(report).getroot()
+    reported = {
+        f"{package.get('name', '')}/{source.attrib['name']}".lstrip("/")
+        for package in root.findall(".//package") for source in package.findall("sourcefile")
+        if source.find("line") is not None
+    }
+    for key in sorted(sources.keys() - reported):
+        if has_executable_body(sources[key]):
+            missing.append(f"JaCoCo missing executable production source: {sources[key]}")
+
+
+def additional_production_classes(
+    root: Path, sources: dict[str, Path], known: set[str], cli: Path,
+    execution: Path, work: Path, missing: list[str],
+) -> set[str]:
+    # XML filters can hide authored bytecode (including Kotlin interface bodies).
+    # Let JaCoCo itself filter synthetic bridges. Inspect each class name once,
+    # irrespective of whether any of its probes ran. Staging later validates IDs
+    # across all platform variants before the single merged report is generated.
+    directory = work / "unreported"
+    for base in class_roots(root):
+        for path in base.rglob("*.class"):
+            relative = path.relative_to(base)
+            if relative.with_suffix("").as_posix() in known:
+                continue
+            target = directory / relative
+            if not target.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(path, target)
+    if not directory.exists():
+        return set()
+    report = create_merged_jacoco_report(cli, execution, directory, [], work / "unreported.xml", missing)
+    if report is None:
+        missing.append("JaCoCo production class inventory unavailable")
+        return set()
+    recovered = set()
+    for node in ET.parse(report).getroot().findall(".//class"):
+        name = node.attrib["name"]
+        source = (name.rpartition("/")[0] + "/" + node.get("sourcefilename", "")).lstrip("/")
+        if source not in sources or name in known:
+            continue
+        if any(c.get("type") in {"LINE", "BRANCH"} and int(c.get("covered")) + int(c.get("missed"))
+               for c in node.findall("counter")):
+            print(f"JaCoCo additional production class: {name} ({sources[source]})")
+            recovered.add(name)
+    return recovered
 
 
 def create_merged_jacoco_report(
@@ -710,8 +838,19 @@ def main() -> int:
     for path in desktop_files:
         inputs["desktop"].append((str(path.relative_to(desktop_root)), path, grouped_classes["desktop"]))
     hits = defaultdict(set)
+    raw = defaultdict(set)
+    sources = production_sources(repo, missing)
+    measured_classes = set().union(*grouped_classes.values())
+    if android_exec is not None:
+        additional = additional_production_classes(
+            root, sources, all_classes, args.jacoco_cli, android_exec, work, missing
+        )
+        all_classes.update(additional)
+        measured_classes.update(additional)
     for group, files in inputs.items():
-        group_hits = production_hits(args.jacoco_cli, files, missing)
+        group_hits = production_hits(
+            args.jacoco_cli, files, missing, root=root, raw=raw, measured=measured_classes
+        )
         absent = covered_classes[group].difference(group_hits)
         if absent:
             missing.append(f"JaCoCo {group}: no raw hits for {len(absent)} covered classes, e.g. {min(absent)}")
@@ -728,15 +867,12 @@ def main() -> int:
             missing.append(f"All JaCoCo execution data could not be merged: {exc}")
             merged_exec = None
 
-    measured_classes = set().union(*grouped_classes.values())
     if merged_exec is not None:
         merged_ids = exec_class_ids(args.jacoco_cli, merged_exec, missing, "merged")
         for name in measured_classes:
             ids = merged_ids.get(name, set())
-            if not hits.get(name, set()).issubset(ids):
-                missing.append(f"JaCoCo merge lost execution data for {name}")
-            if ids:
-                hits[name].update(ids)
+            if raw.get(name, set()) != ids:
+                missing.append(f"JaCoCo merged execution IDs differ from raw inputs for {name}")
     incompatible = stage_production_classes(
         root, all_classes, hits, work / "classes", missing, args.jacoco_cli, merged_exec
     )
@@ -761,6 +897,7 @@ def main() -> int:
     line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
     branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
     if jacoco_xml:
+        verify_production_sources(sources, jacoco_xml, missing)
         verify_jacoco_reports(
             [path for group, path in reports if group in grouped_classes], jacoco_xml, missing
         )
