@@ -66,6 +66,42 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         assertFalse(Files.exists(directory))
     }
 
+    @Test
+    fun `malformed flow event fields are denied without leaking a permit`() {
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val helper = FakeHelper()
+        val installed = AtomicInteger()
+        val closed = AtomicInteger()
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) { flow ->
+            installed.incrementAndGet()
+            flow.validate(tunnelInterfaceIndex = 0)
+            AutoCloseable { closed.incrementAndGet() }
+        }.also { it.initialize() }
+        helper.commands.poll(2, TimeUnit.SECONDS)
+
+        listOf(
+            "invalid flow id" to ("bad" to "FLOW bad 12 192.168.10.20 50123 149.154.175.50 443"),
+            "non-positive flow id" to ("0" to "FLOW 0 12 192.168.10.20 50123 149.154.175.50 443"),
+            "invalid interface index" to ("21" to "FLOW 21 nope 192.168.10.20 50123 149.154.175.50 443"),
+            "non-positive interface index" to ("22" to "FLOW 22 0 192.168.10.20 50123 149.154.175.50 443"),
+            "invalid local port" to ("23" to "FLOW 23 12 192.168.10.20 nope 149.154.175.50 443"),
+            "invalid remote port" to ("24" to "FLOW 24 12 192.168.10.20 50123 149.154.175.50 nope"),
+            "wrong remote port" to ("25" to "FLOW 25 12 192.168.10.20 50123 149.154.175.50 80"),
+            "non-Telegram remote endpoint" to ("26" to "FLOW 26 12 192.168.10.20 50123 8.8.8.8 443"),
+            "invalid local address" to ("27" to "FLOW 27 12 192.168.10.020 50123 149.154.175.50 443"),
+            "out-of-range local port" to ("28" to "FLOW 28 12 192.168.10.20 0 149.154.175.50 443"),
+        ).forEach { (case, event) ->
+            helper.emit(event.second)
+            assertEquals("DENY ${event.first}", helper.commands.poll(2, TimeUnit.SECONDS), case)
+        }
+
+        assertEquals(2, installed.get())
+        assertEquals(0, closed.get())
+        session.close()
+        assertEquals(0, closed.get())
+        assertFalse(Files.exists(directory))
+    }
+
     private class FakeHelper : Process() {
         private val controlInput = PipedInputStream()
         private val controlOutput = PipedOutputStream(controlInput)

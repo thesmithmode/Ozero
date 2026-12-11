@@ -48,8 +48,11 @@ class LinuxHelperSessionBrokerCancellationBoundaryMatrixTest {
         try {
             assertTrue(process.requestSeen.await(2, TimeUnit.SECONDS))
             val cancel = { modes: Set<String> ->
-                if (asynchronous) client.cancelPendingStartsAsync(modes, 2_000)
-                else client.cancelPendingStarts(modes, 2_000)
+                if (asynchronous) {
+                    client.cancelPendingStartsAsync(modes, 2_000)
+                } else {
+                    client.cancelPendingStarts(modes, 2_000)
+                }
             }
 
             assertFalse(cancel(setOf("warp")))

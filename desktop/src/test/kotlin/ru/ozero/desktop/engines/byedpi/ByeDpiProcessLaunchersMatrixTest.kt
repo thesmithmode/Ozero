@@ -122,9 +122,12 @@ class ByeDpiProcessLaunchersMatrixTest {
         )
         assertEquals(438, request.getInt("socketMark"))
         assertEquals(32_768, request.getInt("listenPort"))
-        assertEquals(arguments, request.getJSONArray("arguments").let { array ->
-            (0 until array.length()).map(array::getString)
-        })
+        assertEquals(
+            arguments,
+            request.getJSONArray("arguments").let { array ->
+                (0 until array.length()).map(array::getString)
+            },
+        )
     }
 
     @Test
