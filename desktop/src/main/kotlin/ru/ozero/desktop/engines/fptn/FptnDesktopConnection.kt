@@ -81,6 +81,10 @@ class FptnDesktopConnection(
     @Volatile
     internal var runnerStarterForTests: ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null
 
+    /** Only the child process is substituted. Lease acquisition and rollback stay in startRunner. */
+    @Volatile
+    internal var runnerProcessFactoryForTests: ((Path) -> Process)? = null
+
     @Volatile
     private var pendingTunLease: AutoCloseable? = null
 
@@ -287,6 +291,21 @@ class FptnDesktopConnection(
         check(stopAndClose()) { CLEANUP_FAILED }
     }
 
+    private fun launchRunnerProcess(workspace: Path): Process {
+        val runnerPath = stageRuntime(workspace)
+        val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
+            .directory(workspace.toFile())
+            .redirectErrorStream(false)
+        if (isWindows()) {
+            val path = builder.environment()["PATH"].orEmpty()
+            builder.environment()["PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + path
+        } else {
+            val libraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
+            builder.environment()["LD_LIBRARY_PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + libraryPath
+        }
+        return ru.ozero.desktop.settings.startParentBoundProcess(builder)
+    }
+
     private fun startRunner(
         token: FptnDesktopToken,
         server: FptnDesktopServer,
@@ -311,18 +330,7 @@ class FptnDesktopConnection(
                 }
                 pendingTunLease = tunLease
             }
-            val runnerPath = stageRuntime(workspace)
-            val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
-                .directory(workspace.toFile())
-                .redirectErrorStream(false)
-            if (isWindows()) {
-                val path = builder.environment()["PATH"].orEmpty()
-                builder.environment()["PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + path
-            } else {
-                val libraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
-                builder.environment()["LD_LIBRARY_PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + libraryPath
-            }
-            val child = ru.ozero.desktop.settings.startParentBoundProcess(builder)
+            val child = runnerProcessFactoryForTests?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
             val request = JSONObject()
@@ -381,7 +389,7 @@ class FptnDesktopConnection(
             check(child.isAlive) { "FPTN host runner exited during route activation" }
             return active
         } catch (failure: Throwable) {
-            if (runner?.process === process) throw failure
+            if (process != null && runner?.process === process) throw failure
             var cleanupFailure: Throwable? = null
             try {
                 process?.let { stopProcess(it) }
