@@ -10,7 +10,6 @@ import os
 import re
 import shutil
 import subprocess
-import sys
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -42,13 +41,30 @@ ANDROID_MODULES = (
     "shared-warp-settings",
     "engine-masque",
 )
-PYTHON_TARGETS = (
+HELPER = "desktop/linux/ozero-net-helper"
+CORE = "desktop/linux/helper-src/core.template"
+PYTHON_MODULES = (
     "desktop/linux/helper-src/protocol.py",
     "desktop/linux/helper-src/lease_state.py",
     "desktop/linux/helper-src/singbox_validation.py",
     "desktop/linux/helper-src/request_validation.py",
     "desktop/linux/helper-src/process_request_validation.py",
     "desktop/linux/helper-src/warp_validation.py",
+)
+PYTHON_TARGETS = (CORE, *PYTHON_MODULES)
+GO_TARGETS = (
+    "desktop/scripts/native/masque/ready-hook/main.go",
+    "desktop/windows/tgwss-underlay/main_windows.go",
+)
+UNMEASURED_TARGETS = (
+    "Android FPTN C++ engine-fptn/src/main/cpp",
+    "Desktop FPTN C++ desktop/scripts/native/fptn/overlay",
+)
+WINDOWS_SHARDS = (
+    "warp-profile-settings",
+    "home-error-card",
+    "singbox-profile-settings",
+    "remaining-tests",
 )
 NATIVE_TARGETS = (
     "engine-byedpi/src/main/cpp/native-lib.c",
@@ -58,7 +74,7 @@ EXCLUSIONS = (
     "buildSrc (build tooling, not production runtime)",
     "tests and test fixtures",
     "generated outputs and vendored/runtime SDK binaries",
-    "desktop/linux/ozero-net-helper (generated from the measured helper-src modules)",
+    "desktop/linux/ozero-net-helper (mapped to core.template and helper-src modules)",
     "upstream ByeDPI git submodule sources",
     "scripts/.github build and packaging tools (not shipped runtime code)",
 )
@@ -99,11 +115,22 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     else:
         reports.append(("desktop", candidates[0]))
 
+    for shard in WINDOWS_SHARDS:
+        candidates = sorted((root / "coverage-desktop").glob(f"**/build/jacoco/windows/{shard}/test.exec"))
+        if len(candidates) != 1 or not candidates[0].is_file() or not candidates[0].stat().st_size:
+            missing.append(f"Windows Desktop {shard}: expected one nonempty test.exec")
+
     python_report = root / "coverage-python" / "coverage.xml"
     if python_report.is_file():
         reports.append(("python", python_report))
     else:
         missing.append("Python helper: coverage.xml missing")
+
+    go_report = root / "coverage-go" / "go.json"
+    if go_report.is_file():
+        reports.append(("go", go_report))
+    else:
+        missing.append("Go coverage-go/go.json missing for " + ", ".join(GO_TARGETS))
 
     native_root = root / "coverage-native"
     for source in NATIVE_TARGETS:
@@ -113,6 +140,7 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
             missing.append(f"Native target {source}: expected one gcov JSON, found {len(candidates)}")
         else:
             reports.append(("native", candidates[0]))
+    missing.extend(UNMEASURED_TARGETS)
     return reports, missing
 
 
@@ -247,23 +275,165 @@ def add_jacoco_lines(report: Path, lines: dict, branches: dict) -> None:
                     branches[key].append((covered, total))
 
 
+def helper_mapping(repo: Path) -> dict[int, tuple[str, int]]:
+    markers = {f"@@OZERO_HELPER_{Path(path).stem.upper()}@@\n".encode(): path for path in PYTHON_MODULES}
+    assembled = []
+    mapping = {}
+    for number, line in enumerate((repo / CORE).read_bytes().splitlines(keepends=True), 1):
+        module = markers.pop(line, None)
+        if module is None:
+            if b"@@OZERO_HELPER_" in line:
+                raise ValueError(f"unexpected helper marker at {CORE}:{number}")
+            mapping[len(assembled) + 1] = (CORE, number)
+            assembled.append(line)
+        else:
+            for index, content in enumerate((repo / module).read_bytes().splitlines(keepends=True), 1):
+                mapping[len(assembled) + 1] = (module, index)
+                assembled.append(content)
+            assembled.extend((b"\n", b"\n"))
+    if markers or b"".join(assembled) != (repo / HELPER).read_bytes():
+        raise ValueError("generated helper does not match its sources")
+    return mapping
+
+
+def python_source(filename: str) -> str:
+    for source in (HELPER, *PYTHON_MODULES):
+        if Path(filename.replace("\\", "/")).match(source):
+            return source
+    raise ValueError(f"unexpected Python coverage path {filename}")
+
+
+def unique_fields(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key {key}")
+        result[key] = value
+    return result
+
+
+def python_arcs(details: dict, statements: dict) -> dict:
+    arcs = defaultdict(dict)
+    for field, covered in (("executed_branches", True), ("missing_branches", False)):
+        for start, end in details[field]:
+            if type(start) is not int or type(end) is not int:
+                raise ValueError(f"invalid Python branch coordinates {start}->{end}")
+            if start not in statements or end in arcs[start] or not end:
+                raise ValueError(f"invalid or duplicate Python branch {start}->{end}")
+            arcs[start][end] = covered
+    return arcs
+
+
 def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
-    root = ET.parse(report).getroot()
-    measured: set[str] = set()
-    for class_node in root.findall(".//class"):
-        original_source = class_node.attrib.get("filename", "").replace("\\", "/")
-        source = next((expected for expected in PYTHON_TARGETS if original_source.endswith(expected)), None)
-        if source is None:
-            continue
-        measured.add(source)
-        for line in class_node.findall("./lines/line"):
+    mapping = helper_mapping(Path.cwd())
+    payload = json.loads(report.with_suffix(".json").read_text(), object_pairs_hook=unique_fields)
+    if payload["meta"]["branch_coverage"] is not True:
+        raise ValueError("Python branch coverage disabled")
+    files = {}
+    for path, details in payload["files"].items():
+        source = python_source(path)
+        if source in files:
+            raise ValueError(f"duplicate JSON source {source}")
+        files[source] = details
+
+    canonical = {}
+    seen = defaultdict(set)
+    for node in ET.parse(report).findall(".//class"):
+        source = python_source(node.attrib["filename"])
+        details = files.pop(source)
+        statements = {}
+        for line in node.findall("./lines/line"):
             number = int(line.attrib["number"])
-            key = (source, number)
-            lines[key].append(int(line.attrib.get("hits", "0")) > 0)
-            fraction = re.search(r"\((\d+)/(\d+)\)", line.attrib.get("condition-coverage", ""))
-            if fraction:
-                branches[key].append((int(fraction.group(1)), int(fraction.group(2))))
-    return measured
+            if number <= 0 or number in statements:
+                raise ValueError(f"invalid or duplicate XML line {source}:{number}")
+            statements[number] = line.attrib
+        executed = set(details["executed_lines"])
+        missed = set(details["missing_lines"])
+        arcs = python_arcs(details, statements)
+        summary = details["summary"]
+        if len(executed) != len(details["executed_lines"]) or len(missed) != len(details["missing_lines"]):
+            raise ValueError(f"duplicate Python line numbers in {source}")
+        if not statements or missed != statements.keys() - executed or len(statements) != summary["num_statements"]:
+            raise ValueError(f"inconsistent Python statements in {source}")
+        if len(missed) != summary["missing_lines"] or len(statements) - len(missed) != summary["covered_lines"]:
+            raise ValueError(f"inconsistent Python line totals in {source}")
+        if (
+            sum(map(len, arcs.values())) != summary["num_branches"]
+            or len(details["executed_branches"]) != summary["covered_branches"]
+            or len(details["missing_branches"]) != summary["missing_branches"]
+        ):
+            raise ValueError(f"inconsistent Python branch total in {source}")
+        for number, attrs in statements.items():
+            hit = number in executed
+            outcomes = arcs[number]
+            fraction = re.search(r"\((\d+)/(\d+)\)", attrs.get("condition-coverage", ""))
+            counts = tuple(map(int, fraction.groups())) if fraction else (0, 0)
+            if int(attrs["hits"]) != hit or counts != (sum(outcomes.values()), len(outcomes)):
+                raise ValueError(f"XML and JSON disagree at {source}:{number}")
+            if source == HELPER:
+                key = mapping[number]
+                normalized = {}
+                for end, covered in outcomes.items():
+                    destination, index = mapping[abs(end)]
+                    if destination != key[0]:
+                        raise ValueError(f"cross-source Python branch {number}->{end}")
+                    normalized[index if end > 0 else -index] = covered
+                outcomes = normalized
+            else:
+                key = (source, number)
+            if key in canonical:
+                previous_hit, previous = canonical[key]
+                if previous.keys() != outcomes.keys():
+                    raise ValueError(f"incompatible Python branches at {key}")
+                hit |= previous_hit
+                outcomes = {end: value or previous[end] for end, value in outcomes.items()}
+            canonical[key] = hit, outcomes
+            seen[source].add(key)
+
+    if files or set(seen) != {HELPER, *PYTHON_MODULES}:
+        raise ValueError("incomplete Python coverage files")
+    for key in canonical:
+        if key not in seen[HELPER] or (key[0] != CORE and key not in seen[key[0]]):
+            raise ValueError(f"generated and direct Python statements disagree at {key}")
+    for key, (hit, outcomes) in canonical.items():
+        lines[key].append(hit)
+        if outcomes:
+            branches[key].append((sum(outcomes.values()), len(outcomes)))
+    return {source for source, _ in canonical}
+
+
+def add_go_lines(report: Path, lines: dict, branches: dict) -> None:
+    data = json.loads(report.read_text(), object_pairs_hook=unique_fields)
+    pending = set(GO_TARGETS)
+    hits = {}
+    counts = defaultdict(list)
+    for item in data["files"]:
+        source = item["path"]
+        if source not in pending:
+            raise ValueError(f"duplicate or unknown Go file {source}")
+        pending.remove(source)
+        size = len(Path(source).read_bytes().splitlines())
+        if not item["lines"] or not item["branches"]:
+            raise ValueError(f"empty Go coverage for {source}")
+        for number, hit in item["lines"].items():
+            if not re.fullmatch(r"[1-9][0-9]*", number) or int(number) > size or type(hit) is not bool:
+                raise ValueError(f"invalid Go line {source}:{number}")
+            hits[source, int(number)] = hit
+        decisions = defaultdict(set)
+        for label, hit in item["branches"].items():
+            match = re.fullmatch(r"([1-9][0-9]*):([1-9][0-9]*):(true|false|case)", label)
+            if not match or int(match[1]) > size or type(hit) is not bool:
+                raise ValueError(f"invalid Go branch {source}:{label}")
+            decisions[match[1], match[2]].add(match[3])
+            counts[source, int(match[1])].append(hit)
+        if any(outcomes not in ({"true", "false"}, {"case"}) for outcomes in decisions.values()):
+            raise ValueError(f"incomplete Go branch pair in {source}")
+    if pending:
+        raise ValueError("missing Go files: " + ", ".join(sorted(pending)))
+    for key, hit in hits.items():
+        lines[key].append(hit)
+    for key, outcomes in counts.items():
+        branches[key].append((sum(outcomes), len(outcomes)))
 
 
 def add_gcov_lines(reports: list[Path], lines: dict, branches: dict) -> set[str]:
@@ -297,10 +467,13 @@ def main() -> int:
     reports, missing = collect_reports(root)
     grouped_classes: dict[str, set[str]] = defaultdict(set)
     python_report: Path | None = None
+    go_report = None
     native_reports: list[Path] = []
     for group, report in reports:
         if group == "python":
             python_report = report
+        elif group == "go":
+            go_report = report
         elif group == "native":
             native_reports.append(report)
         else:
@@ -385,12 +558,19 @@ def main() -> int:
 
     python_measured: set[str] = set()
     if python_report:
-        python_measured = add_python_lines(python_report, line_hits, branch_counts)
-    else:
-        python_measured = set()
+        try:
+            python_measured = add_python_lines(python_report, line_hits, branch_counts)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, ET.ParseError) as exc:
+            missing.append(f"Python coverage could not be reconciled: {exc}")
     missing_python = sorted(set(PYTHON_TARGETS) - python_measured)
     if missing_python:
-        missing.append("Python source files absent from Cobertura XML: " + ", ".join(missing_python))
+        missing.append("Python source files without validated coverage: " + ", ".join(missing_python))
+
+    if go_report:
+        try:
+            add_go_lines(go_report, line_hits, branch_counts)
+        except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            missing.append(f"Go coverage could not be reconciled: {exc}")
 
     native_measured = add_gcov_lines(native_reports, line_hits, branch_counts)
     missing_native = sorted(set(NATIVE_TARGETS) - native_measured)
@@ -416,17 +596,27 @@ def main() -> int:
         if incompatible:
             for name in incompatible[:20]:
                 print(f"  Incompatible shared class: {name}")
-        return 0
+        return 1
 
+    return check_totals(line_hits, branch_counts)
+
+
+def check_totals(line_hits: dict, branch_counts: dict) -> int:
     total_lines = len(line_hits)
     covered_lines = sum(any(hits) for hits in line_hits.values())
     total_branches = sum(sum(total for _, total in values) for values in branch_counts.values())
     covered_branches = sum(sum(covered for covered, _ in values) for values in branch_counts.values())
-    line_pct = 100.0 * covered_lines / total_lines if total_lines else 100.0
-    branch_pct = 100.0 * covered_branches / total_branches if total_branches else 100.0
+    if not total_lines or not total_branches:
+        print("Status: INCOMPLETE — empty line or branch denominator")
+        return 1
+    line_pct = (10000 * covered_lines // total_lines) / 100
+    branch_pct = (10000 * covered_branches // total_branches) / 100
     print(f"Whole-repository lines: {covered_lines}/{total_lines} ({line_pct:.2f}%)")
     print(f"Whole-repository branches: {covered_branches}/{total_branches} ({branch_pct:.2f}%)")
-    print("Status: complete measurement; existing per-target gates remain authoritative")
+    if covered_lines * 100 < total_lines * 95 or covered_branches * 100 < total_branches * 95:
+        print("Status: FAILED — whole-repository lines and branches must each reach 95%")
+        return 1
+    print("Status: PASSED — whole-repository lines and branches each reach 95%")
     return 0
 
 
