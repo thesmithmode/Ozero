@@ -11,6 +11,7 @@ import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.Semaphore
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
@@ -1291,6 +1292,7 @@ internal object LinuxHelperSessionBroker {
     private const val HELPER = "/usr/libexec/ozero/ozero-net-helper"
 
     private val lock = Any()
+    private val packageSmokePermit = Semaphore(1, true)
     private val recoveryLock = Any()
     private val recoveryRegistry = LinuxHelperLeaseRecoveryRegistry()
     private val shutdownHookInstalled = AtomicBoolean(false)
@@ -1341,16 +1343,29 @@ internal object LinuxHelperSessionBroker {
         client?.cancelPendingStartsAsync(modes, timeoutMillis) ?: false
 
     internal fun installClientForPackageSmoke(smokeClient: LinuxHelperSessionBrokerClient): AutoCloseable {
-        synchronized(lock) {
-            check(client == null) { "A Linux helper session is already active during package smoke" }
-            client = smokeClient
-        }
-        return AutoCloseable {
+        packageSmokePermit.acquireUninterruptibly()
+        try {
             synchronized(lock) {
-                check(client == null || client === smokeClient) {
-                    "The Linux helper session changed while package smoke was running"
+                check(client == null) { "A Linux helper session is already active during package smoke" }
+                client = smokeClient
+            }
+        } catch (failure: Throwable) {
+            packageSmokePermit.release()
+            throw failure
+        }
+        val closed = AtomicBoolean(false)
+        return AutoCloseable {
+            if (closed.compareAndSet(false, true)) {
+                try {
+                    synchronized(lock) {
+                        check(client == null || client === smokeClient) {
+                            "The Linux helper session changed while package smoke was running"
+                        }
+                        client = null
+                    }
+                } finally {
+                    packageSmokePermit.release()
                 }
-                client = null
             }
         }
     }
