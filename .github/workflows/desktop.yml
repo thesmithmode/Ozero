@@ -2,7 +2,7 @@ name: Desktop packages
 
 concurrency:
   group: desktop-packages-${{ github.event.pull_request.head.ref || github.ref_name }}
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 on:
   push:
@@ -146,11 +146,7 @@ jobs:
     needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]
     if: >-
       always() &&
-      needs.desktop-coverage-scope.outputs.required == 'true' &&
-      (
-        needs.native-linux.result == 'success' ||
-        (needs.native-artifact-reuse.result == 'success' && needs.native-artifact-reuse.outputs.reuse == 'true')
-      )
+      needs.desktop-coverage-scope.outputs.required == 'true'
     runs-on: ubuntu-22.04
     timeout-minutes: 30
     permissions:
@@ -209,11 +205,15 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport)
-          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --console=plain 2>&1 \
+          tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
+      - name: Generate desktop JaCoCo report from completed tests
+        if: always()
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestReport -x test -x :shared-routing-ui:jvmTest --console=plain
       - name: Enforce 95 percent Kotlin line and branch coverage
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification --console=plain
+        if: always()
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x jacocoTestReport --console=plain
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
         run: |
@@ -256,7 +256,7 @@ jobs:
                           name = case.get("classname", "") + "." + case.get("name", "")
                           message = (result.get("message", "") or (result.text or "")).splitlines()[0][:400]
                           failures.append(safe_text(name + ": " + message))
-          for failure in failures[:12]:
+          for failure in failures:
               print("::error title=Desktop Kotlin test failure::" + failure)
 
           report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
