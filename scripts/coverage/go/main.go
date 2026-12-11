@@ -74,7 +74,8 @@ func (m *meter) statements(list []ast.Stmt) []ast.Stmt {
 			result = append(result, s)
 			continue
 		}
-		if _, ok := s.(*ast.CommClause); ok {
+		switch s.(type) {
+		case *ast.CommClause, *ast.CaseClause:
 			return list
 		}
 		result = append(result, hit(m.line(s.Pos())), s)
@@ -86,6 +87,25 @@ func (m *meter) statements(list []ast.Stmt) []ast.Stmt {
 	return result
 }
 
+func (m *meter) switchArms(s *ast.SwitchStmt) {
+	hasDefault := false
+	for _, stmt := range s.Body.List {
+		arm := stmt.(*ast.CaseClause)
+		if arm.List == nil {
+			hasDefault = true
+		}
+		if s.Tag == nil {
+			for i, cond := range arm.List {
+				arm.List[i] = m.predicate(cond)
+			}
+		}
+		arm.Body = append([]ast.Stmt{hit(m.line(arm.Pos())), hit(m.branch(arm.Pos(), "case"))}, m.statements(arm.Body)...)
+	}
+	if !hasDefault {
+		s.Body.List = append(s.Body.List, &ast.CaseClause{Body: []ast.Stmt{hit(m.branch(s.Pos(), "case"))}})
+	}
+}
+
 func instrument(path string, src []byte) (coverage, []byte, error) {
 	m := meter{coverage{path, map[string]bool{}, map[string]bool{}}, token.NewFileSet(), map[*ast.BinaryExpr]bool{}}
 	file, err := parser.ParseFile(m.positions, path, src, parser.ParseComments)
@@ -95,7 +115,9 @@ func instrument(path string, src []byte) (coverage, []byte, error) {
 	var unsupported error
 	ast.Inspect(file, func(n ast.Node) bool {
 		switch v := n.(type) {
-		case *ast.SwitchStmt, *ast.TypeSwitchStmt, *ast.LabeledStmt:
+		case *ast.SwitchStmt:
+			m.switchArms(v)
+		case *ast.TypeSwitchStmt, *ast.LabeledStmt:
 			unsupported = fmt.Errorf("unsupported control flow at %s", m.positions.Position(n.Pos()))
 			return false
 		case *ast.BranchStmt:

@@ -5,7 +5,7 @@ From the repository root on Windows with Go 1.24.5 or later, run
 Run the collector tests with
 `go test scripts/coverage/go/main.go scripts/coverage/go/main_test.go`.
 The tests also work on Linux, where they cross-compile the instrumented
-Windows helper. A full measurement requires Windows.
+Windows helper together with its tests. A full measurement requires Windows.
 
 The collector parses the two named production files with Go's AST parser.
 For each helper it creates a fresh temporary module with instrumented source,
@@ -20,7 +20,7 @@ keyed by original line number and a `branches` map keyed by original
 and true values for the numerator. The collector registers every probe
 before execution, including probes in uncalled functions.
 
-Line coverage measures statement starts in blocks and select arms, selected
+Line coverage measures statement starts in blocks, select and switch arms, selected
 case headers and evaluated predicate or short-circuit operand lines. A line
 with multiple probes counts once if any probe ran. Continuation lines of
 ordinary calls or literals and package-level data declarations have no
@@ -28,10 +28,14 @@ independent statement probes. Branch coverage counts true and false for
 each predicate in if and conditional for statements, retaining Go's
 short-circuit evaluation. A boolean assignment with && or || branches on
 whether to evaluate its right operand. Range counts iteration and normal
-exhaustion. Each select arm, including default, has one case outcome.
+exhaustion. Each select or switch arm, including default, has one case
+outcome. A switch without default has an additional case outcome at the
+switch keyword for the path where no arm matches. A switch without a tag
+also records true and false for each predicate in its case expressions.
+The probes leave tag evaluation and short-circuit order to Go.
 Unconditional loops have no condition outcome.
 
-This collector targets these two standalone helpers. It rejects switches,
+This collector targets these two standalone helpers. It rejects type switches,
 labels and jumps other than continue. Adding production files, build
 dependencies or new control-flow forms requires reviewing the probes and
 collector tests. Instrumentation adds synchronous I/O and can affect timing.
