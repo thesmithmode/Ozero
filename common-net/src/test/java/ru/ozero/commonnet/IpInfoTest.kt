@@ -32,7 +32,7 @@ class IpInfoTest {
         assertNotEquals(base, base.copy(countryCode = "BB"))
         assertNotEquals(base, base.copy(city = "Other"))
         assertNotEquals(base, base.copy(fetchedAtMs = 11L))
-        assertNotEquals(base, null)
+        assertFalse(base.equals(null))
         assertFalse(base.equals("1.2.3.4"))
     }
 

@@ -10,12 +10,14 @@ internal class WarpNativeHandleRegistry(
         if (handle >= 0) handles += handle
     }
 
+    @Synchronized
     fun release(handle: Int) {
         if (!contains(handle)) return
         turnOff(handle)
         remove(handle)
     }
 
+    @Synchronized
     fun releaseAll(): Boolean {
         snapshot().forEach { handle ->
             runCatching { turnOff(handle) }

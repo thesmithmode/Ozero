@@ -132,7 +132,9 @@ class EngineSettingsScreenBranchMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_managed_options)).assertIsDisplayed()
-        composeRule.onAllNodesWithText(composeRule.activityString(R.string.gfvpn_disconnect_to_edit)).assertCountEquals(0)
+        composeRule
+            .onAllNodesWithText(composeRule.activityString(R.string.gfvpn_disconnect_to_edit))
+            .assertCountEquals(0)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.activityString(id: Int): String =

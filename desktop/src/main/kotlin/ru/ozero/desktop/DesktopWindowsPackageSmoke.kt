@@ -343,14 +343,19 @@ internal object DesktopWindowsPackageSmoke {
         return requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)
     }
 
-    internal fun warpTunnelServiceExists(tunnelName: String): Boolean {
+    internal fun warpTunnelServiceExists(
+        tunnelName: String,
+        observerDirectory: Path? = null,
+    ): Boolean {
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
             "The installed WARP rollback returned an invalid tunnel identity"
         }
-        val output = requestObserverSnapshot(
-            "SERVICES",
-            WindowsAmneziaWarpServiceIdentity.names(tunnelName).sorted(),
-        )
+        val names = WindowsAmneziaWarpServiceIdentity.names(tunnelName).sorted()
+        val output = if (observerDirectory == null) {
+            requestObserverSnapshot("SERVICES", names)
+        } else {
+            requestObserverSnapshotAt(observerDirectory, "SERVICES", names)
+        }
         return output.isNotEmpty()
     }
 

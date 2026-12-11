@@ -36,8 +36,8 @@ class JacocoExcludesContractTest {
             .withFailMessage("RootNavigation routes and action mapping are deterministic and must remain in coverage.")
             .doesNotContain("\"**/ui/RootNavigationKt*.*\"")
         assertThat(jacocoScript)
-            .withFailMessage("Only the Hilt-backed root screen adapter may use a navigation coverage exclusion.")
-            .contains("\"**/ui/RootNavigationScreensKt*.*\"")
+            .withFailMessage("Root screen composables are production behavior and must stay in coverage.")
+            .doesNotContain("\"**/ui/RootNavigationScreensKt*.*\"")
     }
 
     @Test
@@ -169,10 +169,10 @@ class JacocoExcludesContractTest {
     }
 
     @Test
-    fun `coverage excludes only the Android Hilt activity lifecycle adapter`() {
+    fun `coverage includes Android activity lifecycle behavior`() {
         assertThat(jacocoScript)
-            .withFailMessage("MainActivity is only Android/Hilt lifecycle wiring; launcher behavior is tested directly.")
-            .contains("**/MainActivity*.*")
+            .withFailMessage("MainActivity lifecycle and intent routing must remain in the coverage gate.")
+            .doesNotContain("**/MainActivity*.*")
         assertThat(jacocoScript)
             .withFailMessage("An Activity wildcard would hide other testable activity code.")
             .doesNotContain("**/*Activity*.*")
@@ -199,11 +199,11 @@ class JacocoExcludesContractTest {
     @Test
     fun `coverage does not broadly exclude application classes`() {
         assertThat(jacocoScript)
-            .withFailMessage("Only OzeroApp has a Hilt/native Application lifecycle without an integration matrix.")
+            .withFailMessage("Application lifecycle behavior must remain in the coverage gate.")
             .doesNotContain("**/*Application*.*")
         assertThat(jacocoScript)
-            .withFailMessage("Keep the Hilt/native Application exception narrow to OzeroApp.")
-            .contains("**/OzeroApp*.*")
+            .withFailMessage("OzeroApp startup and process behavior must remain in the coverage gate.")
+            .doesNotContain("**/OzeroApp*.*")
     }
 
     @Test
@@ -277,6 +277,31 @@ class JacocoExcludesContractTest {
         assertThat(jacocoScript)
             .withFailMessage("EngineWarp no longer uses a generated-class coverage mask in this revision.")
             .doesNotContain("\"**/EngineWarp\\${'$'}awaitReady\\${'$'}*.*\"")
+    }
+
+    @Test
+    fun `coverage exclusions are limited to generated code`() {
+        val exclusionBlock = jacocoScript
+            .substringAfter("val excludedClasses = listOf(")
+            .substringBefore("\n)")
+        val exclusions = Regex("\"([^\"]+)\"")
+            .findAll(exclusionBlock)
+            .map { it.groupValues[1] }
+            .toList()
+
+        assertThat(exclusions).containsOnly(
+            "**/R.class",
+            "**/R\$*.class",
+            "**/BuildConfig.*",
+            "**/Manifest*.*",
+            "**/*_Hilt*.*",
+            "**/*Hilt_*.*",
+            "**/*_Factory.*",
+            "**/*_GeneratedInjector.*",
+            "**/dagger/hilt/internal/**",
+            "**/hilt_aggregated_deps/**",
+            "**/*\$DefaultImpls*.*",
+        )
     }
 
     @Test

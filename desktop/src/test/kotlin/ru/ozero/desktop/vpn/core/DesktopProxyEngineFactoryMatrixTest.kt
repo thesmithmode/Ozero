@@ -1,0 +1,305 @@
+package ru.ozero.desktop.vpn.core
+
+import java.io.ByteArrayInputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
+import java.util.Comparator
+import kotlinx.coroutines.runBlocking
+import org.json.JSONException
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.opera.OperaCatalogCleanupTimeoutException
+import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+
+class DesktopProxyEngineFactoryMatrixTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `each engine stages its selected resource and delegates without starting a native runtime`() = withLinuxX64 {
+        for (engineId in DesktopProxyEngineFactory.supportedEngineIds().sorted()) {
+            val rig = Rig(temp.resolve(engineId))
+            val factory = rig.factory()
+            val resource = expectedResource(engineId)
+            rig.resources[resource] = byteArrayOf(1, 2, 3)
+            if (engineId == DesktopProxyEngineFactory.MASQUE_ID) {
+                rig.resources["/native/masque/linux-x86_64/ozero-masque-ready"] = byteArrayOf(4, 5)
+            }
+
+            val engine = factory.create(engineId)
+            assertEquals(engineId, engine.id)
+            assertEquals(engineId, rig.createdEngineIds.single())
+            assertEquals(resource.substringAfterLast('/'), rig.binaryPaths.single().fileName.toString())
+            assertEquals(expectedDataDirectory(engineId), rig.dataDirectories.single().fileName.toString())
+            assertEquals(byteArrayOf(1, 2, 3).toList(), Files.readAllBytes(rig.binaryPaths.single()).toList())
+            assertEquals(
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
+                rig.permissionCalls.map { it.second }.first(),
+            )
+            if (engineId == DesktopProxyEngineFactory.MASTER_DNS_ID) {
+                val config = """{"configToml":"","resolvers":[],"socksPort":1080}"""
+                engine.start(config)
+                val delegated = JSONObject(requireNotNull(rig.delegate.lastConfig))
+                assertEquals(rig.binaryPaths.single().toAbsolutePath().toString(), delegated.getString("executable"))
+            } else {
+                engine.start("fake config")
+                assertEquals("fake config", rig.delegate.lastConfig)
+            }
+            if (engineId == DesktopProxyEngineFactory.MASQUE_ID) {
+                assertTrue(Files.isRegularFile(rig.workspace.resolve("ozero-masque-ready")))
+            }
+            (engine as AutoCloseable).close()
+            assertEquals(1, rig.deletedWorkspaces.size)
+            assertFalse(Files.exists(rig.workspace))
+        }
+    }
+
+    @Test
+    fun `missing empty and oversized primary runtimes clean each engine workspace`() = withLinuxX64 {
+        for (engineId in DesktopProxyEngineFactory.supportedEngineIds().sorted()) {
+            for ((bytes, expectedMessage) in listOf(
+                null to "A required desktop proxy runtime is missing from the package.",
+                byteArrayOf() to "A required desktop proxy runtime is empty.",
+                byteArrayOf(1, 2, 3, 4) to "A desktop proxy runtime exceeds the size limit.",
+            )) {
+                val rig = Rig(temp.resolve("$engineId-${expectedMessage.hashCode()}"), maxBytes = 3)
+                if (bytes != null) rig.resources[expectedResource(engineId)] = bytes
+                val failure = assertThrows(IOException::class.java) { rig.factory().create(engineId) }
+                assertEquals(expectedMessage, failure.message)
+                assertEquals(1, rig.deletedWorkspaces.size)
+                assertTrue(rig.createdEngineIds.isEmpty())
+                assertFalse(Files.exists(rig.workspace))
+            }
+        }
+    }
+
+    @Test
+    fun `masque ready hook extraction errors clean the staged engine workspace`() = withLinuxX64 {
+        for ((bytes, expectedMessage) in listOf(
+            null to "A required desktop proxy runtime is missing from the package.",
+            byteArrayOf() to "A required desktop proxy runtime is empty.",
+            byteArrayOf(1, 2, 3, 4) to "A desktop proxy runtime exceeds the size limit.",
+        )) {
+            val rig = Rig(temp.resolve("hook-${expectedMessage.hashCode()}"), maxBytes = 3)
+            rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(7)
+            if (bytes != null) rig.resources["/native/masque/linux-x86_64/ozero-masque-ready"] = bytes
+            val failure = assertThrows(IOException::class.java) {
+                rig.factory().create(DesktopProxyEngineFactory.MASQUE_ID)
+            }
+            assertEquals(expectedMessage, failure.message)
+            assertEquals(1, rig.deletedWorkspaces.size)
+            assertTrue(rig.createdEngineIds.isEmpty())
+            assertFalse(Files.exists(rig.workspace))
+        }
+    }
+
+    @Test
+    fun `delegate creation failure cleans workspace and preserves cleanup failure as suppressed`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("delegate"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val delegateFailure = IllegalStateException("adapter construction failed")
+        val cleanupFailure = IOException("workspace cleanup failed")
+        rig.createAdapterFailure = delegateFailure
+        rig.deleteFailure = cleanupFailure
+
+        val actual = assertThrows(IllegalStateException::class.java) {
+            rig.factory().create(DesktopProxyEngineFactory.OPERA_ID)
+        }
+
+        assertSame(delegateFailure, actual)
+        assertEquals(listOf(cleanupFailure), actual.suppressed.toList())
+        assertEquals(listOf(DesktopProxyEngineFactory.OPERA_ID), rig.createdEngineIds)
+        assertEquals(1, rig.deletedWorkspaces.size)
+    }
+
+    @Test
+    fun `masterdns config validation is applied before delegate and close combines cleanup failures`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("masterdns"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.MASTER_DNS_ID)] = byteArrayOf(1)
+        val engine = rig.factory().create(DesktopProxyEngineFactory.MASTER_DNS_ID)
+
+        assertThrows(JSONException::class.java) { engine.start("{") }
+        assertThrows(IllegalArgumentException::class.java) { engine.start("""{"other":true}""") }
+        assertThrows(IllegalArgumentException::class.java) {
+            engine.start("""{"configToml":1,"resolvers":[],"socksPort":1080}""")
+        }
+        assertEquals(null, rig.delegate.lastConfig)
+
+        val delegateFailure = IllegalStateException("delegate close failed")
+        val cleanupFailure = IOException("workspace cleanup failed")
+        rig.delegate.closeFailure = delegateFailure
+        rig.deleteFailure = cleanupFailure
+        val actual = assertThrows(IllegalStateException::class.java) { (engine as AutoCloseable).close() }
+
+        assertSame(delegateFailure, actual)
+        assertEquals(listOf(cleanupFailure), actual.suppressed.toList())
+        assertEquals(1, rig.deletedWorkspaces.size)
+        assertNotNull(rig.delegate.closeFailure)
+    }
+
+    @Test
+    fun `Opera listing stages and removes its runtime on success and failure`() = withLinuxX64 {
+        val success = Rig(temp.resolve("opera-list-success"))
+        success.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        success.operaRows = emptyList()
+        val rows = runBlocking { success.factory().listOperaServers(OperaDesktopRegion.EU) }
+        assertTrue(rows.isEmpty())
+        assertEquals(1, success.deletedWorkspaces.size)
+
+        val failure = Rig(temp.resolve("opera-list-failure"))
+        failure.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val listingFailure = IOException("catalog failed")
+        failure.listingFailure = listingFailure
+        val actual = assertThrows(IOException::class.java) {
+            runBlocking { failure.factory().listOperaServers(OperaDesktopRegion.AS) }
+        }
+        assertSame(listingFailure, actual)
+        assertEquals(1, failure.deletedWorkspaces.size)
+    }
+
+    @Test
+    fun `Opera listing retains workspace when cleanup reports an active runtime`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("opera-list-active"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.OPERA_ID)] = byteArrayOf(1)
+        val timeout = OperaCatalogCleanupTimeoutException(runtimeMayStillBeActive = true)
+        rig.listingFailure = timeout
+
+        val actual = assertThrows(OperaCatalogCleanupTimeoutException::class.java) {
+            runBlocking { rig.factory().listOperaServers(OperaDesktopRegion.EU) }
+        }
+
+        assertSame(timeout, actual)
+        assertTrue(rig.deletedWorkspaces.isEmpty())
+        assertTrue(Files.exists(rig.workspace))
+    }
+
+    @Test
+    fun `Masque registration validates terms before staging and always cleans its workspace`() = withLinuxX64 {
+        val rejected = Rig(temp.resolve("registration-rejected"))
+        assertThrows(IllegalArgumentException::class.java) { rejected.factory().registerMasque(false) }
+        assertFalse(Files.exists(rejected.workspace))
+
+        val accepted = Rig(temp.resolve("registration-accepted"))
+        accepted.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
+        accepted.resources["/native/masque/linux-x86_64/ozero-masque-ready"] = byteArrayOf(2)
+        val profile = accepted.factory().registerMasque(true)
+        assertTrue(profile.exportJson().contains("private_key"))
+        assertEquals(1, accepted.deletedWorkspaces.size)
+        assertFalse(Files.exists(accepted.workspace))
+    }
+
+    private fun expectedResource(engineId: String): String = when (engineId) {
+        DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
+        DesktopProxyEngineFactory.MASTER_DNS_ID -> "/native/masterdns/linux-x86_64/masterdnsvpn-client"
+        DesktopProxyEngineFactory.OPERA_ID -> "/native/opera/linux-x86_64/opera-proxy"
+        else -> error("unexpected test engine: $engineId")
+    }
+
+    private fun expectedDataDirectory(engineId: String): String = when (engineId) {
+        DesktopProxyEngineFactory.MASQUE_ID -> "masque-data"
+        DesktopProxyEngineFactory.MASTER_DNS_ID -> "masterdns-data"
+        DesktopProxyEngineFactory.OPERA_ID -> "opera-data"
+        else -> error("unexpected test engine: $engineId")
+    }
+
+    private fun withLinuxX64(block: () -> Unit) = synchronized(System.getProperties()) {
+        val properties = System.getProperties()
+        val originalOs = properties.getProperty("os.name")
+        val originalArch = properties.getProperty("os.arch")
+        try {
+            properties.setProperty("os.name", "Linux")
+            properties.setProperty("os.arch", "amd64")
+            block()
+        } finally {
+            if (originalOs == null) properties.remove("os.name") else properties.setProperty("os.name", originalOs)
+            if (originalArch == null) properties.remove("os.arch") else properties.setProperty("os.arch", originalArch)
+        }
+    }
+
+    private class Rig(val workspace: Path, private val maxBytes: Long = 256) {
+        val resources = mutableMapOf<String, ByteArray>()
+        val deletedWorkspaces = mutableListOf<Path>()
+        val permissionCalls = mutableListOf<Pair<Path, Set<PosixFilePermission>>>()
+        val createdEngineIds = mutableListOf<String>()
+        val binaryPaths = mutableListOf<Path>()
+        val dataDirectories = mutableListOf<Path>()
+        val delegate = FakeDelegate("test-engine")
+        var createAdapterFailure: Throwable? = null
+        var deleteFailure: Throwable? = null
+        var listingFailure: Throwable? = null
+        var operaRows = emptyList<ru.ozero.desktop.engines.opera.OperaDesktopServer>()
+
+        fun factory(): DesktopProxyEngineFactoryImplementation = DesktopProxyEngineFactoryImplementation(
+            resourceOpener = { resource -> resources[resource]?.let(::ByteArrayInputStream) },
+            createWorkspace = {
+                Files.createDirectories(workspace.parent)
+                Files.createTempDirectory(workspace.parent, "factory-").let { created ->
+                    // Pin the workspace path so the test can assert cleanup deterministically.
+                    if (created != workspace) {
+                        Files.move(created, workspace)
+                    }
+                    workspace
+                }
+            },
+            setPermissions = { path, permissions -> permissionCalls += path to permissions },
+            deleteTree = { path ->
+                deletedWorkspaces.add(path)
+                deleteFailure?.let { throw it }
+                if (Files.exists(path)) {
+                    Files.walk(path).use { paths ->
+                        paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+                    }
+                }
+            },
+            createAdapter = { engineId, binary, dataDirectory ->
+                createdEngineIds += engineId
+                binaryPaths.add(binary)
+                dataDirectories.add(dataDirectory)
+                createAdapterFailure?.let { throw it }
+                delegate.apply { id = engineId }
+            },
+            registerMasque = { _, _, accepted ->
+                assertTrue(accepted)
+                MasqueProfile.parse(
+                    """
+                    {"private_key":"key","endpoint_pub_key":"pub","endpoint_v4":"192.0.2.1",
+                     "ipv4":"192.0.2.2","ipv6":"2001:db8::1","id":"id","access_token":"token"}
+                    """.trimIndent(),
+                )
+            },
+            listOperaServers = { _, _, _ ->
+                listingFailure?.let { throw it }
+                operaRows
+            },
+            maxRuntimeBytes = maxBytes,
+        )
+    }
+
+    private class FakeDelegate(override var id: String) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+        var lastConfig: String? = null
+        var closeFailure: Throwable? = null
+
+        override fun start(configJson: String): ProxyEngineSession {
+            lastConfig = configJson
+            return ProxyEngineSession("127.0.0.1", 1080) {}
+        }
+
+        override fun close() {
+            closeFailure?.let { throw it }
+        }
+    }
+}

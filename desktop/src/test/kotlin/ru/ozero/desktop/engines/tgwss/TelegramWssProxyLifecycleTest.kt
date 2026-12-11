@@ -214,6 +214,107 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
+    @Test
+    fun `relay stops on WSS backpressure or rejected packet and reports only committed bytes`() {
+        val cases = listOf(
+            RelayPressureCase("queue limit", queueSize = 8_388_608L, acceptPackets = true),
+            RelayPressureCase("send rejection", queueSize = 0L, acceptPackets = false),
+        )
+
+        for (case in cases) {
+            val sockets = RecordingWebSockets(queueSize = case.queueSize, acceptPackets = case.acceptPackets)
+            val proxy = TelegramWssProxy(webSockets = sockets, closeTransport = {})
+            val port = proxy.start()
+            try {
+                Socket("127.0.0.1", port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    connectToTelegram(input, output)
+                    val (header, encryptedPacket) = encryptedInitAndPacket()
+                    output.write(header)
+                    output.write(encryptedPacket)
+                    output.flush()
+
+                    val session = checkNotNull(sockets.sessions.poll(2, TimeUnit.SECONDS))
+                    val expectedInit = checkNotNull(TelegramInit.prepare(header, TelegramDestination(2, false)))
+                    assertArrayEquals(
+                        expectedInit,
+                        checkNotNull(session.sent.poll(2, TimeUnit.SECONDS)).toByteArray(),
+                        case.name,
+                    )
+                    assertEquals(-1, input.read(), case.name)
+                    assertEquals(expectedInit.size.toLong(), proxy.bytesOut, case.name)
+                    assertTrue(session.cancelled, case.name)
+                    assertEquals(0, proxy.activeConnections, case.name)
+                }
+            } finally {
+                proxy.close()
+            }
+        }
+    }
+
+    @Test
+    fun `closed WSS and failed packet stream release the client without counting rejected data`() {
+        val cases = listOf(
+            "closing" to { socket: RecordingWebSocket -> socket.listener.onClosing(socket, 1000, "done") },
+            "closed" to { socket: RecordingWebSocket -> socket.listener.onClosed(socket, 1000, "done") },
+            "failed" to { socket: RecordingWebSocket ->
+                socket.listener.onFailure(socket, java.io.IOException("failed"), null)
+            },
+        )
+
+        for ((name, finish) in cases) {
+            val sockets = RecordingWebSockets()
+            val proxy = TelegramWssProxy(webSockets = sockets, closeTransport = {})
+            val port = proxy.start()
+            try {
+                Socket("127.0.0.1", port).use { client ->
+                    client.soTimeout = 2_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    connectToTelegram(input, output)
+                    val (header, _) = encryptedInitAndPacket()
+                    output.write(header)
+                    output.flush()
+                    val session = checkNotNull(sockets.sessions.poll(2, TimeUnit.SECONDS))
+                    val init = checkNotNull(session.sent.poll(2, TimeUnit.SECONDS))
+                    assertEquals(init.size.toLong(), proxy.bytesOut)
+                    finish(session)
+                    assertEquals(-1, input.read(), name)
+                    awaitActiveConnections(proxy, 0)
+                    assertEquals(0L, proxy.bytesIn, name)
+                }
+            } finally {
+                proxy.close()
+            }
+        }
+    }
+
+    @Test
+    fun `partial Telegram init is discarded when client closes before completing header`() {
+        val sockets = RecordingWebSockets()
+        val proxy = TelegramWssProxy(webSockets = sockets, closeTransport = {})
+        val port = proxy.start()
+        try {
+            Socket("127.0.0.1", port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                connectToTelegram(input, output)
+                output.write(byteArrayOf(1, 2, 3, 4))
+                output.flush()
+                client.shutdownOutput()
+                assertEquals(-1, input.read())
+                assertTrue(sockets.sessions.isEmpty())
+                assertEquals(0L, proxy.bytesOut)
+            }
+            awaitActiveConnections(proxy, 0)
+        } finally {
+            proxy.close()
+        }
+    }
+
     private fun connectToTelegram(input: DataInputStream, output: java.io.OutputStream) {
         output.write(byteArrayOf(5, 1, 0))
         output.flush()
@@ -255,9 +356,13 @@ class TelegramWssProxyLifecycleTest {
         return header to packet
     }
 
+    private data class RelayPressureCase(val name: String, val queueSize: Long, val acceptPackets: Boolean)
+
     private class RecordingWebSockets(
         private val protocol: String? = "binary",
         private val deferOpen: Boolean = false,
+        private val queueSize: Long = 0L,
+        private val acceptPackets: Boolean = true,
     ) : WebSocket.Factory {
         val sessions = LinkedBlockingQueue<RecordingWebSocket>()
 
@@ -291,9 +396,10 @@ class TelegramWssProxyLifecycleTest {
         }
 
         override fun request(): Request = request
-        override fun queueSize() = 0L
+        override fun queueSize() = queueSize
         override fun send(text: String) = false
-        override fun send(bytes: ByteString) = sent.offer(bytes)
+        override fun send(bytes: ByteString): Boolean =
+            if (sent.isEmpty() || acceptPackets) sent.offer(bytes) else false
         override fun close(code: Int, reason: String?) = true
         override fun cancel() {
             cancelled = true

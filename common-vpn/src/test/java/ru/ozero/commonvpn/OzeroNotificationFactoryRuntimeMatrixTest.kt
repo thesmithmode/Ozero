@@ -10,7 +10,6 @@ import android.content.ContextWrapper
 import android.content.pm.ServiceInfo
 import io.mockk.every
 import io.mockk.mockk
-import io.mockk.thirdArg
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner

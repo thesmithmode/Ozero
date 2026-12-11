@@ -1,87 +1,88 @@
 package ru.ozero.app.warp
 
-import kotlin.test.assertEquals
-import kotlin.test.assertFalse
-import kotlin.test.assertTrue
-import org.junit.jupiter.api.Test
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class WarpNativeHandleRegistryTest {
     @Test
-    fun `register accepts zero as a valid native handle`() {
-        val released = mutableListOf<Int>()
-        val registry = WarpNativeHandleRegistry(released::add)
-
-        registry.register(0)
-        registry.releaseAll()
-
-        assertEquals(listOf(0), released)
-    }
-
-    @Test
-    fun `register ignores failed native handles`() {
+    fun registerIgnoresNegativeHandlesAndAcceptsZero() {
         val released = mutableListOf<Int>()
         val registry = WarpNativeHandleRegistry(released::add)
 
         registry.register(-1)
-        registry.releaseAll()
-
-        assertEquals(emptyList(), released)
-    }
-
-    @Test
-    fun `release invokes native cleanup once`() {
-        val released = mutableListOf<Int>()
-        val registry = WarpNativeHandleRegistry(released::add)
-
-        registry.register(4)
-        registry.release(4)
-        registry.release(4)
-
-        assertEquals(listOf(4), released)
-    }
-
-    @Test
-    fun `release all drains every active handle exactly once`() {
-        val released = mutableListOf<Int>()
-        val registry = WarpNativeHandleRegistry(released::add)
-
         registry.register(0)
-        registry.register(7)
-        registry.releaseAll()
-        registry.releaseAll()
 
-        assertEquals(setOf(0, 7), released.toSet())
-        assertEquals(2, released.size)
+        assertFalse(registry.isEmpty())
+        registry.release(-1)
+        registry.release(0)
+        assertEquals(listOf(0), released)
+        assertTrue(registry.isEmpty())
     }
 
     @Test
-    fun `single release excludes handle from later emergency cleanup`() {
+    fun repeatedRegistrationAndReleaseTurnOffOnlyOnce() {
         val released = mutableListOf<Int>()
         val registry = WarpNativeHandleRegistry(released::add)
+        registry.register(17)
+        registry.register(17)
 
-        registry.register(3)
-        registry.register(8)
-        registry.release(3)
-        registry.releaseAll()
+        registry.release(17)
+        registry.release(17)
 
-        assertEquals(setOf(3, 8), released.toSet())
-        assertEquals(2, released.size)
+        assertEquals(listOf(17), released)
+        assertTrue(registry.isEmpty())
     }
 
     @Test
-    fun `failed emergency cleanup keeps handle for retry`() {
-        val released = mutableListOf<Int>()
-        var shouldFail = true
+    fun releaseAllKeepsFailedHandleAndRetriesItOnNextCall() {
+        val attempted = mutableListOf<Int>()
+        var failHandle = 2
         val registry = WarpNativeHandleRegistry { handle ->
-            if (shouldFail) error("native stop failed")
-            released += handle
+            attempted += handle
+            if (handle == failHandle) error("native close failed")
         }
-        registry.register(0)
+        registry.register(1)
+        registry.register(2)
 
         assertFalse(registry.releaseAll())
-        shouldFail = false
-        assertTrue(registry.releaseAll())
+        assertEquals(listOf(1, 2), attempted)
+        assertFalse(registry.isEmpty())
 
-        assertEquals(listOf(0), released)
+        failHandle = -1
+        assertTrue(registry.releaseAll())
+        assertEquals(listOf(1, 2, 2), attempted)
+        assertTrue(registry.isEmpty())
+    }
+
+    @Test
+    fun concurrentReleaseClosesRegisteredHandleExactlyOnce() {
+        val entered = CountDownLatch(1)
+        val start = CountDownLatch(1)
+        val calls = mutableListOf<Int>()
+        val registry = WarpNativeHandleRegistry { handle ->
+            synchronized(calls) { calls += handle }
+            entered.countDown()
+            check(start.await(2, TimeUnit.SECONDS))
+        }
+        registry.register(9)
+        val pool = Executors.newFixedThreadPool(2)
+        try {
+            val first = pool.submit { registry.release(9) }
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            val second = pool.submit { registry.release(9) }
+            start.countDown()
+            first.get(2, TimeUnit.SECONDS)
+            second.get(2, TimeUnit.SECONDS)
+            assertEquals(listOf(9), calls)
+            assertTrue(registry.isEmpty())
+        } finally {
+            start.countDown()
+            pool.shutdownNow()
+        }
     }
 }

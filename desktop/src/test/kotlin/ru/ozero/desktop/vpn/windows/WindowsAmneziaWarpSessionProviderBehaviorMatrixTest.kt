@@ -56,7 +56,9 @@ class WindowsAmneziaWarpSessionProviderBehaviorMatrixTest {
             WindowsWarpRuntimeFileDeletion.delete(
                 assertTunnelUnregistered = {},
                 inspect = { WindowsWarpRuntimeDeleteTarget(WindowsWarpRuntimeFileRole.EXECUTABLE, false, false) },
-                delete = { WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION) },
+                delete = {
+                    WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION)
+                },
                 retryStartedAtNanos = 0,
                 nowNanos = { 0 },
                 sleepNanos = { throw InterruptedException("cancelled") },

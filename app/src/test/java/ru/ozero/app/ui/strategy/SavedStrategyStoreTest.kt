@@ -4,8 +4,8 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.MethodSource
 import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.io.File
 import java.nio.file.Files
 import java.util.stream.Stream
@@ -53,7 +53,10 @@ class SavedStrategyStoreTest {
             Arguments.of(
                 LoadCase(
                     name = "normal with all fields",
-                    contents = """[{"id":"a","command":"--a","name":"Alpha","isPinned":true,"addedAt":7,"lastVerifiedAtMs":9,"bestNetworks":["wifi","cell"]}]""",
+                    contents = """
+                        [{"id":"a","command":"--a","name":"Alpha","isPinned":true,"addedAt":7,
+                            "lastVerifiedAtMs":9,"bestNetworks":["wifi","cell"]}]
+                    """.trimIndent(),
                     expected = listOf(
                         SavedStrategy("a", "--a", "Alpha", true, 7L, 9L, setOf("wifi", "cell")),
                     ),

@@ -4,11 +4,8 @@ import android.app.Application
 import android.Manifest
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
-import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.Rule
 import org.junit.Test
@@ -37,7 +34,7 @@ class NotificationPermissionGuardMatrixTest {
     fun `permission guard exposes request state when permission has not been granted`() {
         composeRule.setContent { PermissionStateLabel() }
 
-        composeRule.onNode(hasText("NeedsRequest") or hasText("Denied")).assertExists()
+        composeRule.onNodeWithText("NeedsRequest").assertIsDisplayed()
     }
 
     @Test

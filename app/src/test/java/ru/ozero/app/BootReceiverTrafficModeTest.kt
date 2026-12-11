@@ -6,6 +6,8 @@ import androidx.test.core.app.ApplicationProvider
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -13,6 +15,7 @@ import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
+import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -30,10 +33,19 @@ import kotlin.test.assertTrue
 @Config(sdk = [34], application = Application::class)
 class BootReceiverTrafficModeTest {
 
+    @After
+    fun resetBootReceiverState() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        BootReceiver.prefs(app).edit().clear().commit()
+        ShadowVpnService.setPrepareResult(null)
+        shadowOf(app).clearStartedServices()
+    }
+
     @Test
     fun `real receiver handles boot action autostart permission and traffic mode matrix`() = runTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val shadowApplication = shadowOf(app)
+        shadowApplication.clearStartedServices()
         try {
             scenarios().forEach { scenario ->
                 shadowApplication.clearStartedServices()
@@ -74,6 +86,53 @@ class BootReceiverTrafficModeTest {
         }
     }
 
+    @Test
+    fun `receiver finishes asynchronous boot when settings read fails`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApplication = shadowOf(app)
+        shadowApplication.clearStartedServices()
+        val error = IllegalStateException("settings unavailable")
+        var reportedError: Throwable? = null
+        val receiver = BootReceiver().apply {
+            settingsDataStore = FailingPreferencesDataStore(error)
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+            coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable -> reportedError = throwable }
+        }
+        BootReceiver.setAutoStart(app, true)
+        ShadowVpnService.setPrepareResult(null)
+
+        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        assertTrue(shadowOf(receiver).wentAsync())
+        advanceUntilIdle()
+        assertEquals(error, reportedError)
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+    }
+
+    @Test
+    fun `receiver finishes asynchronous boot when settings read is cancelled`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApplication = shadowOf(app)
+        shadowApplication.clearStartedServices()
+        var reportedError: Throwable? = null
+        val receiver = BootReceiver().apply {
+            settingsDataStore =
+                FailingPreferencesDataStore(CancellationException("settings read cancelled"))
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+            coroutineExceptionHandler = CoroutineExceptionHandler { _, throwable -> reportedError = throwable }
+        }
+        BootReceiver.setAutoStart(app, true)
+        ShadowVpnService.setPrepareResult(null)
+
+        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+
+        assertTrue(shadowOf(receiver).wentAsync())
+        advanceUntilIdle()
+        assertTrue(shadowOf(receiver).wentAsync())
+        assertEquals(null, reportedError)
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
+    }
+
     private data class Scenario(
         val name: String,
         val action: String,
@@ -99,6 +158,12 @@ class BootReceiverTrafficModeTest {
             value.value = updated
             return updated
         }
+    }
+
+    private class FailingPreferencesDataStore(private val error: Throwable) : DataStore<Preferences> {
+        override val data: Flow<Preferences> = flow { throw error }
+
+        override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences = throw error
     }
 
     private companion object {
@@ -155,6 +220,24 @@ class BootReceiverTrafficModeTest {
                 rawTrafficMode = "NOT_A_TRAFFIC_MODE",
                 prepareResult = Intent("permission dialog"),
                 expectedStarted = false,
+                expectedDataReads = 1,
+            ),
+            Scenario(
+                name = "absent mode falls back to default TUN",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = null,
+                prepareResult = Intent("permission dialog"),
+                expectedStarted = false,
+                expectedDataReads = 1,
+            ),
+            Scenario(
+                name = "absent mode starts when default TUN has permission",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = null,
+                prepareResult = null,
+                expectedStarted = true,
                 expectedDataReads = 1,
             ),
         )

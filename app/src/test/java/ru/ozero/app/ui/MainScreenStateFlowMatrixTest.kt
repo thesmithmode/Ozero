@@ -102,7 +102,7 @@ class MainScreenStateFlowMatrixTest {
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").performClick()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").performClick()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        assertEquals(listOf(EngineId.OPERA), openedEngineParams)
+        assertEquals(listOf<EngineId?>(EngineId.OPERA), openedEngineParams)
         assertEquals(2, splitTunnelOpens)
         assertEquals(2, settingsOpens)
 
@@ -138,6 +138,8 @@ class MainScreenStateFlowMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_connected)).assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertIsDisplayed()
-        composeRule.onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25)).assertCountEquals(0)
+        composeRule
+            .onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25))
+            .assertCountEquals(0)
     }
 }

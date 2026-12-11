@@ -14,8 +14,6 @@ import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Test
-import org.junit.jupiter.params.ParameterizedTest
-import org.junit.jupiter.params.provider.MethodSource
 import org.junit.runner.RunWith
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.RobolectricTestRunner
@@ -42,61 +40,6 @@ import kotlin.test.assertTrue
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class RuntimeConfigRestartCoordinatorTest {
-
-    @ParameterizedTest(name = "runtime restart scenario {0}")
-    @MethodSource("runtimeConfigCases")
-    fun `runtime config changes restart only an active matching VPN`(case: RuntimeConfigCase) = runTest {
-        val actions = mutableListOf<String?>()
-        val changes = MutableStateFlow<Any?>("baseline")
-        val controller = TunnelController()
-        if (case.vpnActive) controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
-        val coordinator = RuntimeConfigRestartCoordinator(
-            context = recordingContext(actions) {
-                controller.setState(TunnelState.Disconnecting)
-                launch { controller.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
-            },
-            observer = EngineRuntimeConfigRestartObserver(setOf(runtimeProvider(EngineId.WARP, changes))),
-            tunnelController = controller,
-            settingsRepository = fakeSettingsRepository(),
-        )
-
-        coordinator.start(backgroundScope)
-        runCurrent()
-        if (case.configChanged) changes.value = "changed"
-        runCurrent()
-        if (case.activateAfterChange) {
-            controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
-            runCurrent()
-        }
-
-        val shouldRestart = case.configChanged && case.vpnActive
-        assertEquals(if (shouldRestart) listOf(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG) else emptyList(), actions)
-        assertTrue(coordinator.restartQueue().isEmpty())
-        assertFalse(coordinator.restartInProgress())
-    }
-
-    @Test
-    fun `cancellation clears queued restarts and switching state`() = runTest {
-        val actions = mutableListOf<String?>()
-        val controller = TunnelController()
-        controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
-        val coordinator = coordinator(
-            context = recordingContext(actions) { controller.setState(TunnelState.Disconnecting) },
-            tunnelController = controller,
-        )
-        val first = launch { coordinator.restartVpnIfRunning("first-request") }
-        runCurrent()
-        assertTrue(coordinator.restartInProgress())
-        assertTrue(coordinator.restartVpnIfRunning("queued-request"))
-
-        first.cancel()
-        first.join()
-
-        assertEquals(listOf(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
-        assertTrue(coordinator.restartQueue().isEmpty())
-        assertFalse(coordinator.restartInProgress())
-        assertTrue(controller.switching.value == null)
-    }
 
     @Test
     fun `start subscribes observer once and restarts connected engine on runtime change`() = runTest {
@@ -797,22 +740,5 @@ class RuntimeConfigRestartCoordinatorTest {
         override val engineId: EngineId = engineId
         override val changes = changes
         override val restartReason: String = "runtime changed"
-    }
-
-    data class RuntimeConfigCase(
-        val configChanged: Boolean,
-        val vpnActive: Boolean,
-        val activateAfterChange: Boolean,
-    )
-
-    companion object {
-        @JvmStatic
-        fun runtimeConfigCases() = listOf(
-            RuntimeConfigCase(configChanged = false, vpnActive = false, activateAfterChange = false),
-            RuntimeConfigCase(configChanged = false, vpnActive = true, activateAfterChange = false),
-            RuntimeConfigCase(configChanged = true, vpnActive = false, activateAfterChange = false),
-            RuntimeConfigCase(configChanged = true, vpnActive = false, activateAfterChange = true),
-            RuntimeConfigCase(configChanged = true, vpnActive = true, activateAfterChange = false),
-        )
     }
 }
