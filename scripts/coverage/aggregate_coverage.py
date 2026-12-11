@@ -56,10 +56,13 @@ GO_TARGETS = (
     "desktop/scripts/native/masque/ready-hook/main.go",
     "desktop/windows/tgwss-underlay/main_windows.go",
 )
-UNMEASURED_TARGETS = (
-    "Android FPTN C++ engine-fptn/src/main/cpp",
-    "Desktop FPTN C++ desktop/scripts/native/fptn/overlay",
-)
+FPTN_ROOTS = {
+    "fptn-android": Path("engine-fptn/src/main/cpp/src"),
+    "fptn-desktop": Path("desktop/scripts/native/fptn/overlay"),
+}
+FPTN_INLINE_HEADERS = {
+    "censorship_strategy.h", "utils.h", "wrapper_websocket_client.h",
+}
 WINDOWS_SHARDS = (
     "warp-profile-settings",
     "home-error-card",
@@ -140,7 +143,11 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
             missing.append(f"Native target {source}: expected one gcov JSON, found {len(candidates)}")
         else:
             reports.append(("native", candidates[0]))
-    missing.extend(UNMEASURED_TARGETS)
+    for group in FPTN_ROOTS:
+        candidates = sorted((root / f"coverage-{group}").rglob("*.gcov.json.gz"))
+        if not candidates:
+            missing.append(f"{group}: missing gcov JSON")
+        reports.extend((group, report) for report in candidates)
     return reports, missing
 
 
@@ -436,25 +443,73 @@ def add_go_lines(report: Path, lines: dict, branches: dict) -> None:
         branches[key].append((sum(outcomes), len(outcomes)))
 
 
-def add_gcov_lines(reports: list[Path], lines: dict, branches: dict) -> set[str]:
-    measured: set[str] = set()
+def gcov_hit(count: int) -> bool:
+    if type(count) is not int or count < 0:
+        raise ValueError(f"invalid gcov count {count!r}")
+    return count > 0
+
+
+def add_gcov_lines(reports: list[Path], lines: dict, branches: dict, targets: set[str]) -> set[str]:
+    hits = {}
+    functions = {}
     for report in reports:
         with gzip.open(report, "rt", encoding="utf-8") as stream:
-            data = json.load(stream)
-        for source_file in data.get("files", []):
-            original_source = source_file.get("file", "").replace("\\", "/")
-            source = next((expected for expected in NATIVE_TARGETS if original_source.endswith(expected)), None)
+            data = json.load(stream, object_pairs_hook=unique_fields)
+        for source_file in data["files"]:
+            path = os.path.normpath(source_file["file"].replace("\\", "/"))
+            source = next((name for name in targets if path == name or path.endswith("/" + name)), None)
             if source is None:
                 continue
-            measured.add(source)
-            for item in source_file.get("lines", []):
-                number = int(item["line_number"])
+            size = len(Path(source).read_bytes().splitlines())
+            for item in source_file["lines"]:
+                number = item["line_number"]
+                if type(number) is not int or not 1 <= number <= size:
+                    raise ValueError(f"invalid line number in {source}")
                 key = (source, number)
-                lines[key].append(int(item.get("count", 0)) > 0)
-                branch_items = item.get("branches", [])
-                if branch_items:
-                    branches[key].append((sum(int(branch.get("count", 0)) > 0 for branch in branch_items), len(branch_items)))
+                hits[key] = gcov_hit(item["count"]) or hits.get(key, False)
+                function = (key, item["function_name"])
+                outcomes = item["branches"]
+                layout = [
+                    (b["fallthrough"], b["throw"], b.get("source_block_id"), b.get("destination_block_id"))
+                    for b in outcomes
+                ]
+                previous, seen = functions.setdefault(function, (layout, [False] * len(layout)))
+                if previous != layout:
+                    raise ValueError(f"incompatible gcov branches for {function}")
+                for index, outcome in enumerate(outcomes):
+                    seen[index] |= gcov_hit(outcome["count"])
+
+    for key, hit in hits.items():
+        lines[key].append(hit)
+    for (key, _), (_, seen) in functions.items():
+        if seen:
+            branches[key].append((sum(seen), len(seen)))
+    return {source for source, _ in hits}
+
+
+def add_native_reports(group: str, reports: list[Path], lines: dict, branches: dict) -> set[str]:
+    if group == "native":
+        required = targets = set(NATIVE_TARGETS)
+    else:
+        root = FPTN_ROOTS[group]
+        targets = {str(path) for path in root.rglob("*") if path.suffix in {".cpp", ".h"}}
+        required = {path for path in targets if path.endswith(".cpp") or Path(path).name in FPTN_INLINE_HEADERS}
+    measured = add_gcov_lines(reports, lines, branches, targets)
+    if not required or required - measured:
+        raise ValueError("missing gcov lines for " + ", ".join(sorted(required - measured)))
+    expected_branches = {path for path in required if not path.endswith("/wrapper_websocket_client.h")}
+    absent = expected_branches - {path for path, _ in branches}
+    if absent:
+        raise ValueError("missing gcov branch data for " + ", ".join(sorted(absent)))
     return measured
+
+
+def print_target(label: str, sources, lines: dict, branches: dict) -> None:
+    hits = [any(values) for (source, _), values in lines.items() if source in sources]
+    counts = [pair for (source, _), values in branches.items() if source in sources for pair in values]
+    covered = sum(hit for hit, _ in counts)
+    total = sum(size for _, size in counts)
+    print(f"Measured target {label}: lines {sum(hits)}/{len(hits)}, branches {covered}/{total}")
 
 
 def main() -> int:
@@ -468,14 +523,14 @@ def main() -> int:
     grouped_classes: dict[str, set[str]] = defaultdict(set)
     python_report: Path | None = None
     go_report = None
-    native_reports: list[Path] = []
+    native_reports: dict[str, list[Path]] = defaultdict(list)
     for group, report in reports:
         if group == "python":
             python_report = report
         elif group == "go":
             go_report = report
-        elif group == "native":
-            native_reports.append(report)
+        elif group == "native" or group in FPTN_ROOTS:
+            native_reports[group].append(report)
         else:
             grouped_classes[group].update(parse_jacoco_classes(report))
 
@@ -565,17 +620,23 @@ def main() -> int:
     missing_python = sorted(set(PYTHON_TARGETS) - python_measured)
     if missing_python:
         missing.append("Python source files without validated coverage: " + ", ".join(missing_python))
+    else:
+        print_target("Python (deduplicated)", python_measured, line_hits, branch_counts)
 
     if go_report:
         try:
             add_go_lines(go_report, line_hits, branch_counts)
+            print_target("Go", GO_TARGETS, line_hits, branch_counts)
         except (OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
             missing.append(f"Go coverage could not be reconciled: {exc}")
 
-    native_measured = add_gcov_lines(native_reports, line_hits, branch_counts)
-    missing_native = sorted(set(NATIVE_TARGETS) - native_measured)
-    if missing_native:
-        missing.append("Native C source files absent from gcov JSON: " + ", ".join(missing_native))
+    for group, files in native_reports.items():
+        try:
+            sources = add_native_reports(group, files, line_hits, branch_counts)
+            label = "ByeDPI C" if group == "native" else f"{group} C++"
+            print_target(label, sources, line_hits, branch_counts)
+        except (OSError, EOFError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            missing.append(f"{group} coverage could not be reconciled: {exc}")
 
     print("WHOLE-REPOSITORY COVERAGE")
     print(f"Measured SHA: {os.environ.get('GITHUB_SHA', 'unknown')}")
