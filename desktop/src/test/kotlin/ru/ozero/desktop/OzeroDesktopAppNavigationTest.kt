@@ -32,6 +32,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -595,9 +596,7 @@ class OzeroDesktopAppNavigationTest {
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.TGWSS.name to "Telegram WSS",
             DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
-            DesktopEngineOption.GFVPN.name to "gfVPN",
         )
 
         // The Servers dock item is a context-sensitive route: it opens the selected engine's
@@ -616,6 +615,37 @@ class OzeroDesktopAppNavigationTest {
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
                 assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `unavailable engines reject manual selection but retain their home information routes`() {
+        val unavailable = listOf(
+            DesktopEngineOption.TGWSS.name to "Telegram WSS",
+            DesktopEngineOption.GFVPN.name to "gfVPN",
+        )
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                for ((engineId, title) in unavailable) {
+                    assertThrows(IllegalArgumentException::class.java) {
+                        DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = engineId)
+                    }
+                    runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
+                    settle()
+                    onNode(hasText(title) and hasAnySibling(hasContentDescription("Назад"))).assertIsDisplayed()
+                    back()
+                    onNode(hasText("Главная") and hasClickAction()).assertExists()
+                    assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
+                    onNodeWithContentDescription("Назад").assertDoesNotExist()
+                    assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+                    assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
+                }
             }
         }
     }
