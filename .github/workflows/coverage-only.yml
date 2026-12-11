@@ -29,6 +29,27 @@ jobs:
             -m unittest discover -s desktop/tests -p 'test_*.py'
           python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
           python -m coverage xml
+      - name: Print Python line and branch percentages from XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = Path("coverage.xml")
+          if report.exists():
+              totals = ET.parse(report).getroot().attrib
+              for kind, covered, valid in (
+                  ("line", "lines-covered", "lines-valid"),
+                  ("branch", "branches-covered", "branches-valid"),
+              ):
+                  count = int(totals.get(valid, "0"))
+                  seen = int(totals.get(covered, "0"))
+                  pct = 100.0 * seen / count if count else 100.0
+                  print(f"Python {kind}: {seen}/{count} ({pct:.2f}%)")
+          else:
+              print("coverage.xml unavailable")
+          PY
       - name: Upload Python coverage report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -113,6 +134,27 @@ jobs:
             :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification \
             :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification \
             :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification
+      - name: Print Android line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path(".").glob("**/build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              counters = {node.attrib["type"]: node.attrib for node in ET.parse(report).getroot().findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+          if not reports:
+              print("No JaCoCo XML reports found")
+          PY
       - name: Upload Android JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -143,6 +185,27 @@ jobs:
           ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
             -Pozero.gfvpn.unitTestsOnly=true \
             :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification
+      - name: Print GFVPN line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = sorted(Path("engine-gfvpn").glob("build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              counters = {node.attrib["type"]: node.attrib for node in ET.parse(report).getroot().findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+          if not reports:
+              print("No GFVPN JaCoCo XML reports found")
+          PY
       - name: Upload GFVPN JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -169,6 +232,27 @@ jobs:
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
             test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
+      - name: Print Desktop line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("desktop").glob("**/build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              counters = {node.attrib["type"]: node.attrib for node in ET.parse(report).getroot().findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+          if not reports:
+              print("No Desktop JaCoCo XML reports found")
+          PY
       - name: Upload Desktop JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
