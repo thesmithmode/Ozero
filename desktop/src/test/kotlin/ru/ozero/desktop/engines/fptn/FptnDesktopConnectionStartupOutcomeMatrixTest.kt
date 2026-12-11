@@ -10,21 +10,24 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.stream.Stream
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class FptnDesktopConnectionStartupOutcomeMatrixTest {
-    @ParameterizedTest(name = "startup outcome {0}")
-    @MethodSource("startupOutcomes")
-    fun `startup outcome exposes the matching lifecycle state and safe error`(
+    @ParameterizedTest(name = "runner seam failure {0}")
+    @MethodSource("runnerSeamFailures")
+    fun `runner seam exception maps to a safe failure state`(
         label: String,
         failureMessage: String?,
         expectedResult: FptnDesktopConnection.StartAttemptResult,
@@ -59,14 +62,103 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
         }
     }
 
-    private class SessionFixture {
-        private val workspace: Path = Files.createTempDirectory("ozero-fptn-startup-outcome")
+    @ParameterizedTest(name = "native error code {0}")
+    @MethodSource("nativeErrorCodes")
+    fun `native error event code maps to the expected safe message`(
+        code: Int,
+        expectedNativeMessage: String,
+        expectedUserMessage: String,
+    ) {
+        val connection = FptnDesktopConnection()
+        try {
+            val event = invokePrivate(
+                connection,
+                "readEvent",
+                arrayOf(BufferedReader::class.java, Process::class.java),
+                BufferedReader(StringReader("{\"event\":\"ERROR\",\"code\":$code}")),
+                MatrixProcess(),
+            ) as JSONObject
+            val nativeMessage = invokePrivate(
+                connection,
+                "errorForCode",
+                arrayOf(Int::class.javaPrimitiveType!!),
+                event.optInt("code", 9),
+            ) as String
+            val userMessage = invokePrivate(
+                connection,
+                "safeFailure",
+                arrayOf(Throwable::class.java),
+                IllegalStateException(nativeMessage),
+            ) as String
+
+            assertEquals("ERROR", event.optString("event"))
+            assertEquals(expectedNativeMessage, nativeMessage)
+            assertEquals(expectedUserMessage, userMessage)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `runner cleanup failure retains leases until a successful disconnect retry`() {
+        val fixture = SessionFixture(failRouteCloseCount = 1)
+        val connection = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
+            runnerStarterForTests = { _, _, _, _, _ -> fixture.session }
+        }
+
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            awaitState(connection, DesktopVpnController.State.FAILED)
+
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(0, fixture.tunCloseCount.get())
+            assertEquals(
+                "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение.",
+                connection.snapshot().errorMessage,
+            )
+
+            connection.disconnect()
+            awaitState(connection, DesktopVpnController.State.STOPPED)
+
+            assertEquals(2, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+            assertFalse(Files.exists(fixture.workspace))
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    private fun awaitState(connection: FptnDesktopConnection, expected: DesktopVpnController.State) {
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (System.nanoTime() < deadline) {
+            val snapshot = connection.snapshot()
+            if (snapshot.state == expected && !snapshot.operationPending) return
+            TimeUnit.MILLISECONDS.sleep(5)
+        }
+        throw AssertionError("FPTN did not reach $expected: ${connection.snapshot()}")
+    }
+
+    private fun invokePrivate(instance: Any, name: String, parameterTypes: Array<Class<*>>, vararg args: Any): Any =
+        instance.javaClass.getDeclaredMethod(name, *parameterTypes).apply { isAccessible = true }.invoke(instance, *args)
+
+    private class SessionFixture(failRouteCloseCount: Int = 0) {
+        val workspace: Path = Files.createTempDirectory("ozero-fptn-startup-outcome")
+        val routeCloseCount = AtomicInteger()
+        val tunCloseCount = AtomicInteger()
         val session = FptnRunnerSession(
             process = MatrixProcess(),
             eventReader = BufferedReader(StringReader("")),
             controlInput = ByteArrayOutputStream(),
-            routeLease = AutoCloseable {},
-            tunLease = AutoCloseable {},
+            routeLease = AutoCloseable {
+                if (routeCloseCount.incrementAndGet() <= failRouteCloseCount) {
+                    error("synthetic route cleanup failure")
+                }
+            },
+            tunLease = AutoCloseable { tunCloseCount.incrementAndGet() },
             workspace = workspace,
             egressTarget = null,
         )
@@ -98,47 +190,57 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
         val server = FptnDesktopServer("test", "server.example", 443, "fingerprint", null)
 
         @JvmStatic
-        fun startupOutcomes(): Stream<Arguments> = Stream.of(
+        fun runnerSeamFailures(): Stream<Arguments> = Stream.of(
             Arguments.of(
-                "active startup",
-                null,
-                FptnDesktopConnection.StartAttemptResult.ACTIVE,
-                DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                null,
-            ),
-            Arguments.of(
-                "authentication failure",
+                "runner seam exception with authentication error text",
                 "FPTN authentication failed",
                 FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
                 DesktopVpnController.State.FAILED,
                 "Проверьте токен и выбранный сервер FPTN.",
             ),
             Arguments.of(
-                "server resolution failure",
+                "runner seam exception with server resolution error text",
                 "FPTN server could not be reached",
                 FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
                 DesktopVpnController.State.FAILED,
                 "Не удалось подключиться к серверу FPTN.",
             ),
             Arguments.of(
-                "tunnel startup failure",
+                "runner seam exception with tunnel startup error text",
                 "FPTN tunnel could not start",
                 FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
                 DesktopVpnController.State.FAILED,
                 "Не удалось запустить FPTN туннель.",
             ),
             Arguments.of(
-                "cleanup failure",
-                "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение.",
-                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
-                DesktopVpnController.State.FAILED,
-                "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение.",
-            ),
-            Arguments.of(
-                "unknown internal failure",
+                "runner seam exception with unknown internal detail",
                 "internal detail token=private",
                 FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP,
                 DesktopVpnController.State.FAILED,
+                "Не удалось подключить FPTN. Проверьте настройки и повторите попытку.",
+            ),
+        )
+
+        @JvmStatic
+        fun nativeErrorCodes(): Stream<Arguments> = Stream.of(
+            Arguments.of(
+                2,
+                "FPTN server could not be reached",
+                "Не удалось подключиться к серверу FPTN.",
+            ),
+            Arguments.of(
+                3,
+                "FPTN authentication failed",
+                "Проверьте токен и выбранный сервер FPTN.",
+            ),
+            Arguments.of(
+                5,
+                "FPTN tunnel could not start",
+                "Не удалось запустить FPTN туннель.",
+            ),
+            Arguments.of(
+                9,
+                "FPTN connection failed",
                 "Не удалось подключить FPTN. Проверьте настройки и повторите попытку.",
             ),
         )
