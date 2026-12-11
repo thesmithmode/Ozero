@@ -23,11 +23,13 @@ class ByeDpiPreflightSocketProtectionMatrixTest {
         cases.forEach { protect ->
             val calls = AtomicInteger()
             val socket = AtomicReference<Socket>()
-            val result = ByeDpiPreflight().probe(SocketProtector { candidate ->
-                calls.incrementAndGet()
-                socket.set(candidate)
-                protect(candidate)
-            })
+            val result = ByeDpiPreflight().probe(
+                SocketProtector { candidate ->
+                    calls.incrementAndGet()
+                    socket.set(candidate)
+                    protect(candidate)
+                },
+            )
 
             val failure = assertIs<EnginePreflight.Result.Fail>(result)
             assertEquals("VpnService.protect отклонил сокет", failure.reason)
@@ -40,12 +42,14 @@ class ByeDpiPreflightSocketProtectionMatrixTest {
     fun `protected but already closed socket reports connection failure without network access`() = runBlocking {
         val calls = AtomicInteger()
         val socket = AtomicReference<Socket>()
-        val result = ByeDpiPreflight().probe(SocketProtector { candidate ->
-            calls.incrementAndGet()
-            socket.set(candidate)
-            candidate.close()
-            true
-        })
+        val result = ByeDpiPreflight().probe(
+            SocketProtector { candidate ->
+                calls.incrementAndGet()
+                socket.set(candidate)
+                candidate.close()
+                true
+            },
+        )
 
         val failure = assertIs<EnginePreflight.Result.Fail>(result)
         assertTrue(failure.reason.startsWith("connect ${ByeDpiPreflight.HOST}:${ByeDpiPreflight.PORT}"))

@@ -1,9 +1,11 @@
 package ru.ozero.singboxconfig
 
+import org.json.JSONObject
 import org.junit.jupiter.api.Test
 import ru.ozero.singboxfmt.VLESSBean
 import kotlin.test.assertContains
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
 
 class ConfigBuilderDnsTest {
     private fun bean() = VLESSBean().apply {
@@ -259,13 +261,19 @@ class ConfigBuilderDnsTest {
             ),
         )
 
-        listOf("0.0.0.0", "255.255.255.255", "1:2:3:4:5:6:7:8").forEach {
-            assertContains(json, "\"server\":\"$it\"")
+        val servers = JSONObject(json).getJSONObject("dns").getJSONArray("servers")
+        val serverAddresses = (0 until servers.length()).mapNotNull { index ->
+            servers.optJSONObject(index)?.optString("server")?.takeIf(String::isNotBlank)
+        }
+        listOf("0.0.0.0", "255.255.255.255", "1:2:3:4:5:6:7:8").forEach { accepted ->
+            assertTrue(accepted in serverAddresses, "valid literal should be retained: $accepted")
         }
         listOf(
             "256.0.0.1", "1..2.3", "1.2.3.x", "1:2:3:4:5:6:7:8:9", "12345:2:3:4:5:6:7:8",
             "gggg::1", "1::2::3", ":1:2:3:4:5:6:7", "1:2:3:4:5:6:7:", "fe80::1%eth0",
-        ).forEach { assertFalse(json.contains(it), "malformed literal should be ignored: $it") }
+        ).forEach { malformed ->
+            assertFalse(malformed in serverAddresses, "malformed literal should be ignored: $malformed")
+        }
     }
 
     @Test

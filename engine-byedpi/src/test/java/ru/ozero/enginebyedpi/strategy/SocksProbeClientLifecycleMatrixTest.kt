@@ -25,7 +25,11 @@ class SocksProbeClientLifecycleMatrixTest {
         val probe = HttpSocksProbeClient(
             proxyPort = 12345,
             timeoutMs = 321,
-            urlOpener = { url, selectedProxy -> captured = url; proxy = selectedProxy; connection },
+            urlOpener = { url, selectedProxy ->
+                captured = url
+                proxy = selectedProxy
+                connection
+            },
         )
 
         val result = probe.probe("https://example.test/path")

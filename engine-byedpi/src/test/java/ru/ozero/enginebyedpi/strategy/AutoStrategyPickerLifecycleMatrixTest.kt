@@ -84,8 +84,11 @@ class AutoStrategyPickerLifecycleMatrixTest {
         val engine = fakeEngine(
             startAction = {
                 starts++
-                if (starts == 1) StartResult.Failure("first start failed")
-                else StartResult.Success(socksPort = 1080)
+                if (starts == 1) {
+                    StartResult.Failure("first start failed")
+                } else {
+                    StartResult.Success(socksPort = 1080)
+                }
             },
             stopAction = {
                 stops++
