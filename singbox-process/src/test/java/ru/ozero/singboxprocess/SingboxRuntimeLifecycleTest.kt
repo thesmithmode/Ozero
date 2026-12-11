@@ -5,6 +5,9 @@ import android.net.ConnectivityManager
 import io.mockk.every
 import io.mockk.mockk
 import io.nekohasekai.libbox.CommandServer
+import io.nekohasekai.libbox.Libbox
+import java.io.File
+import org.junit.jupiter.api.io.TempDir
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.runBlocking
@@ -161,5 +164,37 @@ class SingboxRuntimeLifecycleTest {
 
     private suspend fun startTun() {
         SingboxRuntime.start(context, 1, descriptor.fd, "{}", protector, descriptor)
+    }
+
+    @Test
+    fun `setup keeps the first root and startup replaces a stale socket before recording ownership`(
+        @TempDir root: File,
+    ) = runBlocking {
+        val runtime = SingboxRuntime::class.java
+        val base = runtime.getDeclaredField("basePath").apply { isAccessible = true }
+        val done = runtime.getDeclaredField("setupDone").apply { isAccessible = true }
+        val previousPath = base.get(null)
+        val initialized = done.getBoolean(null)
+        try {
+            SingboxRuntime.setup(root.absolutePath)
+            SingboxRuntime.setup(File(root, "other").absolutePath)
+            val options = Libbox.setups.single()
+            assertEquals(root.absolutePath, options.basePath)
+            assertEquals(root.absolutePath, options.workingPath)
+            assertEquals(File(root, "tmp").absolutePath, options.tempPath)
+            val socket = File(root, "command.sock")
+            socket.writeText("stale")
+            startTun()
+            assertFalse(socket.exists())
+            SingboxRuntime.stop(1)
+            val checkpoints = File(root, "runtime-checkpoints.log").readLines()
+            assertTrue(checkpoints.any { "runtime-started role=VPN_TUN owner=1 fd=41" in it })
+            assertTrue(checkpoints.last().contains("runtime-stopped role=VPN_TUN owner=1"))
+            assertEquals(listOf(41), closed)
+        } finally {
+            Libbox.setups.clear()
+            base.set(null, previousPath)
+            done.setBoolean(null, initialized)
+        }
     }
 }

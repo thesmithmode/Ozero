@@ -3,6 +3,21 @@ package io.nekohasekai.libbox
 class ExchangeContext {
     val answers = mutableListOf<String>()
     val errors = mutableListOf<Int>()
+    val rawAnswers = mutableListOf<ByteArray>()
+    val errno = mutableListOf<Int>()
+    var cancellation: Func? = null
+
+    fun onCancel(callback: Func) {
+        cancellation = callback
+    }
+
+    fun rawSuccess(bytes: ByteArray) {
+        rawAnswers.add(bytes)
+    }
+
+    fun errnoCode(value: Int) {
+        errno.add(value)
+    }
 
     fun success(answer: String) {
         answers.add(answer)
