@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class DesktopPolicyRuntimeTest {
     @Test
@@ -419,7 +418,5 @@ class DesktopPolicyRuntimeTest {
             runtime.close()
             deleteDesktopPolicyRuntimeTree(directory)
         }
-    }
-
-
+}
 }

@@ -26,7 +26,11 @@ class DesktopPolicyRuntimeTargetPreparationTest {
         val result = runtime.startTargets(
             targets = listOf(first),
             bypassLan = false,
-            targetFactories = listOf(PolicyTunTargetFactory("opera") { DesktopPolicyRuntimeTestTarget("opera", 24002, events) }),
+            targetFactories = listOf(
+                PolicyTunTargetFactory("opera") {
+                    DesktopPolicyRuntimeTestTarget("opera", 24002, events)
+                },
+            ),
             activeEngineId = "masque",
         ).get(5, TimeUnit.SECONDS)
 
@@ -145,5 +149,4 @@ class DesktopPolicyRuntimeTargetPreparationTest {
             deleteDesktopPolicyRuntimeTree(directory)
         }
     }
-
 }
