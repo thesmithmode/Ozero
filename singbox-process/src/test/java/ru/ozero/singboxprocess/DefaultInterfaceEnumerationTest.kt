@@ -93,6 +93,40 @@ class DefaultInterfaceEnumerationTest {
         assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
     }
 
+    @Test
+    fun `metered networks preserve transport and empty DNS metadata`() {
+        val physical = Collections.list(NetworkInterface.getNetworkInterfaces()).first { it.index > 0 }
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val properties = mockk<LinkProperties>()
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getLinkProperties(network) } returns properties
+        every { properties.interfaceName } returns physical.name
+        every { properties.dnsServers } returns emptyList()
+
+        listOf(
+            setOf(NetworkCapabilities.TRANSPORT_CELLULAR) to Libbox.InterfaceTypeCellular,
+            setOf(NetworkCapabilities.TRANSPORT_ETHERNET) to Libbox.InterfaceTypeEthernet,
+            emptySet<Int>() to Libbox.InterfaceTypeOther,
+        ).forEach { (transports, expected) ->
+            val caps = capabilities(
+                setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+                transports,
+            )
+            every { connectivity.getNetworkCapabilities(network) } returns caps
+
+            val iterator = singboxNetworkInterfaces(connectivity)
+            val value = iterator.next()
+
+            assertEquals(expected, value.type)
+            assertTrue(value.metered)
+            assertEquals(physical.mtu, value.mtu)
+            assertEquals(0, value.dnsServer.len())
+            assertFalse(value.dnsServer.hasNext())
+            assertFalse(iterator.hasNext())
+        }
+    }
+
     private fun capabilities(
         capabilities: Set<Int>,
         transports: Set<Int>,

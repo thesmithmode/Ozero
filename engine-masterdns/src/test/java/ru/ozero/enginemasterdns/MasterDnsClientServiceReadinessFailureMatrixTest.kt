@@ -2,6 +2,8 @@ package ru.ozero.enginemasterdns
 
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -58,6 +60,37 @@ class MasterDnsClientServiceReadinessFailureMatrixTest {
         assertEquals(1, attempts)
         assertTrue(process.destroyed)
         service.stop()
+    }
+
+    @Test
+    fun `stop cancels a suspended readiness probe without retrying`(@TempDir tmp: Path) = runTest {
+        val process = FakeProcess()
+        var attempts = 0
+        var cancelled = false
+        val service = makeService(
+            tmp = tmp,
+            process = process,
+            dispatcher = StandardTestDispatcher(testScheduler),
+            probe = {
+                attempts++
+                try {
+                    awaitCancellation()
+                } finally {
+                    cancelled = true
+                }
+            },
+        )
+
+        service.start(runtime(timeoutMs = 100, pollMs = 1))
+        testScheduler.advanceTimeBy(2)
+        assertEquals(1, attempts)
+        service.stop()
+        testScheduler.advanceUntilIdle()
+
+        assertTrue(cancelled)
+        assertTrue(process.destroyed)
+        assertEquals(1, attempts)
+        assertEquals(MasterDnsClientState.Idle, service.state.value)
     }
 
     private fun runtime(timeoutMs: Long, pollMs: Long) = MasterDnsRuntimeConfig(

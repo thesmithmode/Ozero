@@ -1,12 +1,11 @@
 package ru.ozero.engineurnetwork
 
 import com.bringyour.sdk.DeviceLocal
-import io.mockk.every
-import io.mockk.mockk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class UrnetworkApiHelperGuardTest {
@@ -24,17 +23,27 @@ class UrnetworkApiHelperGuardTest {
 
         assertNull(stopped.fetchAccountPoints())
         assertNull(runningWithoutDevice.fetchAccountPoints())
+        assertNull(stopped.fetchNetworkReliability())
+        assertNull(runningWithoutDevice.fetchNetworkReliability())
+        assertNull(stopped.fetchReferralCount())
+        assertNull(runningWithoutDevice.fetchReferralCount())
     }
 
     @Test
     fun `account points translates a device API getter failure to null`() = runTest {
-        val device = mockk<DeviceLocal>()
-        every { device.api } throws IllegalStateException("SDK api unavailable")
+        var apiReads = 0
+        val device = DeviceLocal(readApi = {
+            apiReads++
+            error("SDK api unavailable")
+        })
         val helper = UrnetworkApiHelper(
             deviceRef = AtomicReference<DeviceLocal?>(device),
             running = AtomicBoolean(true),
         )
 
         assertNull(helper.fetchAccountPoints())
+        assertNull(helper.fetchNetworkReliability())
+        assertNull(helper.fetchReferralCount())
+        assertEquals(3, apiReads)
     }
 }

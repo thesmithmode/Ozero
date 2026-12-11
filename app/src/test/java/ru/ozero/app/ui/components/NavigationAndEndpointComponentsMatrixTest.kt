@@ -4,15 +4,15 @@ import android.app.Application
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -44,9 +44,15 @@ class NavigationAndEndpointComponentsMatrixTest {
         )
         val selected = mutableListOf<String>()
 
+        val active = mutableStateOf("home")
         composeRule.setContent {
             OzeroTheme {
-                BottomDock(tabs, activeTabId = "home", onTabSelected = { selected += it })
+                BottomDock(
+                    tabs = tabs,
+                    activeTabId = active.value,
+                    onTabSelected = { selected += it },
+                    adaptiveLabels = active.value == "settings",
+                )
             }
         }
 
@@ -57,16 +63,7 @@ class NavigationAndEndpointComponentsMatrixTest {
         composeRule.waitForIdle()
         assertEquals(listOf("settings"), selected)
 
-        composeRule.setContent {
-            OzeroTheme {
-                BottomDock(
-                    tabs = tabs,
-                    activeTabId = "settings",
-                    onTabSelected = { selected += it },
-                    adaptiveLabels = true,
-                )
-            }
-        }
+        composeRule.runOnIdle { active.value = "settings" }
         composeRule.onNodeWithTag("${BOTTOM_DOCK_TAB_TEST_TAG_PREFIX}settings").assertIsSelected()
         composeRule.onNodeWithTag("${BOTTOM_DOCK_TAB_TEST_TAG_PREFIX}home").performClick()
         assertEquals(listOf("settings", "home"), selected)
@@ -75,30 +72,30 @@ class NavigationAndEndpointComponentsMatrixTest {
     @Test
     fun `engine chips render auto and ordered engines and forward selection`() {
         val selected = mutableListOf<EngineId?>()
+        val current = mutableStateOf<EngineId?>(null)
         val order = listOf(EngineId.WARP, EngineId.BYEDPI, EngineId.SINGBOX)
 
         composeRule.setContent {
             OzeroTheme {
-                EngineChipsRow(selectedEngine = null, engineOrder = order, onSelect = { selected += it })
+                EngineChipsRow(selectedEngine = current.value, engineOrder = order, onSelect = { selected += it })
             }
         }
 
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}AUTO").assertIsSelected()
-        order.forEach { engine ->
+        val row = composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW)
+        order.forEachIndexed { index, engine ->
+            row.performScrollToIndex(index + 1)
             composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}${engine.name}")
-                .performScrollTo()
                 .assertIsNotSelected()
                 .performClick()
         }
+        row.performScrollToIndex(0)
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}AUTO").performClick()
         assertEquals(listOf(EngineId.WARP, EngineId.BYEDPI, EngineId.SINGBOX, null), selected)
 
-        composeRule.setContent {
-            OzeroTheme {
-                EngineChipsRow(selectedEngine = EngineId.BYEDPI, engineOrder = order, onSelect = { selected += it })
-            }
-        }
+        composeRule.runOnIdle { current.value = EngineId.BYEDPI }
+        row.performScrollToIndex(1)
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}BYEDPI").assertIsSelected()
         composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}WARP").assertIsNotSelected()
     }
@@ -108,22 +105,26 @@ class NavigationAndEndpointComponentsMatrixTest {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val connected = TunnelState.Connected(EngineId.WARP, socksPort = 1080)
 
+        val endpoint = mutableStateOf<Triple<TrafficMode, TunnelState, SwitchingTransition?>>(
+            Triple(TrafficMode.TUN, connected, null),
+        )
+        composeRule.setContent {
+            val (mode, state, switching) = endpoint.value
+            OzeroTheme { ProxyEndpointCard(mode, state, switching) }
+        }
+
         listOf(
             Triple(TrafficMode.TUN, connected, null),
             Triple(TrafficMode.PROXY, connected, SwitchingTransition(null, null)),
             Triple(TrafficMode.PROXY, TunnelState.Idle, null),
             Triple(TrafficMode.PROXY, TunnelState.Connected(EngineId.WARP, 0), null),
             Triple(TrafficMode.PROXY, TunnelState.Connected(EngineId.WARP, 65536), null),
-        ).forEach { (mode, state, switching) ->
-            composeRule.setContent {
-                OzeroTheme { ProxyEndpointCard(mode, state, switching) }
-            }
+        ).forEach { scenario ->
+            composeRule.runOnIdle { endpoint.value = scenario }
             composeRule.onNodeWithTag(MainScreenTestTags.PROXY_ENDPOINT_CARD).assertDoesNotExist()
         }
 
-        composeRule.setContent {
-            OzeroTheme { ProxyEndpointCard(TrafficMode.PROXY, connected, switching = null) }
-        }
+        composeRule.runOnIdle { endpoint.value = Triple(TrafficMode.PROXY, connected, null) }
         composeRule.onNodeWithTag(MainScreenTestTags.PROXY_ENDPOINT_CARD).assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.main_proxy_endpoint_port, 1080)).assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.main_proxy_endpoint_copy)).performClick()

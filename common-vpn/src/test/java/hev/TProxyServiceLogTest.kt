@@ -18,9 +18,8 @@ class TProxyServiceLogTest {
     fun `loadOnce логирует начало до вызова native library loader`() {
         val loadOnceBody = funBody(source, "loadOnce")
         val beginIdx = loadOnceBody.indexOf("loadLibrary begin")
-        val callIdx = loadOnceBody.indexOf("libraryLoader(\"hev-ozero-socks5-tunnel\")")
+        val callIdx = loadOnceBody.indexOf("System.loadLibrary(\"hev-ozero-socks5-tunnel\")")
         assertTrue(beginIdx in 0 until callIdx, "begin-лог должен быть до вызова native library loader")
-        assertTrue(source.contains("private var libraryLoader: (String) -> Unit = { System.loadLibrary(it) }"))
     }
 
     @Test

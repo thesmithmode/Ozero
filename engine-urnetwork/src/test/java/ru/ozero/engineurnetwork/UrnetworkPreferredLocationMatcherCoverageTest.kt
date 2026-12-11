@@ -74,6 +74,21 @@ class UrnetworkPreferredLocationMatcherCoverageTest {
         assertNull(findBestMatch(filtered, UrnetworkLocationSelection(null, "Massachusetts", "Boston")))
     }
 
+    @Test
+    fun `blank locality skips city and region and missing country match stays unresolved`() {
+        val selection = UrnetworkLocationSelection("US", " ", "")
+        val blankName = location(countryCode = "US", name = "")
+        val region = location(countryCode = "US", name = " ")
+        val candidates = filtered(
+            cities = locations(blankName),
+            regions = locations(region),
+            countries = locations(null, location(countryCode = "CA", name = "Canada")),
+        )
+
+        assertNull(findBestMatch(candidates, selection))
+        assertNull(findBestMatch(filtered(), UrnetworkLocationSelection("US", "California", "Oakland")))
+    }
+
     private fun findBestMatch(
         filtered: FilteredLocations,
         selection: UrnetworkLocationSelection,

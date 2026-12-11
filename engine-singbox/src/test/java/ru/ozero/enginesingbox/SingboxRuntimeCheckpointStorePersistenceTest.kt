@@ -65,9 +65,29 @@ class SingboxRuntimeCheckpointStorePersistenceTest {
         )
 
         val checkpoint = SingboxRuntimeCheckpointStore.read(directory, 42).single()
-        assertTrue(checkpoint.contains("ready <redacted-token>"))
+        assertEquals("42|7|" + ("ready token=<redacted-token> " + "x".repeat(1_100)).take(1_000), checkpoint)
         assertTrue(checkpoint.length <= 1_020)
         assertTrue('\n' !in checkpoint)
+    }
+
+    @Test
+    fun `rotation starts only after the byte limit and replaces the temporary file`() {
+        val journal = File(directory, "runtime-checkpoints.log")
+        val replacement = File(directory, "runtime-checkpoints.log.tmp")
+        val line = "42|1|ready\n"
+        val prefix = "9|0|"
+        journal.writeText(prefix + "x".repeat(64 * 1024 - prefix.length - 1 - line.length) + "\n")
+        replacement.writeText("unused")
+
+        SingboxRuntimeCheckpointStore.record(directory, "ready", timestamp = 1, pid = 42)
+
+        assertEquals(65_536L, journal.length())
+        assertEquals("unused", replacement.readText())
+
+        SingboxRuntimeCheckpointStore.record(directory, "done", timestamp = 2, pid = 42)
+
+        assertTrue(!replacement.exists())
+        assertEquals(listOf("42|1|ready", "42|2|done"), SingboxRuntimeCheckpointStore.read(directory, 42))
     }
 
     @Test
