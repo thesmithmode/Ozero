@@ -87,8 +87,13 @@ func TestRefusedBoundConnectReleasesLocalPort(t *testing.T) {
 		conn.Close()
 		t.Fatal("connected to a non-listening socket")
 	}
-	const refused = syscall.Errno(10061) // WSAECONNREFUSED
-	if !errors.Is(err, refused) || local == nil {
+	// ConnectEx reports immediate refusal through Winsock. An overlapped
+	// completion instead returns the Win32 status via GetOverlappedResult.
+	const (
+		wsaRefused   = syscall.Errno(10061) // WSAECONNREFUSED
+		win32Refused = syscall.Errno(1225)  // ERROR_CONNECTION_REFUSED
+	)
+	if local == nil || local.Port == 0 || (!errors.Is(err, wsaRefused) && !errors.Is(err, win32Refused)) {
 		t.Fatalf("expected peer refusal after bind: local=%v err=%v", local, err)
 	}
 	listener, err := net.ListenTCP("tcp4", local)
