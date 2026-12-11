@@ -1,11 +1,12 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onLast
 import androidx.compose.ui.test.onAllNodesWithText
@@ -65,8 +66,8 @@ class EngineSettingsScreensComposeMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        generate.assertDoesNotExist()
-        importEmpty.assertDoesNotExist()
+        composeRule.onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
+        composeRule.onAllNodesWithTag("warp_import_button_empty").assertCountEquals(0)
         composeRule.onNodeWithTag("warp_cancel_button").assertIsDisplayed()
         composeRule.onNodeWithText("2/4").assertIsDisplayed()
 
@@ -86,7 +87,7 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("Primary").assertIsDisplayed()
         composeRule.onNodeWithTag("warp_generate_button").assertIsDisplayed()
-        composeRule.onNodeWithTag("warp_cancel_button").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("warp_cancel_button").assertCountEquals(0)
     }
 
     @Test
@@ -128,7 +129,7 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.onNodeWithTag("singbox_restore_defaults_button").performScrollTo().performClick()
         composeRule.onNodeWithText(app.getString(R.string.singbox_restore_defaults_confirm)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_cancel)).performClick()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_restore_defaults_confirm)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(app.getString(R.string.singbox_restore_defaults_confirm)).assertCountEquals(0)
         composeRule.onNodeWithTag("singbox_restore_defaults_button").performScrollTo().performClick()
         composeRule.onAllNodesWithText(restore).onLast().performClick()
         verify(exactly = 1) { viewModel.onRestoreDefaults() }

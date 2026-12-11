@@ -1,10 +1,11 @@
 package ru.ozero.app.ui
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -153,7 +154,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(SplitTunnelTestTags.MODE_DESCRIPTION).assertIsDisplayed()
-        composeRule.onNodeWithTag(SplitTunnelTestTags.SEARCH).assertDoesNotExist()
+        composeRule.onAllNodesWithTag(SplitTunnelTestTags.SEARCH).assertCountEquals(0)
     }
 
     @Test

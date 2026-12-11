@@ -2,13 +2,15 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodes
 import androidx.compose.ui.test.onFirst
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -59,9 +61,9 @@ class UrnetworkSharedTrafficScreenMatrixTest {
             composeRule.waitForIdle()
             if (case.expectLoading) {
                 composeRule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertIsDisplayed()
-                composeRule.onNodeWithTag(UrnetworkSharedTrafficTestTags.CONTENT).assertDoesNotExist()
+                composeRule.onAllNodesWithTag(UrnetworkSharedTrafficTestTags.CONTENT).assertCountEquals(0)
             } else {
-                composeRule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertDoesNotExist()
+                composeRule.onAllNodesWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertCountEquals(0)
                 composeRule.onNodeWithTag(UrnetworkSharedTrafficTestTags.CONTENT).assertIsDisplayed()
             }
         }
@@ -90,8 +92,7 @@ class UrnetworkSharedTrafficScreenMatrixTest {
             composeRule.runOnIdle { state.value = UrnetworkSharedTrafficUiState(0L, false, days) }
             composeRule.waitForIdle()
             composeRule.onNodeWithText(emptyLabel).assertIsDisplayed()
-            composeRule.onNodeWithText(app.getString(R.string.urnetwork_shared_traffic_chart_peak, "1.0 МБ"))
-                .assertDoesNotExist()
+            composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_shared_traffic_chart_peak, "1.0 МБ")).assertCountEquals(0)
         }
 
         val populated = listOf(
@@ -102,7 +103,7 @@ class UrnetworkSharedTrafficScreenMatrixTest {
         composeRule.runOnIdle { state.value = UrnetworkSharedTrafficUiState(1_048_576L, false, populated) }
         composeRule.waitForIdle()
 
-        composeRule.onNodeWithText(emptyLabel).assertDoesNotExist()
+        composeRule.onAllNodesWithText(emptyLabel).assertCountEquals(0)
         composeRule.onNodeWithText(
             app.getString(R.string.urnetwork_shared_traffic_chart_peak, formatBytes(1_048_576L)),
         ).assertIsDisplayed()

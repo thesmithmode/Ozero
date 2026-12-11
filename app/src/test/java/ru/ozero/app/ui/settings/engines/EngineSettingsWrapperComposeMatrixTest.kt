@@ -1,11 +1,12 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -68,7 +69,7 @@ class EngineSettingsWrapperComposeMatrixTest {
 
         val app = ApplicationProvider.getApplicationContext<Application>()
         val connectFirst = app.getString(R.string.urnetwork_location_connect_first)
-        composeRule.onNodeWithText(connectFirst).assertDoesNotExist()
+        composeRule.onAllNodesWithText(connectFirst).assertCountEquals(0)
         val sharedTraffic = app.getString(R.string.urnetwork_shared_traffic_title)
         composeRule.runOnIdle { locationState.value = UrnetworkSettingsUiState.NotConnected }
         composeRule.waitForIdle()
@@ -88,7 +89,7 @@ class EngineSettingsWrapperComposeMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_location_best_available)).assertIsDisplayed()
-        composeRule.onNodeWithText(connectFirst).assertDoesNotExist()
+        composeRule.onAllNodesWithText(connectFirst).assertCountEquals(0)
         composeRule.onNodeWithText(sharedTraffic).performScrollTo().performClick()
         assert(sharedTrafficCalls.size == 2)
 

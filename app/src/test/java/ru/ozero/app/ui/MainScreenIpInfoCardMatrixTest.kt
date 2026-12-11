@@ -3,10 +3,11 @@ package ru.ozero.app.ui
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -76,8 +77,7 @@ class MainScreenIpInfoCardMatrixTest {
             composeRule.onNodeWithText(case.primary).assertIsDisplayed()
             case.location?.let { composeRule.onNodeWithText(it).assertIsDisplayed() }
             if (case.location == null && case.primary != context.getString(R.string.ip_card_country_unknown)) {
-                composeRule.onNodeWithText(context.getString(R.string.ip_card_country_unknown))
-                    .assertDoesNotExist()
+                composeRule.onAllNodesWithText(context.getString(R.string.ip_card_country_unknown)).assertCountEquals(0)
             }
         }
 
@@ -119,8 +119,8 @@ class MainScreenIpInfoCardMatrixTest {
             composeRule.runOnIdle { peers.value = case }
             composeRule.waitForIdle()
             if (case.expected == null) {
-                composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_title)).assertDoesNotExist()
-                composeRule.onNodeWithText(unavailable).assertDoesNotExist()
+                composeRule.onAllNodesWithText(context.getString(R.string.engine_status_peers_title)).assertCountEquals(0)
+                composeRule.onAllNodesWithText(unavailable).assertCountEquals(0)
             } else {
                 composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_title)).assertIsDisplayed()
                 composeRule.onNodeWithText(case.expected).assertIsDisplayed()
