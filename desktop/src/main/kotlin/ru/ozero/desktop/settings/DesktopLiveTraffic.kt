@@ -109,7 +109,16 @@ fun bucketizeTimeAligned(
     }
 }
 
-private val CHART_NICE_LEVELS: FloatArray = floatArrayOf(1_024f, 1_048_576f, 1_073_741_824f, 1_099_511_627_776f)
+private val CHART_NICE_LEVELS: FloatArray = floatArrayOf(
+    1_000f,
+    1_024f,
+    1_000_000f,
+    1_048_576f,
+    1_000_000_000f,
+    1_073_741_824f,
+    1_000_000_000_000f,
+    1_099_511_627_776f,
+)
     .flatMap { unit ->
         listOf(1f, 2f, 2.5f, 5f, 10f, 20f, 25f, 30f, 50f, 100f, 200f, 250f, 500f, 1_000f).map { unit * it }
     }
