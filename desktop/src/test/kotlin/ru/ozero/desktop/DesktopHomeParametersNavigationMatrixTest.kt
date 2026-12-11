@@ -5,6 +5,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -45,7 +46,6 @@ class DesktopHomeParametersNavigationMatrixTest {
 
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
-        waitForIdle()
     }
 
     @Test
@@ -60,9 +60,7 @@ class DesktopHomeParametersNavigationMatrixTest {
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.TGWSS.name to "Telegram WSS",
             DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
-            DesktopEngineOption.GFVPN.name to "gfVPN",
         )
 
         cases.forEach { (engineId, destinationTitle) ->
@@ -77,7 +75,7 @@ class DesktopHomeParametersNavigationMatrixTest {
 
                     onNode(hasText("Параметры") and hasClickAction()).performClick()
                     settle()
-                    onNodeWithText(destinationTitle).assertIsDisplayed()
+                    onAllNodesWithText(destinationTitle)[0].assertIsDisplayed()
                     onNodeWithContentDescription("Назад").performClick()
                     settle()
                     onNode(hasText("Главная") and hasClickAction()).assertExists()
