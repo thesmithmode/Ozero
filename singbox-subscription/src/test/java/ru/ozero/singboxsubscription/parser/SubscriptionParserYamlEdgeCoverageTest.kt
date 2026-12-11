@@ -12,6 +12,32 @@ import kotlin.test.assertTrue
 class SubscriptionParserYamlEdgeCoverageTest {
 
     @Test
+    fun `nested cipher method is trimmed and blank method retains provider options`() {
+        val yaml = """
+            proxies:
+              - type: ss
+                server: first.example
+                port: 443
+                password: first
+                cipher: {method: " aes-128-gcm ", mode: fast}
+              - type: ss
+                server: second.example
+                port: 443
+                password: second
+                cipher: {method: "", mode: fast}
+              - type: trojan
+                server: third.example
+                port: 443
+                password: third
+                ws-opts: {host: edge.example}
+        """.trimIndent()
+        val beans = ClashYamlParser.parse(yaml)
+        assertEquals("aes-128-gcm", (beans[0] as ShadowsocksBean).method)
+        assertEquals("method=,mode=fast", (beans[1] as ShadowsocksBean).method)
+        assertEquals("edge.example", (beans[2] as TrojanBean).host)
+    }
+
+    @Test
     fun `clash parser covers scalar list and shadowsocks cipher edge branches`() {
         val yaml = """
             proxies:

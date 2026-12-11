@@ -2,6 +2,7 @@ package ru.ozero.singboxsubscription
 
 import io.mockk.coEvery
 import io.mockk.mockk
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
@@ -15,6 +16,8 @@ import ru.ozero.singboxroom.entity.SubscriptionGroup
 import java.io.IOException
 import java.net.SocketTimeoutException
 import java.net.UnknownHostException
+import java.security.cert.CertPathValidatorException
+import java.security.cert.CertificateException
 import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLPeerUnverifiedException
 import kotlin.test.assertEquals
@@ -49,6 +52,7 @@ class RawUpdaterErrorClassifierCoverageTest {
             429 to true,
             500 to true,
             599 to true,
+            600 to false,
         )
 
         for ((status, transient) in cases) {
@@ -142,6 +146,66 @@ class RawUpdaterErrorClassifierCoverageTest {
         assertFalse(isSupportedSubscriptionUrl(""))
         assertFalse(isSupportedSubscriptionUrl("not a URL"))
         assertFalse(isSupportedSubscriptionUrl("/relative/path"))
+    }
+
+    @Test
+    fun `TLS failure diagnostics recognize alternate certificate provider messages`() = runBlocking {
+        val failures = listOf(
+            SSLHandshakeException("chain validation failed"),
+            SSLHandshakeException("trust anchor missing"),
+            SSLHandshakeException("PKIX path validation failed"),
+            SSLHandshakeException("CertPath expired"),
+            SSLHandshakeException("certificate not after date"),
+            SSLHandshakeException("handshake").apply { initCause(CertificateException("expired")) },
+            SSLHandshakeException("handshake").apply { initCause(CertPathValidatorException()) },
+            SSLPeerUnverifiedException("peer not authenticated"),
+            SSLPeerUnverifiedException("hostname mismatch"),
+        )
+        for (error in failures) {
+            val client = OkHttpClient.Builder().addInterceptor { throw error }.build()
+            val group = addGroup()
+            val failure = RawUpdater(client, groupDao, profileDao).refresh(group).exceptionOrNull()
+            assertTrue(failure is SSLHandshakeException)
+            assertEquals(error, failure.cause)
+            assertEquals(SubscriptionRefreshErrorCode.TLS_CERTIFICATE, groupDao.getById(group.id)?.lastRefreshErrorCode)
+            assertFalse(isTransientSubscriptionRefreshFailure(failure))
+        }
+    }
+
+    @Test
+    fun `wrapped certificate validation and cancellation errors suppress proxy fallback`() = runBlocking {
+        val causes = listOf(CertificateException(), CertPathValidatorException(), CancellationException())
+        for (cause in causes) {
+            val error = IOException("interrupted", cause)
+            val client = OkHttpClient.Builder().addInterceptor { throw error }.build()
+            var attempts = 0
+            val updater = RawUpdater(client, groupDao, profileDao, fallbackClient = { attempts++; null })
+            val group = addGroup()
+
+            assertEquals(error, updater.refresh(group).exceptionOrNull())
+            assertEquals(0, attempts)
+            assertEquals(SubscriptionRefreshErrorCode.NETWORK, groupDao.getById(group.id)?.lastRefreshErrorCode)
+        }
+    }
+
+    @Test
+    fun `chunked response cannot bypass subscription size limit`() = runBlocking {
+        server.enqueue(MockResponse().setChunkedBody("x".repeat(16 * 1024 * 1024 + 1), 65536))
+        assertRefreshCode(OkHttpClient(), addGroup(), SubscriptionRefreshErrorCode.BODY_TOO_LARGE)
+        assertTrue(profileDao.profiles.isEmpty())
+    }
+
+    @Test
+    fun `response charset controls decoding of profile names`() = runBlocking {
+        val link = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?type=tcp&security=none#Nord"
+        server.enqueue(
+            MockResponse()
+                .setBody(okio.Buffer().write(link.toByteArray(Charsets.UTF_16LE)))
+                .setHeader("Content-Type", "text/plain; charset=UTF-16LE"),
+        )
+        val result = RawUpdater(OkHttpClient(), groupDao, profileDao).refresh(addGroup())
+        assertEquals(1, result.getOrThrow())
+        assertEquals("Nord", profileDao.profiles.single().name)
     }
 
     private fun addGroup(id: Long = groupDao.groups.size.toLong() + 1L): SubscriptionGroup =
