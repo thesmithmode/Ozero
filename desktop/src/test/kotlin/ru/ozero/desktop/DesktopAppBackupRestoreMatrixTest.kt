@@ -1,12 +1,19 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isDisplayed
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -147,22 +154,35 @@ class DesktopAppBackupRestoreMatrixTest {
                 setContent { fixture.Content(initialOnboarding = true) }
                 mainClock.advanceTimeBy(500)
                 onNodeWithTag("power_disc").assertDoesNotExist()
-                onNodeWithTag("onboarding_next").performClick()
-                mainClock.advanceTimeBy(1000)
-                onNodeWithTag("onboarding_import").performClick()
+                clickOnboardingButton("onboarding_next")
+                clickOnboardingButton("onboarding_import")
                 waitForText("Резервная копия восстановлена.")
-                repeat(2) {
-                    onNodeWithTag("onboarding_next").performClick()
-                    mainClock.advanceTimeBy(1000)
-                }
-                onNodeWithTag("onboarding_mode_expert").assertIsSelected()
-                onNodeWithTag("onboarding_finish").performClick()
+                clickOnboardingButton("onboarding_next")
+                waitForText("Запрос необходимых разрешений")
+                clickOnboardingButton("onboarding_next")
+                val finish = waitForButton("onboarding_finish")
+                onNodeWithTag("onboarding_mode_expert").assertIsDisplayed().assertIsSelected()
+                finish.performSemanticsAction(SemanticsActions.OnClick)
                 mainClock.advanceTimeBy(500)
                 onNodeWithTag("power_disc").assertIsDisplayed()
             }
         }
         assertEquals(archived.copy(autoConnect = false, urNetworkTermsAccepted = false), DesktopPreferencesStore().load())
         assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
+    }
+
+    private fun ComposeUiTest.waitForButton(tag: String): SemanticsNodeInteraction {
+        val matcher = hasTestTag(tag) and isEnabled()
+        val button = onNode(matcher)
+        waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeBy(100)
+            onAllNodes(matcher).fetchSemanticsNodes().size == 1 && button.isDisplayed()
+        }
+        return button
+    }
+
+    private fun ComposeUiTest.clickOnboardingButton(tag: String) {
+        waitForButton(tag).performSemanticsAction(SemanticsActions.OnClick)
     }
 
     private fun openBackupScreen(launcher: FakeBackupDialogLauncher, action: androidx.compose.ui.test.ComposeUiTest.() -> Unit) {

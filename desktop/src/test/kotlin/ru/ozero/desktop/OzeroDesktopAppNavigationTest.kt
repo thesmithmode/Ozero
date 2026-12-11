@@ -6,6 +6,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -623,8 +624,8 @@ class OzeroDesktopAppNavigationTest {
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
     fun `unavailable engines reject manual selection but retain their home information routes`() {
         val unavailable = listOf(
-            DesktopEngineOption.TGWSS.name to "Telegram WSS",
-            DesktopEngineOption.GFVPN.name to "gfVPN",
+            Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
+            Triple(DesktopEngineOption.GFVPN.name, "gfVPN", GfVpnDesktopRuntimeSupport.USER_NOTICE),
         )
         DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         DesktopAppTestFixture(home).use { fixture ->
@@ -632,13 +633,17 @@ class OzeroDesktopAppNavigationTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content() }
                 settle()
-                for ((engineId, title) in unavailable) {
+                for ((engineId, title, notice) in unavailable) {
                     assertThrows(IllegalArgumentException::class.java) {
                         DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = engineId)
                     }
                     runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
                     settle()
-                    onNode(hasText(title) and hasAnySibling(hasContentDescription("Назад"))).assertIsDisplayed()
+                    val titles = onAllNodes(hasText(title) and hasAnySibling(hasContentDescription("Назад")))
+                    titles.assertCountEquals(2)
+                    titles[0].assertIsDisplayed()
+                    titles[1].assertIsDisplayed()
+                    onNodeWithText(notice).assertIsDisplayed()
                     back()
                     onNode(hasText("Главная") and hasClickAction()).assertExists()
                     assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())

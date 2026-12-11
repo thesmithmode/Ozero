@@ -1,11 +1,19 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.Request
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.Response
+import java.io.ByteArrayOutputStream
+import java.io.DataOutputStream
+import java.io.EOFException
+import java.util.UUID
 
 /** Exercises pipe/SCM trust decisions through the injected boundary; no Windows library is loaded. */
 class WindowsNetworkBrokerNativeSeamTest {
@@ -129,5 +137,99 @@ class WindowsNetworkBrokerNativeSeamTest {
             WindowsNetworkBrokerClient.PipeConnection.open(createFailed, requireWindows = false)
         }
         assertTrue(createFailed.closed.isEmpty())
+    }
+
+    private class BufferedPipe(response: Response, limit: Int = Int.MAX_VALUE) : FakeNative() {
+        val written = ByteArrayOutputStream()
+        var writeLimit = 3
+        private val incoming = ByteArrayOutputStream().also {
+            WindowsNetworkBrokerProtocol.writeFrame(DataOutputStream(it), WindowsNetworkBrokerProtocol.encode(response))
+        }.toByteArray().take(limit).toByteArray().inputStream()
+
+        override fun read(handle: Pointer, memory: Memory, length: Int): Int {
+            assertEquals(pipe, handle)
+            val bytes = incoming.readNBytes(minOf(length, 2))
+            memory.write(0, bytes, 0, bytes.size)
+            return bytes.size
+        }
+
+        override fun write(handle: Pointer, memory: Memory, length: Int): Int {
+            assertEquals(pipe, handle)
+            val count = minOf(length, writeLimit)
+            written.write(memory.getByteArray(0, count))
+            return count
+        }
+
+        fun connect() = WindowsNetworkBrokerClient.PipeConnection.open(this, requireWindows = false)
+    }
+
+    @Test
+    fun `partial pipe transfers preserve wire bytes and report correlation only after decode`() {
+        val request = Request.Health(UUID.randomUUID(), UUID.randomUUID())
+        val response = Response(request.requestId, true, processExitCode = 255)
+        val native = BufferedPipe(response)
+        val stages = mutableListOf<String>()
+        native.connect().use {
+            assertEquals(response, it.exchange(request, stages::add))
+        }
+        val expected = ByteArrayOutputStream()
+        WindowsNetworkBrokerProtocol.writeFrame(DataOutputStream(expected), WindowsNetworkBrokerProtocol.encode(request))
+        assertEquals(expected.toByteArray().toList(), native.written.toByteArray().toList())
+        assertEquals(
+            listOf("request-write-entered", "request-write-complete", "response-read-entered",
+                "response-decoded", "response-correlated"),
+            stages,
+        )
+        assertEquals(listOf(0x33L, 0x22L, 0x11L), native.closed)
+    }
+
+    @Test
+    fun `only correlated stop rejection returns false while a regular exchange throws`() {
+        val stop = Request.Stop(UUID.randomUUID(), UUID.randomUUID())
+        val rejection = Response(stop.requestId, false, 7)
+        BufferedPipe(rejection).connect().use { assertEquals(false, it.stop(stop)) }
+        BufferedPipe(rejection.copy(requestId = UUID.randomUUID())).connect().use {
+            assertThrows(IllegalArgumentException::class.java) { it.stop(stop) }
+        }
+        val stages = mutableListOf<String>()
+        BufferedPipe(rejection).connect().use {
+            assertThrows(RouteConfigurationException::class.java) { it.exchange(stop, stages::add) }
+        }
+        assertEquals("response-rejected-code-7", stages.last())
+    }
+
+    @Test
+    fun `truncation and stalled writes never count as a confirmed stop`() {
+        val stop = Request.Stop(UUID.randomUUID(), UUID.randomUUID())
+        val response = Response(stop.requestId, true)
+        for (limit in listOf(0, 3, 4, 12)) {
+            BufferedPipe(response, limit).connect().use {
+                assertThrows(EOFException::class.java) { it.stop(stop) }
+            }
+        }
+        val stalled = BufferedPipe(response).apply { writeLimit = 0 }
+        stalled.connect().use {
+            val failure = assertThrows(IllegalStateException::class.java) { it.stop(stop) }
+            assertTrue(failure.message.orEmpty().contains("no progress"))
+        }
+        assertEquals(0, stalled.written.size())
+    }
+
+    @Test
+    fun `failed PID lookup and zero service handles never close an invalid handle`() {
+        val noPid = FakeNative().apply { pidResult = Triple(false, 0, 5) }
+        assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.PipeConnection.open(noPid, requireWindows = false)
+        }
+        assertEquals(listOf(0x11L), noPid.closed)
+        val invalid = FakeNative().apply {
+            managerResult = Pointer(0)
+            serviceResult = Pointer(0)
+            statusFailure = true
+        }
+        assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.PipeConnection.open(invalid, requireWindows = false)
+        }
+        assertEquals(listOf(0x11L), invalid.closed)
     }
 }

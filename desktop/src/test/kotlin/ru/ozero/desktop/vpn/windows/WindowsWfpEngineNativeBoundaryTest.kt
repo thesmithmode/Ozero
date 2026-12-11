@@ -136,6 +136,53 @@ class WindowsWfpEngineNativeBoundaryTest {
         assertTrue(enumError.calls.contains("FwpmFilterDestroyEnumHandle0"))
     }
 
+    @Test
+    fun `native success with absent handles or records cannot be treated as proof of ownership`() {
+        val noHandle = FakeApi().apply { statuses["FwpmEngineOpen0"] = 0 }
+        val openFailure = assertThrows(WindowsEgressGuardException::class.java) {
+            WindowsEgressGuard.WfpEngine(api = noHandle)
+        }
+        assertTrue(openFailure.message.orEmpty().contains("empty engine handle"))
+        val api = FakeApi().apply { statuses["FwpmFilterGetByKey0"] = 0 }
+        val key = WindowsEgressGuard.Guid.from(KEY)
+        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            val lookups = listOf<() -> Unit>(
+                { engine.providerExists() },
+                { engine.sublayerExists() },
+                { engine.filterExists(key) },
+                { engine.readMarker() },
+                { engine.deleteFilters(listOf(key)) },
+            )
+            for (lookup in lookups) {
+                val failure = assertThrows(WindowsEgressGuardException::class.java) { lookup() }
+                assertTrue(failure.message.orEmpty().contains("empty"), failure.message)
+            }
+        }
+        assertFalse("FwpmFreeMemory0" in api.calls)
+        assertFalse("FwpmTransactionBegin0" in api.calls)
+        assertFalse("FwpmFilterDeleteByKey0" in api.calls)
+    }
+
+    @Test
+    fun `access errors on provider lookups propagate and a failed engine close remains retryable`() {
+        val api = FakeApi().apply {
+            statuses["FwpmProviderGetByKey0"] = 5
+            statuses["FwpmSubLayerGetByKey0"] = 5
+            statuses["FwpmEngineClose0"] = 5
+        }
+        val engine = WindowsEgressGuard.WfpEngine(api = api)
+        val provider = assertThrows(WindowsEgressGuardException::class.java) { engine.providerExists() }
+        val sublayer = assertThrows(WindowsEgressGuardException::class.java) { engine.sublayerExists() }
+        val close = assertThrows(WindowsEgressGuardException::class.java) { engine.close() }
+        assertEquals("FwpmProviderGetByKey0 failed with WFP status 0x5", provider.message)
+        assertEquals("FwpmSubLayerGetByKey0 failed with WFP status 0x5", sublayer.message)
+        assertEquals("FwpmEngineClose0 failed with WFP status 0x5", close.message)
+        api.statuses.remove("FwpmEngineClose0")
+        engine.close()
+        engine.close()
+        assertEquals(2, api.calls.count { it == "FwpmEngineClose0" })
+    }
+
     private class FakeApi : WindowsEgressGuard.WfpNativeApi {
         val calls = mutableListOf<String>()
         val statuses = mutableMapOf<String, Int>()
