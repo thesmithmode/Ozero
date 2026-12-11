@@ -58,7 +58,7 @@ class BootReceiverTrafficModeTest {
                     settingsDataStore = dataStore
                     coroutineDispatcher = StandardTestDispatcher(testScheduler)
                 }
-                receiver.onReceive(app, Intent(scenario.action))
+                receiver.handleReceive(app, Intent(scenario.action))
 
                 if (scenario.action == Intent.ACTION_BOOT_COMPLETED) {
                     assertTrue(shadowOf(receiver).wentAsync(), "${scenario.name}: boot must use goAsync")
@@ -101,7 +101,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        receiver.handleReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()
@@ -124,7 +124,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        receiver.handleReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()

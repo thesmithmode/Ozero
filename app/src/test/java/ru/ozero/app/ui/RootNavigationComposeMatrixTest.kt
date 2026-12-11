@@ -16,11 +16,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import io.mockk.mockk
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -78,11 +81,13 @@ class RootNavigationComposeMatrixTest {
             TopScreen.Language,
         )
         settingsDestinations.forEach { target ->
-            composeRule.onNodeWithTag(destinationActionTag(target)).performScrollTo().performClick()
+            composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(destinationActionTag(target)))
+            composeRule.onNodeWithTag(destinationActionTag(target)).performClick()
             assertRoute(target)
             val nestedTargets = nestedTargets(target)
             nestedTargets.forEach { nestedTarget ->
-                composeRule.onNodeWithTag(destinationActionTag(nestedTarget)).performScrollTo().performClick()
+                composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(destinationActionTag(nestedTarget)))
+                composeRule.onNodeWithTag(destinationActionTag(nestedTarget)).performClick()
                 assertRoute(nestedTarget)
                 pressSystemBack()
                 assertRoute(target)
@@ -112,7 +117,8 @@ class RootNavigationComposeMatrixTest {
             EngineId.GFVPN to TopScreen.GfVpnSettings,
         )
         engineTargets.forEach { (engineId, expectedTarget) ->
-            composeRule.onNodeWithTag(engineRouteTag(engineId)).performScrollTo().performClick()
+            composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag(engineRouteTag(engineId)))
+            composeRule.onNodeWithTag(engineRouteTag(engineId)).performClick()
             assertRoute(expectedTarget)
             pressSystemBack()
             assertRoute(TopScreen.Main)
@@ -130,18 +136,18 @@ class RootNavigationComposeMatrixTest {
 
         composeRule.onNodeWithTag(destinationActionTag(TopScreen.Settings)).performClick()
         composeRule.onNodeWithTag("settings_toggle_saved_state").performClick()
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        assertSavedStateShown()
 
         composeRule.onNodeWithTag(destinationActionTag(TopScreen.Logs)).performClick()
         assertRoute(TopScreen.Logs)
         pressSystemBack()
         assertRoute(TopScreen.Settings)
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        assertSavedStateShown()
 
         composeRule.onNodeWithTag(destinationActionTag(TopScreen.About)).performClick()
         assertRoute(TopScreen.About)
         pressSystemBack()
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        assertSavedStateShown()
     }
 
     @Test
@@ -169,6 +175,11 @@ class RootNavigationComposeMatrixTest {
 
     private fun assertRoute(screen: TopScreen) {
         composeRule.onNodeWithTag(routeTag(screen)).assertIsDisplayed()
+    }
+
+    private fun assertSavedStateShown() {
+        composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasTestTag("settings_saved_state_on"))
+        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
     }
 
     private fun pressSystemBack() {

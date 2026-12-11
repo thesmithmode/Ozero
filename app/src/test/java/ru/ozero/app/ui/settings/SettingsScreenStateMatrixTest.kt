@@ -5,12 +5,16 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasScrollToNodeAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -39,8 +43,11 @@ class SettingsScreenStateMatrixTest {
             onKillswitchToggle = { changes += "kill:$it" },
         )
 
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performScrollTo().performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performScrollTo().performClick()
+        val settingsList = composeRule.onNode(hasScrollToNodeAction())
+        settingsList.performScrollToNode(hasTestTag(SettingsTestTags.AUTO_START_SWITCH))
+        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performClick()
+        settingsList.performScrollToNode(hasTestTag(SettingsTestTags.KILLSWITCH_SWITCH))
+        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performClick()
 
         assertEquals(listOf("auto:true", "kill:false"), changes)
     }
@@ -79,8 +86,9 @@ class SettingsScreenStateMatrixTest {
             composeRule.waitForIdle()
             val titleNode = composeRule.onNodeWithText(bannerTitle)
             if (shouldShow) {
-                titleNode.performScrollTo().assertIsDisplayed()
-                composeRule.onNodeWithText(configureText).performScrollTo().assertIsDisplayed()
+                composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(bannerTitle))
+                titleNode.assertIsDisplayed()
+                composeRule.onNodeWithText(configureText).assertIsDisplayed()
             } else {
                 composeRule.onAllNodesWithText(bannerTitle).assertCountEquals(0)
             }
