@@ -13,6 +13,8 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class UrnetworkDesktopHostAdapterLifecycleTest {
@@ -170,6 +172,78 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
 
         override fun close() {
             events += "tunnel.close"
+        }
+    }
+
+    @Test
+    fun `terms and missing Linux lease helper fail before touching tunnel or endpoints`() {
+        val unsupported = object : RouteConfigurator {
+            override fun activate(plan: RoutePlan): AutoCloseable = error("Unexpected route activation")
+        }
+        val host = UrnetworkDesktopHostAdapter(
+            Path.of("."), "test", unsupported,
+            UrnetworkTunnelFactory { error("Unexpected tunnel") },
+            endpointResolver = { error("Unexpected DNS") },
+        )
+        assertThrows(IllegalArgumentException::class.java) { host.start(false) }
+        assertThrows(IllegalArgumentException::class.java) { host.prepareEgressTarget(false) }
+        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            assertThrows(RouteConfigurationException::class.java) { host.start(true) }
+            assertThrows(RouteConfigurationException::class.java) { host.prepareEgressTarget(true) }
+        }
+    }
+
+    @Test
+    fun `unfinished route rollback defers helper stop until cleanup succeeds`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val events = mutableListOf<String>()
+            val rollback = AutoCloseable {
+                events += "route.rollback"
+                if (events.count { it == "route.rollback" } == 1) error("busy")
+            }
+            val activation = RouteConfigurationException("partial activation", pendingCleanup = rollback)
+            val host = adapter(events, routePlanFactory = { _, _ -> throw activation })
+            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start(true) }
+            assertSame(activation, error.cause)
+            assertEquals("busy", activation.suppressed.single().cause?.cause?.message)
+            assertEquals(listOf("start"), requests(process).map { it.getString("operation") })
+            error.pendingCleanup.close()
+            error.pendingCleanup.close()
+            assertEquals(listOf("tunnel.close", "tunnel.cleanup", "route.rollback", "route.rollback"), events)
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+        }
+    }
+
+    @Test
+    fun `nested tunnel startup cleanup preserves the cause and retries only unfinished resources`() {
+        assumeLinux()
+        for (egress in listOf(false, true)) {
+            val process = FakeBrokerProcess()
+            InstalledBroker(process).use {
+                val cause = IllegalStateException("opening tunnel")
+                var closes = 0
+                val host = UrnetworkDesktopHostAdapter(
+                    Path.of("."), "test",
+                    tunnelFactory = UrnetworkTunnelFactory {
+                        throw UrnetworkStartupCleanupException(cause) {
+                            if (++closes == 1) error("still busy")
+                        }
+                    },
+                    endpointResolver = { error("Unexpected DNS") },
+                )
+                val error = assertThrows(UrnetworkStartupCleanupException::class.java) {
+                    if (egress) host.prepareEgressTarget(true) else host.start(true)
+                }
+                assertSame(cause, error.cause?.cause)
+                assertEquals("still busy", error.cause?.suppressed?.single()?.cause?.message)
+                assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+                error.pendingCleanup.close()
+                error.pendingCleanup.close()
+                assertEquals(2, closes)
+                assertEquals(2, requests(process).size)
+            }
         }
     }
 }

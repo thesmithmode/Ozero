@@ -1,6 +1,14 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import com.sun.jna.Memory
+import com.sun.jna.Pointer
+import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -15,17 +23,7 @@ class UrnetworkDesktopSdkSessionTest {
         val tunnel = TestTunnel()
         val bridge = UrnetworkPacketTunnelBridge(tunnel, TestPacketPort())
         bridge.start()
-        val config = (
-            UrnetworkDesktopSessionConfig.validate(
-                JSONObject()
-                    .put("clientJwt", "jwt.test-value")
-                    .put("networkSpaceJson", "{\"key\":{\"host_name\":\"node.example\"},\"values\":{}}")
-                    .put("instanceId", "instance-42")
-                    .put("appVersion", "1.2.3")
-                    .toString(),
-            ) as UrnetworkDesktopSessionConfig.Validation.Ready
-            ).config
-        val bootstrap = UrnetworkDesktopAuthBootstrapper.BootstrapResult(1L, 2L, config)
+        val bootstrap = bootstrap()
         val session = newSession(api, bootstrap, bridge, calls)
 
         assertTrue(session.isReady())
@@ -52,11 +50,27 @@ class UrnetworkDesktopSdkSessionTest {
         assertTrue(tunnel.closed)
     }
 
+    private fun bootstrap(): UrnetworkDesktopAuthBootstrapper.BootstrapResult {
+        val config = (
+            UrnetworkDesktopSessionConfig.validate(
+                JSONObject()
+                    .put("clientJwt", "jwt.test-value")
+                    .put("networkSpaceJson", "{\"key\":{\"host_name\":\"node.example\"},\"values\":{}}")
+                    .put("instanceId", "instance-42")
+                    .put("appVersion", "1.2.3")
+                    .toString(),
+            ) as UrnetworkDesktopSessionConfig.Validation.Ready
+            ).config
+        return UrnetworkDesktopAuthBootstrapper.BootstrapResult(1L, 2L, config)
+    }
+
     private fun newSession(
         api: UrnetworkNativeApi,
         bootstrap: UrnetworkDesktopAuthBootstrapper.BootstrapResult,
         bridge: UrnetworkPacketTunnelBridge,
         calls: MutableList<String>,
+        pump: CompletableFuture<Throwable> = CompletableFuture(),
+        lease: AutoCloseable = AutoCloseable { calls += "route.close" },
     ): UrnetworkDesktopSdkSession {
         val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
             it.parameterCount == 7
@@ -68,17 +82,20 @@ class UrnetworkDesktopSdkSessionTest {
             3L,
             4L,
             bridge,
-            CompletableFuture<Throwable>(),
-            AutoCloseable { calls += "route.close" },
+            pump,
+            lease,
         ) as UrnetworkDesktopSdkSession
     }
 
-    private fun nativeApi(calls: MutableList<String>): UrnetworkNativeApi =
+    private fun nativeApi(
+        calls: MutableList<String>,
+        intercept: (String, Array<out Any?>) -> Any? = { _, _ -> null },
+    ): UrnetworkNativeApi =
         java.lang.reflect.Proxy.newProxyInstance(
             UrnetworkNativeApi::class.java.classLoader,
             arrayOf(UrnetworkNativeApi::class.java),
         ) { _, method, args ->
-            when (method.name) {
+            intercept(method.name, args ?: emptyArray()) ?: when (method.name) {
                 "urnet_connect_view_controller_get_connected" -> 1.toByte()
                 "urnet_release" -> {
                     calls += "urnet_release:${args?.get(0)}"
@@ -109,5 +126,179 @@ class UrnetworkDesktopSdkSessionTest {
     private class TestPacketPort : UrnetworkPacketBatchPort {
         override fun send(batch: ByteArray): Int = UrnetworkPacketBatchCodec.decode(batch).size
         override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable = AutoCloseable { }
+    }
+
+    @Test
+    fun `cleanup retains failed handles and aggregates errors before releasing routes`() {
+        val calls = mutableListOf<String>()
+        val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+        val first = IllegalStateException("disconnect")
+        val second = IllegalStateException("deactivate")
+        var fail = true
+        val api = nativeApi(calls) { name, _ ->
+            if (fail) {
+                when (name) {
+                    "urnet_connect_view_controller_disconnect" -> throw first
+                    "urnet_network_space_manager_set_active_network_space" -> throw second
+                    "urnet_release" -> return@nativeApi 0.toByte()
+                }
+            }
+            null
+        }
+        val session = newSession(api, bootstrap(), bridge, calls, bridge.start())
+        val error = assertThrows(IllegalStateException::class.java) { session.close() }
+        assertSame(first, error.cause)
+        assertEquals(
+            listOf(
+                "URnetwork SDK handle release failed",
+                "URnetwork device handle release failed",
+                "deactivate",
+                "URnetwork SDK handle release failed",
+                "URnetwork SDK handle release failed",
+            ),
+            first.suppressed.map { it.message },
+        )
+        assertSame(second, first.suppressed[2])
+        assertFalse(session.isReady())
+        assertFalse("urnet_free_memory" in calls)
+        assertFalse("route.close" in calls)
+        fail = false
+        session.close()
+        session.close()
+        assertEquals(listOf(4, 3, 2, 1).map { "urnet_release:$it" }, calls.filter { it.startsWith("urnet_release:") })
+        assertEquals(listOf("urnet_free_memory", "route.close"), calls.takeLast(2))
+    }
+
+    @Test
+    fun `retries skip released handles and defer route cleanup until memory release succeeds`() {
+        for (stage in listOf(
+            "urnet_connect_view_controller_close", "urnet_device_close", "urnet_network_space_close",
+            "urnet_network_space_manager_close", "urnet_network_space_manager_set_active_network_space",
+            "urnet_free_memory", "route.close",
+        )) {
+            val calls = mutableListOf<String>()
+            val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+            val fault = IllegalStateException(stage)
+            var fail = true
+            val api = nativeApi(calls) { name, _ ->
+                if (fail && stage == name) throw fault
+                null
+            }
+            val session = newSession(api, bootstrap(), bridge, calls, bridge.start()) {
+                if (fail && stage == "route.close") throw fault
+                calls += "route.close"
+            }
+            assertSame(fault, assertThrows(IllegalStateException::class.java) { session.close() }.cause)
+            assertFalse("route.close" in calls)
+            fail = false
+            session.close()
+            session.close()
+            assertEquals((1..4).map { "urnet_release:$it" }, calls.filter { it.startsWith("urnet_release:") }.sorted())
+            assertEquals(1, calls.count { it == "route.close" })
+            assertEquals("route.close", calls.last())
+        }
+    }
+
+    @Test
+    fun `failed unsubscribe keeps tunnel and native ownership until a successful retry`() {
+        val calls = mutableListOf<String>()
+        val tunnel = TestTunnel()
+        var attempts = 0
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, object : UrnetworkPacketBatchPort {
+            override fun send(batch: ByteArray) = 0
+            override fun subscribe(onBatch: (ByteArray) -> Unit) = AutoCloseable {
+                if (++attempts == 1) throw IOException("unsubscribe")
+            }
+        })
+        val session = newSession(nativeApi(calls), bootstrap(), bridge, calls, bridge.start())
+        val error = assertThrows(IllegalStateException::class.java) { session.close() }
+        assertEquals("URnetwork packet bridge cleanup failed", error.message)
+        assertFalse(tunnel.closed)
+        assertTrue(calls.isEmpty())
+        session.close()
+        assertTrue(tunnel.closed)
+        assertEquals(2, attempts)
+        assertEquals("route.close", calls.last())
+    }
+
+    @Test
+    fun `monitor distinguishes disconnected device packet failure and failed status query`() {
+        for (mode in listOf("device", "pump", "status")) {
+            val calls = mutableListOf<String>()
+            val fault = IllegalStateException(mode)
+            val api = nativeApi(calls) { name, _ ->
+                if (name != "urnet_connect_view_controller_get_connected") return@nativeApi null
+                if (mode == "status") throw fault
+                0.toByte()
+            }
+            val bridge = UrnetworkPacketTunnelBridge(TestTunnel(), TestPacketPort())
+            val pump = bridge.start()
+            if (mode == "pump") pump.complete(fault)
+            val session = newSession(api, bootstrap(), bridge, calls, pump)
+            session.use {
+                val failure = it.exitSignal().get(3, TimeUnit.SECONDS)
+                when (mode) {
+                    "pump" -> assertSame(fault, failure)
+                    "device" -> assertEquals("URnetwork connection ended unexpectedly", failure.message)
+                    "status" -> {
+                        assertEquals("URnetwork session monitor failed", failure.message)
+                        assertSame(fault, failure.cause)
+                    }
+                }
+            }
+            assertFalse(session.isReady())
+            assertEquals("route.close", calls.last())
+        }
+    }
+
+    @Test
+    fun `native packet port bounds callback memory and isolates a failing subscriber`() {
+        var handle = 0L
+        var callback: UrnetworkNativeApi.PacketBatchCallback? = null
+        val calls = mutableListOf<String>()
+        val bytes = byteArrayOf(9, 0, -1, 5)
+        val api = nativeApi(calls) { name, args ->
+            when (name) {
+                "urnet_device_local_send_packet_batch" -> {
+                    assertEquals(3L, args[0])
+                    assertArrayEquals(bytes, (args[1] as Pointer).getByteArray(0L, args[2] as Int))
+                    2L
+                }
+                "urnet_device_local_add_receive_packet_batch" -> {
+                    callback = args[1] as UrnetworkNativeApi.PacketBatchCallback
+                    handle
+                }
+                "urnet_sub_close" -> { calls += "close:${args[0]}"; Unit }
+                "urnet_release" -> { calls += "release:${args[0]}"; 0.toByte() }
+                else -> error(name)
+            }
+        }
+        val constructor = Class.forName("ru.ozero.desktop.engines.urnetwork.NativePacketBatchPort")
+            .declaredConstructors.single().apply { isAccessible = true }
+        val port = constructor.newInstance(api, 3L) as UrnetworkPacketBatchPort
+        assertEquals(2, port.send(bytes))
+        assertThrows(IllegalStateException::class.java) { port.subscribe {} }
+        handle = 99L
+        val delivered = mutableListOf<ByteArray>()
+        val subscription = port.subscribe {
+            delivered += it
+            if (delivered.size == 1) throw IOException("consumer")
+        }
+        Memory(bytes.size.toLong()).use { source ->
+            source.write(0, bytes, 0, bytes.size)
+            val receive = checkNotNull(callback)
+            receive.invoke(null, null, 1)
+            for (size in listOf(-1, 0, 4 * 1024 * 1024 + 1)) receive.invoke(null, source, size)
+            assertTrue(delivered.isEmpty())
+            receive.invoke(null, source, bytes.size)
+            source.clear()
+            receive.invoke(null, source, 1)
+        }
+        assertEquals(2, delivered.size)
+        assertArrayEquals(bytes, delivered.first())
+        assertArrayEquals(byteArrayOf(0), delivered.last())
+        val error = assertThrows(IllegalStateException::class.java) { subscription.close() }
+        assertEquals("URnetwork packet callback cleanup failed", error.message)
+        assertEquals(listOf("close:99", "release:99"), calls)
     }
 }

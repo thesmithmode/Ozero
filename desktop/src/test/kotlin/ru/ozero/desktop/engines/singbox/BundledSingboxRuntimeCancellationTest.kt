@@ -17,6 +17,7 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class BundledSingboxRuntimeCancellationTest {
@@ -239,6 +240,81 @@ class BundledSingboxRuntimeCancellationTest {
             session = null
             currentState = DesktopVpnController.State.STOPPED
             return currentState
+        }
+    }
+
+    @Test
+    fun `dependency guidance takes precedence over broker and wrapper diagnostics`() {
+        val dependency = LinuxHelperDependency.DNS_RESOLVER
+        for (code in listOf("MISSING_DEPENDENCY", null)) {
+            val cause = LinuxHelperBrokerException(
+                message = "private helper diagnostic",
+                missingDependency = dependency,
+                errorCode = code,
+            )
+            val failure = IOException("private wrapper", cause)
+            val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
+                engineFactoryOverride = { StaticSessionEngine() }
+            }
+            connection.use {
+                val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+                assertTrue(result.cleanupComplete)
+                assertEquals(code, result.errorCode)
+                assertEquals(dependency.installHint, result.message)
+                assertSame(failure, it.snapshot().diagnosticFailure)
+            }
+        }
+    }
+
+    @Test
+    fun `unsupported and malformed profiles keep public reasons while missing messages use safe defaults`() {
+        for ((failure, message) in listOf(
+            UnsupportedOperationException() to "Подключение на этой платформе недоступно.",
+            UnsupportedOperationException("Unsupported transport") to "Unsupported transport",
+            IllegalArgumentException() to "Профиль sing-box не поддерживается.",
+            IllegalArgumentException("Invalid route") to "Invalid route",
+        )) {
+            val connection = SingboxDesktopConnection(BlockingController()).apply {
+                engineFactoryOverride = { throw failure }
+            }
+            connection.use {
+                val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = message), result)
+                assertSame(failure, it.snapshot().diagnosticFailure)
+            }
+        }
+    }
+
+    @Test
+    fun `failed engine disposal blocks replacement and retains a single cleanup diagnostic until retry`() {
+        for (alreadySuppressed in listOf(false, true)) {
+            val failure = IllegalArgumentException("Invalid transport")
+            val cleanup = IOException("private cleanup failure")
+            if (alreadySuppressed) failure.addSuppressed(cleanup)
+            var closes = 0
+            val engine = object : DesktopProxyEngine, AutoCloseable {
+                override val id = "singbox"
+                override fun start(configJson: String): ProxyEngineSession = throw failure
+                override fun close() {
+                    if (++closes == 1) throw cleanup
+                }
+            }
+            val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
+            connection.use {
+                val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+                assertFalse(result.cleanupComplete)
+                assertTrue(result.message.startsWith("Invalid transport"))
+                assertTrue(result.message.contains("Отключить"))
+                assertFalse(result.message.contains("private"))
+                assertSame(failure, it.snapshot().diagnosticFailure)
+                assertSame(cleanup, failure.suppressed.single())
+                assertEquals(DesktopVpnController.State.FAILED, it.snapshot().state)
+                assertEquals(DesktopEngineStartOutcome.Rejected, it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS))
+                assertTrue(it.stopAndClose())
+                assertEquals(DesktopVpnController.State.STOPPED, it.snapshot().state)
+                assertNull(it.snapshot().diagnosticFailure)
+                assertEquals(2, closes)
+            }
         }
     }
 }
