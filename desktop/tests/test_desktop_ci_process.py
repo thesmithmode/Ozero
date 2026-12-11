@@ -41,6 +41,41 @@ class DesktopCiProcessTest(unittest.TestCase):
         self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_dispatch:")
         self.assertRegex(self.desktop_workflow, r"(?m)^  workflow_call:")
 
+    def test_pc_final_gate_requires_every_runtime_package_and_coverage_result(self):
+        final_gate = self.job_block("desktop-final-gate")
+
+        self.assertIn("always()", final_gate)
+        self.assertIn("github.ref == 'refs/heads/PC'", final_gate)
+        self.assertIn("github.event.pull_request.base.ref == 'PC'", final_gate)
+        self.assertIn("desktop-kotlin-coverage", final_gate)
+        self.assertIn("actions/download-artifact", final_gate)
+        self.assertIn("desktop/scripts/verify_desktop_coverage_report.py", final_gate)
+        self.assertIn("ENGINE_CONTRACT_REQUIRED", final_gate)
+        self.assertIn("DEBIAN_REPLAY_REQUIRED", final_gate)
+        for required_job in (
+            "desktop-linux-helper-tests",
+            "desktop-coverage-scope",
+            "desktop-kotlin-coverage",
+            "linux-route-preflight",
+            "native-linux",
+            "native-linux-fptn",
+            "native-windows",
+            "native-windows-fptn",
+            "linux-routing-smokes",
+            "linux-functional-smokes",
+            "linux-engine-contract-ci",
+            "linux-deb",
+            "linux-deb-replay",
+            "windows-routing-smokes",
+            "windows-functional-smokes",
+            "windows-tests",
+            "windows-service-package-contract",
+            "windows-package",
+            "windows-exe",
+        ):
+            with self.subTest(job=required_job):
+                self.assertIn(f"needs.{required_job}.result", final_gate)
+
     def test_each_required_desktop_block_records_its_checked_sha(self):
         jobs = (
             "desktop-linux-helper-tests",

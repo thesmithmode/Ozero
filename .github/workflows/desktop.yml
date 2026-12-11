@@ -2141,3 +2141,137 @@ jobs:
             if [[ "$status" != success ]]; then failed=1; fi
           done
           exit "$failed"
+
+  desktop-final-gate:
+    name: Require all PC Desktop validation and coverage
+    if: >-
+      always() &&
+      !cancelled() &&
+      (
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') ||
+        (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'workflow_call' && inputs.desktop-ref != '')
+      )
+    needs:
+      - desktop-linux-helper-tests
+      - desktop-coverage-scope
+      - desktop-kotlin-coverage
+      - linux-route-preflight
+      - native-linux
+      - native-linux-fptn
+      - native-windows
+      - native-windows-fptn
+      - linux-routing-smokes
+      - linux-functional-smokes
+      - linux-engine-contract-ci
+      - linux-deb
+      - linux-deb-replay
+      - windows-routing-smokes
+      - windows-functional-smokes
+      - windows-tests
+      - windows-service-package-contract
+      - windows-package
+      - windows-exe
+    runs-on: ubuntu-22.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - name: Download desktop Kotlin coverage report
+        if: always()
+        continue-on-error: true
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-kotlin-coverage
+          path: ${{ runner.temp }}/desktop-kotlin-coverage
+      - name: Verify Desktop Kotlin line and branch coverage
+        id: coverage_report
+        if: always()
+        env:
+          COVERAGE_REPORT_DIR: ${{ runner.temp }}/desktop-kotlin-coverage
+        run: python3 desktop/scripts/verify_desktop_coverage_report.py "$COVERAGE_REPORT_DIR"
+      - name: Require all Desktop validations and verified coverage
+        if: always()
+        env:
+          HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
+          COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
+          KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
+          ROUTE_PREFLIGHT_RESULT: ${{ needs.linux-route-preflight.result }}
+          NATIVE_LINUX_RESULT: ${{ needs.native-linux.result }}
+          NATIVE_LINUX_FPTN_RESULT: ${{ needs.native-linux-fptn.result }}
+          NATIVE_WINDOWS_RESULT: ${{ needs.native-windows.result }}
+          NATIVE_WINDOWS_FPTN_RESULT: ${{ needs.native-windows-fptn.result }}
+          LINUX_ROUTING_RESULT: ${{ needs.linux-routing-smokes.result }}
+          LINUX_FUNCTIONAL_RESULT: ${{ needs.linux-functional-smokes.result }}
+          ENGINE_CONTRACT_RESULT: ${{ needs.linux-engine-contract-ci.result }}
+          DEBIAN_RESULT: ${{ needs.linux-deb.result }}
+          DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
+          WINDOWS_ROUTING_RESULT: ${{ needs.windows-routing-smokes.result }}
+          WINDOWS_FUNCTIONAL_RESULT: ${{ needs.windows-functional-smokes.result }}
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+          WINDOWS_CONTRACT_RESULT: ${{ needs.windows-service-package-contract.result }}
+          WINDOWS_PACKAGE_RESULT: ${{ needs.windows-package.result }}
+          WINDOWS_AGGREGATE_RESULT: ${{ needs.windows-exe.result }}
+          COVERAGE_REPORT_RESULT: ${{ steps.coverage_report.outcome }}
+          ENGINE_CONTRACT_REQUIRED: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/PC') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+          DEBIAN_REPLAY_REQUIRED: ${{ (github.event_name == 'push' && github.ref == 'refs/heads/PC') || (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          failed=0
+          for result in \
+            "Desktop Linux helper tests:$HELPER_RESULT" \
+            "Desktop coverage scope:$COVERAGE_SCOPE_RESULT" \
+            "Desktop Kotlin coverage:$KOTLIN_COVERAGE_RESULT" \
+            "Linux route preflight:$ROUTE_PREFLIGHT_RESULT" \
+            "Linux native runtimes:$NATIVE_LINUX_RESULT" \
+            "Linux FPTN runtime:$NATIVE_LINUX_FPTN_RESULT" \
+            "Windows native runtimes:$NATIVE_WINDOWS_RESULT" \
+            "Windows FPTN runtime:$NATIVE_WINDOWS_FPTN_RESULT" \
+            "Linux routing smokes:$LINUX_ROUTING_RESULT" \
+            "Linux functional traffic smokes:$LINUX_FUNCTIONAL_RESULT" \
+            "Debian package install and lifecycle:$DEBIAN_RESULT" \
+            "Windows routing smokes:$WINDOWS_ROUTING_RESULT" \
+            "Windows functional traffic smokes:$WINDOWS_FUNCTIONAL_RESULT" \
+            "Windows desktop test shards:$WINDOWS_TESTS_RESULT" \
+            "Windows service package contract:$WINDOWS_CONTRACT_RESULT" \
+            "Windows package and installed smoke:$WINDOWS_PACKAGE_RESULT" \
+            "Windows validation aggregate:$WINDOWS_AGGREGATE_RESULT"; do
+            name="${result%%:*}"
+            status="${result#*:}"
+            echo "$name: $status"
+            if [[ "$status" != success ]]; then failed=1; fi
+          done
+          if [[ "$ENGINE_CONTRACT_REQUIRED" == true && "$ENGINE_CONTRACT_RESULT" != success ]]; then
+            echo "Linux engine contract tests: $ENGINE_CONTRACT_RESULT (required)"
+            failed=1
+          elif [[ "$ENGINE_CONTRACT_REQUIRED" != true && "$ENGINE_CONTRACT_RESULT" != success && "$ENGINE_CONTRACT_RESULT" != skipped ]]; then
+            echo "Linux engine contract tests: $ENGINE_CONTRACT_RESULT (unexpected)"
+            failed=1
+          else
+            echo "Linux engine contract tests: $ENGINE_CONTRACT_RESULT"
+          fi
+          if [[ "$DEBIAN_REPLAY_REQUIRED" == true && "$DEBIAN_REPLAY_RESULT" != success ]]; then
+            echo "Installed Debian replay: $DEBIAN_REPLAY_RESULT (required)"
+            failed=1
+          elif [[ "$DEBIAN_REPLAY_REQUIRED" != true && "$DEBIAN_REPLAY_RESULT" != success && "$DEBIAN_REPLAY_RESULT" != skipped ]]; then
+            echo "Installed Debian replay: $DEBIAN_REPLAY_RESULT (unexpected)"
+            failed=1
+          else
+            echo "Installed Debian replay: $DEBIAN_REPLAY_RESULT"
+          fi
+          if [[ "$COVERAGE_REPORT_RESULT" != success ]]; then
+            echo "Desktop Kotlin coverage report verification: $COVERAGE_REPORT_RESULT"
+            failed=1
+          fi
+          exit "$failed"
