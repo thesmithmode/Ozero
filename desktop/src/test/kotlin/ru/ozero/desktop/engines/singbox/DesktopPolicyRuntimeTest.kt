@@ -405,7 +405,8 @@ class DesktopPolicyRuntimeTest {
             assertSame(stopFailure, snapshot.diagnosticFailure)
             assertSame(stopCause, snapshot.diagnosticFailure?.cause)
             assertEquals(
-                "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                "Не удалось выполнить операцию VPN. " +
+                    "Подробности и причина ошибки доступны в журнале.",
                 snapshot.errorMessage,
             )
             assertFalse(snapshot.errorMessage.orEmpty().contains("/private/routes"))
@@ -588,7 +589,8 @@ class DesktopPolicyRuntimeTest {
             val failed = result as? DesktopProxyConnection.StartOutcome.Failed
             assertTrue(failed != null)
             assertEquals(
-                "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                "Не удалось выполнить операцию VPN. " +
+                    "Подробности и причина ошибки доступны в журнале.",
                 failed?.message,
             )
             assertFalse(failed?.cleanupComplete ?: true)
@@ -639,6 +641,42 @@ class DesktopPolicyRuntimeTest {
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(2, cleanupAttempts.get())
             assertEquals(1, target.closeCount.get())
+        } finally {
+            runtime.close()
+            deleteTree(directory)
+        }
+    }
+
+    @Test
+    fun `policy load failure closes started but untransferred engine target`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-policy-read-failure-")
+        val events = mutableListOf<String>()
+        val policyFile = directory.resolve("routing.json")
+        Files.writeString(policyFile, "not-json")
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(policyFile),
+            runnerFactory = { fakeRunner(directory, events) },
+        )
+        val engine = RecordingProxyEngine("MASQUE", events)
+
+        try {
+            val result = runtime.connectWithOutcome(
+                engine = engine,
+                configJson = "{}",
+                upstreamHosts = listOf("api.example"),
+                bypassLan = false,
+            ).get(5, TimeUnit.SECONDS)
+
+            val failed = result as? DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(failed != null)
+            assertTrue(failed?.cleanupComplete == true)
+            assertTrue(failed?.failure is java.io.IOException)
+            assertEquals(1, engine.sessionCloseCount)
+            assertEquals(1, engine.engineCloseCount)
+            assertFalse(runtime.snapshot().operationPending)
+            assertEquals(emptyList<String>(), runtime.snapshot().liveEngineIds)
+            assertTrue(events.indexOf("engine:session-close:MASQUE") < events.indexOf("engine:close:MASQUE"))
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
         } finally {
             runtime.close()
             deleteTree(directory)

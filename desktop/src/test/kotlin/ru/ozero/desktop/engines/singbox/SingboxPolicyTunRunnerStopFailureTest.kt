@@ -74,6 +74,42 @@ class SingboxPolicyTunRunnerStopFailureTest {
         assertFalse(runner.hasPendingCleanup())
     }
 
+    @Test
+    fun `bundled runtime removal failure is retried by a later close`() {
+        val events = mutableListOf<String>()
+        val ownerAttempts = AtomicInteger()
+        val target = target(events)
+        val runner = SingboxPolicyTunRunner(
+            process = process(events) {},
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.create"
+                AutoCloseable { events += "device.close" }
+            },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                events += "routes.activate"
+                AutoCloseable { events += "routes.close" }
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = PolicyTunInterfaceProbe { true },
+            runtimeOwner = AutoCloseable {
+                events += "runtime.close"
+                if (ownerAttempts.incrementAndGet() == 1) error("runtime busy")
+            },
+        )
+
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config(target), listOf(target)))
+        runner.close()
+
+        assertTrue(runner.state() is SingboxPolicyTunRunner.State.Failed)
+        assertFalse(runner.hasPendingCleanup())
+        assertEquals(1, events.count { it == "runtime.close" })
+
+        runner.close()
+
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.state())
+        assertEquals(2, events.count { it == "runtime.close" })
+    }
+
     private fun runner(
         events: MutableList<String>,
         process: PolicyTunProcess,

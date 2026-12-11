@@ -76,9 +76,8 @@ internal class DesktopLinuxTrafficSampler(
 
     private fun readCounter(path: Path): Long? = runCatching {
         Files.readString(path).trim()
-            .takeIf { it.length <= MAX_COUNTER_LENGTH }
+            .takeIf { it.isNotEmpty() && it.length <= MAX_COUNTER_LENGTH && it.all { char -> char in '0'..'9' } }
             ?.toLongOrNull()
-            ?.takeIf { it >= 0L }
     }.getOrNull()
 
     private companion object {

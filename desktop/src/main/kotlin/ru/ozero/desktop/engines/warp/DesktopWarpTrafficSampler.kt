@@ -23,7 +23,9 @@ internal class DesktopWarpTrafficSampler(
     }
 
     private fun readCounter(path: Path): Long? = runCatching {
-        Files.readString(path).trim().take(MAX_COUNTER_LENGTH).toLongOrNull()?.takeIf { it >= 0 }
+        Files.readString(path).trim()
+            .takeIf { it.isNotEmpty() && it.length <= MAX_COUNTER_LENGTH && it.all { char -> char in '0'..'9' } }
+            ?.toLongOrNull()
     }.getOrNull()
 
     private companion object {

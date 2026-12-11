@@ -5,6 +5,8 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
 import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -82,6 +84,127 @@ class DesktopSubscriptionStoreTest {
 
         assertEquals(listOf(explicit), store.load())
     }
+
+    @Test
+    fun `missing store is empty but malformed and unsupported stores fail closed`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        assertEquals(emptyList<DesktopSubscriptionGroup>(), store.load())
+
+        listOf(
+            "{", "[]", "{}", "{\"version\":2,\"groups\":[]}",
+            "{\"version\":1,\"groups\":[],\"extra\":true}"
+        ).forEach { contents ->
+            Files.writeString(path, contents)
+            assertThrows(IOException::class.java) { store.load() }
+        }
+    }
+
+    @Test
+    fun `load rejects invalid group shape fields and primitive types`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        val mutations = listOf<(JSONObject) -> Unit>(
+            { it.put("profiles", "wrong-type") },
+            { it.put("newField", 1) },
+            { it.put("autoUpdate", "true") },
+            { it.put("userOrder", "zero") },
+            { it.put("profiles", JSONArray().put("not-an-object")) },
+            { it.put("profiles", JSONArray().put(JSONObject().put("id", "x"))) },
+        )
+        mutations.forEach { mutate ->
+            writeOneGroup(path) { mutate(it) }
+            assertThrows(IOException::class.java) { store.load() }
+        }
+    }
+
+    @Test
+    fun `load rejects duplicate ids invalid urls metadata and noncontiguous ordering`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        writeGroups(path, listOf(groupJson(), groupJson().put("userOrder", 1)))
+        assertThrows(IOException::class.java) { store.load() }
+
+        val invalidMutations = listOf<(JSONObject) -> Unit>(
+            { it.put("id", "bad id") }, { it.put("name", " ") },
+            { it.put("url", "file:///tmp/x") }, { it.put("url", "https://") },
+            { it.put("autoUpdateDelayMinutes", 14) }, { it.put("lastUpdated", -1) },
+            { it.put("lastRefreshErrorCode", "secret-error") }, { it.put("serverCount", -1) },
+        )
+        invalidMutations.forEach { mutate ->
+            writeOneGroup(path, mutate)
+            assertThrows(IOException::class.java) { store.load() }
+        }
+    }
+
+    @Test
+    fun `load sorts valid groups and tolerates absent nullable error code`() {
+        val path = temp.resolve("subscriptions.json")
+        val first = groupJson().put("id", "second").put("userOrder", 1)
+        val second = groupJson().put("id", "first").put("userOrder", 0).put("lastRefreshErrorCode", JSONObject.NULL)
+        writeGroups(path, listOf(first, second))
+
+        assertEquals(listOf("first", "second"), DesktopSubscriptionStore(path).load().map { it.id })
+    }
+
+    @Test
+    fun `save rejects duplicate ids invalid order and invalid group boundaries`() {
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
+        assertThrows(IllegalArgumentException::class.java) { store.save(listOf(group(), group().copy(userOrder = 1))) }
+        assertThrows(IllegalArgumentException::class.java) { store.save(listOf(group().copy(userOrder = 2))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(group().copy(autoUpdateDelayMinutes = DesktopSubscriptionStore.MAX_UPDATE_MINUTES + 1)))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(group().copy(profiles = listOf(profile(), profile()))))
+        }
+    }
+
+    @Test
+    fun `failed save validation preserves previously committed file`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        store.save(listOf(group()))
+        val before = Files.readString(path)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            store.save(listOf(group().copy(url = "ftp://example.com")))
+        }
+
+        assertEquals(before, Files.readString(path))
+        assertEquals(listOf(group()), store.load())
+    }
+
+    private fun writeOneGroup(path: Path, mutate: (JSONObject) -> Unit) {
+        val group = groupJson()
+        mutate(group)
+        writeGroups(path, listOf(group))
+    }
+
+    private fun writeGroups(path: Path, groups: List<JSONObject>) {
+        Files.writeString(
+            path,
+            JSONObject().put("version", DesktopSubscriptionStore.VERSION)
+                .put("groups", JSONArray(groups)).toString()
+        )
+    }
+
+    private fun groupJson(): JSONObject = JSONObject()
+        .put("id", "subscription-a")
+        .put("name", "Primary")
+        .put("url", "https://example.com/subscription?token=secret")
+        .put("allowInsecureTls", false)
+        .put("autoUpdate", true)
+        .put("autoUpdateDelayMinutes", 360)
+        .put("lastUpdated", 0)
+        .put("lastAttemptAt", 0)
+        .put("lastRefreshErrorCode", JSONObject.NULL)
+        .put("serverCount", 0)
+        .put("bytesUsed", 0)
+        .put("bytesRemaining", 0)
+        .put("expiryDate", 0)
+        .put("userOrder", 0)
+        .put("profiles", JSONArray())
 
     private fun group(): DesktopSubscriptionGroup {
         val json = """

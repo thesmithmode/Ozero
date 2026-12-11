@@ -434,19 +434,27 @@ class WindowsRouteConfigurator internal constructor(
     }
 
     private class WindowsRouteLease(
-        private val entries: List<RouteEntry>,
+        entries: List<RouteEntry>,
         private val runner: WindowsRouteBackend,
         private val egressGuard: AutoCloseable?,
         private val dnsLease: AutoCloseable?,
     ) : AutoCloseable {
+        private val remainingEntries = entries.toMutableList()
+        private var dnsClosed = dnsLease == null
+        private var egressGuardClosed = egressGuard == null
         private var closed = false
 
         @Synchronized
         override fun close() {
             if (closed) return
             val failures = mutableListOf<Throwable>()
-            entries.asReversed().forEach { entry ->
-                runCatching { runner.removeRoute(entry) }.onFailure(failures::add)
+            remainingEntries.asReversed().toList().forEach { entry ->
+                try {
+                    runner.removeRoute(entry)
+                    remainingEntries.remove(entry)
+                } catch (failure: Throwable) {
+                    failures += failure
+                }
             }
             if (failures.isNotEmpty()) {
                 val error = RouteConfigurationException(
@@ -456,8 +464,14 @@ class WindowsRouteConfigurator internal constructor(
                 failures.drop(1).forEach(error::addSuppressed)
                 throw error
             }
-            dnsLease?.close()
-            egressGuard?.close()
+            if (!dnsClosed) {
+                dnsLease?.close()
+                dnsClosed = true
+            }
+            if (!egressGuardClosed) {
+                egressGuard?.close()
+                egressGuardClosed = true
+            }
             closed = true
         }
     }

@@ -83,6 +83,7 @@ class WindowsHevRequestValidationMatrixTest {
             mtu = 1500,
             fwmark = null,
             tunnelRoutes = listOf("0.0.0.0/0", "::/0"),
+            bypassRoutes = listOf("198.51.100.8/32"),
         ),
     )
 }

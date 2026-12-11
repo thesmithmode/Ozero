@@ -77,6 +77,28 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `invalid country code is shown unchanged and absent location stays hidden`() = runComposeUiTest {
+        setContent {
+            homeWithIpMetadata(
+                DesktopConnectionIpMetadata(
+                    engineId = "singbox",
+                    info = DesktopIpInfo(
+                        ip = "198.51.100.9",
+                        country = null,
+                        countryCode = "a1",
+                        city = null,
+                    ),
+                ),
+            )
+        }
+
+        onNodeWithText("198.51.100.9").assertIsDisplayed()
+        onNodeWithText("a1").assertIsDisplayed()
+        onNodeWithText("IP-адрес").assertIsDisplayed()
+        onAllNodesWithText("null").assertCountEquals(0)
+    }
+
+    @Test
     fun `available idle home connects and unavailable engine disables the power control`() = runComposeUiTest {
         val selectedEngineAvailable = mutableStateOf(false)
         var connectCount = 0

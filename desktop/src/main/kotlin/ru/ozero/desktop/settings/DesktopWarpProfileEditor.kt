@@ -5,6 +5,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.hasRequiredFields
 import ru.ozero.enginewarp.toWarpConfig
+import ru.ozero.desktop.vpn.routing.RouteInputs
 
 internal fun editDesktopWarpProfile(
     slot: DesktopWarpProfileSlot,
@@ -14,6 +15,7 @@ internal fun editDesktopWarpProfile(
     if (draft.slotId != slot.id ||
         !hasRequiredFields(draft) ||
         !validNumericFields(draft) ||
+        !validAddressFamilies(draft) ||
         !isSafeDesktopWarpProfileName(name)
     ) {
         return null
@@ -35,6 +37,13 @@ internal fun editDesktopWarpProfile(
         DesktopApplicationExceptionLogging.recordCaught("WARP", "Validate edited WARP profile", failure)
         null
     }
+}
+
+private fun validAddressFamilies(draft: WarpEditDraft): Boolean = try {
+    RouteInputs.addressPrefix(draft.addressV4.trim()).address.family == 4 &&
+        (draft.addressV6.isBlank() || RouteInputs.addressPrefix(draft.addressV6.trim()).address.family == 6)
+} catch (_: IllegalArgumentException) {
+    false
 }
 
 private fun validNumericFields(draft: WarpEditDraft): Boolean =

@@ -10,6 +10,34 @@ import org.junit.jupiter.api.Test
 
 class GfVpnNetworkChangesTest {
     @Test
+    fun `failed refresh does not kill worker or reject later changes`() = runBlocking {
+        val firstEntered = CompletableDeferred<Unit>()
+        val secondEntered = CompletableDeferred<Unit>()
+        var calls = 0
+        val changes = GfVpnNetworkChanges(this) {
+            when (++calls) {
+                1 -> {
+                    firstEntered.complete(Unit)
+                    error("transient network refresh failure")
+                }
+                2 -> secondEntered.complete(Unit)
+                else -> error("unexpected extra refresh")
+            }
+        }
+        try {
+            withTimeout(5_000) {
+                assertTrue(changes.offer())
+                firstEntered.await()
+                assertTrue(changes.offer())
+                secondEntered.await()
+                assertEquals(2, calls)
+            }
+        } finally {
+            changes.close()
+        }
+    }
+
+    @Test
     fun `burst during refresh becomes exactly one subsequent refresh`() = runBlocking {
         var calls = 0
         val firstEntered = CompletableDeferred<Unit>()

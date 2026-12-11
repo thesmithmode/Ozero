@@ -173,7 +173,21 @@ class DesktopTrafficStatsStoreTest {
         val file = directory.resolve("history.json")
         Files.writeString(
             file,
-            """{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807.25,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}""",
+            """
+                {
+                  "version": 1,
+                  "sessions": [{
+                    "id": "${UUID(0L, 1L)}",
+                    "engineId": "WARP",
+                    "startedAt": 1000,
+                    "endedAt": 1000,
+                    "rxBytes": 9223372036854775807.25,
+                    "txBytes": 0,
+                    "durationMs": 0,
+                    "status": "DISCONNECTED"
+                  }]
+                }
+            """.trimIndent(),
         )
 
         val failure = assertThrows(IOException::class.java) {
@@ -188,12 +202,51 @@ class DesktopTrafficStatsStoreTest {
         val file = directory.resolve("history.json")
         Files.writeString(
             file,
-            """{"version":1,"sessions":[{"id":"${UUID(0L, 1L)}","engineId":"WARP","startedAt":1000,"endedAt":1000,"rxBytes":9223372036854775807,"txBytes":0,"durationMs":0,"status":"DISCONNECTED"}]}""",
+            """
+                {
+                  "version": 1,
+                  "sessions": [{
+                    "id": "${UUID(0L, 1L)}",
+                    "engineId": "WARP",
+                    "startedAt": 1000,
+                    "endedAt": 1000,
+                    "rxBytes": 9223372036854775807,
+                    "txBytes": 0,
+                    "durationMs": 0,
+                    "status": "DISCONNECTED"
+                  }]
+                }
+            """.trimIndent(),
         )
 
         val loaded = DesktopTrafficStatsStore(file).load().single()
 
         assertEquals(Long.MAX_VALUE, loaded.rxBytes)
+    }
+
+    @Test
+    fun `failed persistence restores in-memory session history`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+        val existingId = store.startSession("WARP", startedAt = 1_000L)
+        store.finishSession(existingId, endedAt = 2_000L)
+        assertEquals(1, store.load().size)
+
+        Files.delete(file)
+        Files.createDirectory(file)
+        assertThrows(IOException::class.java) { store.startSession("SING_BOX", startedAt = 3_000L) }
+
+        assertEquals(listOf(existingId), store.load().map { it.id })
+    }
+
+    @Test
+    fun `delete and clear leave running sessions intact and tolerate missing ids`() {
+        val store = DesktopTrafficStatsStore(directory.resolve("history.json"))
+        val running = store.startSession("WARP", startedAt = 1_000L)
+        store.deleteSession("missing")
+        store.clearCompleted()
+
+        assertEquals(listOf(running), store.load().map { it.id })
     }
 
     @Test

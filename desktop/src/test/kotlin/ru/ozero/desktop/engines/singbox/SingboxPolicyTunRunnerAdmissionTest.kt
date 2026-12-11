@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 class SingboxPolicyTunRunnerAdmissionTest {
     @Test
@@ -95,8 +96,89 @@ class SingboxPolicyTunRunnerAdmissionTest {
         assertFalse(runner.hasPendingCleanup())
     }
 
-    private fun runner(events: MutableList<String>, configured: Boolean = true) = SingboxPolicyTunRunner(
-        process = process(events),
+    @Test
+    fun `route activation failure retains helper cleanup lease before process startup`() {
+        val events = mutableListOf<String>()
+        val pendingCleanup = AutoCloseable { events += "routes.pending-close" }
+        val outbound = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4"))
+        val target = bridge(events)
+        val runner = SingboxPolicyTunRunner(
+            process = process(events),
+            deviceFactory = PolicyTunDeviceLeaseFactory {
+                events += "device.create"
+                AutoCloseable { events += "device.close" }
+            },
+            routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                events += "routes.activate"
+                throw RouteConfigurationException("partial helper route setup", pendingCleanup = pendingCleanup)
+            },
+            privateDataDirectory = Path.of("/private"),
+            interfaceProbe = object : PolicyTunInterfaceProbe {
+                override fun isConfigured(interfaceName: String) = true
+                override fun isReady(interfaceName: String) = true
+            },
+        )
+
+        val failed = runner.start(SingboxPolicyTunConfig.build(policy(), outbound), listOf(target))
+            as SingboxPolicyTunRunner.State.Failed
+
+        assertTrue(failed.message.contains("protected route or device lease remains"))
+        assertTrue(runner.hasPendingCleanup())
+        assertFalse(events.contains("process.start"))
+        assertFalse(events.contains("process.stop"))
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+        assertEquals(
+            listOf(
+                "device.create", "routes.activate", "process.stop", "routes.pending-close", "device.close",
+                "target.close",
+            ),
+            events,
+        )
+        assertFalse(runner.hasPendingCleanup())
+    }
+
+    @Test
+    fun `thrown process start retains device and target when compensating stop fails`() {
+        val events = mutableListOf<String>()
+        val startFailure = IllegalStateException("process launch failed")
+        val stopAttempts = AtomicInteger()
+        val process = object : PolicyTunProcess {
+            override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
+                events += "process.start"
+                throw startFailure
+            }
+
+            override fun state() = PolicyTunProcess.State.Stopped
+            override fun exitSignal() = null
+            override fun stop(): PolicyTunProcess.State {
+                events += "process.stop"
+                if (stopAttempts.incrementAndGet() == 1) error("process cleanup failed")
+                return PolicyTunProcess.State.Stopped
+            }
+        }
+        val runner = runner(events, vpnProcess = process)
+        val target = target(events)
+
+        val failed = runner.start(validConfig(target), listOf(target)) as SingboxPolicyTunRunner.State.Failed
+
+        assertTrue(failed.failure === startFailure)
+        assertEquals(1, failed.failure?.suppressed?.size)
+        assertTrue(runner.hasPendingCleanup())
+        assertFalse(events.contains("device.close"))
+        assertFalse(events.contains("engine.close"))
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+        assertEquals(2, stopAttempts.get())
+        assertTrue(events.indexOf("device.close") > events.lastIndexOf("process.stop"))
+        assertTrue(events.indexOf("engine.close") > events.indexOf("device.close"))
+        assertFalse(runner.hasPendingCleanup())
+    }
+
+    private fun runner(
+        events: MutableList<String>,
+        configured: Boolean = true,
+        vpnProcess: PolicyTunProcess = process(events),
+    ) = SingboxPolicyTunRunner(
+        process = vpnProcess,
         deviceFactory = PolicyTunDeviceLeaseFactory {
             events += "device.create"
             AutoCloseable { events += "device.close" }

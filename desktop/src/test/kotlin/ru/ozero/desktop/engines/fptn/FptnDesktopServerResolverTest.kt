@@ -48,6 +48,19 @@ class FptnDesktopServerResolverTest {
     }
 
     @Test
+    fun `fails closed when secure DNS returns an empty answer`() {
+        val resolver = FptnDesktopServerResolver(
+            UpstreamBypassResolver(lookup = { _: String -> emptyArray() }),
+        )
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            resolver.resolveIpv4("fptn.example")
+        }
+
+        assertEquals("FPTN server has no secure IPv4 upstream address", failure.message)
+    }
+
+    @Test
     fun `numeric ipv4 server does not invoke hostname lookup`() {
         val resolver = FptnDesktopServerResolver(
             UpstreamBypassResolver(lookup = { _: String -> error("Numeric endpoint must not use DNS") }),

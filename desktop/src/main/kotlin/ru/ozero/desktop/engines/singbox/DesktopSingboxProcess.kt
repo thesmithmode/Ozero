@@ -40,6 +40,7 @@ class DesktopSingboxProcess(
     private var generation = 0L
     private var startupOperation: StartupOperation? = null
     private var stopping = false
+    private val pendingProcessCleanup = LinkedHashMap<Process, Path?>()
 
     fun state(): State = currentState
 
@@ -88,7 +89,7 @@ class DesktopSingboxProcess(
         ): State {
             val reservation = reserveStart() ?: return currentStateSnapshot()
             reservation.staleExitSignal?.cancel(false)
-            reservation.staleConfig?.let(::deleteConfig)
+            reservation.staleConfigs.forEach(::deleteConfig)
             return startReserved(
                 reservation.operation,
                 configJson,
@@ -99,9 +100,16 @@ class DesktopSingboxProcess(
         }
 
         private fun reserveStart(): StartReservation? = synchronized(lock) {
-            if (stopping || startupOperation != null || activeProcess?.isAlive == true) return@synchronized null
+            if (stopping ||
+                startupOperation != null ||
+                activeProcess?.isAlive == true ||
+                pendingProcessCleanup.keys.any { it.isAlive }
+            ) {
+                return@synchronized null
+            }
             generation += 1
-            val staleConfig = activeConfig
+            val staleConfigs = (listOfNotNull(activeConfig) + pendingProcessCleanup.values.filterNotNull()).distinct()
+            pendingProcessCleanup.clear()
             activeConfig = null
             activeProcess = null
             val staleExitSignal = activeExitSignal
@@ -110,7 +118,7 @@ class DesktopSingboxProcess(
                 startupOperation = it
                 currentState = State.Stopped
             }
-            StartReservation(operation, staleConfig, staleExitSignal)
+            StartReservation(operation, staleConfigs, staleExitSignal)
         }
 
         private fun startReserved(
@@ -182,8 +190,7 @@ class DesktopSingboxProcess(
                 return null
             }
             if (!attachProcess(operation, process)) {
-                terminateProcess(process)
-                deleteConfig(config)
+                if (terminateProcess(process, config)) deleteConfig(config)
                 return null
             }
             captureOutput(process)
@@ -200,13 +207,13 @@ class DesktopSingboxProcess(
             val ready = try {
                 awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)
             } catch (error: Exception) {
-                terminateProcess(process)
+                terminateProcess(process, config)
                 failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
                 return currentStateSnapshot()
             }
             if (!ready) {
                 val exitCode = runCatching { process.exitValue() }.getOrNull()
-                terminateProcess(process)
+                terminateProcess(process, config)
                 failStartup(
                     operation,
                     if (exitCode != null) {
@@ -235,8 +242,7 @@ class DesktopSingboxProcess(
                 }
             }
             if (!started) {
-                terminateProcess(process)
-                deleteConfig(config)
+                if (terminateProcess(process, config)) deleteConfig(config)
                 return currentStateSnapshot()
             }
             watchExit(process, exitSignal)
@@ -278,25 +284,42 @@ class DesktopSingboxProcess(
             generation += 1
             val operation = startupOperation
             startupOperation = null
-            val process = activeProcess ?: operation?.process
+            val processes = LinkedHashMap<Process, Path?>()
+            activeProcess?.let { processes[it] = activeConfig }
+            operation?.process?.let { processes.putIfAbsent(it, operation.config) }
+            pendingProcessCleanup.forEach { (process, config) -> processes.putIfAbsent(process, config) }
+            pendingProcessCleanup.clear()
+            val deferredConfigs = listOfNotNull(operation?.takeIf { it.process == null }?.config).toSet()
             activeProcess = null
             operation?.process = null
-            val configs = listOfNotNull(activeConfig, operation?.config).distinct()
+            val configs = (listOfNotNull(activeConfig, operation?.config) + processes.values.filterNotNull()).distinct()
             activeConfig = null
             operation?.config = null
             val exitSignal = activeExitSignal
             activeExitSignal = null
             currentState = State.Stopped
-            StopSnapshot(process, configs, exitSignal, generation)
+            StopSnapshot(
+                processes.map { (process, config) -> ProcessCleanup(process, config) },
+                configs,
+                deferredConfigs,
+                exitSignal,
+                generation,
+            )
         }
 
         snapshot.exitSignal?.cancel(false)
-        snapshot.process?.let(::terminateProcess)
-        snapshot.configs.forEach(::deleteConfig)
+        snapshot.processes.forEach { cleanup -> terminateProcess(cleanup.process, cleanup.config) }
+        val retainedConfigs = synchronized(lock) { pendingProcessCleanup.values.filterNotNull().toSet() }
+        snapshot.configs
+            .filterNot(retainedConfigs::contains)
+            .filterNot(snapshot.deferredConfigs::contains)
+            .forEach(::deleteConfig)
         return synchronized(lock) {
             if (generation == snapshot.generation) {
                 stopping = false
-                if (snapshot.process?.isAlive == true) currentState = State.Failed("sing-box process did not stop.")
+                if (pendingProcessCleanup.keys.any { it.isAlive }) {
+                    currentState = State.Failed("sing-box process did not stop.")
+                }
             }
             currentState
         }
@@ -308,9 +331,10 @@ class DesktopSingboxProcess(
 
     private fun watchExit(process: Process, exitSignal: CompletableFuture<Int>) {
         process.onExit().whenComplete { exitedProcess, exitFailure ->
-            val wasActive = synchronized(lock) {
+            val (wasActive, retainedConfig) = synchronized(lock) {
+                val retainedConfig = pendingProcessCleanup.remove(process)
                 if (activeProcess !== process || activeExitSignal !== exitSignal) {
-                    false
+                    false to retainedConfig
                 } else {
                     activeProcess = null
                     activeConfig?.let(::deleteConfig)
@@ -320,9 +344,10 @@ class DesktopSingboxProcess(
                     val reason = exitCode?.let { "sing-box process exited (exit $it)." }
                         ?: "sing-box process exit could not be observed."
                     currentState = State.Failed(reason)
-                    true
+                    true to retainedConfig
                 }
             }
+            retainedConfig?.let(::deleteConfig)
 
             if (wasActive) {
                 if (exitFailure == null) {
@@ -366,7 +391,7 @@ class DesktopSingboxProcess(
             ),
         )
         if (!attachProcess(operation, process)) {
-            terminateProcess(process)
+            terminateProcess(process, config)
             return null
         }
         captureOutput(process)
@@ -374,10 +399,10 @@ class DesktopSingboxProcess(
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
-            terminateProcess(process)
+            terminateProcess(process, config)
             throw error
         }
-        if (timedOut) terminateProcess(process)
+        if (timedOut) terminateProcess(process, config)
         clearStartupProcess(operation, process)
         return if (timedOut) CheckResult(true, null) else CheckResult(false, process.exitValue())
     }
@@ -415,19 +440,37 @@ class DesktopSingboxProcess(
             }
             currentState to configToDelete
         }
-        configToDelete?.let(::deleteConfig)
+        configToDelete?.let { path ->
+            val retained = synchronized(lock) { pendingProcessCleanup.values.any { it == path } }
+            if (!retained) deleteConfig(path)
+        }
         return failedState
     }
 
     private fun currentStateSnapshot(): State = synchronized(lock) { currentState }
 
-    private fun terminateProcess(process: Process) {
-        if (!process.isAlive) return
+    private fun terminateProcess(process: Process, config: Path? = null): Boolean {
+        if (!process.isAlive) {
+            synchronized(lock) { pendingProcessCleanup.remove(process) }
+            return true
+        }
         runCatching { process.destroy() }
-        if (!runCatching { process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS) }.getOrDefault(false)) {
+        runCatching { process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS) }
+        var stopped = !process.isAlive
+        if (!stopped) {
             runCatching { process.destroyForcibly() }
             runCatching { process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS) }
+            stopped = !process.isAlive
         }
+        synchronized(lock) {
+            if (stopped) {
+                pendingProcessCleanup.remove(process)
+            } else {
+                pendingProcessCleanup[process] = config ?: pendingProcessCleanup[process]
+                if (!stopping) currentState = State.Failed("sing-box process did not stop.")
+            }
+        }
+        return stopped
     }
 
     private class StartupOperation(val generation: Long) {
@@ -437,16 +480,19 @@ class DesktopSingboxProcess(
 
     private data class StartReservation(
         val operation: StartupOperation,
-        val staleConfig: Path?,
+        val staleConfigs: List<Path>,
         val staleExitSignal: CompletableFuture<Int>?,
     )
 
     private data class StopSnapshot(
-        val process: Process?,
+        val processes: List<ProcessCleanup>,
         val configs: List<Path>,
+        val deferredConfigs: Set<Path>,
         val exitSignal: CompletableFuture<Int>?,
         val generation: Long,
     )
+
+    private data class ProcessCleanup(val process: Process, val config: Path?)
 
     private fun captureOutput(process: Process) {
         DesktopEngineOutputLogger("sing-box").drain(process.inputStream)

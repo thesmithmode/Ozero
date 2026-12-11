@@ -42,8 +42,9 @@ class UrnetworkDesktopSessionConfigMatrixTest {
     @Test
     fun `rejects wrong json types for every required field`() {
         listOf("clientJwt", "networkSpaceJson", "instanceId", "appVersion").forEach { field ->
-            val payload = JSONObject(validPayload()).put(field, JSONObject().put("unexpected", true))
-            val diagnostic = rejected(payload.toString()).diagnostic
+            val input = JSONObject(payload())
+            input.put(field, JSONObject().put("unexpected", true))
+            val diagnostic = rejected(input.toString()).diagnostic
             assertEquals(UrnetworkDesktopSessionConfig.DiagnosticCode.INVALID_FIELD, diagnostic.code)
             assertEquals(listOf(field), diagnostic.invalidFields)
         }
