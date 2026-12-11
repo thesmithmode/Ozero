@@ -11,6 +11,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Home
+import androidx.compose.material.icons.filled.LocationOn
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
@@ -20,12 +25,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathFillType
-import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.DesktopColorMode
@@ -286,90 +290,42 @@ internal fun OzeroDesktopNavigationIcon(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    Canvas(modifier) {
-        val scale = minOf(size.width, size.height) / 24f
-        when (icon) {
-            OzeroDesktopNavigationIcon.Home -> drawHomeIcon(tint, scale)
-            OzeroDesktopNavigationIcon.Servers -> drawLocationIcon(tint, scale)
-            OzeroDesktopNavigationIcon.SplitTunnel -> drawSplitIcon(tint, scale)
-            OzeroDesktopNavigationIcon.Settings -> drawSettingsIcon(tint, scale)
-        }
+    val vector = when (icon) {
+        OzeroDesktopNavigationIcon.Home -> Icons.Filled.Home
+        OzeroDesktopNavigationIcon.Servers -> Icons.Filled.LocationOn
+        OzeroDesktopNavigationIcon.SplitTunnel -> desktopCallSplit
+        OzeroDesktopNavigationIcon.Settings -> Icons.Filled.Settings
     }
+    Icon(imageVector = vector, contentDescription = null, modifier = modifier, tint = tint)
 }
 
-private fun DrawScope.drawHomeIcon(color: Color, scale: Float) {
-    val path = Path().apply {
-        moveTo(10f * scale, 20f * scale)
-        lineTo(10f * scale, 14f * scale)
-        lineTo(14f * scale, 14f * scale)
-        lineTo(14f * scale, 20f * scale)
-        lineTo(19f * scale, 20f * scale)
-        lineTo(19f * scale, 11f * scale)
-        lineTo(22f * scale, 11f * scale)
-        lineTo(12f * scale, 3f * scale)
-        lineTo(2f * scale, 11f * scale)
-        lineTo(5f * scale, 11f * scale)
-        lineTo(5f * scale, 20f * scale)
+private val desktopCallSplit by lazy {
+    ImageVector.Builder(
+        name = "OzeroCallSplit",
+        defaultWidth = 24.dp,
+        defaultHeight = 24.dp,
+        viewportWidth = 24f,
+        viewportHeight = 24f,
+    ).path(fill = SolidColor(Color.Black)) {
+        moveTo(14f, 4f)
+        lineToRelative(2.29f, 2.29f)
+        lineToRelative(-2.88f, 2.88f)
+        lineToRelative(1.42f, 1.42f)
+        lineToRelative(2.88f, -2.88f)
+        lineTo(20f, 10f)
+        verticalLineTo(4f)
+        horizontalLineTo(14f)
         close()
-    }
-    drawPath(path, color)
-}
-
-private fun DrawScope.drawLocationIcon(color: Color, scale: Float) {
-    val path = Path().apply {
-        fillType = PathFillType.EvenOdd
-        moveTo(12f * scale, 2f * scale)
-        cubicTo(8.13f * scale, 2f * scale, 5f * scale, 5.13f * scale, 5f * scale, 9f * scale)
-        cubicTo(5f * scale, 14.25f * scale, 12f * scale, 22f * scale, 12f * scale, 22f * scale)
-        cubicTo(12f * scale, 22f * scale, 19f * scale, 14.25f * scale, 19f * scale, 9f * scale)
-        cubicTo(19f * scale, 5.13f * scale, 15.87f * scale, 2f * scale, 12f * scale, 2f * scale)
+        moveTo(10f, 4f)
+        horizontalLineTo(4f)
+        verticalLineToRelative(6f)
+        lineToRelative(2.29f, -2.29f)
+        lineToRelative(4.71f, 4.7f)
+        verticalLineTo(20f)
+        horizontalLineToRelative(2f)
+        verticalLineToRelative(-8.41f)
+        lineToRelative(-5.29f, -5.3f)
+        lineTo(10f, 4f)
         close()
-        addOval(Rect(9.5f * scale, 6.5f * scale, 14.5f * scale, 11.5f * scale))
-    }
-    drawPath(path, color)
-}
-
-private fun DrawScope.drawSplitIcon(color: Color, scale: Float) {
-    val path = Path().apply {
-        moveTo(14f * scale, 4f * scale)
-        lineTo(16.29f * scale, 6.29f * scale)
-        lineTo(13.41f * scale, 9.17f * scale)
-        lineTo(14.83f * scale, 10.59f * scale)
-        lineTo(17.71f * scale, 7.71f * scale)
-        lineTo(20f * scale, 10f * scale)
-        lineTo(20f * scale, 4f * scale)
-        lineTo(14f * scale, 4f * scale)
-        close()
-        moveTo(10f * scale, 4f * scale)
-        lineTo(4f * scale, 4f * scale)
-        lineTo(4f * scale, 10f * scale)
-        lineTo(6.29f * scale, 7.71f * scale)
-        lineTo(11f * scale, 12.41f * scale)
-        lineTo(11f * scale, 20f * scale)
-        lineTo(13f * scale, 20f * scale)
-        lineTo(13f * scale, 11.59f * scale)
-        lineTo(7.71f * scale, 6.29f * scale)
-        lineTo(10f * scale, 4f * scale)
-        close()
-    }
-    drawPath(path, color)
-}
-
-private fun DrawScope.drawSettingsIcon(color: Color, scale: Float) {
-    val path = Path().apply {
-        fillType = PathFillType.EvenOdd
-        val centerX = 12f * scale
-        val centerY = 12f * scale
-        val radii = floatArrayOf(10f, 10f, 8.6f, 8.6f)
-        for (step in 0 until 32) {
-            val angle = Math.toRadians((step * 11.25 - 90.0))
-            val radius = radii[step % radii.size] * scale
-            val x = centerX + kotlin.math.cos(angle).toFloat() * radius
-            val y = centerY + kotlin.math.sin(angle).toFloat() * radius
-            if (step == 0) moveTo(x, y) else lineTo(x, y)
-        }
-        close()
-        addOval(Rect(8.5f * scale, 8.5f * scale, 15.5f * scale, 15.5f * scale))
-    }
-    drawPath(path, color)
+    }.build()
 }

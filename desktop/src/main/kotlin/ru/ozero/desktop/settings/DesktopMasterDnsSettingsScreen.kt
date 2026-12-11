@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -19,6 +20,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -47,52 +49,56 @@ fun DesktopMasterDnsSettingsScreen(
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending
     val connectionPresentation = desktopMasterDnsConnectionPresentation(state)
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("MasterDNS", style = MaterialTheme.typography.titleLarge)
-        Text(
-            "Укажите конфигурацию уже развёрнутого сервера. На ПК можно сохранить и запустить " +
-                "клиент MasterDNS через Ozero; развёртывание сервера по SSH пока не поддерживается.",
-            style = MaterialTheme.typography.bodyMedium,
-        )
-        Text("Подключение", style = MaterialTheme.typography.titleMedium)
-        Text(
-            text = connectionPresentation.status,
-            color = if (state == DesktopVpnController.State.FAILED) {
-                MaterialTheme.colorScheme.error
-            } else {
-                MaterialTheme.colorScheme.primary
-            },
-            style = MaterialTheme.typography.titleMedium,
-        )
-        when (connectionPresentation.action) {
-            DesktopMasterDnsConnectionAction.CONNECT -> {
-                Button(
-                    onClick = onConnect,
-                    enabled = configured && !unsavedChanges && !operationPending,
-                ) {
-                    Text(connectionPresentation.actionLabel)
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text("Подключение", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    "Укажите конфигурацию уже развёрнутого сервера. На ПК можно сохранить и запустить " +
+                        "клиент MasterDNS через Ozero; развёртывание сервера по SSH пока не поддерживается.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Text(
+                    text = connectionPresentation.status,
+                    color = if (state == DesktopVpnController.State.FAILED) {
+                        MaterialTheme.colorScheme.error
+                    } else {
+                        MaterialTheme.colorScheme.primary
+                    },
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                when (connectionPresentation.action) {
+                    DesktopMasterDnsConnectionAction.CONNECT -> {
+                        Button(
+                            onClick = onConnect,
+                            enabled = configured && !unsavedChanges && !operationPending,
+                        ) {
+                            Text(connectionPresentation.actionLabel)
+                        }
+                    }
+                    DesktopMasterDnsConnectionAction.DISCONNECT -> {
+                        OutlinedButton(
+                            onClick = onDisconnect,
+                            enabled = !operationPending,
+                            colors = desktopSurfaceOutlinedButtonColors(),
+                        ) {
+                            Text(connectionPresentation.actionLabel)
+                        }
+                    }
+                    DesktopMasterDnsConnectionAction.NONE -> {
+                        OutlinedButton(onClick = {}, enabled = false) {
+                            Text(connectionPresentation.actionLabel)
+                        }
+                    }
+                }
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Text("Использовать в Auto-режиме", modifier = Modifier.weight(1f))
+                    Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = editingEnabled)
                 }
             }
-            DesktopMasterDnsConnectionAction.DISCONNECT -> {
-                OutlinedButton(
-                    onClick = onDisconnect,
-                    enabled = !operationPending,
-                    colors = desktopSurfaceOutlinedButtonColors(),
-                ) {
-                    Text(connectionPresentation.actionLabel)
-                }
-            }
-            DesktopMasterDnsConnectionAction.NONE -> {
-                OutlinedButton(onClick = {}, enabled = false) {
-                    Text(connectionPresentation.actionLabel)
-                }
-            }
-        }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Использовать в Auto-режиме")
-            Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = editingEnabled)
         }
         Text("Настройки клиента", style = MaterialTheme.typography.titleMedium)
         OutlinedTextField(
@@ -100,7 +106,7 @@ fun DesktopMasterDnsSettingsScreen(
             onValueChange = { toml = it },
             modifier = Modifier.fillMaxWidth(),
             label = { Text("Содержимое client_config.toml") },
-            minLines = 8,
+            minLines = 6,
             enabled = editingEnabled,
         )
         OutlinedTextField(
@@ -111,7 +117,7 @@ fun DesktopMasterDnsSettingsScreen(
             supportingText = {
                 Text("Один адрес на строку; адреса резолверов исключаются из маршрута VPN.")
             },
-            minLines = 3,
+            minLines = 4,
             enabled = editingEnabled,
         )
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }

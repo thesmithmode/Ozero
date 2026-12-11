@@ -12,6 +12,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -24,6 +25,19 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAboutScreenTest {
+    @Test
+    fun `small windows scroll from version and channel to update controls`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(320.dp, 140.dp)) {
+                OzeroDesktopTheme { DesktopAboutScreen(appVersionName = "1.2.3") }
+            }
+        }
+
+        onNodeWithText("Версия 1.2.3").assertIsDisplayed()
+        onNodeWithText("Telegram-канал Ozero").assertIsDisplayed()
+        onNodeWithText("Версии и обновления").performScrollTo().assertIsDisplayed()
+    }
+
     @Test
     fun `Android about channel link is shown and opens the official channel`() = runComposeUiTest {
         val openedLinks = mutableListOf<URI>()
@@ -40,7 +54,7 @@ class DesktopAboutScreenTest {
             }
         }
 
-        onNodeWithText("Канал Ozero в Telegram")
+        onNodeWithText("Telegram-канал Ozero")
             .assertIsDisplayed()
             .assertIsEnabled()
             .performClick()
@@ -115,7 +129,7 @@ class DesktopAboutScreenTest {
             }
         }
 
-        onNodeWithText("Канал Ozero в Telegram").assertIsNotEnabled().performClick()
+        onNodeWithText("Telegram-канал Ozero").assertIsNotEnabled().performClick()
         onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertExists()
 
         assertEquals(emptyList<URI>(), openedLinks)
@@ -140,7 +154,7 @@ class DesktopAboutScreenTest {
 
         listOf(
             "Открыть страницу проекта",
-            "Канал Ozero в Telegram",
+            "Telegram-канал Ozero",
             "Версии и обновления",
         ).forEach { label ->
             onNodeWithText(label)

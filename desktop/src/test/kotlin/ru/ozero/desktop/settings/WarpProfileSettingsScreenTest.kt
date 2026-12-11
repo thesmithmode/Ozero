@@ -206,7 +206,7 @@ class WarpProfileSettingsScreenTest {
         waitForIdle()
 
         click("Изменить", index = 1)
-        onNodeWithText("Редактировать WARP-профиль").assertIsDisplayed()
+        onNodeWithText("Редактировать конфиг").assertIsDisplayed()
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
@@ -235,7 +235,7 @@ class WarpProfileSettingsScreenTest {
 
         click("Создать копию")
         click("Сгенерировать")
-        click("Импорт .conf")
+        click("Импорт из файла .conf")
         assertTrue(calls.events.containsAll(listOf("copy", "generate", "import")))
     }
 
@@ -246,6 +246,10 @@ class WarpProfileSettingsScreenTest {
         render(State(listOf(profile), "dns", stopped), calls)
 
         click("Изменить")
+        onNodeWithTag("warp_edit_name").assertIsDisplayed()
+        onNodeWithTag("warp_edit_mtu").assertExists()
+        onNodeWithTag("warp_dns_presets").assertExists()
+        onNodeWithTag("warp_edit_dns").assertExists()
         onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick()
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
@@ -260,6 +264,10 @@ class WarpProfileSettingsScreenTest {
         val update = render(State(emptyList(), null, stopped), calls)
 
         onNodeWithText("Конфиг ещё не добавлен").assertIsDisplayed()
+        val generate = onNodeWithTag("warp_generate_button").fetchSemanticsNode().boundsInRoot
+        val importFile = onNodeWithTag("warp_import_button_empty").fetchSemanticsNode().boundsInRoot
+        assertTrue(importFile.top >= generate.bottom)
+        assertEquals(generate.width, importFile.width, 0.1f)
         onNodeWithText("Подключить").assertIsNotEnabled()
 
         update(
@@ -276,7 +284,9 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithText("Регистрация устройства", substring = true).assertExists()
         onNodeWithText("Создать копию").assertIsNotEnabled()
-        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+        onAllNodesWithTag("warp_import_button").assertCountEquals(0)
+        onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
+        onNodeWithTag("warp_cancel_button").assertIsEnabled()
         onNodeWithText("Переименовать").assertIsNotEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Удалить").assertIsNotEnabled()
@@ -510,7 +520,7 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Состояние: остановка").assertIsDisplayed()
         onNodeWithText("Отключение…").assertIsNotEnabled()
         onNodeWithText("Переименовать").assertIsNotEnabled()
-        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+        onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
     }
 
     @Test

@@ -267,7 +267,11 @@ class DesktopPreferencesStore(
 
     /** Atomically replaces the preferences file with the allowlisted values in [preferences]. */
     @Throws(IOException::class)
-    fun save(preferences: DesktopUserPreferences) {
+    fun save(preferences: DesktopUserPreferences) = save(preferences, onboardingPending = false)
+
+    internal fun onboardingPending(): Boolean = readSettingsProperties()?.getProperty(KEY_ONBOARDING_PENDING) == "true"
+
+    internal fun save(preferences: DesktopUserPreferences, onboardingPending: Boolean) {
         Files.createDirectories(directory)
         setPrivateDirectoryPermissions(directory)
 
@@ -295,6 +299,7 @@ class DesktopPreferencesStore(
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
             setProperty(KEY_APP_MODE, preferences.appMode.name)
+            if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop user preferences; non-secret allowlisted values only")
@@ -517,6 +522,10 @@ class DesktopPreferencesStore(
     }
 
     companion object {
+        internal fun hasLegacyAppMode(): Boolean =
+            Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).get(LEGACY_APP_MODE_KEY, null) != null
+
+        private const val KEY_ONBOARDING_PENDING = "onboardingPending"
         private const val KEY_LANGUAGE_TAG = "languageTag"
         private const val KEY_LAST_TAB_ID = "lastTabId"
         private const val KEY_LAST_ENGINE_ID = "lastEngineId"

@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -94,6 +95,9 @@ class FptnDesktopSettingsScreenTest {
             }
         }
 
+        onNodeWithTag("fptn_about_card").assertIsDisplayed()
+        onNodeWithTag("fptn_token_card").assertIsDisplayed()
+        onNodeWithTag("fptn_server_list").assertDoesNotExist()
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
             .assertExists()
@@ -106,6 +110,8 @@ class FptnDesktopSettingsScreenTest {
         runOnIdle { assertEquals(listOf("import"), events.toList()) }
         onNodeWithText("Заменить токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
+        onNodeWithTag("fptn_server_list").assertExists()
+        onNodeWithTag("fptn_bypass_card").assertExists()
         onNodeWithText("Primary server").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
         runOnIdle { assertEquals(server, selectedServer) }
