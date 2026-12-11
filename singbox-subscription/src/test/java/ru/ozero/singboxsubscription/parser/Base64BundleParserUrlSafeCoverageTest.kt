@@ -25,13 +25,14 @@ class Base64BundleParserUrlSafeCoverageTest {
 
     @Test
     fun `URL safe decode failure falls back to MIME decoder`() {
-        val encoded = Base64.getUrlEncoder()
-            .withoutPadding()
+        val standardEncoded = Base64.getEncoder()
             .encodeToString("$link\n# 🌀".toByteArray())
-        val withIgnoredMimeCharacter = encoded.replaceFirst('-', '!')
+        // The underscore makes URL-safe decoding the first attempt; the noise after padding makes it fail.
+        // MIME decoding ignores both characters and still sees the complete, valid standard Base64 payload.
+        val withIgnoredMimeCharacters = "$standardEncoded!_"
 
-        assertTrue(withIgnoredMimeCharacter.contains('!'))
-        val parsed = Base64BundleParser.parse(withIgnoredMimeCharacter)
+        assertTrue(withIgnoredMimeCharacters.endsWith("!_"))
+        val parsed = Base64BundleParser.parse(withIgnoredMimeCharacters)
 
         assertEquals(1, parsed.size)
         assertEquals("node.example", (parsed.single() as VLESSBean).serverAddress)

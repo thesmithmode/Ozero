@@ -1,0 +1,434 @@
+#!/usr/bin/env python3
+"""Aggregate one workflow run's full first-party coverage reports without double counting."""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from pathlib import Path
+
+
+ANDROID_MODULES = (
+    "app",
+    "common-vpn",
+    "engine-warp",
+    "engine-urnetwork",
+    "engine-byedpi",
+    "engine-fptn",
+    "engine-opera",
+    "core-storage",
+    "core-backup",
+    "engines-core",
+    "common-dns",
+    "common-crypto",
+    "common-net",
+    "engine-tgwss",
+    "engine-masterdns",
+    "engine-singbox",
+    "singbox-process",
+    "singbox-core",
+    "singbox-fmt",
+    "singbox-config",
+    "singbox-room",
+    "singbox-subscription",
+    "shared-warp-settings",
+    "engine-masque",
+)
+PYTHON_TARGETS = (
+    "desktop/linux/helper-src/protocol.py",
+    "desktop/linux/helper-src/lease_state.py",
+    "desktop/linux/helper-src/singbox_validation.py",
+    "desktop/linux/helper-src/request_validation.py",
+    "desktop/linux/helper-src/process_request_validation.py",
+    "desktop/linux/helper-src/warp_validation.py",
+)
+NATIVE_TARGETS = (
+    "engine-byedpi/src/main/cpp/native-lib.c",
+    "engine-byedpi/src/main/cpp/listener-control.c",
+)
+EXCLUSIONS = (
+    "buildSrc (build tooling, not production runtime)",
+    "tests and test fixtures",
+    "generated outputs and vendored/runtime SDK binaries",
+    "desktop/linux/ozero-net-helper (generated from the measured helper-src modules)",
+    "upstream ByeDPI git submodule sources",
+    "scripts/.github build and packaging tools (not shipped runtime code)",
+)
+
+
+def run_cli(cli: Path, *args: str) -> str:
+    result = subprocess.run(
+        ["java", "-jar", str(cli), *args],
+        check=True,
+        capture_output=True,
+        text=True,
+    )
+    return result.stdout
+
+
+def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
+    reports: list[tuple[str, Path]] = []
+    missing: list[str] = []
+    for module in ANDROID_MODULES:
+        target = root / "coverage-android" / module
+        candidates = sorted(target.rglob("jacocoTestReport.xml")) if target.exists() else []
+        if len(candidates) != 1:
+            missing.append(f"Android target {module}: expected one JaCoCo XML, found {len(candidates)}")
+        else:
+            reports.append(("android", candidates[0]))
+
+    gfvpn_root = root / "coverage-gfvpn" / "engine-gfvpn"
+    candidates = sorted(gfvpn_root.rglob("jacocoTestReport.xml")) if gfvpn_root.exists() else []
+    if len(candidates) != 1:
+        missing.append(f"GFVPN target engine-gfvpn: expected one JaCoCo XML, found {len(candidates)}")
+    else:
+        reports.append(("gfvpn", candidates[0]))
+
+    desktop_root = root / "coverage-desktop" / "desktop"
+    candidates = sorted(desktop_root.rglob("jacocoTestReport.xml")) if desktop_root.exists() else []
+    if len(candidates) != 1:
+        missing.append(f"Desktop composite: expected one JaCoCo XML, found {len(candidates)}")
+    else:
+        reports.append(("desktop", candidates[0]))
+
+    python_report = root / "coverage-python" / "coverage.xml"
+    if python_report.is_file():
+        reports.append(("python", python_report))
+    else:
+        missing.append("Python helper: coverage.xml missing")
+
+    native_root = root / "coverage-native"
+    for source in NATIVE_TARGETS:
+        stem = Path(source).stem
+        candidates = sorted(native_root.rglob(f"{stem}.gcov.json.gz"))
+        if len(candidates) != 1:
+            missing.append(f"Native target {source}: expected one gcov JSON, found {len(candidates)}")
+        else:
+            reports.append(("native", candidates[0]))
+    return reports, missing
+
+
+def parse_jacoco_classes(report: Path) -> set[str]:
+    root = ET.parse(report).getroot()
+    return {node.attrib["name"] for node in root.findall(".//class") if "name" in node.attrib}
+
+
+def exec_files(root: Path, artifact: str) -> list[Path]:
+    artifact_root = root / artifact
+    return sorted(artifact_root.rglob("*.exec")) if artifact_root.exists() else []
+
+
+def merge_exec_group(cli: Path, files: list[Path], destination: Path, name: str, missing: list[str]) -> Path | None:
+    if not files:
+        missing.append(f"JaCoCo {name} execution data: no .exec files")
+        return None
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        run_cli(cli, "merge", *(str(path) for path in files), "--destfile", str(destination))
+    except (subprocess.CalledProcessError, OSError) as exc:
+        missing.append(f"JaCoCo {name} execution data could not be merged: {exc}")
+        return None
+    return destination
+
+
+def exec_class_ids(cli: Path, report: Path | None, missing: list[str], name: str) -> dict[str, set[str]]:
+    if report is None:
+        return {}
+    try:
+        output = run_cli(cli, "execinfo", str(report))
+    except (subprocess.CalledProcessError, OSError) as exc:
+        missing.append(f"JaCoCo {name} execution data could not be inspected: {exc}")
+        return {}
+    classes: dict[str, set[str]] = defaultdict(set)
+    pattern = re.compile(r"^\s*([0-9a-fA-F]{16})\s+\d+\s+of\s+\d+\s+(.+?)\s*$")
+    for line in output.splitlines():
+        match = pattern.match(line)
+        if match:
+            classes[match.group(2)].add(match.group(1).lower())
+    if not classes:
+        missing.append(f"JaCoCo {name} execinfo contained no parseable class IDs")
+    return classes
+
+
+def class_roots(root: Path) -> list[Path]:
+    patterns = (
+        "**/build/intermediates/javac/**/classes",
+        "**/build/tmp/kotlin-classes/debug",
+        "**/build/classes/kotlin/main",
+        "**/build/classes/java/main",
+        "**/build/classes/kotlin/jvm/main",
+        "**/build/classes/java/jvm/main",
+    )
+    found: set[Path] = set()
+    for pattern in patterns:
+        found.update(path for path in root.glob(pattern) if path.is_dir())
+    return sorted(found, key=lambda path: ("coverage-desktop" in path.parts, str(path)))
+
+
+def stage_production_classes(
+    root: Path,
+    names: set[str],
+    destination: Path,
+    missing: list[str],
+) -> set[str]:
+    roots = class_roots(root)
+    if not roots:
+        missing.append("Production class files: no class directories in coverage artifacts")
+        return set()
+    destination.mkdir(parents=True, exist_ok=True)
+    found: set[str] = set()
+    for name in sorted(names):
+        relative = Path(*name.split("/")).with_suffix(".class")
+        selected = next((base / relative for base in roots if (base / relative).is_file()), None)
+        if selected is None:
+            missing.append(f"Production class file missing for JaCoCo class {name}")
+            continue
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(selected, target)
+        found.add(name)
+    return found
+
+
+def source_roots(repo: Path) -> list[Path]:
+    roots = set()
+    for module in (*ANDROID_MODULES, "engine-gfvpn", "desktop", "shared-routing-ui"):
+        base = repo / module
+        if not base.exists():
+            continue
+        for source_set in ("src/main/java", "src/main/kotlin", "src/commonMain/kotlin", "src/jvmMain/kotlin"):
+            path = base / source_set
+            if path.is_dir():
+                roots.add(path)
+    return sorted(roots)
+
+
+def create_merged_jacoco_report(
+    cli: Path,
+    execution_data: Path,
+    classes_dir: Path,
+    sources: list[Path],
+    destination: Path,
+    missing: list[str],
+) -> Path | None:
+    args = ["report", str(execution_data), "--classfiles", str(classes_dir)]
+    for source in sources:
+        args.extend(("--sourcefiles", str(source)))
+    args.extend(("--name", "Whole repository merged JaCoCo", "--xml", str(destination)))
+    try:
+        run_cli(cli, *args)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        missing.append(f"Merged JaCoCo XML could not be generated: {exc}")
+        return None
+    return destination if destination.is_file() else None
+
+
+def add_jacoco_lines(report: Path, lines: dict, branches: dict) -> None:
+    root = ET.parse(report).getroot()
+    for package in root.findall("./package"):
+        package_name = package.attrib.get("name", "")
+        for sourcefile in package.findall("./sourcefile"):
+            source = f"{package_name}/{sourcefile.attrib['name']}".lstrip("/")
+            for line in sourcefile.findall("./line"):
+                number = int(line.attrib["nr"])
+                key = (source, number)
+                lines[key].append(int(line.attrib.get("ci", "0")) > 0)
+                total = int(line.attrib.get("cb", "0")) + int(line.attrib.get("mb", "0"))
+                covered = int(line.attrib.get("cb", "0"))
+                if total:
+                    branches[key].append((covered, total))
+
+
+def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
+    root = ET.parse(report).getroot()
+    measured: set[str] = set()
+    for class_node in root.findall(".//class"):
+        original_source = class_node.attrib.get("filename", "").replace("\\", "/")
+        source = next((expected for expected in PYTHON_TARGETS if original_source.endswith(expected)), None)
+        if source is None:
+            continue
+        measured.add(source)
+        for line in class_node.findall("./lines/line"):
+            number = int(line.attrib["number"])
+            key = (source, number)
+            lines[key].append(int(line.attrib.get("hits", "0")) > 0)
+            fraction = re.search(r"\((\d+)/(\d+)\)", line.attrib.get("condition-coverage", ""))
+            if fraction:
+                branches[key].append((int(fraction.group(1)), int(fraction.group(2))))
+    return measured
+
+
+def add_gcov_lines(reports: list[Path], lines: dict, branches: dict) -> set[str]:
+    measured: set[str] = set()
+    for report in reports:
+        with gzip.open(report, "rt", encoding="utf-8") as stream:
+            data = json.load(stream)
+        for source_file in data.get("files", []):
+            original_source = source_file.get("file", "").replace("\\", "/")
+            source = next((expected for expected in NATIVE_TARGETS if original_source.endswith(expected)), None)
+            if source is None:
+                continue
+            measured.add(source)
+            for item in source_file.get("lines", []):
+                number = int(item["line_number"])
+                key = (source, number)
+                lines[key].append(int(item.get("count", 0)) > 0)
+                branch_items = item.get("branches", [])
+                if branch_items:
+                    branches[key].append((sum(int(branch.get("count", 0)) > 0 for branch in branch_items), len(branch_items)))
+    return measured
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("artifact_root", type=Path)
+    parser.add_argument("--jacoco-cli", type=Path, required=True)
+    args = parser.parse_args()
+    root = args.artifact_root
+    repo = Path.cwd()
+    reports, missing = collect_reports(root)
+    grouped_classes: dict[str, set[str]] = defaultdict(set)
+    python_report: Path | None = None
+    native_reports: list[Path] = []
+    for group, report in reports:
+        if group == "python":
+            python_report = report
+        elif group == "native":
+            native_reports.append(report)
+        else:
+            grouped_classes[group].update(parse_jacoco_classes(report))
+
+    work = Path("/tmp/whole-repo-coverage")
+    work.mkdir(parents=True, exist_ok=True)
+    android_exec = merge_exec_group(
+        args.jacoco_cli,
+        exec_files(root, "coverage-android"),
+        work / "android.exec",
+        "Android",
+        missing,
+    )
+    gfvpn_exec = merge_exec_group(
+        args.jacoco_cli,
+        exec_files(root, "coverage-gfvpn"),
+        work / "gfvpn.exec",
+        "GFVPN",
+        missing,
+    )
+    desktop_exec = merge_exec_group(
+        args.jacoco_cli,
+        exec_files(root, "coverage-desktop"),
+        work / "desktop.exec",
+        "Desktop",
+        missing,
+    )
+    exec_by_group = {
+        "android": exec_class_ids(args.jacoco_cli, android_exec, missing, "Android"),
+        "gfvpn": exec_class_ids(args.jacoco_cli, gfvpn_exec, missing, "GFVPN"),
+        "desktop": exec_class_ids(args.jacoco_cli, desktop_exec, missing, "Desktop"),
+    }
+
+    shared_classes = grouped_classes["android"] & grouped_classes["desktop"]
+    incompatible = []
+    for name in sorted(shared_classes):
+        android_ids = exec_by_group["android"].get(name, set())
+        desktop_ids = exec_by_group["desktop"].get(name, set())
+        if android_ids and desktop_ids and android_ids != desktop_ids:
+            incompatible.append(name)
+    if incompatible:
+        missing.append(
+            f"{len(incompatible)} shared Android/Desktop classes have incompatible JaCoCo IDs; "
+            "branch hits cannot be merged exactly"
+        )
+
+    execs = [path for path in (android_exec, gfvpn_exec, desktop_exec) if path is not None]
+    merged_exec = None
+    if len(execs) == 3:
+        merged_exec = work / "merged.exec"
+        try:
+            run_cli(args.jacoco_cli, "merge", *(str(path) for path in execs), "--destfile", str(merged_exec))
+        except (subprocess.CalledProcessError, OSError) as exc:
+            missing.append(f"All JaCoCo execution data could not be merged: {exc}")
+            merged_exec = None
+
+    all_classes = set().union(*grouped_classes.values()) if grouped_classes else set()
+    stage_production_classes(root, all_classes, work / "classes", missing)
+    jacoco_xml = None
+    if merged_exec is not None:
+        jacoco_xml = create_merged_jacoco_report(
+            args.jacoco_cli,
+            merged_exec,
+            work / "classes",
+            source_roots(repo),
+            work / "merged-jacoco.xml",
+            missing,
+        )
+    if jacoco_xml is None:
+        missing.append("Whole-repository JaCoCo XML missing")
+    elif parse_jacoco_classes(jacoco_xml) != all_classes:
+        absent = sorted(all_classes - parse_jacoco_classes(jacoco_xml))
+        missing.append(
+            f"Merged JaCoCo report omitted {len(absent)} production classes from source reports"
+        )
+
+    line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
+    branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
+    if jacoco_xml:
+        add_jacoco_lines(jacoco_xml, line_hits, branch_counts)
+
+    python_measured: set[str] = set()
+    if python_report:
+        python_measured = add_python_lines(python_report, line_hits, branch_counts)
+    else:
+        python_measured = set()
+    missing_python = sorted(set(PYTHON_TARGETS) - python_measured)
+    if missing_python:
+        missing.append("Python source files absent from Cobertura XML: " + ", ".join(missing_python))
+
+    native_measured = add_gcov_lines(native_reports, line_hits, branch_counts)
+    missing_native = sorted(set(NATIVE_TARGETS) - native_measured)
+    if missing_native:
+        missing.append("Native C source files absent from gcov JSON: " + ", ".join(missing_native))
+
+    print("WHOLE-REPOSITORY COVERAGE")
+    print(f"Measured SHA: {os.environ.get('GITHUB_SHA', 'unknown')}")
+    print(f"Same-run report artifacts discovered: {len(reports)}")
+    print("Measured report groups:")
+    for group, report in reports:
+        print(f"  {group}: {report.relative_to(root)}")
+    print("Unmeasured production targets:")
+    print("  none" if not missing else "  see missing targets below")
+    print("Explicit exclusions:")
+    for item in EXCLUSIONS:
+        print(f"  {item}")
+
+    if missing:
+        print("Status: INCOMPLETE — no whole-repository percentages or 95% claim")
+        for item in missing:
+            print(f"  Missing/ambiguous: {item}")
+        if incompatible:
+            for name in incompatible[:20]:
+                print(f"  Incompatible shared class: {name}")
+        return 0
+
+    total_lines = len(line_hits)
+    covered_lines = sum(any(hits) for hits in line_hits.values())
+    total_branches = sum(sum(total for _, total in values) for values in branch_counts.values())
+    covered_branches = sum(sum(covered for covered, _ in values) for values in branch_counts.values())
+    line_pct = 100.0 * covered_lines / total_lines if total_lines else 100.0
+    branch_pct = 100.0 * covered_branches / total_branches if total_branches else 100.0
+    print(f"Whole-repository lines: {covered_lines}/{total_lines} ({line_pct:.2f}%)")
+    print(f"Whole-repository branches: {covered_branches}/{total_branches} ({branch_pct:.2f}%)")
+    print("Status: complete measurement; existing per-target gates remain authoritative")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

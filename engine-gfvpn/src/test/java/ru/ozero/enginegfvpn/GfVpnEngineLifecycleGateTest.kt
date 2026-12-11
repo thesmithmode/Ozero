@@ -45,7 +45,5 @@ class GfVpnEngineLifecycleGateTest {
 
     private class TestContext : ContextWrapper(null) {
         override fun getApplicationContext(): Context = this
-
-        override fun <T : Any?> getSystemService(serviceClass: Class<T>): T? = null
     }
 }

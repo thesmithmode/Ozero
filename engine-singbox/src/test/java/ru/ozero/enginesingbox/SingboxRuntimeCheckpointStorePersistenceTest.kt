@@ -44,6 +44,33 @@ class SingboxRuntimeCheckpointStorePersistenceTest {
     }
 
     @Test
+    fun `read filters checkpoint records by process id`() {
+        SingboxRuntimeCheckpointStore.record(directory, "first", timestamp = 1, pid = 42)
+        SingboxRuntimeCheckpointStore.record(directory, "other process", timestamp = 2, pid = 99)
+        SingboxRuntimeCheckpointStore.record(directory, "second", timestamp = 3, pid = 42)
+
+        assertEquals(
+            listOf("42|1|first", "42|3|second"),
+            SingboxRuntimeCheckpointStore.read(directory, 42),
+        )
+    }
+
+    @Test
+    fun `record sanitizes multiline secret and caps persisted message length`() {
+        SingboxRuntimeCheckpointStore.record(
+            directory = directory,
+            message = "ready\n token=secret ${"x".repeat(1_100)}",
+            timestamp = 7,
+            pid = 42,
+        )
+
+        val checkpoint = SingboxRuntimeCheckpointStore.read(directory, 42).single()
+        assertTrue(checkpoint.contains("ready <redacted-token>"))
+        assertTrue(checkpoint.length <= 1_020)
+        assertTrue('\n' !in checkpoint)
+    }
+
+    @Test
     fun `oversized journal rotates to the most recent 64 checkpoints`() {
         repeat(66) { index ->
             SingboxRuntimeCheckpointStore.record(
@@ -61,6 +88,6 @@ class SingboxRuntimeCheckpointStorePersistenceTest {
         assertTrue(checkpoints.first().contains("checkpoint-2"))
         assertTrue(checkpoints.last().contains("checkpoint-65"))
         assertTrue(file.length() < 64 * 1024L)
-        assertTrue(checkpoints.all { it.length() <= 1_020 })
+        assertTrue(checkpoints.all { it.length <= 1_020 })
     }
 }
