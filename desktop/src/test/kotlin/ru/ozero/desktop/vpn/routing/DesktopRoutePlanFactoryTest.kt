@@ -37,14 +37,13 @@ class DesktopRoutePlanFactoryTest {
             assertTrue(plan.tunnelRoutes.contains("1.0.0.0/8"))
             assertTrue(plan.tunnelRoutes.contains("2000::/3"))
             assertFalse(plan.tunnelRoutes.contains("10.0.0.0/8"))
-            assertTrue(plan.bypassRoutes.contains("10.0.0.0/8"))
-            assertTrue(plan.bypassRoutes.contains("1.1.1.1/32"))
-            assertTrue(plan.bypassRoutes.contains("2001:4860:4860::8888/128"))
+            assertEquals(setOf("1.1.1.1/32", "2001:4860:4860::8888/128"), plan.bypassRoutes.toSet())
+            assertFalse(plan.bypassRoutes.contains("10.0.0.0/8"))
         }
     }
 
     @Test
-    fun `disabling IPv6 in LAN bypass retains only local IPv6 escape routes`() {
+    fun `disabling IPv6 in LAN bypass omits tunnel IPv6 and preserves endpoint bypasses`() {
         withOsName("Linux") {
             val plan = DesktopRoutePlanFactory.create(
                 tunnelConfig = HevSocksTunnelConfig(),
@@ -53,11 +52,11 @@ class DesktopRoutePlanFactoryTest {
                 ipv6Enabled = false,
             )
 
+            assertTrue(plan.bypassLan)
             assertEquals(listOf("198.18.0.1/32"), plan.addresses)
             assertFalse(plan.tunnelRoutes.any { ':' in it })
-            assertTrue(plan.bypassRoutes.contains("fc00::/7"))
-            assertTrue(plan.bypassRoutes.contains("fe80::/10"))
-            assertFalse(plan.bypassRoutes.any { it in listOf("::/3", "4000::/2", "8000::/1") })
+            assertEquals(listOf("1.1.1.1/32"), plan.bypassRoutes)
+            assertFalse(plan.bypassRoutes.any { ':' in it })
         }
     }
 
