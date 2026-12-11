@@ -426,6 +426,4 @@ def validate_state(value, lease_id):
         return validate_tgwss_underlay_state(value, lease_id)
     if value.get("mode") == "byedpi":
         return validate_bydpi_state(value, lease_id)
-    if value.get("mode") == "tgwss-warp-egress":
-        return validate_tgwss_underlay_state(value, lease_id)
     raise HelperError("The route lease state is invalid")
