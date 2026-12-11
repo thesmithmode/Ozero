@@ -10,6 +10,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -151,9 +152,18 @@ def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     return reports, missing
 
 
-def parse_jacoco_classes(report: Path) -> set[str]:
-    root = ET.parse(report).getroot()
-    return {node.attrib["name"] for node in root.findall(".//class") if "name" in node.attrib}
+def jacoco_classes(report: Path) -> tuple[set[str], set[str], set[str]]:
+    classes, measured, covered = set(), set(), set()
+    for node in ET.parse(report).getroot().findall(".//class"):
+        name = node.attrib["name"]
+        classes.add(name)
+        for counter in node.findall("counter"):
+            if counter.attrib["type"] in ("LINE", "BRANCH"):
+                if int(counter.attrib["covered"]):
+                    covered.add(name)
+                if int(counter.attrib["missed"]) or name in covered:
+                    measured.add(name)
+    return classes, measured, covered
 
 
 def exec_files(root: Path, artifact: str) -> list[Path]:
@@ -183,14 +193,76 @@ def exec_class_ids(cli: Path, report: Path | None, missing: list[str], name: str
         missing.append(f"JaCoCo {name} execution data could not be inspected: {exc}")
         return {}
     classes: dict[str, set[str]] = defaultdict(set)
-    pattern = re.compile(r"^\s*([0-9a-fA-F]{16})\s+\d+\s+of\s+\d+\s+(.+?)\s*$")
+    pattern = re.compile(r"^\s*([0-9a-fA-F]{16})\s+(\d+)\s+of\s+\d+\s+(.+?)\s*$")
     for line in output.splitlines():
         match = pattern.match(line)
-        if match:
-            classes[match.group(2)].add(match.group(1).lower())
+        if match and int(match.group(2)):
+            classes[match.group(3)].add(match.group(1).lower())
     if not classes:
-        missing.append(f"JaCoCo {name} execinfo contained no parseable class IDs")
+        missing.append(f"JaCoCo {name} execinfo contained no parseable class hits")
     return classes
+
+
+def crc64_table() -> list[int]:
+    table = []
+    for value in range(256):
+        for _ in range(8):
+            value = (value >> 1) ^ (0xD800000000000000 if value & 1 else 0)
+        table.append(value)
+    return table
+
+
+CRC64 = crc64_table()
+
+
+def jacoco_id(path: Path) -> str:
+    data = path.read_bytes()
+    # JaCoCo normalizes Java 9 class files to Java 8 before CRC64.
+    if len(data) > 7 and data[6:8] == b"\x00\x35":
+        data = data[:7] + b"\x34" + data[8:]
+    crc = 0
+    for byte in data:
+        crc = (crc >> 8) ^ CRC64[(crc ^ byte) & 255]
+    return f"{crc:016x}"
+
+
+def production_hits(
+    cli: Path, inputs: list[tuple[str, Path | None, set[str]]], missing: list[str]
+) -> dict[str, set[str]]:
+    hits = defaultdict(set)
+    for label, path, names in inputs:
+        ids = exec_class_ids(cli, path, missing, label)
+        if not names.intersection(ids):
+            missing.append(f"JaCoCo {label}: no production hits")
+        for name in names.intersection(ids):
+            hits[name].update(ids[name])
+    return hits
+
+
+def verify_jacoco_reports(reports: list[Path], merged: Path, missing: list[str]) -> None:
+    def metrics(path):
+        root = ET.parse(path).getroot()
+        for cls in root.findall(".//class"):
+            for counter in cls.findall("counter"):
+                kind = counter.attrib["type"]
+                if kind in ("LINE", "BRANCH"):
+                    covered = int(counter.attrib["covered"])
+                    yield (cls.attrib["name"], kind), (covered, covered + int(counter.attrib["missed"]))
+        for package in root.findall(".//package"):
+            for source in package.findall("sourcefile"):
+                for line in source.findall("line"):
+                    key = (package.attrib["name"], source.attrib["name"], line.attrib["nr"])
+                    yield (*key, "LINE"), (int(int(line.attrib["ci"]) > 0), 1)
+                    covered = int(line.attrib["cb"])
+                    yield (*key, "BRANCH"), (covered, covered + int(line.attrib["mb"]))
+
+    actual = dict(metrics(merged))
+    for report in reports:
+        for key, (hits, total) in metrics(report):
+            merged_hits, merged_total = actual.get(key, (-1, -1))
+            if merged_hits < hits or merged_total < total or (len(key) == 2 and merged_total != total):
+                missing.append(f"JaCoCo merged coverage inconsistent with {report} at {key}")
+                break
 
 
 def class_roots(root: Path) -> list[Path]:
@@ -211,6 +283,7 @@ def class_roots(root: Path) -> list[Path]:
 def stage_production_classes(
     root: Path,
     names: set[str],
+    hits: dict[str, set[str]],
     destination: Path,
     missing: list[str],
 ) -> set[str]:
@@ -219,18 +292,27 @@ def stage_production_classes(
         missing.append("Production class files: no class directories in coverage artifacts")
         return set()
     destination.mkdir(parents=True, exist_ok=True)
-    found: set[str] = set()
+    incompatible = set()
     for name in sorted(names):
         relative = Path(*name.split("/")).with_suffix(".class")
-        selected = next((base / relative for base in roots if (base / relative).is_file()), None)
-        if selected is None:
+        candidates = [base / relative for base in roots if (base / relative).is_file()]
+        if not candidates:
             missing.append(f"Production class file missing for JaCoCo class {name}")
             continue
+        selected = candidates[0]
+        ids = hits.get(name, set())
+        if ids:
+            match = next((path for path in candidates if {jacoco_id(path)} == ids), None)
+            if match is None:
+                incompatible.add(name)
+            else:
+                selected = match
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(selected, target)
-        found.add(name)
-    return found
+    if incompatible:
+        missing.append(f"{len(incompatible)} production classes have incompatible JaCoCo hit IDs")
+    return incompatible
 
 
 def source_roots(repo: Path) -> list[Path]:
@@ -520,7 +602,9 @@ def main() -> int:
     root = args.artifact_root
     repo = Path.cwd()
     reports, missing = collect_reports(root)
+    all_classes = set()
     grouped_classes: dict[str, set[str]] = defaultdict(set)
+    covered_classes: dict[str, set[str]] = defaultdict(set)
     python_report: Path | None = None
     go_report = None
     native_reports: dict[str, list[Path]] = defaultdict(list)
@@ -532,10 +616,13 @@ def main() -> int:
         elif group == "native" or group in FPTN_ROOTS:
             native_reports[group].append(report)
         else:
-            grouped_classes[group].update(parse_jacoco_classes(report))
+            classes, measured, covered = jacoco_classes(report)
+            all_classes.update(classes)
+            grouped_classes[group].update(measured)
+            covered_classes[group].update(covered)
 
-    work = Path("/tmp/whole-repo-coverage")
-    work.mkdir(parents=True, exist_ok=True)
+    temporary = tempfile.TemporaryDirectory(prefix="whole-repo-coverage-")
+    work = Path(temporary.name)
     android_exec = merge_exec_group(
         args.jacoco_cli,
         exec_files(root, "coverage-android"),
@@ -550,31 +637,27 @@ def main() -> int:
         "GFVPN",
         missing,
     )
-    desktop_exec = merge_exec_group(
-        args.jacoco_cli,
-        exec_files(root, "coverage-desktop"),
-        work / "desktop.exec",
-        "Desktop",
-        missing,
-    )
-    exec_by_group = {
-        "android": exec_class_ids(args.jacoco_cli, android_exec, missing, "Android"),
-        "gfvpn": exec_class_ids(args.jacoco_cli, gfvpn_exec, missing, "GFVPN"),
-        "desktop": exec_class_ids(args.jacoco_cli, desktop_exec, missing, "Desktop"),
+    desktop_files = exec_files(root, "coverage-desktop")
+    desktop_exec = merge_exec_group(args.jacoco_cli, desktop_files, work / "desktop.exec", "Desktop", missing)
+    inputs = {
+        "android": [("Android", android_exec, grouped_classes["android"])],
+        "gfvpn": [("GFVPN", gfvpn_exec, grouped_classes["gfvpn"])],
+        "desktop": [],
     }
-
-    shared_classes = grouped_classes["android"] & grouped_classes["desktop"]
-    incompatible = []
-    for name in sorted(shared_classes):
-        android_ids = exec_by_group["android"].get(name, set())
-        desktop_ids = exec_by_group["desktop"].get(name, set())
-        if android_ids and desktop_ids and android_ids != desktop_ids:
-            incompatible.append(name)
-    if incompatible:
-        missing.append(
-            f"{len(incompatible)} shared Android/Desktop classes have incompatible JaCoCo IDs; "
-            "branch hits cannot be merged exactly"
-        )
+    desktop_root = root / "coverage-desktop"
+    linux = desktop_root / "desktop/build/jacoco/test.exec"
+    if linux not in desktop_files:
+        missing.append("Linux Desktop: missing test.exec")
+    for path in desktop_files:
+        inputs["desktop"].append((str(path.relative_to(desktop_root)), path, grouped_classes["desktop"]))
+    hits = defaultdict(set)
+    for group, files in inputs.items():
+        group_hits = production_hits(args.jacoco_cli, files, missing)
+        absent = covered_classes[group].difference(group_hits)
+        if absent:
+            missing.append(f"JaCoCo {group}: no raw hits for {len(absent)} covered classes, e.g. {min(absent)}")
+        for name, ids in group_hits.items():
+            hits[name].update(ids)
 
     execs = [path for path in (android_exec, gfvpn_exec, desktop_exec) if path is not None]
     merged_exec = None
@@ -586,8 +669,16 @@ def main() -> int:
             missing.append(f"All JaCoCo execution data could not be merged: {exc}")
             merged_exec = None
 
-    all_classes = set().union(*grouped_classes.values()) if grouped_classes else set()
-    stage_production_classes(root, all_classes, work / "classes", missing)
+    measured_classes = set().union(*grouped_classes.values())
+    if merged_exec is not None:
+        merged_ids = exec_class_ids(args.jacoco_cli, merged_exec, missing, "merged")
+        for name in measured_classes:
+            ids = merged_ids.get(name, set())
+            if not hits.get(name, set()).issubset(ids):
+                missing.append(f"JaCoCo merge lost execution data for {name}")
+            if ids:
+                hits[name].update(ids)
+    incompatible = stage_production_classes(root, all_classes, hits, work / "classes", missing)
     jacoco_xml = None
     if merged_exec is not None:
         jacoco_xml = create_merged_jacoco_report(
@@ -600,8 +691,8 @@ def main() -> int:
         )
     if jacoco_xml is None:
         missing.append("Whole-repository JaCoCo XML missing")
-    elif parse_jacoco_classes(jacoco_xml) != all_classes:
-        absent = sorted(all_classes - parse_jacoco_classes(jacoco_xml))
+    elif (reported := jacoco_classes(jacoco_xml)[0]) != all_classes:
+        absent = sorted(all_classes - reported)
         missing.append(
             f"Merged JaCoCo report omitted {len(absent)} production classes from source reports"
         )
@@ -609,7 +700,11 @@ def main() -> int:
     line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
     branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
     if jacoco_xml:
+        verify_jacoco_reports(
+            [path for group, path in reports if group in grouped_classes], jacoco_xml, missing
+        )
         add_jacoco_lines(jacoco_xml, line_hits, branch_counts)
+    temporary.cleanup()
 
     python_measured: set[str] = set()
     if python_report:
@@ -655,8 +750,8 @@ def main() -> int:
         for item in missing:
             print(f"  Missing/ambiguous: {item}")
         if incompatible:
-            for name in incompatible[:20]:
-                print(f"  Incompatible shared class: {name}")
+            for name in sorted(incompatible)[:20]:
+                print(f"  Incompatible production class: {name}")
         return 1
 
     return check_totals(line_hits, branch_counts)
