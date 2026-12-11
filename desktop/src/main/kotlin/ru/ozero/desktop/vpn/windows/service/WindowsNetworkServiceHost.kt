@@ -46,6 +46,20 @@ internal object WindowsNetworkServiceHost {
     private const val ERROR_PIPE_LISTENING = 536
     private const val FATAL_IMPERSONATION_REVERT_EXIT_CODE = 70
 
+    internal fun dispatchService(callback: Pointer, startDispatcher: (Pointer) -> Pair<Int, Int>) {
+        val name = Memory((SERVICE_NAME.length + 1L) * Native.WCHAR_SIZE)
+        name.setWideString(0, SERVICE_NAME)
+        val table = Memory(Native.POINTER_SIZE * 4L)
+        table.setPointer(0, name)
+        table.setPointer(Native.POINTER_SIZE.toLong(), callback)
+        table.setPointer((Native.POINTER_SIZE * 2).toLong(), Pointer.NULL)
+        table.setPointer((Native.POINTER_SIZE * 3).toLong(), Pointer.NULL)
+        val (result, errorCode) = startDispatcher(table)
+        check(result != 0) {
+            "Could not connect OzeroNetworkBroker to the Windows Service Control Manager (Win32 error $errorCode)"
+        }
+    }
+
     fun run() {
         check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows network service can only run on Windows"
@@ -74,15 +88,9 @@ internal object WindowsNetworkServiceHost {
         private var statusHandle: Pointer? = null
 
         fun runServiceDispatcher() {
-            val name = Memory((SERVICE_NAME.length + 1L) * Native.WCHAR_SIZE)
-            name.setWideString(0, SERVICE_NAME)
-            val table = Memory(Native.POINTER_SIZE * 4L)
-            table.setPointer(0, name)
-            table.setPointer(Native.POINTER_SIZE.toLong(), CallbackReference.getFunctionPointer(dispatcher))
-            table.setPointer((Native.POINTER_SIZE * 2).toLong(), Pointer.NULL)
-            table.setPointer((Native.POINTER_SIZE * 3).toLong(), Pointer.NULL)
-            check(a("StartServiceCtrlDispatcherW").invokeInt(arrayOf(table)) != 0) {
-                "Could not connect OzeroNetworkBroker to the Windows Service Control Manager"
+            dispatchService(CallbackReference.getFunctionPointer(dispatcher)) { table ->
+                val result = a("StartServiceCtrlDispatcherW").invokeInt(arrayOf(table))
+                result to if (result == 0) Native.getLastError() else 0
             }
         }
 
