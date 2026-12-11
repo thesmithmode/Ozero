@@ -31,6 +31,10 @@ import androidx.compose.ui.unit.sp
 import kotlin.math.min
 import ru.ozero.desktop.settings.DesktopAppMode
 
+internal val desktopDockHeight = with(OzeroDesktopTokens) {
+    DockVerticalPadding * 2 + DockButtonVerticalPadding * 2 + DockIconSize + 3.dp + 16.dp
+}
+
 @Composable
 internal fun DesktopDock(
     mode: DesktopAppMode,
@@ -50,7 +54,7 @@ internal fun DesktopDock(
             .clip(RoundedCornerShape(OzeroDesktopTokens.DockRadius))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(OzeroDesktopPalette.GlassFillStrong, OzeroDesktopPalette.GlassFill),
+                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)),
                 ),
             )
             .border(
@@ -67,12 +71,12 @@ internal fun DesktopDock(
     ) {
         tabs.forEach { tab ->
             val isSelected = selectedTab == tab
-            val tint = if (isSelected) OzeroDesktopPalette.Text else OzeroDesktopPalette.Text2
+            val tint = if (isSelected) MaterialTheme.colorScheme.onSurface else OzeroDesktopPalette.Text2
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .clip(RoundedCornerShape(OzeroDesktopTokens.DockButtonRadius))
-                    .background(if (isSelected) OzeroDesktopPalette.GlassFillStrong else Color.Transparent)
+                    .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
                     .clickable { onSelected(tab) }
                     .semantics {
                         role = Role.Tab
@@ -80,7 +84,7 @@ internal fun DesktopDock(
                     }
                     .padding(
                         vertical = OzeroDesktopTokens.DockButtonVerticalPadding * verticalScale,
-                        horizontal = if (adaptiveLabels) 4.dp else 0.dp,
+                        horizontal = 4.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -101,7 +105,7 @@ internal fun DesktopDock(
                         },
                         style = MaterialTheme.typography.labelSmall.copy(
                             fontWeight = FontWeight.SemiBold,
-                            fontSize = (if (adaptiveLabels) 10.5.sp else 10.sp) * verticalScale,
+                            fontSize = 10.5.sp * verticalScale,
                             lineHeight = 16.sp * verticalScale,
                         ),
                         color = tint,
