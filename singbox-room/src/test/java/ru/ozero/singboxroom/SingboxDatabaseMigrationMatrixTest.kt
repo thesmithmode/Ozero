@@ -2,7 +2,11 @@ package ru.ozero.singboxroom
 
 import android.content.Context
 import androidx.room.Room
+import androidx.room.RoomDatabase
+import androidx.sqlite.db.SupportSQLiteDatabase
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.junit.After
 import org.junit.Before
 import org.junit.Test
@@ -12,8 +16,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import ru.ozero.singboxroom.entity.ProxyChainStep
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
@@ -101,6 +107,86 @@ class SingboxDatabaseMigrationMatrixTest {
                 listOf(ProxyChainStep(id = 9, profileId = 41, userOrder = 2)),
                 database.proxyChainDao().getAll(),
             )
+        } finally {
+            database.close()
+        }
+    }
+
+    @Test
+    fun `migration rejects unexpected columns in each persisted table`() {
+        val name = databaseNames.last()
+        for (table in listOf("subscription_groups", "proxy_profiles", "proxy_chain_steps")) {
+            context.deleteDatabase(name)
+            createLegacyDatabase(name, version = 4)
+            context.openOrCreateDatabase(name, Context.MODE_PRIVATE, null).use {
+                it.execSQL("ALTER TABLE $table ADD COLUMN unexpected TEXT")
+            }
+            val database = open(name)
+            try {
+                val failure = assertFailsWith<IllegalStateException> { database.openHelper.writableDatabase }
+                assertTrue(failure.message.orEmpty().contains(table), failure.message)
+            } finally {
+                database.close()
+            }
+        }
+    }
+
+    @Test
+    fun `explicit destructive fallback recreates empty tables and reports database lifecycle`() = runBlocking {
+        val name = databaseNames.first()
+        createLegacyDatabase(name, version = 1)
+        val events = mutableListOf<String>()
+        val callback = object : RoomDatabase.Callback() {
+            override fun onDestructiveMigration(db: SupportSQLiteDatabase) {
+                events += "reset"
+            }
+
+            override fun onOpen(db: SupportSQLiteDatabase) {
+                events += "open"
+            }
+
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                events += "create"
+            }
+        }
+        fun buildDatabase() = Room.databaseBuilder(context, SingboxDatabase::class.java, name)
+            .fallbackToDestructiveMigration()
+            .addCallback(callback)
+            .allowMainThreadQueries()
+            .build()
+
+        val reset = buildDatabase()
+        try {
+            assertEquals(0, reset.subscriptionGroupDao().count())
+            assertTrue(reset.proxyProfileDao().getByGroupId(1).isEmpty())
+            assertTrue(reset.proxyChainDao().getAll().isEmpty())
+            assertEquals(listOf("reset", "open"), events)
+        } finally {
+            reset.close()
+        }
+
+        context.deleteDatabase(name)
+        events.clear()
+        val fresh = buildDatabase()
+        try {
+            assertEquals(0, fresh.subscriptionGroupDao().count())
+            assertEquals(listOf("create", "open"), events)
+        } finally {
+            fresh.close()
+        }
+    }
+
+    @Test
+    fun `clearing all tables removes migrated groups profiles and chain together`() = runBlocking {
+        val name = databaseNames.last()
+        createLegacyDatabase(name, version = 4)
+        val database = open(name)
+        try {
+            assertEquals(1, database.proxyChainDao().getAll().size)
+            withContext(Dispatchers.IO) { database.clearAllTables() }
+            assertTrue(database.proxyChainDao().getAll().isEmpty())
+            assertNull(database.proxyProfileDao().getById(41))
+            assertEquals(0, database.subscriptionGroupDao().count())
         } finally {
             database.close()
         }

@@ -222,6 +222,41 @@ class MasqueRuntimeTest {
     }
 
     @Test
+    fun `auto transport falls back to H2 IPv6 endpoint after H3 attempts fail`() = runBlocking {
+        val commands = mutableListOf<List<String>>()
+        val runtime = MasqueRuntime(
+            binary(),
+            directory,
+            MasqueProcessLauncher { command ->
+                commands.add(command)
+                if ("--http2" in command && "--ipv6" in command) {
+                    File(File(command[2]).parentFile, "ready").writeText("ready")
+                    Child(true)
+                } else {
+                    Child(false)
+                }
+            },
+            MasqueReadinessProbe { true },
+        )
+        val config = MasqueProfile.parse(
+            JSONObject(profile().json)
+                .put("endpoint_v6", "2001:db8::3")
+                .put("endpoint_h2_v6", "2001:db8::4")
+                .toString(),
+        )
+
+        assertEquals(MasqueTransport.H2, runtime.start(config, 1080, MasqueTransport.AUTO))
+        assertEquals(4, commands.size)
+        assertFalse("--http2" in commands[0])
+        assertTrue("--ipv6" in commands[1])
+        assertTrue("--http2" in commands[2])
+        assertTrue("--http2" in commands[3])
+        assertTrue("--ipv6" in commands[3])
+        runtime.stop()
+        assertEquals(listOf("usque"), directory.list().orEmpty().toList())
+    }
+
+    @Test
     fun `launch failure cleans workspace and falls back`() = runBlocking {
         val failures = mutableListOf<String>()
         val runtime = MasqueRuntime(

@@ -30,6 +30,16 @@ class WarpModelValidationMatrixTest {
     }
 
     @Test
+    fun `AWG junk size bounds reject the opposite extremes`() {
+        assertFailsWith<IllegalArgumentException> {
+            AwgParams(junkPacketMinSize = AwgParams.SIZE_RANGE.last + 1)
+        }
+        assertFailsWith<IllegalArgumentException> {
+            AwgParams(junkPacketMaxSize = AwgParams.SIZE_RANGE.first - 1)
+        }
+    }
+
+    @Test
     fun `each magic header must be distinct from every other header`() {
         val duplicatedHeaderSets = listOf(
             listOf(1L, 1L, 3L, 4L),

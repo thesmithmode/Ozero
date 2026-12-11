@@ -31,6 +31,23 @@ class TelegramWssProxyTest {
     }
 
     @Test
+    fun `invalid ports do not consume the listener and duplicate startup leaves the existing listener intact`() {
+        TelegramWssProxy(warpPort = 1080) { false }.use { proxy ->
+            assertThrows(IllegalArgumentException::class.java) { proxy.start(-1) }
+            assertThrows(IllegalArgumentException::class.java) { proxy.start(65536) }
+            val port = proxy.start()
+            assertThrows(IllegalStateException::class.java) { proxy.start() }
+            Socket("127.0.0.1", port).use { client ->
+                client.soTimeout = 3000
+                client.getOutputStream().write(byteArrayOf(5, 1, 2))
+                val input = DataInputStream(client.getInputStream())
+                assertArrayEquals(byteArrayOf(5, -1), ByteArray(2).also { input.readFully(it) })
+                assertEquals(-1, input.read())
+            }
+        }
+    }
+
+    @Test
     fun `close releases listener and prevents restart`() {
         val proxy = TelegramWssProxy { true }
         val port = proxy.start()

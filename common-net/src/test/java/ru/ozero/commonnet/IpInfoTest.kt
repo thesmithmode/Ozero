@@ -32,7 +32,8 @@ class IpInfoTest {
         assertNotEquals(base, base.copy(countryCode = "BB"))
         assertNotEquals(base, base.copy(city = "Other"))
         assertNotEquals(base, base.copy(fetchedAtMs = 11L))
-        assertFalse(base.equals(null))
+        val nullValue: Any? = null
+        assertFalse(base.equals(nullValue))
         assertFalse(base.equals("1.2.3.4"))
     }
 

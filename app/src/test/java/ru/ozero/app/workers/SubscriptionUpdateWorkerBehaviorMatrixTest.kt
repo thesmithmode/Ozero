@@ -1,5 +1,6 @@
 package ru.ozero.app.workers
 
+import android.app.Application
 import android.content.Context
 import androidx.work.ListenableWorker
 import androidx.work.WorkerFactory
@@ -10,7 +11,10 @@ import io.mockk.coVerify
 import io.mockk.mockk
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Test
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.RuntimeEnvironment
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -21,6 +25,8 @@ import javax.net.ssl.SSLHandshakeException
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class SubscriptionUpdateWorkerBehaviorMatrixTest {
 
     @Test
@@ -38,8 +44,12 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
             val dao = mockk<SubscriptionGroupDao>()
             val updater = mockk<RawUpdater>()
             coEvery { dao.getAll() } returns listOf(group)
-            coEvery { updater.refresh(group) } returns case.failure?.let { Result.failure<Int>(it) }
-                ?: Result.success(1)
+            val refreshResult: Result<Int> = if (case.failure == null) {
+                Result.success(1)
+            } else {
+                Result.failure(case.failure)
+            }
+            coEvery { updater.refresh(group) } returns refreshResult
 
             val result = worker(dao, updater).doWork()
 

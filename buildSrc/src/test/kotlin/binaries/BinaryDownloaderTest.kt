@@ -91,6 +91,19 @@ class BinaryDownloaderTest {
     }
 
     @Test
+    fun `accepts final successful HTTP status code`() {
+        val data = "edge-success-binary".toByteArray()
+        server.enqueue(bodyResponse(data).setResponseCode(299))
+        val dst = tmp.resolve("out/edge.so")
+        val downloader = BinaryDownloader(cacheDir = tmp.resolve("cache"), retryDelaysMs = emptyList())
+
+        downloader.download(server.url("/edge.so").toString(), sha256(data), dst)
+
+        assertThat(Files.readAllBytes(dst)).isEqualTo(data)
+        assertThat(server.requestCount).isEqualTo(1)
+    }
+
+    @Test
     fun `cache hit short-circuits — no HTTP call on second download`() {
         val data = "byedpi-binary".toByteArray()
         val sha = sha256(data)

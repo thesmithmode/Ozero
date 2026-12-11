@@ -41,7 +41,8 @@ class NetworkProfileTest {
         assertNotEquals(base, base.copy(id = "other"))
         assertNotEquals(base, base.copy(transport = NetworkProfile.Transport.MOBILE))
         assertNotEquals(base, base.copy(label = "Work"))
-        assertFalse(base.equals(null))
+        val nullValue: Any? = null
+        assertFalse(base.equals(nullValue))
         assertFalse(base.equals("id"))
     }
 

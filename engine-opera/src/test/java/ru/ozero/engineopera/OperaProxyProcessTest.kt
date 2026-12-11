@@ -47,4 +47,49 @@ class OperaProxyProcessTest {
         writeText("#!/bin/sh\nexec sleep 60\n")
         check(setExecutable(true))
     }
+
+    @Test
+    fun `manual endpoint file exists outside working directory only during the session`() {
+        val work = File(temp, "work").apply { check(mkdir()) }
+        val config = OperaProxyConfig(region = OperaRegion.AM, serverAddress = "example.com,192.0.2.7:443")
+        val process = SubprocessOperaProxyLauncher(executable(), work).launch(config, 18080)
+        val csv = try {
+            assertTrue(process.exitCode == null)
+            assertTrue(work.list().orEmpty().isEmpty())
+            temp.listFiles().orEmpty().single { it.extension == "csv" }.also {
+                assertTrue(it.readText() == "country_code,host,ip_address,port\nAM,example.com,192.0.2.7,443\n")
+            }
+        } finally {
+            process.stop()
+        }
+        assertFalse(csv.exists())
+        assertFalse(process.alive)
+    }
+
+    @Test
+    fun `invalid endpoint and failed launches leave no endpoint files`() {
+        val binary = executable().apply { writeText("#!/missing/interpreter\n") }
+        val launcher = SubprocessOperaProxyLauncher(binary, File(temp, "work"))
+        assertThrows(IllegalArgumentException::class.java) {
+            launcher.launch(OperaProxyConfig(serverAddress = "bad"), 18080)
+        }
+        for (address in listOf(null, "example.com,192.0.2.7:443")) {
+            assertThrows(java.io.IOException::class.java) {
+                launcher.launch(OperaProxyConfig(serverAddress = address), 18080)
+            }
+            assertTrue(temp.listFiles().orEmpty().none { it.extension == "csv" })
+        }
+    }
+
+    @Test
+    fun `launcher rejects regular files used as directories and non executable binaries`() {
+        val binary = executable()
+        val file = File(temp, "file").apply { writeText("data") }
+        assertThrows(IllegalStateException::class.java) {
+            SubprocessOperaProxyLauncher(binary, file).launch(OperaProxyConfig(), 18080)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SubprocessOperaProxyLauncher(file, temp).launch(OperaProxyConfig(), 18080)
+        }
+    }
 }
