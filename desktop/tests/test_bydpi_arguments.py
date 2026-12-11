@@ -134,6 +134,7 @@ class ByeDpiArgumentValidationTest(unittest.TestCase):
             (["-N"] * 257, "ByeDPI arguments are invalid"),
             (["-N", 1], "ByeDPI arguments are invalid"),
             (["x" * 16_385], "ByeDPI arguments are invalid"),
+            ([""], "ByeDPI arguments are invalid"),
             (["-N\n"], "ByeDPI arguments are invalid"),
             (["-"], "ByeDPI arguments are unsupported"),
             (["--unknown"], "ByeDPI arguments are unsupported"),
