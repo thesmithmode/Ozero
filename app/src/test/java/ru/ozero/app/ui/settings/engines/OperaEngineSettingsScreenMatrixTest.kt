@@ -1,9 +1,10 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
@@ -60,7 +61,7 @@ class OperaEngineSettingsScreenMatrixTest {
             composeRule.waitForIdle()
             composeRule.onNodeWithText(expected).assertIsDisplayed()
             if (index == 2) composeRule.onNodeWithText(retry).assertIsDisplayed()
-            if (index != 2) composeRule.onNodeWithText(retry).assertDoesNotExist()
+            if (index != 2) composeRule.onAllNodesWithText(retry).assertCountEquals(0)
         }
         verify { vm.checkServers("EU") }
     }

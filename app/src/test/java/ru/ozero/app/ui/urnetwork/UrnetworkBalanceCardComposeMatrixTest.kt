@@ -3,7 +3,6 @@ package ru.ozero.app.ui.urnetwork
 import android.app.Application
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
@@ -42,7 +41,7 @@ class UrnetworkBalanceCardComposeMatrixTest {
         composeRule.runOnIdle { state.value = UrnetworkBalanceState(null, isLoading = true, lastError = "offline") }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_balance_error, "offline")).assertIsDisplayed()
-        composeRule.onNodeWithText(emptyLabel).assertDoesNotExist()
+        composeRule.onAllNodesWithText(emptyLabel).assertCountEquals(0)
         composeRule.runOnIdle {
             state.value = UrnetworkBalanceState(
                 snapshot = SubscriptionBalanceSnapshot(5L, 0L, 5L, 0L, null, null),
@@ -52,7 +51,7 @@ class UrnetworkBalanceCardComposeMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_balance_error, "stale")).assertIsDisplayed()
-        composeRule.onNodeWithText(availableLabel).assertDoesNotExist()
+        composeRule.onAllNodesWithText(availableLabel).assertCountEquals(0)
 
         composeRule.runOnIdle {
             state.value = UrnetworkBalanceState(
@@ -62,13 +61,13 @@ class UrnetworkBalanceCardComposeMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(emptyLabel).assertDoesNotExist()
+        composeRule.onAllNodesWithText(emptyLabel).assertCountEquals(0)
         composeRule.onAllNodesWithText(availableLabel).assertCountEquals(2)
         composeRule.onAllNodesWithText(usedLabel).assertCountEquals(2)
         composeRule.onNodeWithText(dailyLabel).assertIsDisplayed()
         composeRule.onAllNodesWithText(formatBytes(0L)).assertCountEquals(3)
         composeRule.onAllNodesWithText(pendingLabel).assertCountEquals(1)
-        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertCountEquals(0)
     }
 
     @Test
@@ -100,8 +99,8 @@ class UrnetworkBalanceCardComposeMatrixTest {
         composeRule.onNodeWithText(formatBytes(gib / 4)).assertIsDisplayed()
         composeRule.onNodeWithText(formatBytes(2 * gib)).assertIsDisplayed()
         composeRule.onNodeWithText(formatBytes(3 * gib)).assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertDoesNotExist()
-        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertCountEquals(0)
 
         composeRule.runOnIdle {
             state.value = UrnetworkBalanceState(
@@ -137,8 +136,8 @@ class UrnetworkBalanceCardComposeMatrixTest {
 
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 25.0)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_bonus, 25.0)).assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertDoesNotExist()
-        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referral_bonus, 0L)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_referral_bonus, 0L)).assertCountEquals(0)
         assertEquals(25L * 1024L * 1024L * 1024L + 100L, state.value.availableBytes)
     }
 }

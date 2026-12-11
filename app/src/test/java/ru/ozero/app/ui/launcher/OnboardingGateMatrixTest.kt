@@ -3,9 +3,10 @@ package ru.ozero.app.ui.launcher
 import android.app.Application
 import androidx.compose.material3.Button
 import androidx.compose.material3.Text
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.CompletableDeferred
@@ -41,16 +42,16 @@ class OnboardingGateMatrixTest {
             )
         }
 
-        composeRule.onNodeWithText("main destination").assertDoesNotExist()
-        composeRule.onNodeWithText("onboarding destination").assertDoesNotExist()
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
+        composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
         result.complete(false)
         composeRule.waitForIdle()
         composeRule.onNodeWithText("onboarding destination").assertIsDisplayed()
-        composeRule.onNodeWithText("main destination").assertDoesNotExist()
+        composeRule.onAllNodesWithText("main destination").assertCountEquals(0)
 
         composeRule.onNodeWithText("finish fake onboarding").performClick()
         composeRule.onNodeWithText("main destination").assertIsDisplayed()
-        composeRule.onNodeWithText("onboarding destination").assertDoesNotExist()
+        composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
     }
 
     @Test
@@ -65,7 +66,7 @@ class OnboardingGateMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("main destination").assertIsDisplayed()
-        composeRule.onNodeWithText("onboarding destination").assertDoesNotExist()
+        composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
     }
 
     @Test
@@ -80,7 +81,7 @@ class OnboardingGateMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("main destination").assertIsDisplayed()
-        composeRule.onNodeWithText("onboarding destination").assertDoesNotExist()
+        composeRule.onAllNodesWithText("onboarding destination").assertCountEquals(0)
     }
 
     private class FakeUserFlagsRepository(

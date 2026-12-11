@@ -3,7 +3,6 @@ package ru.ozero.app.ui.settings
 import android.app.Application
 import android.content.Context
 import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.assertDoesNotExist
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -80,7 +79,7 @@ class SettingsScreenStateMatrixTest {
                 titleNode.assertIsDisplayed()
                 composeRule.onNodeWithText(configureText).assertIsDisplayed()
             } else {
-                titleNode.assertDoesNotExist()
+                composeRule.onAllNodesWithText(bannerTitle).assertCountEquals(0)
             }
         }
     }

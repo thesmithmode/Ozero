@@ -1,10 +1,11 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onAllNodesWithText
@@ -88,7 +89,7 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("fptn_no_token").assertIsDisplayed()
         composeRule.onNodeWithTag("fptn_server_list").performClick()
-        composeRule.onNodeWithTag("fptn_server_auto").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("fptn_server_auto").assertCountEquals(0)
     }
 
     @Test
@@ -160,7 +161,7 @@ class AccountAndDeployScreenBranchMatrixTest {
             }
             composeRule.waitForIdle()
             composeRule.onNodeWithText(composeRule.appString(labelId)).assertIsDisplayed()
-            composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_button)).assertDoesNotExist()
+            composeRule.onAllNodesWithText(composeRule.appString(R.string.masterdns_deploy_button)).assertCountEquals(0)
         }
 
         composeRule.runOnIdle {

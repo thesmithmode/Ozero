@@ -1,9 +1,10 @@
 package ru.ozero.app.ui
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.espresso.Espresso.pressBack
@@ -36,9 +37,9 @@ class GfVpnCaptchaDialogComposeMatrixTest {
             assertNull(GfVpnCaptchaState.challenge.value)
             composeRule.setContent { OzeroTheme { GfVpnCaptchaDialog() } }
             val app = ApplicationProvider.getApplicationContext<Application>()
-            composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_title)).assertDoesNotExist()
-            composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_summary)).assertDoesNotExist()
-            composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_cancel)).assertDoesNotExist()
+            composeRule.onAllNodesWithText(app.getString(R.string.gfvpn_captcha_title)).assertCountEquals(0)
+            composeRule.onAllNodesWithText(app.getString(R.string.gfvpn_captcha_summary)).assertCountEquals(0)
+            composeRule.onAllNodesWithText(app.getString(R.string.gfvpn_captcha_cancel)).assertCountEquals(0)
         } finally {
             GfVpnCaptchaState.clear(owner)
         }
@@ -65,7 +66,7 @@ class GfVpnCaptchaDialogComposeMatrixTest {
                 .assertIsDisplayed()
                 .performClick()
 
-            composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_title)).assertDoesNotExist()
+            composeRule.onAllNodesWithText(app.getString(R.string.gfvpn_captcha_title)).assertCountEquals(0)
             assertNull(GfVpnCaptchaState.challenge.value)
             assertEquals(1, dismissCalls.get())
         } finally {
@@ -107,7 +108,7 @@ class GfVpnCaptchaDialogComposeMatrixTest {
 
             pressBack()
             composeRule.waitForIdle()
-            composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_title)).assertDoesNotExist()
+            composeRule.onAllNodesWithText(app.getString(R.string.gfvpn_captcha_title)).assertCountEquals(0)
             assertNull(GfVpnCaptchaState.challenge.value)
             assertEquals(0, oldDismissCalls.get())
             assertEquals(1, currentDismissCalls.get())

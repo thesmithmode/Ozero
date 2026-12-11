@@ -2,12 +2,13 @@ package ru.ozero.app.ui.settings
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -26,7 +27,7 @@ import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.servers.ServersScreen
-import ru.ozero.app.ui.servers.ServersScreenTestTags
+import ru.ozero.app.ui.servers.ServersTestTags
 import ru.ozero.app.ui.servers.ServersUiState
 import ru.ozero.app.ui.servers.ServersViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
@@ -79,7 +80,7 @@ class AutoModeLanguageAndServersScreenMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING).assertDoesNotExist()
+        composeRule.onAllNodesWithTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING).assertCountEquals(0)
         composeRule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + EngineId.URNETWORK.name)
             .assertIsNotEnabled()
     }
@@ -147,10 +148,10 @@ class AutoModeLanguageAndServersScreenMatrixTest {
             }
         }
 
-        composeRule.onNodeWithTag(ServersScreenTestTags.LOADING).assertIsDisplayed()
+        composeRule.onNodeWithTag(ServersTestTags.LOADING).assertIsDisplayed()
         composeRule.runOnIdle { uiState.value = ServersUiState.Empty }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ServersScreenTestTags.EMPTY).assertIsDisplayed()
+        composeRule.onNodeWithTag(ServersTestTags.EMPTY).assertIsDisplayed()
         composeRule.onNodeWithText(context.getString(R.string.servers_empty)).assertIsDisplayed()
 
         composeRule.runOnIdle {
@@ -161,8 +162,8 @@ class AutoModeLanguageAndServersScreenMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ServersScreenTestTags.SAVE).assertIsNotEnabled()
-        composeRule.onNodeWithTag(ServersScreenTestTags.CLEAR).assertIsNotEnabled()
+        composeRule.onNodeWithTag(ServersTestTags.SAVE).assertIsNotEnabled()
+        composeRule.onNodeWithTag(ServersTestTags.CLEAR).assertIsNotEnabled()
 
         composeRule.runOnIdle {
             uiState.value = ServersUiState.Content(
@@ -172,13 +173,13 @@ class AutoModeLanguageAndServersScreenMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag(ServersScreenTestTags.ENTRY_DROPDOWN).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.ENTRY_OPTION_PREFIX + exit.id).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.EXIT_DROPDOWN).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.EXIT_OPTION_PREFIX + entry.id).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.SAVE).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.CLEAR).performClick()
-        composeRule.onNodeWithTag(ServersScreenTestTags.BACK).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.ENTRY_DROPDOWN).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.ENTRY_OPTION_PREFIX + exit.id).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.EXIT_DROPDOWN).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.EXIT_OPTION_PREFIX + entry.id).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.SAVE).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.CLEAR).performClick()
+        composeRule.onNodeWithTag(ServersTestTags.BACK).performClick()
 
         verify(exactly = 1) { viewModel.onEntrySelect(exit.id) }
         verify(exactly = 1) { viewModel.onExitSelect(entry.id) }

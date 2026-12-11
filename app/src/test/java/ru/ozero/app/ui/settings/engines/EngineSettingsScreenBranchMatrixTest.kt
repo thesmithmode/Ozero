@@ -1,12 +1,14 @@
 package ru.ozero.app.ui.settings.engines
 
 import android.app.Application
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -59,7 +61,7 @@ class EngineSettingsScreenBranchMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("byedpi_mode_ui_segment").assertIsDisplayed()
         composeRule.onNodeWithTag("byedpi_mode_cmd_segment").assertIsDisplayed()
-        composeRule.onNodeWithTag("byedpi_args_field").assertDoesNotExist()
+        composeRule.onAllNodesWithTag("byedpi_args_field").assertCountEquals(0)
         composeRule.onNodeWithTag("byedpi_save_btn").assertIsNotEnabled()
         composeRule.onNodeWithTag("byedpi_reset_btn").assertIsNotEnabled()
 
@@ -120,7 +122,7 @@ class EngineSettingsScreenBranchMatrixTest {
             composeRule.activityString(R.string.gfvpn_advanced_title),
         ).performClick()
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_trust_warning)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_managed_options)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(composeRule.activityString(R.string.gfvpn_managed_options)).assertCountEquals(0)
 
         composeRule.runOnIdle {
             model.value = SettingsModel.DEFAULT.copy(
@@ -130,7 +132,7 @@ class EngineSettingsScreenBranchMatrixTest {
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_managed_options)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.activityString(R.string.gfvpn_disconnect_to_edit)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(composeRule.activityString(R.string.gfvpn_disconnect_to_edit)).assertCountEquals(0)
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.activityString(id: Int): String =

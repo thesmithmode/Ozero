@@ -2,11 +2,12 @@ package ru.ozero.app.ui.backup
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.runtime.getValue
@@ -67,7 +68,7 @@ class BackupAndLogsScreenInteractionMatrixTest {
         composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).performClick()
         composeRule.onNodeWithText(context.getString(R.string.backup_select_export_title)).assertIsDisplayed()
         composeRule.onNodeWithTag(BackupTestTags.CATEGORY_CANCEL).performClick()
-        composeRule.onNodeWithText(context.getString(R.string.backup_select_export_title)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_select_export_title)).assertCountEquals(0)
 
         composeRule.runOnIdle {
             importOnly = true
@@ -75,17 +76,17 @@ class BackupAndLogsScreenInteractionMatrixTest {
             showWarning = false
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(context.getString(R.string.backup_title)).assertDoesNotExist()
-        composeRule.onNodeWithText(context.getString(R.string.backup_warning)).assertDoesNotExist()
-        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_title)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_warning)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_export_button)).assertCountEquals(0)
         composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).assertIsDisplayed()
 
         composeRule.runOnIdle {
             uiState.value = BackupUiState.InProgress
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(context.getString(R.string.backup_export_button)).assertDoesNotExist()
-        composeRule.onNodeWithText(context.getString(R.string.backup_import_button)).assertDoesNotExist()
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_export_button)).assertCountEquals(0)
+        composeRule.onAllNodesWithText(context.getString(R.string.backup_import_button)).assertCountEquals(0)
 
         val available = setOf(BackupCategory.GENERAL_SETTINGS)
         composeRule.runOnIdle {

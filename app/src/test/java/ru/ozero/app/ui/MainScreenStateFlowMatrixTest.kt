@@ -2,10 +2,11 @@ package ru.ozero.app.ui
 
 import android.app.Application
 import android.content.Context
-import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.test.core.app.ApplicationProvider
@@ -137,7 +138,6 @@ class MainScreenStateFlowMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_connected)).assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertIsDisplayed()
-        composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_searching_value, 25))
-            .assertDoesNotExist()
+        composeRule.onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25)).assertCountEquals(0)
     }
 }
