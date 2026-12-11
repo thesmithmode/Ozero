@@ -286,4 +286,61 @@ class AndroidLocalDnsTransportTest {
 
         assertTrue(errnoCalls.get() in 0..1)
     }
+
+    @Test
+    fun `answer failure wins over duplicate results and later cancellation`() = runBlocking {
+        val seen = mutableListOf<String>()
+        val signal = mockk<CancellationSignal>()
+        lateinit var cancel: () -> Unit
+        val dnsError = mockk<DnsResolver.DnsException>()
+        every { dnsError.cause } returns null
+
+        val thrown = assertFailsWith<IllegalStateException> {
+            awaitDnsCallback<String>(
+                start = { callback ->
+                    callback.onAnswer("first", 3)
+                    callback.onAnswer("second", 0)
+                    callback.onError(dnsError)
+                    cancel()
+                },
+                onAnswer = { answer, code ->
+                    seen.add("$answer/$code")
+                    error("delivery failed")
+                },
+                onErrno = { seen.add("errno=$it") },
+                cancellation = signal,
+                registerCancellation = { cancel = it },
+            )
+        }
+
+        assertEquals("delivery failed", thrown.message)
+        assertEquals(listOf("first/3"), seen)
+        io.mockk.verify(exactly = 0) { signal.cancel() }
+    }
+
+    @Test
+    fun `cancellation signal failure is propagated exactly once before a late answer`() = runBlocking {
+        val signal = mockk<CancellationSignal>()
+        every { signal.cancel() } throws IllegalStateException("cancel failed")
+        lateinit var cancel: () -> Unit
+        val delivered = mutableListOf<Int>()
+
+        val failure = assertFailsWith<IllegalStateException> {
+            awaitDnsCallback<Int>(
+                start = { callback ->
+                    cancel()
+                    cancel()
+                    callback.onAnswer(12, 0)
+                },
+                onAnswer = { answer, _ -> delivered.add(answer) },
+                onErrno = { delivered.add(it) },
+                cancellation = signal,
+                registerCancellation = { cancel = it },
+            )
+        }
+
+        assertEquals("cancel failed", failure.message)
+        assertTrue(delivered.isEmpty())
+        io.mockk.verify(exactly = 1) { signal.cancel() }
+    }
 }

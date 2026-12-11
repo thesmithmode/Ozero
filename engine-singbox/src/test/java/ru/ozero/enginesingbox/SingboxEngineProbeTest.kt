@@ -1,9 +1,11 @@
 package ru.ozero.enginesingbox
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
 import android.content.ServiceConnection
+import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -11,6 +13,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.slot
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import kotlinx.coroutines.flow.Flow
@@ -908,6 +911,90 @@ class SingboxEngineProbeTest {
 
         assertFalse(pendingBlock.contains("build fallback auto config"))
         assertFalse(chainBlock.contains("chain fallback auto config"))
+    }
+
+    @Test
+    fun `service lifecycle ignores duplicate and stale callbacks after disconnection`() = runTest {
+        listOf("death", "disconnect", "binding").forEach { event ->
+            val context = mockk<Context>(relaxed = true)
+            val process = mockk<ISingboxEngineProcess>(relaxed = true)
+            val binder = mockk<IBinder>(relaxed = true)
+            val recipient = slot<IBinder.DeathRecipient>()
+            val connections = mutableListOf<ServiceConnection>()
+            val component = mockk<ComponentName>()
+            every { binder.queryLocalInterface(any()) } returns process
+            every { binder.linkToDeath(capture(recipient), 0) } returns Unit
+            every { process.processId() } returns 123
+            every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+                val connection = secondArg<ServiceConnection>()
+                connections.add(connection)
+                connection.onServiceConnected(component, binder)
+                true
+            }
+            var deaths = 0
+            val engine = SingboxEngine(context, fakeDataStore(), fakeProfileDao(), fakeProxyChainDao()) {
+                deaths++
+                error("observer unavailable")
+            }
+            val config = EngineConfig.Singbox(beanBlob = makeVlessBlob(), protocolType = SingboxEngine.PROTOCOL_VLESS)
+            assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+            val old = connections.single()
+            val oldRecipient = recipient.captured
+
+            when (event) {
+                "death" -> oldRecipient.binderDied()
+                "disconnect" -> old.onServiceDisconnected(component)
+                else -> old.onBindingDied(component)
+            }
+
+            assertEquals(1, deaths)
+            assertEquals(null, engine.privateField("pendingConfig"))
+            assertEquals(null, engine.privateField("proxy"))
+            assertEquals(0, engine.privateIntField("pendingSocksPort"))
+            verify(exactly = 1) { context.unbindService(old) }
+            assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+            oldRecipient.binderDied()
+            old.onBindingDied(component)
+            old.onServiceDisconnected(component)
+            old.onServiceConnected(component, mockk())
+            assertEquals(1, deaths)
+            assertTrue(engine.privateField("proxy") === process)
+            assertTrue(engine.privateIntField("pendingSocksPort") > 0)
+
+            val current = recipient.captured
+            engine.stop()
+            current.binderDied()
+            assertEquals(1, deaths)
+            verify(exactly = 1) { binder.unlinkToDeath(current, 0) }
+            verify(exactly = 1) { context.unbindService(connections.last()) }
+        }
+    }
+
+    @Test
+    fun `failed death registration cannot publish a disconnected process`() = runTest {
+        val context = mockk<Context>(relaxed = true)
+        val binder = mockk<IBinder>()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.processId() } throws IllegalStateException("unavailable")
+        every { binder.queryLocalInterface(any()) } returns process
+        every { binder.linkToDeath(any(), 0) } throws IllegalStateException("gone")
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            secondArg<ServiceConnection>().onServiceConnected(mockk(), binder)
+            true
+        }
+        var deaths = 0
+        val engine = SingboxEngine(context, fakeDataStore(), fakeProfileDao(), fakeProxyChainDao()) { deaths++ }
+
+        val result = engine.start(
+            EngineConfig.Singbox(beanBlob = makeVlessBlob(), protocolType = SingboxEngine.PROTOCOL_VLESS),
+            Upstream.None,
+        )
+
+        assertTrue(assertIs<StartResult.Failure>(result).reason.contains("proxy null"))
+        assertEquals(1, deaths)
+        assertEquals(null, engine.privateField("serviceConn"))
+        assertEquals(null, engine.privateField("pendingConfig"))
+        assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
     }
 
     private fun openLocalSocksListener(): ServerSocket {
