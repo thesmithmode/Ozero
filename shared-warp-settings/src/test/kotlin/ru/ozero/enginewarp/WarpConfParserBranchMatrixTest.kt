@@ -107,12 +107,18 @@ class WarpConfParserBranchMatrixTest {
             endpointList = listOf("host:2408"),
         )
         val equalCopy = original.copy()
-        val (id, name, copiedConfig, active, rawIni, endpoints) = original
+        val id = original.component1()
+        val name = original.component2()
+        val copiedConfig = original.component3()
+        val active = original.component4()
+        val rawIni = original.component5()
+        val endpoints = original.component6()
+        val nullArgument: Any? = null
 
         assertEquals(original, equalCopy)
         assertEquals(original.hashCode(), equalCopy.hashCode())
         assertTrue(original == original)
-        assertFalse(original.equals(null))
+        assertFalse(original.equals(nullArgument))
         assertFalse(original.equals("id"))
         assertEquals("id", id)
         assertEquals("Primary", name)
