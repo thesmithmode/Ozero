@@ -1,6 +1,7 @@
 package ru.ozero.enginescore.settings
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class GfVpnOptionsTest {
@@ -36,5 +37,21 @@ class GfVpnOptionsTest {
             }
         }
         assertEquals(GfVpnOptions.DEFAULT, GfVpnOptions.decode("ZZ|H2|0|0||true|true|false"))
+    }
+
+    @Test
+    fun `option constructor rejects unsupported transport ranges and rotation`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            GfVpnOptions(transport = "unknown")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GfVpnOptions(simultaneousConnections = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GfVpnOptions(maxConcurrentAttempts = -1)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            GfVpnOptions(rotation = "sometimes")
+        }
     }
 }

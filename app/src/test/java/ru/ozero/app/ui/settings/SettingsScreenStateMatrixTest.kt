@@ -5,11 +5,13 @@ import android.content.Context
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasScrollToNodeAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -44,9 +46,9 @@ class SettingsScreenStateMatrixTest {
 
         val settingsList = composeRule.onNode(hasScrollToNodeAction())
         settingsList.performScrollToNode(hasTestTag(SettingsTestTags.AUTO_START_SWITCH))
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performClick()
+        composeRule.onNode(hasTestTag(SettingsTestTags.AUTO_START_SWITCH) and hasClickAction()).performClick()
         settingsList.performScrollToNode(hasTestTag(SettingsTestTags.KILLSWITCH_SWITCH))
-        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performClick()
+        composeRule.onNode(hasTestTag(SettingsTestTags.KILLSWITCH_SWITCH) and hasClickAction()).performClick()
 
         assertEquals(listOf("auto:true", "kill:false"), changes)
     }
@@ -87,6 +89,7 @@ class SettingsScreenStateMatrixTest {
             if (shouldShow) {
                 composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(bannerTitle))
                 titleNode.assertIsDisplayed()
+                composeRule.onNode(hasScrollToNodeAction()).performScrollToNode(hasText(configureText))
                 composeRule.onNodeWithText(configureText).assertIsDisplayed()
             } else {
                 composeRule.onAllNodesWithText(bannerTitle).assertCountEquals(0)

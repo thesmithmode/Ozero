@@ -1,0 +1,106 @@
+package ru.ozero.singboxprocess
+
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.system.OsConstants
+import io.nekohasekai.libbox.Libbox
+import io.mockk.every
+import io.mockk.mockk
+import org.junit.jupiter.api.Test
+import java.net.InetAddress
+import java.net.NetworkInterface
+import java.util.Collections
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+
+class DefaultInterfaceEnumerationTest {
+    @Test
+    fun `enumerates an eligible physical interface with dns and transport flags`() {
+        val javaInterface = NetworkInterface.getNetworkInterfaces()
+            ?.let(Collections::list)
+            .orEmpty()
+            .first { it.index > 0 }
+        val network = mockk<Network>()
+        val connectivity = mockk<ConnectivityManager>()
+        val capabilities = capabilities(
+            capabilities = setOf(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED,
+                NetworkCapabilities.NET_CAPABILITY_NOT_METERED,
+            ),
+            transports = setOf(NetworkCapabilities.TRANSPORT_WIFI),
+        )
+        val linkProperties = mockk<LinkProperties>()
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getNetworkCapabilities(network) } returns capabilities
+        every { connectivity.getLinkProperties(network) } returns linkProperties
+        every { linkProperties.interfaceName } returns javaInterface.name
+        every { linkProperties.dnsServers } returns listOf(InetAddress.getByName("192.0.2.53"))
+
+        val iterator = singboxNetworkInterfaces(connectivity)
+
+        assertTrue(iterator.hasNext())
+        val value = iterator.next()
+        assertEquals(javaInterface.name, value.name)
+        assertEquals(javaInterface.index, value.index)
+        assertEquals(Libbox.InterfaceTypeWIFI, value.type)
+        assertFalse(value.metered)
+        assertTrue(value.flags and OsConstants.IFF_UP != 0)
+        assertTrue(value.flags and OsConstants.IFF_RUNNING != 0)
+        assertEquals(listOf("192.0.2.53"), iteratorValues(value.dnsServer))
+    }
+
+    @Test
+    fun `skips eligible networks without Java interface metadata`() {
+        val network = mockk<Network>()
+        val connectivity = mockk<ConnectivityManager>()
+        val capabilities = capabilities(
+            capabilities = setOf(
+                NetworkCapabilities.NET_CAPABILITY_INTERNET,
+                NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED,
+            ),
+            transports = setOf(NetworkCapabilities.TRANSPORT_ETHERNET),
+        )
+        val linkProperties = mockk<LinkProperties>()
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getNetworkCapabilities(network) } returns capabilities
+        every { connectivity.getLinkProperties(network) } returns linkProperties
+        every { linkProperties.interfaceName } returns "ozero-interface-that-does-not-exist"
+
+        val iterator = singboxNetworkInterfaces(connectivity)
+
+        assertFalse(iterator.hasNext())
+    }
+
+    @Test
+    fun `skips vpn and restricted networks before Java interface lookup`() {
+        val vpn = mockk<Network>()
+        val restricted = mockk<Network>()
+        val connectivity = mockk<ConnectivityManager>()
+        every { connectivity.allNetworks } returns arrayOf(vpn, restricted)
+        every { connectivity.getNetworkCapabilities(vpn) } returns capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            setOf(NetworkCapabilities.TRANSPORT_VPN),
+        )
+        every { connectivity.getNetworkCapabilities(restricted) } returns capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET),
+            setOf(NetworkCapabilities.TRANSPORT_WIFI),
+        )
+
+        assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
+    }
+
+    private fun capabilities(
+        capabilities: Set<Int>,
+        transports: Set<Int>,
+    ): NetworkCapabilities = mockk {
+        every { hasCapability(any()) } answers { firstArg<Int>() in capabilities }
+        every { hasTransport(any()) } answers { firstArg<Int>() in transports }
+    }
+
+    private fun iteratorValues(iterator: io.nekohasekai.libbox.StringIterator): List<String> =
+        buildList { while (iterator.hasNext()) add(iterator.next()) }
+}

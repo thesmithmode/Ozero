@@ -437,6 +437,40 @@ class SingboxRunValidationTest(unittest.TestCase):
             with self.assertRaisesRegex(self.helper.HelperError, "active Ozero engine lease"):
                 self.helper.validate_singbox_run_leases(1000, BRIDGE_INTERFACE)
 
+    def test_run_lease_validation_skips_an_engine_lease_owned_by_another_user(self):
+        policy = {"mode": "singbox-tun", "interfaceName": self.helper.POLICY_TUN_INTERFACE}
+        lease_id = "12345678-1234-1234-1234-123456789abc"
+        states = {
+            lease_id: {
+                "uid": 1001,
+                "mode": "warp",
+                "phase": "active",
+                "interfaceName": BRIDGE_INTERFACE,
+            },
+        }
+        with mock.patch.object(self.helper, "find_active_singbox_tun_lease", return_value=policy), \
+                mock.patch.object(self.helper, "lease_files", return_value=[lease_id]), \
+                mock.patch.object(self.helper, "read_state", side_effect=states.get):
+            with self.assertRaisesRegex(self.helper.HelperError, "active Ozero engine lease"):
+                self.helper.validate_singbox_run_leases(1000, BRIDGE_INTERFACE)
+
+    def test_run_lease_validation_skips_unreadable_state_before_matching_engine_lease(self):
+        policy = {"mode": "singbox-tun", "interfaceName": self.helper.POLICY_TUN_INTERFACE}
+        missing_id = "12345678-1234-1234-1234-123456789abc"
+        matching_id = "87654321-4321-4321-4321-cba987654321"
+        states = {
+            matching_id: {
+                "uid": 1000,
+                "mode": "warp",
+                "phase": "active",
+                "interfaceName": BRIDGE_INTERFACE,
+            },
+        }
+        with mock.patch.object(self.helper, "find_active_singbox_tun_lease", return_value=policy), \
+                mock.patch.object(self.helper, "lease_files", return_value=[missing_id, matching_id]), \
+                mock.patch.object(self.helper, "read_state", side_effect=states.get):
+            self.assertIs(policy, self.helper.validate_singbox_run_leases(1000, BRIDGE_INTERFACE))
+
     def test_session_payload_dispatch_accepts_singbox_run(self):
         validated = self.helper.validate_session_start_payload(run_request(socks_config()), 1000)
 
