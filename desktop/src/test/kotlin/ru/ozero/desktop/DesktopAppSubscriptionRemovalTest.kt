@@ -110,6 +110,7 @@ class DesktopAppSubscriptionRemovalTest {
                 val subscriptionRemoveTag = "$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX$groupId"
                 onNodeWithTag(subscriptionRemoveTag)
                     .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
                 onNodeWithText("Удалить подписку?").assertIsDisplayed()
                 onAllNodesWithText("Удалить")[1].performClick()
                 settle()
@@ -125,6 +126,7 @@ class DesktopAppSubscriptionRemovalTest {
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
                 settle()
                 onNodeWithText("Подробнее").performClick()
+                settle()
                 onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(
                     "Импортируйте или выберите профиль Sing-box в его настройках.",
                 )
@@ -149,7 +151,7 @@ class DesktopAppSubscriptionRemovalTest {
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 }

@@ -117,6 +117,7 @@ class TelegramWssProxyLifecycleTest {
 
                 winner.listener.onMessage(winner, "text frames are rejected")
                 assertEquals(-1, input.read())
+                awaitActiveConnections(proxy, 0)
                 assertEquals(0, proxy.activeConnections)
                 assertTrue(winner.cancelled)
                 assertEquals(reply.size.toLong(), proxy.bytesIn)
@@ -246,6 +247,8 @@ class TelegramWssProxyLifecycleTest {
                     assertEquals(-1, input.read(), case.name)
                     assertEquals(expectedInit.size.toLong(), proxy.bytesOut, case.name)
                     assertTrue(session.cancelled, case.name)
+                    assertEquals(if (case.acceptPackets) 1 else 2, session.sendAttempts.get(), case.name)
+                    awaitActiveConnections(proxy, 0)
                     assertEquals(0, proxy.activeConnections, case.name)
                 }
             } finally {
@@ -381,6 +384,7 @@ class TelegramWssProxyLifecycleTest {
         private val acceptPackets: Boolean,
     ) : WebSocket {
         val sent = LinkedBlockingQueue<ByteString>()
+        val sendAttempts = AtomicInteger()
 
         @Volatile
         var cancelled = false
@@ -401,7 +405,7 @@ class TelegramWssProxyLifecycleTest {
         override fun queueSize() = queueSize
         override fun send(text: String) = false
         override fun send(bytes: ByteString): Boolean =
-            if (sent.isEmpty() || acceptPackets) sent.offer(bytes) else false
+            if (sendAttempts.getAndIncrement() == 0 || acceptPackets) sent.offer(bytes) else false
         override fun close(code: Int, reason: String?) = true
         override fun cancel() {
             cancelled = true

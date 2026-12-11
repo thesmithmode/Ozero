@@ -164,6 +164,7 @@ class DesktopAppWarpProfileLifecycleTest {
         val button = onAllNodesWithText("Удалить")[index]
         scrollToWarpTarget(scrollState, button)
         button.performClick()
+        settle()
     }
 
     private fun ComposeUiTest.confirmDelete() {

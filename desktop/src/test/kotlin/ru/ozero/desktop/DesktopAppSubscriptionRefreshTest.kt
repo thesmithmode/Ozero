@@ -168,6 +168,7 @@ class DesktopAppSubscriptionRefreshTest {
                     openSingboxSettings(settingsScroll)
                     scrollToEnd(singboxScroll)
                     onNodeWithText("Обновить").assertIsDisplayed().performClick()
+                    settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
                     awaitText("Сервер подписки вернул ошибку HTTP.")
                     scrollToEnd(singboxScroll)
@@ -245,13 +246,14 @@ class DesktopAppSubscriptionRefreshTest {
 
     private fun ComposeUiTest.awaitText(text: String) {
         waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeByFrame()
             onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 }
