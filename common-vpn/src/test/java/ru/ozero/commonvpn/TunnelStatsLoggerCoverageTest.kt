@@ -380,6 +380,35 @@ class TunnelStatsLoggerCoverageTest {
         assertFalse(job?.isActive == true)
     }
 
+    @Test
+    fun `periodic diagnostics retain normalized counters and suppress the final notification during stop`() = runTest {
+        val controller = connectedController()
+        val notification = mockk<OzeroNotificationFactory>(relaxed = true)
+        val stopping = AtomicBoolean(false)
+        val logger = logger(backgroundScope, controller, notification, stopSignal = stopping)
+        val ticks = TunnelStatsLogger.STATS_LOG_EVERY * 2
+        var sample = 0
+        mockkObject(UidTrafficStats)
+        every { UidTrafficStats.read() } answers {
+            sample++
+            if (sample == ticks) stopping.set(true)
+            UidTrafficStats.Snapshot(rxBytes = sample * 100L, txBytes = sample * 40L)
+        }
+
+        try {
+            logger.start()
+            advanceTimeBy((ticks + 2) * TunnelStatsLogger.STATS_SAMPLE_INTERVAL_MS)
+            runCurrent()
+
+            assertEquals(ticks, sample)
+            assertEquals((ticks - 1) * 100L, controller.stats.value?.rxBytes)
+            assertEquals((ticks - 1) * 40L, controller.stats.value?.txBytes)
+            verify(exactly = ticks - 1) { notification.notifyStats(any()) }
+        } finally {
+            stopLogger(logger)
+        }
+    }
+
     private fun TestScope.stopLogger(logger: TunnelStatsLogger) {
         logger.cancel()
         runCurrent()

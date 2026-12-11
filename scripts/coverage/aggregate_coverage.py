@@ -278,6 +278,7 @@ def verify_jacoco_reports(reports: list[Path], merged: Path, missing: list[str])
 
 def class_roots(root: Path) -> list[Path]:
     patterns = (
+        "**/build/intermediates/classes/debug/transformDebugClassesWithAsm/dirs",
         "**/build/intermediates/javac/**/classes",
         "**/build/tmp/kotlin-classes/debug",
         "**/build/classes/kotlin/main",
@@ -291,12 +292,33 @@ def class_roots(root: Path) -> list[Path]:
     return sorted(found, key=lambda path: ("coverage-desktop" in path.parts, str(path)))
 
 
+def merge_jacoco_variants(
+    cli: Path, execution_data: Path, variants: dict[str, tuple[Path, Path]], missing: list[str]
+) -> set[str]:
+    manifest = execution_data.with_suffix(".tsv")
+    output = execution_data.with_suffix(".normalized.exec")
+    manifest.write_text("".join(f"{name}\t{first}\t{second}\n" for name, (first, second) in variants.items()))
+    try:
+        result = subprocess.run(
+            ["java", "-cp", str(cli), str(Path(__file__).with_name("MergeJacocoVariants.java")),
+             str(execution_data), str(manifest), str(output)],
+            check=True, capture_output=True, text=True,
+        )
+        output.replace(execution_data)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        missing.append(f"JaCoCo variant reconciliation failed: {exc}")
+        return set()
+    return set(result.stdout.splitlines()).intersection(variants)
+
+
 def stage_production_classes(
     root: Path,
     names: set[str],
     hits: dict[str, set[str]],
     destination: Path,
     missing: list[str],
+    cli: Path | None = None,
+    execution_data: Path | None = None,
 ) -> set[str]:
     roots = class_roots(root)
     if not roots:
@@ -304,6 +326,7 @@ def stage_production_classes(
         return set()
     destination.mkdir(parents=True, exist_ok=True)
     incompatible = set()
+    variants = {}
     for name in sorted(names):
         relative = Path(*name.split("/")).with_suffix(".class")
         candidates = [base / relative for base in roots if (base / relative).is_file()]
@@ -313,14 +336,26 @@ def stage_production_classes(
         selected = candidates[0]
         ids = hits.get(name, set())
         if ids:
-            match = next((path for path in candidates if {jacoco_id(path)} == ids), None)
-            if match is None:
+            matching = {}
+            for path in candidates:
+                class_id = jacoco_id(path)
+                if class_id in ids:
+                    matching.setdefault(class_id, path)
+                if matching.keys() == ids:
+                    break
+            if len(ids) != 1 or matching.keys() != ids:
                 incompatible.add(name)
-            else:
-                selected = match
+            if matching:
+                selected = next(iter(matching.values()))
+            if len(ids) == 2 and matching.keys() == ids:
+                first, second = matching.values()
+                if "coverage-android" in first.parts and "coverage-desktop" in second.parts:
+                    variants[name] = (first, second)
         target = destination / relative
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copy2(selected, target)
+    if variants and cli and execution_data:
+        incompatible.difference_update(merge_jacoco_variants(cli, execution_data, variants, missing))
     if incompatible:
         missing.append(f"{len(incompatible)} production classes have incompatible JaCoCo hit IDs")
     return incompatible
@@ -702,7 +737,9 @@ def main() -> int:
                 missing.append(f"JaCoCo merge lost execution data for {name}")
             if ids:
                 hits[name].update(ids)
-    incompatible = stage_production_classes(root, all_classes, hits, work / "classes", missing)
+    incompatible = stage_production_classes(
+        root, all_classes, hits, work / "classes", missing, args.jacoco_cli, merged_exec
+    )
     jacoco_xml = None
     if merged_exec is not None:
         jacoco_xml = create_merged_jacoco_report(

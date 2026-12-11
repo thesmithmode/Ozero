@@ -46,14 +46,21 @@ val excludedClasses = listOf(
 )
 
 if (isAndroid) {
-    // AGP 8.7 compiles Java and Kotlin into separate variant output directories.
-    // The old transformDebugClassesWithAsm/dirs location is not populated by
-    // testDebugUnitTest in every module, which can make JaCoCo silently report
-    // an empty bundle.
-    val androidMainClassDirectories = files(
+    val compiledRoots = listOf(
         layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
         layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
-    ).asFileTree.matching { exclude(excludedClasses) }
+    )
+    val transformedRoot = layout.buildDirectory.dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
+    // Hilt rewrites entry points before unit tests. Only substitute files from the original production set.
+    val compiledClasses = files(compiledRoots).asFileTree.matching {
+        exclude { !it.isDirectory && transformedRoot.get().file(it.path).asFile.isFile }
+    }
+    val transformedClasses = files(transformedRoot).asFileTree.matching {
+        exclude { entry -> !entry.isDirectory && compiledRoots.none { it.get().file(entry.path).asFile.isFile } }
+    }
+    val androidMainClassDirectories = files(compiledClasses, transformedClasses).asFileTree.matching {
+        exclude(excludedClasses)
+    }
 
     val androidProjectPath = project.path
 

@@ -37,6 +37,7 @@ import org.robolectric.shadows.ShadowBuild
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.ProbeResult
 import ru.ozero.enginescore.StartResult
+import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.Upstream
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.SettingsModel
@@ -177,6 +178,55 @@ class GfVpnEngineBindingTest {
         assertEquals(StartResult.Success(0), start(engine))
         drain { engine.stop() }
         assertEquals(2, unbinds)
+    }
+
+    @Test
+    @Config(shadows = [GfVpnDescriptorShadow::class])
+    fun `successful attachment transfers ownership and publishes connection time`() = runBlocking {
+        GfVpnDescriptorShadow.backing = folder.newFile()
+        GfVpnDescriptorShadow.adopted = -1
+        val engine = GfVpnEngine(context)
+        assertEquals(StartResult.Success(0), start(engine))
+        assertEquals(TunAttachResult.Success, drain { engine.attachTun(42) })
+        assertEquals(42, GfVpnDescriptorShadow.adopted)
+        assertTrue(engine.stats().value.connectedSince > 0L)
+        drain { engine.stop() }
+        assertEquals(0L, engine.stats().value.connectedSince)
+    }
+
+    @Test
+    @Config(shadows = [GfVpnDescriptorShadow::class])
+    fun `failed attachment preserves caller ownership and resets runtime`() = runBlocking {
+        GfVpnDescriptorShadow.backing = folder.newFile()
+        GfVpnDescriptorShadow.adopted = -1
+        val engine = GfVpnEngine(context)
+        for (fd in listOf(-1, 42)) {
+            reject = false
+            assertEquals(StartResult.Success(0), start(engine))
+            reject = true
+            assertEquals(TunAttachResult.Failure("gfVPN TUN attachment failed"), drain { engine.attachTun(fd) })
+            assertEquals(-1, GfVpnDescriptorShadow.adopted)
+            assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+        }
+        assertEquals(2, unbinds)
+    }
+
+    @Test
+    @Config(shadows = [GfVpnDescriptorShadow::class])
+    fun `cancelled attachment releases binding without taking caller descriptor`() = runBlocking {
+        GfVpnDescriptorShadow.backing = folder.newFile()
+        GfVpnDescriptorShadow.adopted = -1
+        val engine = GfVpnEngine(context)
+        assertEquals(StartResult.Success(0), start(engine))
+        hold = true
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { engine.attachTun(42) }
+        main.idle()
+        assertTrue(operations.contains(GfVpnProcessService.ATTACH_TUN))
+        pending.cancelAndJoin()
+        main.idle()
+        assertEquals(-1, GfVpnDescriptorShadow.adopted)
+        assertEquals(1, unbinds)
+        assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
     }
 
     private suspend fun start(engine: GfVpnEngine) = drain { engine.start(EngineConfig.GfVpn, Upstream.None) }

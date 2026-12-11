@@ -1,0 +1,208 @@
+package ru.ozero.app.ui.settings
+
+import android.app.Application
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.SemanticsMatcher
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToNode
+import androidx.test.core.app.ApplicationProvider
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.filterNotNull
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.AppMode
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
+import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.enginescore.settings.SettingsRepository
+import ru.ozero.enginescore.settings.SplitTunnelMode
+import ru.ozero.enginescore.settings.TrafficMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h900dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SettingsScreenNavigationFlowTest {
+    @get:Rule val rule = createComposeRule()
+
+    private val repository = Preferences()
+    private val routes = mutableListOf<String>()
+    private val expert = SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT)
+
+    private fun render(initial: SettingsModel?) {
+        repository.state.value = initial
+        val model = rule.runOnUiThread { SettingsViewModel(repository) }
+        rule.setContent {
+            OzeroTheme {
+                SettingsScreen(
+                    onBack = { routes += "back" },
+                    onOpenAllowedApps = { routes += "apps" },
+                    onOpenServers = { routes += "servers" },
+                    onOpenAbout = { routes += "about" },
+                    onOpenLogs = { routes += "logs" },
+                    onOpenByeDpiEngineSettings = { routes += "byedpi" },
+                    onOpenUrnetworkSettings = { routes += "urnetwork" },
+                    onOpenMasqueSettings = { routes += "masque" },
+                    onOpenStatsHistory = { routes += "stats" },
+                    onOpenBackup = { routes += "backup" },
+                    onOpenAutoModeSettings = { routes += "auto" },
+                    onOpenLanguage = { routes += "language" },
+                    onOpenMasterDnsSettings = { routes += "masterdns" },
+                    onOpenFptnSettings = { routes += "fptn" },
+                    onOpenOperaSettings = { routes += "opera" },
+                    onOpenGfVpnSettings = { routes += "gf" },
+                    onOpenTelegramWssSettings = { routes += "telegram" },
+                    viewModel = model,
+                )
+            }
+        }
+        rule.waitForIdle()
+    }
+
+    private fun row(tag: String) = rule.onNodeWithTag(tag).also {
+        rule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToNode(hasTestTag(tag))
+        it.performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
+    fun loadingToSimpleToExpertRoundTripEnablesAutoModeShortcut() {
+        render(null)
+        rule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
+        rule.runOnIdle { repository.state.value = expert.copy(appMode = AppMode.SIMPLE) }
+        rule.onNodeWithTag(SettingsTestTags.LOADING).assertDoesNotExist()
+        row(SettingsTestTags.APP_MODE_SIMPLE).assertIsSelected()
+        row(SettingsTestTags.SERVERS_ROW)
+        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertDoesNotExist()
+        row(SettingsTestTags.APP_MODE_EXPERT).performClick()
+        row(SettingsTestTags.APP_MODE_EXPERT).assertIsSelected()
+        row(SettingsTestTags.AUTO_MODE_OPEN_ROW).performClick()
+        row(SettingsTestTags.APP_MODE_SIMPLE).performClick()
+        row(SettingsTestTags.SERVERS_ROW)
+        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertDoesNotExist()
+        assertEquals(listOf("auto"), routes)
+        assertEquals(AppMode.SIMPLE, repository.current.appMode)
+    }
+
+    @Test
+    fun engineTrafficAndSecurityChangesRoundTripThroughTheRepository() {
+        render(expert.copy(manualEngine = null, trafficMode = TrafficMode.TUN, ipv6Enabled = false,
+            autoStart = false, killswitchEnabled = false, alwaysOnBannerDismissed = false))
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).performClick()
+        row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
+        row(SettingsTestTags.TRAFFIC_MODE_TUN).performClick()
+        row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsSelected()
+        listOf(EngineId.BYEDPI, EngineId.URNETWORK, EngineId.FPTN).forEach { engine ->
+            row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).performClick()
+            row(SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name).assertIsSelected()
+            assertEquals(engine, repository.current.manualEngine)
+        }
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).performClick()
+        row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
+        listOf(SettingsTestTags.IPV6_SWITCH, SettingsTestTags.AUTO_START_SWITCH, SettingsTestTags.KILLSWITCH_SWITCH)
+            .forEach { tag ->
+                row(tag)
+                rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag(tag))).performScrollTo().performClick()
+            }
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        rule.onNodeWithText(context.getString(R.string.settings_always_on_banner_title))
+            .performScrollTo().assertIsDisplayed()
+        assertEquals(expert.copy(manualEngine = null, trafficMode = TrafficMode.TUN, ipv6Enabled = true,
+            autoStart = true, killswitchEnabled = true, alwaysOnBannerDismissed = false), repository.current)
+    }
+
+    @Test
+    fun navigationDispatchesExactlyOneDestinationForEachShortcut() {
+        render(expert)
+        val targets = linkedMapOf(
+            SettingsTestTags.SERVERS_ROW to "servers",
+            SettingsTestTags.AUTO_MODE_OPEN_ROW to "auto",
+            "settings_byedpi_engine_row" to "byedpi",
+            "settings_urnetwork_row" to "urnetwork",
+            "settings_masque_row" to "masque",
+            "settings_masterdns_row" to "masterdns",
+            "settings_fptn_row" to "fptn",
+            "settings_tgwss_row" to "telegram",
+            "settings_opera_row" to "opera",
+            "settings_gfvpn_row" to "gf",
+            SettingsTestTags.ALLOWED_APPS_ROW to "apps",
+            "settings_stats_history_row" to "stats",
+            "settings_backup_row" to "backup",
+            SettingsTestTags.LANGUAGE_ROW to "language",
+            SettingsTestTags.LOGS_ROW to "logs",
+            "settings_about_row" to "about",
+        )
+        targets.keys.forEach { row(it).performClick() }
+        rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        rule.runOnIdle { assertEquals(targets.values.toList() + "back", routes) }
+    }
+
+    @Test
+    fun languageSummaryFollowsEverySupportedLocaleAndFallsBackToSystem() {
+        val context = ApplicationProvider.getApplicationContext<Application>()
+        render(expert)
+        val languages = listOf(
+            SettingsModel.LOCALE_RU to R.string.settings_language_ru,
+            SettingsModel.LOCALE_EN to R.string.settings_language_en,
+            SettingsModel.LOCALE_ZH_CN to R.string.settings_language_zh_cn,
+            SettingsModel.LOCALE_ES to R.string.settings_language_es,
+            SettingsModel.LOCALE_AR to R.string.settings_language_ar,
+            SettingsModel.LOCALE_FR to R.string.settings_language_fr,
+            SettingsModel.LOCALE_HI to R.string.settings_language_hi,
+            SettingsModel.LOCALE_PT to R.string.settings_language_pt,
+            SettingsModel.LOCALE_ID to R.string.settings_language_id,
+            SettingsModel.LOCALE_DE to R.string.settings_language_de,
+            SettingsModel.LOCALE_JA to R.string.settings_language_ja,
+            null to R.string.settings_language_system,
+        )
+        row(SettingsTestTags.LANGUAGE_ROW)
+        languages.forEach { (tag, id) ->
+            rule.runOnIdle { repository.state.value = expert.copy(uiLocaleTag = tag) }
+            rule.onNodeWithTag(SettingsTestTags.LANGUAGE_ROW).assertTextContains(context.getString(id))
+        }
+    }
+
+    private class Preferences : SettingsRepository {
+        val state = MutableStateFlow<SettingsModel?>(null)
+        val current get() = checkNotNull(state.value)
+        override val settings: Flow<SettingsModel> = state.filterNotNull()
+        override suspend fun setSplitMode(mode: SplitTunnelMode) = Unit
+        override suspend fun setIpv6Enabled(enabled: Boolean) { state.value = current.copy(ipv6Enabled = enabled) }
+        override suspend fun setAutoStart(enabled: Boolean) { state.value = current.copy(autoStart = enabled) }
+        override suspend fun setTrafficMode(mode: TrafficMode) { state.value = current.copy(trafficMode = mode) }
+        override suspend fun setManualEngine(engine: EngineId?) { state.value = current.copy(manualEngine = engine) }
+        override suspend fun setAppMode(mode: AppMode) { state.value = current.copy(appMode = mode) }
+        override suspend fun setKillswitchEnabled(enabled: Boolean) { state.value = current.copy(killswitchEnabled = enabled) }
+        override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) {
+            state.value = current.copy(alwaysOnBannerDismissed = dismissed)
+        }
+        override suspend fun setUrnetworkEnabled(enabled: Boolean) = Unit
+        override suspend fun setUrnetworkJwt(jwt: String?) = Unit
+        override suspend fun setUrnetworkCountryCode(code: String?) = Unit
+        override suspend fun setByedpiWinningArgs(args: String?) = Unit
+        override suspend fun setByedpiDefaultAccepted(accepted: Boolean) = Unit
+        override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
+        override suspend fun setByedpiUiSettings(settings: ByeDpiUiSettings) = Unit
+        override suspend fun setCustomDnsServers(servers: List<String>) = Unit
+        override suspend fun setHostsMode(mode: ru.ozero.enginescore.settings.HostsMode) = Unit
+        override suspend fun setHosts(hosts: List<String>) = Unit
+        override suspend fun setUiLocaleTag(tag: String?) = Unit
+    }
+}

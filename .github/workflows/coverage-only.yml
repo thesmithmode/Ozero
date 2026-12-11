@@ -249,6 +249,7 @@ jobs:
             **/build/reports/jacoco/**
             **/build/jacoco/**
             **/build/intermediates/javac/**/classes/**
+            **/build/intermediates/classes/debug/transformDebugClassesWithAsm/dirs/**
             **/build/tmp/kotlin-classes/debug/**
             **/build/classes/kotlin/main/**
             **/build/classes/java/main/**

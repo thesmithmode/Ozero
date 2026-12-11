@@ -2,6 +2,7 @@ package ru.ozero.enginewarp
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.intPreferencesKey
 import androidx.datastore.preferences.core.mutablePreferencesOf
@@ -11,6 +12,9 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.commoncrypto.AtRestCipher
+import ru.ozero.commoncrypto.AtRestSecrets
+import ru.ozero.commoncrypto.PreferenceAtRest
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -185,6 +189,90 @@ class WarpConfigStoreTest {
         ds.updateData { partial }
         val store = DataStoreWarpConfigStore(ds)
         assertNull(store.current().first())
+    }
+
+    @Test
+    fun `each missing required field suppresses the incomplete profile until repaired`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigStore(ds)
+        for (name in listOf("warp_peer_pub", "warp_peer_endpoint", "warp_iface_v4", "warp_iface_v6")) {
+            store.save(sample)
+            val key = stringPreferencesKey(name)
+            val value = assertNotNull(ds.data.first()[key])
+            ds.edit { it.remove(key) }
+            assertNull(store.current().first(), name)
+            ds.edit { it[key] = value }
+            assertEquals(sample, store.current().first(), name)
+        }
+    }
+
+    @Test
+    fun `empty optional lists restore defaults while mixed lists preserve nonempty entries in order`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigStore(ds)
+        val dns = stringPreferencesKey("warp_dns")
+        val routes = stringPreferencesKey("warp_allowed_ips")
+        store.save(sample)
+        ds.edit {
+            it[dns] = " , , "
+            it[routes] = ","
+        }
+
+        val defaults = assertNotNull(store.current().first())
+        assertEquals(WarpConfig.DEFAULT_DNS, defaults.dnsServers)
+        assertEquals(WarpConfig.DEFAULT_ALLOWED_IPS, defaults.allowedIps)
+        ds.edit {
+            it[dns] = " 192.0.2.1, ,2001:db8::1, "
+            it[routes] = " 192.0.2.0/24,, 2001:db8::/32 "
+        }
+        val mixed = assertNotNull(store.current().first())
+        assertEquals(listOf("192.0.2.1", "2001:db8::1"), mixed.dnsServers)
+        assertEquals(listOf("192.0.2.0/24", "2001:db8::/32"), mixed.allowedIps)
+    }
+
+    @Test
+    fun `blank plaintext is removed without replacing existing encrypted private key`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigStore(ds)
+        val plain = stringPreferencesKey("warp_priv")
+        val encrypted = stringPreferencesKey("warp_priv_enc")
+        store.save(sample)
+        val original = ds.data.first()[encrypted]
+        ds.edit { it[plain] = "  " }
+        assertEquals(sample, store.current().first())
+        assertNull(ds.data.first()[plain])
+        assertEquals(original, ds.data.first()[encrypted])
+        ds.edit { it[encrypted] = "" }
+        assertNull(store.current().first())
+    }
+
+    @Test
+    fun `failed key migration preserves plaintext and retries after cipher becomes available`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigStore(ds)
+        val plain = stringPreferencesKey("warp_priv")
+        val encrypted = stringPreferencesKey("warp_priv_enc")
+        store.save(sample)
+        ds.edit {
+            it.remove(encrypted)
+            it[plain] = sample.privateKey
+        }
+        val original = AtRestSecrets.cipher()
+        try {
+            AtRestSecrets.installCipher(object : AtRestCipher by original {
+                override fun encrypt(plaintext: ByteArray): ByteArray = error("temporarily unavailable")
+            })
+            assertEquals(sample, store.current().first())
+            assertEquals(sample.privateKey, ds.data.first()[plain])
+            assertNull(ds.data.first()[encrypted])
+        } finally {
+            AtRestSecrets.installCipher(original)
+        }
+
+        assertEquals(sample, store.current().first())
+        assertNull(ds.data.first()[plain])
+        val sealed = assertNotNull(ds.data.first()[encrypted])
+        assertEquals(sample.privateKey, PreferenceAtRest.open(sealed))
     }
 
     private class FakePreferencesDataStore : DataStore<Preferences> {

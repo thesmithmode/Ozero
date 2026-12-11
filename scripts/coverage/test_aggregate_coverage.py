@@ -1,6 +1,8 @@
 import fnmatch
 import gzip
 import json
+import os
+import subprocess
 import re
 import tempfile
 import unittest
@@ -330,3 +332,34 @@ class AggregateTest(unittest.TestCase):
             <class name="C"><counter type="INSTRUCTION" missed="0" covered="1"/></class>
             </package></report>""")
         self.assertEqual(coverage.jacoco_classes(report), ({"A", "B", "C"}, {"A", "B"}, {"A"}))
+
+    def test_jacoco_hilt_transformed_class_is_staged_by_id(self):
+        module = self.root / "coverage-android/app/build"
+        transformed = module / "intermediates/classes/debug/transformDebugClassesWithAsm/dirs"
+        for root, content in ((transformed, b"hilt"), (module / "tmp/kotlin-classes/debug", b"raw")):
+            root.mkdir(parents=True)
+            (root / "Entry.class").write_bytes(content)
+        missing = []
+        hits = {"Entry": {coverage.jacoco_id(transformed / "Entry.class")}}
+        coverage.stage_production_classes(self.root, {"Entry"}, hits, self.root / "out", missing)
+        self.assertFalse(missing)
+        self.assertEqual((self.root / "out/Entry.class").read_bytes(), b"hilt")
+
+    def test_jacoco_unions_only_identical_method_and_probe_order(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        fixture = Path(__file__).with_name("JacocoVariantFixture.java")
+        subprocess.run(["java", "-cp", str(cli), str(fixture), str(self.root)], check=True)
+        variants = {
+            name: (self.root / f"{name}.android", self.root / f"{name}.desktop")
+            for name in ("Equivalent", "Reordered", "Changed", "NonFinal")
+        }
+        execution = self.root / "variants.exec"
+        missing = []
+        merged = coverage.merge_jacoco_variants(cli, execution, variants, missing)
+        self.assertFalse(missing)
+        self.assertEqual(merged, {"Equivalent"})
+        info = coverage.run_cli(cli, "execinfo", str(execution))
+        self.assertRegex(info, r"2 of\s+2\s+Equivalent")
+        self.assertNotRegex(info, r"2 of\s+2\s+(Changed|Reordered|NonFinal)")

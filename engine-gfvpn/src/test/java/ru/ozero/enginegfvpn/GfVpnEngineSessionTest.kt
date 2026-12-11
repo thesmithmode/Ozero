@@ -14,8 +14,10 @@ import android.os.Message
 import android.os.Messenger
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
 import org.junit.After
@@ -56,6 +58,7 @@ class GfVpnEngineSessionTest {
     private var respond = true
     private var rejected = -1
     private var latency = 17L
+    private var sessionPort = 1080
 
     @Before
     fun setUp() {
@@ -81,7 +84,7 @@ class GfVpnEngineSessionTest {
                         putInt("requestId", request.arg1)
                         putBoolean("ok", request.what != rejected)
                         putString("error", "rejected")
-                        putInt("port", 1080)
+                        putInt("port", sessionPort)
                         putString("username", "user")
                         putString("password", "pass")
                         putLong("latencyMs", latency)
@@ -283,6 +286,73 @@ class GfVpnEngineSessionTest {
         assertNull(GfVpnCaptchaState.challenge.value)
         assertEquals(1, unbinds)
         assertEquals(1, requests.count { it == GfVpnProcessService.START })
+    }
+
+    @Test
+    fun `exit lookup fails closed when the session proxy disappears`() = runBlocking {
+        sessionPort = java.net.ServerSocket(0, 1, java.net.InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        attachSession()
+        assertEquals(ExitNodeStrategy.Unavailable("gfVPN exit IP lookup failed"), engine.exitNodeStrategy(0))
+        drain { engine.stop() }
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `readiness gives up after four failed route checks`() = runTest {
+        attachSession()
+        rejected = GfVpnProcessService.PROBE_TUN
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { engine.awaitReady() }
+        repeat(4) {
+            main.idle()
+            testScheduler.runCurrent()
+            testScheduler.advanceTimeBy(500)
+            testScheduler.runCurrent()
+        }
+        assertEquals(EnginePlugin.ReadyResult.Timeout("gfVPN route unavailable"), pending.await())
+        assertEquals(4, requests.count { it == GfVpnProcessService.PROBE_TUN })
+    }
+
+    @Test
+    fun `readiness stops retrying after its owning session disappears`() = runTest {
+        attachSession()
+        rejected = GfVpnProcessService.PROBE_TUN
+        val pending = async(start = CoroutineStart.UNDISPATCHED) { engine.awaitReady() }
+        main.idle()
+        testScheduler.runCurrent()
+        drain { engine.stop() }
+        assertEquals(EnginePlugin.ReadyResult.Timeout("gfVPN route unavailable"), pending.await())
+        assertEquals(1, requests.count { it == GfVpnProcessService.PROBE_TUN })
+    }
+
+    @Test
+    fun `manual challenge timeout prevents route probing`() = runTest {
+        attachSession()
+        challenge("http://localhost:1234/")
+        assertEquals(ProbeResult.Failure("gfVPN manual verification timed out"), engine.probe())
+        assertFalse(requests.contains(GfVpnProcessService.PROBE_TUN))
+    }
+
+    @Test
+    fun `cancelling probe and stop propagates cancellation and releases runtime`() = runBlocking {
+        attachSession()
+        respond = false
+        val probing = async(start = CoroutineStart.UNDISPATCHED) { engine.probe() }
+        main.idle()
+        probing.cancelAndJoin()
+        main.idle()
+        assertTrue(probing.isCancelled)
+        assertEquals(1, unbinds)
+        runtime = GfVpnRuntime(context)
+        respond = true
+        attachSession()
+        respond = false
+        val stopping = async(start = CoroutineStart.UNDISPATCHED) { engine.stop() }
+        main.idle()
+        stopping.cancelAndJoin()
+        main.idle()
+        assertTrue(stopping.isCancelled)
+        assertEquals(2, unbinds)
+        assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
     }
 
     private fun start(): CompletableFuture<GfVpnRuntime.Session> {
