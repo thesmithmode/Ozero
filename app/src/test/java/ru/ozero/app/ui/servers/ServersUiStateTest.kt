@@ -30,6 +30,37 @@ class ServersUiStateTest {
         assertTrue(content(entryId = "entry", exitId = "exit").canSave)
     }
 
+    @Test
+    fun `content handles empty server lists and ids missing from populated list`() {
+        val empty = ServersUiState.Content(emptyList(), entryId = null, exitId = null)
+        val missing = ServersUiState.Content(
+            servers = listOf(server("present")),
+            entryId = "missing-entry",
+            exitId = "missing-exit",
+        )
+
+        assertNull(empty.entry)
+        assertNull(empty.exit)
+        assertFalse(empty.canSave)
+        assertNull(missing.entry)
+        assertNull(missing.exit)
+        assertFalse(missing.canSave)
+    }
+
+    @Test
+    fun `canSave requires vless support on both selected servers`() {
+        val servers = listOf(
+            server("entry", protocol = "trojan"),
+            server("exit", protocol = "vless"),
+            server("vless-entry", protocol = "vless"),
+            server("trojan-exit", protocol = "trojan"),
+        )
+
+        assertFalse(ServersUiState.Content(servers, "entry", "exit").canSave)
+        assertFalse(ServersUiState.Content(servers, "vless-entry", "trojan-exit").canSave)
+        assertTrue(ServersUiState.Content(servers, "vless-entry", "exit").canSave)
+    }
+
     private fun content(entryId: String?, exitId: String?): ServersUiState.Content =
         ServersUiState.Content(
             servers = listOf(server("entry"), server("exit")),
@@ -37,13 +68,13 @@ class ServersUiStateTest {
             exitId = exitId,
         )
 
-    private fun server(id: String): ServerEntity =
+    private fun server(id: String, protocol: String = "vless"): ServerEntity =
         ServerEntity(
             id = id,
             country = "DE",
             role = "test",
-            protocol = "vless",
-            uri = "vless://$id",
+            protocol = protocol,
+            uri = "$protocol://$id",
             port = 443,
         )
 }
