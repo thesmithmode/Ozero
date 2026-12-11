@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -25,8 +26,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -573,4 +576,42 @@ class WarpProfileSettingsScreenTest {
             else -> error("Test profile must parse")
         },
     )
+
+    @Test
+    fun `draft survives a pending operation and preserves individual peer and interface fields`() = runComposeUiTest {
+        val calls = Calls()
+        val initial = State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped)
+        val update = render(initial, calls)
+        click("Переименовать")
+        onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        click("Изменить")
+        val fields = mapOf(
+            "name" to "Mobile", "priv" to "private", "pub" to "public", "addr4" to "192.0.2.1/32",
+            "addr6" to "2001:db8::1/128", "dns" to "192.0.2.53", "endpoint" to "192.0.2.2:443",
+            "peer_pub" to "peer", "keepalive" to "22", "jc" to "3", "jmin" to "10", "jmax" to "50",
+            "s1" to "7", "s2" to "9", "h1" to "11", "h2" to "12", "h3" to "13", "h4" to "14",
+        )
+        fields.forEach { (tag, value) ->
+            onNodeWithTag("warp_edit_$tag").performSemanticsAction(SemanticsActions.SetText) { setText ->
+                assertTrue(setText(AnnotatedString(value)))
+            }
+        }
+        update(initial.copy(snapshot = stopped.copy(operationPending = true)))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        assertTrue(calls.edits.isEmpty())
+        update(initial)
+        calls.acceptEdit = true
+        onNodeWithText("Сохранить").assertIsEnabled().performClick()
+        waitForIdle()
+        with(calls.edits.single()) {
+            assertEquals("a", slotId)
+            assertEquals(fields.values.toList(), listOf(
+                name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
+                jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
+            ))
+        }
+    }
 }
