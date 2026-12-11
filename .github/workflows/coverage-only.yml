@@ -423,10 +423,8 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-  desktop:
-    needs: windows-tests
-    if: ${{ !cancelled() }}
-    name: Desktop Kotlin line and branch coverage >= 95%
+  linux-tests:
+    name: Linux Desktop and shared routing UI tests
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -438,7 +436,46 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Stage sing-box Linux runtime for Desktop coverage tests
         run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
+      - name: Run Linux Desktop and shared routing UI tests
+        run: |
+          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
+            test :shared-routing-ui:jvmTest
+      - name: Upload Linux execution data, tested classes and test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-linux
+          path: |
+            desktop/build/jacoco/test.exec
+            shared-routing-ui/build/jacoco/jvmTest.exec
+            desktop/build/classes/**
+            shared-routing-ui/build/classes/**
+            desktop/build/test-results/**
+            shared-routing-ui/build/test-results/**
+            desktop/build/reports/tests/**
+            shared-routing-ui/build/reports/tests/**
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    needs: [linux-tests, windows-tests]
+    if: ${{ !cancelled() }}
+    name: Desktop Kotlin line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore Linux execution data, tested classes and test reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-jacoco-linux
       - name: Download Windows JaCoCo execution data
+        if: ${{ !cancelled() }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           pattern: desktop-jacoco-windows-*
@@ -457,11 +494,19 @@ jobs:
             fi
           done
           exit "$status"
-      - name: Run desktop Kotlin tests and enforce JaCoCo thresholds
+      - name: Verify Linux execution data and tested classes
+        if: ${{ !cancelled() }}
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          test -s shared-routing-ui/build/jacoco/jvmTest.exec
+          for classes in desktop/build/classes/kotlin/main shared-routing-ui/build/classes/kotlin/jvm/main; do
+            test -n "$(find "$classes" -type f -name '*.class' -print -quit)"
+          done
+      - name: Generate the combined Desktop report and enforce JaCoCo thresholds
         if: ${{ !cancelled() }}
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
-            test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
       - name: Print Desktop line and branch percentages from JaCoCo XML
         if: always()
         run: |
@@ -481,7 +526,7 @@ jobs:
                   values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
               print(f"{report}: {', '.join(values)}")
           if not reports:
-              print("No Desktop JaCoCo XML reports found")
+              raise SystemExit("No Desktop JaCoCo XML reports found")
           PY
       - name: Upload Desktop JaCoCo and test reports
         if: always()
