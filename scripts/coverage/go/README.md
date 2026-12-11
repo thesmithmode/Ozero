@@ -12,7 +12,15 @@ For each helper it creates a fresh temporary module with instrumented source,
 a recorder and the adjacent test files. Each test process writes its first
 hit for each probe before returning from that probe, including in child
 processes that later call os.Exit. Tests run without the test result cache.
-Only a successful run with hits from both helpers produces a new report.
+Both helpers are attempted independently. Only a successful run with hits
+from both helpers sets `complete` to true and populates `files`.
+
+On failure the collector exits nonzero and writes a diagnostic report with
+`complete: false`, an empty `files` array and a `failures` map keyed by path.
+Valid measurements, including hits recorded before a test failure, appear
+in `partial_files` for diagnosis only. Targets with missing or corrupt probe
+logs contribute no measurements. The aggregate coverage check rejects the
+empty `files` array even if both targets recorded some hits.
 
 Each entry in `files` has a repository-relative `path`, a `lines` map
 keyed by original line number and a `branches` map keyed by original
