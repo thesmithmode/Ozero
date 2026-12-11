@@ -32,10 +32,6 @@ class BootReceiver : BroadcastReceiver() {
     internal var coroutineExceptionHandler: CoroutineExceptionHandler? = null
 
     override fun onReceive(context: Context, intent: Intent) {
-        handleReceive(context, intent)
-    }
-
-    internal fun handleReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val pendingResult = goAsync()
         CoroutineScope(coroutineDispatcher + (coroutineExceptionHandler ?: EmptyCoroutineContext)).launch {
