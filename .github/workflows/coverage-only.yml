@@ -19,6 +19,18 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
 
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+
+      - name: Run Linux helper tests and enforce branch coverage
+        run: |
+          set -o pipefail
+          python -m pip install coverage==7.6.12
+          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' \
+            -m unittest discover -s desktop/tests -p 'test_*.py'
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
         with:
           distribution: temurin
@@ -76,7 +88,6 @@ jobs:
             :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification \
             :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification \
             :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification \
-            :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification \
             :core-storage:testDebugUnitTest :core-storage:jacocoTestReport :core-storage:jacocoTestCoverageVerification \
             :core-backup:testDebugUnitTest :core-backup:jacocoTestReport :core-backup:jacocoTestCoverageVerification \
             :engines-core:testDebugUnitTest :engines-core:jacocoTestReport :engines-core:jacocoTestCoverageVerification \
@@ -93,8 +104,18 @@ jobs:
             :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification \
             :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification \
             :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification \
-            :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification \
-            :shared-routing-ui:jvmTest :desktop:test :desktop:jacocoTestReport :desktop:jacocoTestCoverageVerification
+            :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification
+
+      - name: Run gfVPN tests and coverage in SDK-free mode
+        run: |
+          ./gradlew --continue --max-workers=3 --console=plain --stacktrace \
+            -Pozero.gfvpn.unitTestsOnly=true \
+            :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification
+
+      - name: Run desktop Kotlin tests and coverage
+        run: |
+          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
+            test :shared-routing-ui:jvmTest jacocoTestReport jacocoTestCoverageVerification
 
       - name: Upload JaCoCo reports
         if: always()

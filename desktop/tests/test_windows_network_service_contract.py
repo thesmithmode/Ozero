@@ -711,7 +711,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         ]
 
         self.assertIn('requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)', route_query)
-        self.assertIn('requestObserverSnapshot(\n            "SERVICES"', service_query)
+        self.assertRegex(
+            service_query,
+            r'if \(observerDirectory == null\) \{\s*requestObserverSnapshot\("SERVICES", names\)\s*\}'
+            r'\s*else \{\s*requestObserverSnapshotAt\(observerDirectory, "SERVICES", names\)\s*\}',
+        )
         self.assertNotIn('"ROUTES", WindowsAmneziaWarpServiceIdentity', service_query)
         self.assertIn('operationName == "ROUTES"', smoke)
         self.assertIn('operation.takeIf { it == "ROUTES" || it == "SERVICES" }', smoke)
@@ -725,7 +729,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         observer_script = (ROOT / "desktop/tests/Invoke-WindowsRouteObserver.ps1").read_text(encoding="utf-8")
         self.assertIn('requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)', smoke)
-        self.assertIn('requestObserverSnapshot(\n            "SERVICES"', smoke)
+        self.assertRegex(
+            smoke,
+            r'if \(observerDirectory == null\) \{\s*requestObserverSnapshot\("SERVICES", names\)\s*\}'
+            r'\s*else \{\s*requestObserverSnapshotAt\(observerDirectory, "SERVICES", names\)\s*\}',
+        )
         self.assertIn('TimeUnit.SECONDS.toNanos(20)', smoke)
         self.assertIn('Files.move(requestTemp, request, ATOMIC_MOVE)', smoke)
         self.assertIn('fields.size == ROUTE_FIELD_COUNT', smoke)
@@ -949,8 +957,10 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("startup-stage.txt", trace)
         self.assertIn("service-diagnostics.log", trace)
         self.assertIn("win32Error=$waitError", client)
-        healthcheck = main[main.index('if (args.contentEquals(arrayOf("--windows-network-service-healthcheck")))'):]
-        failure_branch = healthcheck[healthcheck.index("catch (failure: Throwable)"):healthcheck.index("val isWindows")]
+        healthcheck = main[main.index("DesktopCliCommand.WINDOWS_NETWORK_SERVICE_HEALTHCHECK ->"):]
+        failure_branch = healthcheck[
+            healthcheck.index("catch (failure: Throwable)"):healthcheck.index("null -> Unit")
+        ]
         self.assertIn("DesktopApplicationExceptionLogging.recordCaught", failure_branch)
         self.assertIn("kotlin.system.exitProcess(1)", failure_branch)
         self.assertIn("name: Upload Windows health RPC diagnostics", workflow)
