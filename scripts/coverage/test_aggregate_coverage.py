@@ -2,6 +2,7 @@ import gzip
 import json
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 from collections import defaultdict
 from pathlib import Path
@@ -175,3 +176,60 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(coverage.check_totals(lines, {}), 1)
         lines[0] = [False]
         self.assertEqual(coverage.check_totals(lines, branches), 1)
+
+    def test_jacoco_stages_only_executed_variant_and_rejects_lost_hits(self):
+        for group in ("android", "desktop"):
+            file = self.root / f"coverage-{group}/build/classes/kotlin/main/pkg/Foo.class"
+            file.parent.mkdir(parents=True)
+            file.write_bytes(group.encode() if group == "android" else b"123456789")
+        self.assertEqual(coverage.jacoco_id(file), "46a5a9388a5beffe")
+        output = self.root / "staged"
+        missing = []
+        for ids in (set(), {"46a5a9388a5beffe"}):
+            coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
+            self.assertFalse(missing)
+        self.assertEqual((output / "pkg/Foo.class").read_bytes(), file.read_bytes())
+        for ids in ({"bad"}, {"bad", "46a5a9388a5beffe"}):
+            missing = []
+            coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
+            self.assertIn("incompatible", missing[0])
+
+    @patch.object(coverage, "run_cli")
+    def test_jacoco_checks_raw_production_hits_per_platform(self, cli):
+        cli.side_effect = [
+            "1111111111111111  1 of 10 pkg/Foo\n2222222222222222 0 of 10 pkg/Foo",
+            "3333333333333333  2 of  5 pkg/Test",
+            "4444444444444444  2 of  5 pkg/Foo",
+        ]
+        inputs = [(label, Path(label), {"pkg/Foo"}) for label in ("Linux", "Windows", "Android")]
+        missing = []
+        hits = coverage.production_hits(Path("cli"), inputs, missing)
+        self.assertEqual(hits, {"pkg/Foo": {"1111111111111111", "4444444444444444"}})
+        self.assertEqual(missing, ["JaCoCo Windows: no production hits"])
+
+    def test_jacoco_rejects_missing_lines_and_lost_branches_with_same_class_names(self):
+        source = self.root / "source.xml"
+        merged = self.root / "merged.xml"
+        xml = """<report><package name="pkg"><class name="pkg/Foo">
+            <counter type="LINE" missed="0" covered="1"/></class>
+            <sourcefile name="Foo.kt"><line nr="2" ci="3" cb="1" mb="1"/></sourcefile>
+            </package></report>"""
+        source.write_text(xml)
+        for before, after in [('nr="2"', 'nr="3"'), ('cb="1"', 'cb="0"'), ('covered="1"', 'covered="0"')]:
+            merged.write_text(xml.replace(before, after))
+            missing = []
+            coverage.verify_jacoco_reports([source], merged, missing)
+            self.assertTrue(missing)
+        merged.write_text(xml.replace('cb="1" mb="1"', 'cb="2" mb="0"'))
+        missing = []
+        coverage.verify_jacoco_reports([source], merged, missing)
+        self.assertFalse(missing)
+
+    def test_jacoco_class_without_line_or_branch_denominator_does_not_require_ids(self):
+        report = self.root / "source.xml"
+        report.write_text("""<report><package name="pkg">
+            <class name="A"><counter type="LINE" missed="0" covered="1"/></class>
+            <class name="B"><counter type="BRANCH" missed="1" covered="0"/></class>
+            <class name="C"><counter type="INSTRUCTION" missed="0" covered="1"/></class>
+            </package></report>""")
+        self.assertEqual(coverage.jacoco_classes(report), ({"A", "B", "C"}, {"A", "B"}, {"A"}))
