@@ -202,9 +202,13 @@ internal class WindowsHevTunnelServiceBackend(
         val process = ProcessBuilder(
             icacls.toString(), directory.toAbsolutePath().toString(), *arguments,
         ).redirectErrorStream(true).start()
-        val output = process.inputStream.use { it.readBytes() }.toString(StandardCharsets.UTF_8)
-        check(process.waitFor(10, TimeUnit.SECONDS) && process.exitValue() == 0) {
-            "$failureMessage: ${output.take(1024)}"
+        val result = awaitWindowsCommand(process, 10_000)
+        check(result.completed && result.terminated && result.exitCode == 0) {
+            when {
+                !result.terminated -> "$failureMessage: process remained alive after forced termination"
+                !result.completed -> "$failureMessage: process timed out"
+                else -> "$failureMessage: ${result.output}"
+            }
         }
     }
 
@@ -284,3 +288,74 @@ internal class WindowsHevTunnelServiceBackend(
         const val FILE_ATTRIBUTE_REPARSE_POINT = 0x400
     }
 }
+
+internal data class WindowsCommandResult(
+    val completed: Boolean,
+    val terminated: Boolean,
+    val exitCode: Int?,
+    val output: String,
+)
+
+internal fun awaitWindowsCommand(process: Process, timeoutMillis: Long): WindowsCommandResult {
+    require(timeoutMillis > 0) { "Process timeout must be positive" }
+    val capturedOutput = ByteArrayOutputStream()
+    val outputReader = Thread({
+        runCatching {
+            process.inputStream.use { input ->
+                val buffer = ByteArray(8_192)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    val remaining = MAX_WINDOWS_COMMAND_OUTPUT_BYTES - capturedOutput.size()
+                    if (remaining > 0) capturedOutput.write(buffer, 0, minOf(count, remaining))
+                }
+            }
+        }
+    }, "ozero-windows-command-output").apply {
+        isDaemon = true
+        start()
+    }
+    val completed = try {
+        process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
+    } catch (interrupted: InterruptedException) {
+        forceStopWindowsCommand(process)
+        runCatching { process.inputStream.close() }
+        outputReader.interrupt()
+        Thread.currentThread().interrupt()
+        throw interrupted
+    }
+    val terminated = if (completed) {
+        !process.isAlive
+    } else {
+        forceStopWindowsCommand(process)
+    }
+    try {
+        outputReader.join(if (completed) 1_000 else 100)
+    } catch (interrupted: InterruptedException) {
+        process.destroyForcibly()
+        runCatching { process.inputStream.close() }
+        outputReader.interrupt()
+        Thread.currentThread().interrupt()
+        throw interrupted
+    }
+    if (outputReader.isAlive) {
+        runCatching { process.inputStream.close() }
+        outputReader.interrupt()
+    }
+    val exitCode = if (completed) runCatching { process.exitValue() }.getOrNull() else null
+    return WindowsCommandResult(
+        completed = completed,
+        terminated = terminated,
+        exitCode = exitCode,
+        output = capturedOutput.toString(StandardCharsets.UTF_8).take(MAX_WINDOWS_COMMAND_OUTPUT_BYTES),
+    )
+}
+
+private fun forceStopWindowsCommand(process: Process): Boolean {
+    runCatching { process.destroyForcibly() }
+    runCatching { process.waitFor(FORCE_STOP_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS) }
+    return !process.isAlive
+}
+
+private const val MAX_WINDOWS_COMMAND_OUTPUT_BYTES = 1_024
+private const val FORCE_STOP_TIMEOUT_MILLIS = 1_000L

@@ -20,6 +20,7 @@ internal class UrnetworkPacketTunnelBridge(
 ) : AutoCloseable {
     private val running = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
+    private val started = AtomicBoolean(false)
     private var receiveSubscription: AutoCloseable? = null
     private var senderThread: Thread? = null
     private val failure = CompletableFuture<Throwable>()
@@ -28,7 +29,10 @@ internal class UrnetworkPacketTunnelBridge(
         require(pollIntervalMillis in 1L..MAX_POLL_INTERVAL_MILLIS) { "Invalid packet bridge polling interval" }
     }
 
+    @Synchronized
     fun start(): CompletableFuture<Throwable> {
+        check(!closed.get()) { "URnetwork packet bridge is already closed" }
+        check(started.compareAndSet(false, true)) { "URnetwork packet bridge can only be started once" }
         check(running.compareAndSet(false, true)) { "URnetwork packet bridge is already running" }
         try {
             receiveSubscription = sdkPort.subscribe { batch ->
@@ -56,6 +60,7 @@ internal class UrnetworkPacketTunnelBridge(
         senderThread?.isAlive == true &&
         receiveSubscription != null
 
+    @Synchronized
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
         running.set(false)

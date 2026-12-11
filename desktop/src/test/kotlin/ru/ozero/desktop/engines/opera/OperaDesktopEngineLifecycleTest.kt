@@ -48,10 +48,10 @@ class OperaDesktopEngineLifecycleTest {
     @Test
     fun `rejects ready endpoint after process exits during probe`() {
         val process = FakeProcess()
-        val runtime = fakeRuntime(process) {
+        val runtime = fakeRuntime(process, socksReady = {
             process.finish(1)
             true
-        }
+        })
 
         assertThrows(IllegalStateException::class.java) { engine(runtime).start("{}") }
 
@@ -71,6 +71,99 @@ class OperaDesktopEngineLifecycleTest {
         assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
     }
 
+    @Test
+    fun `default command binds loopback and uses configured fastest selection without discovery file`() {
+        val process = FakeProcess()
+        var command: List<String>? = null
+        val runtime = fakeRuntime(
+            process,
+            socksReady = { true },
+            onLaunch = { launched, _ -> command = launched },
+        )
+
+        engine(runtime).start("{}").close()
+
+        val arguments = requireNotNull(command)
+        assertTrue(arguments.containsAll(listOf("-bind-address", "127.0.0.1:43123", "-socks-mode")))
+        assertTrue(arguments.containsAll(listOf("-country", "EU", "-server-selection", "fastest")))
+        assertFalse(arguments.contains("-bootstrap-dns"))
+        assertFalse(arguments.contains("-discover-csv"))
+    }
+
+    @Test
+    fun `custom server writes discovery csv and alternate bootstrap arguments`() {
+        val process = FakeProcess()
+        var command: List<String>? = null
+        val runtime = fakeRuntime(
+            process,
+            socksReady = { true },
+            onLaunch = { launched, _ -> command = launched },
+        )
+        val config = """
+            {
+              "region":"AS",
+              "selection":"random",
+              "alternateBootstrap":true,
+              "serverAddress":"vpn.example,198.51.100.8:443"
+            }
+        """.trimIndent()
+        val session = engine(runtime).start(config)
+
+        val arguments = requireNotNull(command)
+        assertTrue(arguments.containsAll(listOf("-country", "AS", "-server-selection", "first")))
+        assertTrue(arguments.contains("-bootstrap-dns"))
+        assertTrue(arguments.contains("https://example.com/"))
+        val csvPath = Path.of(arguments[arguments.indexOf("-discover-csv") + 1])
+        assertEquals(
+            "country_code,host,ip_address,port\nAS,vpn.example,198.51.100.8,443\n",
+            Files.readString(csvPath),
+        )
+        assertTrue(Files.exists(csvPath))
+
+        session.close()
+
+        assertFalse(Files.exists(csvPath))
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `unsupported runtime is rejected before creating session files`() {
+        val process = FakeProcess()
+        val runtime = fakeRuntime(process, socksReady = { true }, supported = false)
+
+        assertThrows(IllegalArgumentException::class.java) { engine(runtime).start("{}") }
+
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+        assertEquals(0, process.destroyCalls)
+    }
+
+    @Test
+    fun `port reservation failure cleans the created working directory`() {
+        val process = FakeProcess()
+        val runtime = fakeRuntime(process, socksReady = { true }, reservePort = { error("no free port") })
+
+        assertThrows(IllegalStateException::class.java) { engine(runtime).start("{}") }
+
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `launch failure removes pinned server csv and working directory`() {
+        val process = FakeProcess()
+        val runtime = fakeRuntime(
+            process,
+            socksReady = { true },
+            launchFailure = IllegalStateException("launcher unavailable"),
+        )
+
+        assertThrows(IllegalStateException::class.java) {
+            engine(runtime).start("""{"serverAddress":"vpn.example,198.51.100.8:443"}""")
+        }
+
+        assertTrue(Files.list(workingRoot()).use { it.findAny().isEmpty })
+        assertEquals(0, process.destroyCalls)
+    }
+
     private fun engine(runtime: OperaDesktopRuntime, startupTimeoutMs: Long = 250): OperaDesktopEngine {
         val binary = Files.createFile(directory.resolve("opera-proxy"))
         return OperaDesktopEngine(binary, workingRoot(), startupTimeoutMs, runtime)
@@ -78,9 +171,20 @@ class OperaDesktopEngineLifecycleTest {
 
     private fun workingRoot(): Path = directory.resolve("runtime-data").also { Files.createDirectories(it) }
 
-    private fun fakeRuntime(process: FakeProcess, socksReady: (Int) -> Boolean) = OperaDesktopRuntime(
-        launch = { _, _ -> process },
-        reserveEphemeralPort = { 43123 },
+    private fun fakeRuntime(
+        process: FakeProcess,
+        socksReady: (Int) -> Boolean,
+        onLaunch: (List<String>, Path) -> Unit = { _, _ -> },
+        supported: Boolean = true,
+        reservePort: () -> Int = { 43123 },
+        launchFailure: Exception? = null,
+    ) = OperaDesktopRuntime(
+        launch = { command, workDir ->
+            onLaunch(command, workDir)
+            launchFailure?.let { throw it }
+            process
+        },
+        reserveEphemeralPort = reservePort,
         isSocks5Ready = socksReady,
         nanoTime = { clockNanos },
         sleep = { millis -> clockNanos += TimeUnit.MILLISECONDS.toNanos(millis) },
@@ -89,7 +193,7 @@ class OperaDesktopEngineLifecycleTest {
             check(!running.isAlive)
         },
         isWindows = { true },
-        isSupportedPlatform = { true },
+        isSupportedPlatform = { supported },
     )
 
     private var clockNanos = 0L

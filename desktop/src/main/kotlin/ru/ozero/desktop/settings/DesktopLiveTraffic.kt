@@ -131,7 +131,7 @@ private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 
 fun formatTrafficTotal(bytes: Long): String {
     if (bytes == 0L) return "0 B"
-    val absBytes = abs(bytes).toDouble()
+    val absBytes = abs(bytes.toDouble())
     if (absBytes < 1024.0) return "$bytes B"
     var value = absBytes
     var unit = 0

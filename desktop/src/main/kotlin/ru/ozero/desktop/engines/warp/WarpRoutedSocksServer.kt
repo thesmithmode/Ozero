@@ -58,6 +58,8 @@ internal data class WarpRoutedSocksEndpoint(
             .put(TELEGRAM_WARP_SOCKS_PASSWORD, password)
             .toString()
 
+    override fun toString(): String = "WarpRoutedSocksEndpoint(<redacted>)"
+
     private companion object {
         const val LOOPBACK_HOST = "127.0.0.1"
         const val TELEGRAM_WARP_SOCKS_PORT = "warpSocksPort"

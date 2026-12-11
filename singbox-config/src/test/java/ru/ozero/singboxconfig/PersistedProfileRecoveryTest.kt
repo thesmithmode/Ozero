@@ -126,10 +126,14 @@ class PersistedProfileRecoveryTest {
     fun `candidate selection distinguishes missing matching protocol from unsupported matching profile`() {
         val onlyVless = listOf(candidate(BeanBlobSchema.CURRENT_RAW_V2, validVless("198.51.100.24")))
         val mismatch = PersistedProfileRecovery.recoverCandidates(onlyVless, PersistedProtocol.VMESS.id)
-        val unsupported = PersistedProfileRecovery.recoverCandidates(
-            listOf(candidate(BeanBlobSchema.CURRENT_RAW_V2, validVless("198.51.100.25").apply {
+        val unsupportedCandidate = candidate(
+            BeanBlobSchema.CURRENT_RAW_V2,
+            validVless("198.51.100.25").apply {
                 type = "splithttp"
-            })),
+            },
+        )
+        val unsupported = PersistedProfileRecovery.recoverCandidates(
+            listOf(unsupportedCandidate),
             PersistedProtocol.VLESS.id,
         )
 

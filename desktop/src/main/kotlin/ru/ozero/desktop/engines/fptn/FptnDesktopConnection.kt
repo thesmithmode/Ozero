@@ -648,7 +648,10 @@ class FptnDesktopConnection(
         private const val TUN_MONITOR_INTERVAL_MS = 500L
         private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
         private val NO_ROUTE_LEASE = AutoCloseable {}
-        private val SNI_PATTERN = Regex("[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?")
+        private val SNI_PATTERN = Regex(
+            "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+                "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
+        )
         private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
     }
 }

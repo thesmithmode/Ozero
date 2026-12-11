@@ -1,6 +1,10 @@
 package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotEquals
@@ -48,6 +52,26 @@ class DesktopVpnApiTest {
     }
 
     @Test
+    fun `SOCKS credentials cover byte boundaries and control code point classes`() {
+        val acceptedValues = listOf("a".repeat(255), "é".repeat(127) + "a")
+        val rejectedValues = listOf("a".repeat(256), "é".repeat(128))
+        val controlValues = listOf("\u0000", "\u001f", "\u007f", "\u0085", "\u2028", "\u2029")
+
+        acceptedValues.forEach { value ->
+            assertEquals(value, SocksCredentials(value, "p").username)
+            assertEquals(value, SocksCredentials("u", value).password)
+        }
+        rejectedValues.forEach { value ->
+            assertThrows(IllegalArgumentException::class.java) { SocksCredentials(value, "p") }
+            assertThrows(IllegalArgumentException::class.java) { SocksCredentials("u", value) }
+        }
+        controlValues.forEach { value ->
+            assertThrows(IllegalArgumentException::class.java) { SocksCredentials("u$value", "p") }
+            assertThrows(IllegalArgumentException::class.java) { SocksCredentials("u", "p$value") }
+        }
+    }
+
+    @Test
     fun `SOCKS credentials compare by value and redact secrets from diagnostics`() {
         val first = SocksCredentials("user", "secret")
         val same = SocksCredentials("user", "secret")
@@ -74,6 +98,30 @@ class DesktopVpnApiTest {
         session.close()
 
         assertEquals(2, closeAttempts)
+    }
+
+    @Test
+    fun `concurrent proxy close calls release the engine exactly once`() {
+        val closeCalls = AtomicInteger()
+        val session = ProxyEngineSession("127.0.0.1", 1080) { closeCalls.incrementAndGet() }
+        val callers = Executors.newFixedThreadPool(8)
+        val ready = CountDownLatch(8)
+        val release = CountDownLatch(1)
+        try {
+            val closeTasks = (0 until 8).map {
+                callers.submit {
+                    ready.countDown()
+                    check(release.await(2, TimeUnit.SECONDS))
+                    session.close()
+                }
+            }
+            assertTrue(ready.await(2, TimeUnit.SECONDS))
+            release.countDown()
+            closeTasks.forEach { it.get(2, TimeUnit.SECONDS) }
+            assertEquals(1, closeCalls.get())
+        } finally {
+            callers.shutdownNow()
+        }
     }
 
     @Test

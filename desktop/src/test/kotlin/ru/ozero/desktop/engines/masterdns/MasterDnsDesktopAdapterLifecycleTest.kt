@@ -39,6 +39,22 @@ class MasterDnsDesktopAdapterLifecycleTest {
     }
 
     @Test
+    fun `adapter rejects invalid readiness settings at construction`() {
+        val workRoot = directory.resolve("masterdns-work")
+        val launcher: (Path, Path, Path, Path) -> Process = { _, _, _, _ -> FakeProcess(true) }
+
+        listOf<() -> MasterDnsDesktopAdapter>(
+            { createAdapter(workRoot, startupTimeoutMillis = 0, processLauncher = launcher) },
+            { createAdapter(workRoot, readinessHost = " ", processLauncher = launcher) },
+            { createAdapter(workRoot, readinessPort = 0, processLauncher = launcher) },
+            { createAdapter(workRoot, readinessPort = 65_536, processLauncher = launcher) },
+            { createAdapter(workRoot, connectTimeoutMillis = 0, processLauncher = launcher) },
+        ).forEach { construct ->
+            assertThrows(IllegalArgumentException::class.java) { construct() }
+        }
+    }
+
+    @Test
     fun `readiness timeout forcibly stops child and removes private files`() {
         val workRoot = directory.resolve("masterdns-work")
         val child = FakeProcess(cooperativeStop = false)
@@ -411,24 +427,27 @@ class MasterDnsDesktopAdapterLifecycleTest {
                 error("Invalid JSON must not launch the client")
             },
         )
+        val executableField = "\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\""
+        val wrongExecutableField = "\"executable\":\"${directory.resolve("other-client")}\""
+        val controlPayload = "x\u0001"
         val invalidPayloads = listOf(
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\",\"extra\":true}",
-            "{\"configToml\":\"x\",\"configToml\":\"y\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":018000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":2147483648,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"} trailing",
-            "{\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000}",
-            "{\"configToml\":\"x\",\"resolvers\":[1],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\\q\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\u0001\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\\u12ZZ\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${jsonEscaped(adapterExecutable().toString())}\"}",
-            "{\"configToml\":\"x\\u12",
-            "{\"configToml\":\"x\\",
+            """{"configToml":"x","resolvers":[],"socksPort":18000,$executableField,"extra":true}""",
+            """{"configToml":"x","configToml":"y","resolvers":[],"socksPort":18000,$executableField}""",
+            """{"configToml":"x","resolvers":[],"socksPort":018000,$executableField}""",
+            """{"configToml":"x","resolvers":[],"socksPort":2147483648,$executableField}""",
+            """{"configToml":"x","resolvers":[],"socksPort":18000,$executableField} trailing""",
+            """{"resolvers":[],"socksPort":18000,$executableField}""",
+            """{"configToml":"x","socksPort":18000,$executableField}""",
+            """{"configToml":"x","resolvers":[],$executableField}""",
+            """{"configToml":"x","resolvers":[],"socksPort":18000}""",
+            """{"configToml":"x","resolvers":[1],"socksPort":18000,$executableField}""",
+            """{"configToml":"x\q","resolvers":[],"socksPort":18000,$executableField}""",
+            """{"configToml":"$controlPayload","resolvers":[],"socksPort":18000,$executableField}""",
+            """{"configToml":"x\u12ZZ","resolvers":[],"socksPort":18000,$executableField}""",
+            """{"configToml":"x\u12""",
+            """{"configToml":"x\""",
             "not a JSON object",
-            "{\"configToml\":\"x\",\"resolvers\":[],\"socksPort\":18000,\"executable\":\"${directory.resolve("other-client")}\"}",
+            """{"configToml":"x","resolvers":[],"socksPort":18000,$wrongExecutableField}""",
         )
 
         invalidPayloads.forEach { payload ->
@@ -463,9 +482,17 @@ class MasterDnsDesktopAdapterLifecycleTest {
                 true
             },
         )
+        val configToml = """
+            ENCRYPTION_KEY = "safe"
+            EXTRA = "a/b\c!"
+            listen_ip = "0.0.0.0"
+            LISTEN_PORT = 9
+            LOCAL_DNS_ENABLED = true
+            OZERO_READINESS_HOST = "invalid"
+        """.trimIndent()
         val payload = """
             {
-              "configToml":"ENCRYPTION_KEY = \"safe\"\nEXTRA = \"a\/b\\c\u0021\"\nlisten_ip = \"0.0.0.0\"\nLISTEN_PORT = 9\nLOCAL_DNS_ENABLED = true\nOZERO_READINESS_HOST = \"invalid\"",
+              "configToml":"${jsonEscaped(configToml)}",
               "resolvers":["1.1.1.1","2001:4860:4860::8888"],
               "socksPort":18000,
               "executable":"${jsonEscaped(adapterExecutable().toString())}"
@@ -498,6 +525,9 @@ class MasterDnsDesktopAdapterLifecycleTest {
     private fun createAdapter(
         workRoot: Path,
         startupTimeoutMillis: Long = 1_000,
+        readinessHost: String = "1.1.1.1",
+        readinessPort: Int = 443,
+        connectTimeoutMillis: Int = 3_000,
         processLauncher: (Path, Path, Path, Path) -> Process,
         readinessProbe: (String, Int, String, Int, Int) -> Boolean = { _, _, _, _, _ -> false },
         nanoTime: () -> Long = System::nanoTime,
@@ -523,6 +553,9 @@ class MasterDnsDesktopAdapterLifecycleTest {
             executable = executable,
             privateWorkRoot = workRoot,
             startupTimeoutMillis = startupTimeoutMillis,
+            readinessHost = readinessHost,
+            readinessPort = readinessPort,
+            connectTimeoutMillis = connectTimeoutMillis,
             processLauncher = processLauncher,
             readinessProbe = readinessProbe,
             nanoTime = nanoTime,
@@ -545,7 +578,22 @@ class MasterDnsDesktopAdapterLifecycleTest {
         .put("executable", adapterExecutable().toAbsolutePath().toString())
         .toString()
 
-    private fun jsonEscaped(value: String): String = value.replace("\\", "\\\\").replace("\"", "\\\"")
+    private fun jsonEscaped(value: String): String = buildString(value.length) {
+        value.forEach { character ->
+            when (character) {
+                '\\' -> append("\\\\")
+                '"' -> append("\\\"")
+                '\n' -> append("\\n")
+                '\r' -> append("\\r")
+                '\t' -> append("\\t")
+                else -> if (character.code < 0x20) {
+                    append("\\u%04x".format(character.code))
+                } else {
+                    append(character)
+                }
+            }
+        }
+    }
 
     private fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
 

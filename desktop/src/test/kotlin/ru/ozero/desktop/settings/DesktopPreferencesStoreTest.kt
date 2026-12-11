@@ -12,6 +12,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardOpenOption
 import java.util.Properties
+import java.util.prefs.Preferences
 
 class DesktopPreferencesStoreTest {
     @TempDir
@@ -294,6 +295,43 @@ class DesktopPreferencesStoreTest {
 
         assertEquals(DesktopUserPreferences(), loaded)
         assertEquals(malformedContents, Files.readString(settingsFile))
+    }
+
+    @Test
+    fun migratesLegacyModeAndClearsLegacyKey() {
+        val settingsFile = temporaryDirectory.resolve("migrated-preferences.properties")
+        val legacy = Preferences.userRoot().node("ru/ozero/desktop")
+        val previous = legacy.get("app_mode", null)
+        try {
+            legacy.put("app_mode", DesktopAppMode.EXPERT.name)
+            val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
+
+            assertEquals(DesktopAppMode.EXPERT, loaded.appMode)
+            assertEquals(loaded, DesktopPreferencesStore(settingsFile).load())
+            assertEquals(null, legacy.get("app_mode", null))
+        } finally {
+            if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
+            legacy.flush()
+        }
+    }
+
+    @Test
+    fun existingFileModeWinsOverLegacyValueAndClearsIt() {
+        val settingsFile = temporaryDirectory.resolve("existing-mode.properties")
+        val legacy = Preferences.userRoot().node("ru/ozero/desktop")
+        val previous = legacy.get("app_mode", null)
+        try {
+            DesktopPreferencesStore(settingsFile).save(DesktopUserPreferences(appMode = DesktopAppMode.SIMPLE))
+            legacy.put("app_mode", DesktopAppMode.EXPERT.name)
+
+            val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
+
+            assertEquals(DesktopAppMode.SIMPLE, loaded.appMode)
+            assertEquals(null, legacy.get("app_mode", null))
+        } finally {
+            if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
+            legacy.flush()
+        }
     }
 
     @Test

@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import ru.ozero.desktop.DesktopUiText
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 sealed interface DesktopWarpProfileResult {
@@ -40,8 +41,62 @@ class DesktopWarpProfile private constructor(
             }
             val parsed = WarpConfParser.parse(text).getOrNull()
                 ?: return DesktopWarpProfileResult.InvalidProfile
+            if (!validInterfaceAddresses(parsed) || !validPeerEndpoint(parsed.peerEndpoint)) {
+                return DesktopWarpProfileResult.InvalidProfile
+            }
             return DesktopWarpProfileResult.Parsed(DesktopWarpProfile(parsed, text))
         }
+
+        private fun validInterfaceAddresses(config: WarpConfig): Boolean {
+            val addresses = listOf(config.interfaceAddressV4, config.interfaceAddressV6).filter(String::isNotBlank)
+            return addresses.isNotEmpty() &&
+                addresses.all { address ->
+                    try {
+                        RouteInputs.addressPrefix(address)
+                        true
+                    } catch (_: IllegalArgumentException) {
+                        false
+                    }
+                }
+        }
+
+        private fun validPeerEndpoint(value: String): Boolean = try {
+            require(
+                value.isNotBlank() &&
+                    value == value.trim() &&
+                    value.none { it.isISOControl() || it.isWhitespace() },
+            )
+            val host: String
+            val portText: String
+            if (value.startsWith('[')) {
+                val closingBracket = value.indexOf(']')
+                require(closingBracket > 1 && value.getOrNull(closingBracket + 1) == ':')
+                host = value.substring(1, closingBracket)
+                portText = value.substring(closingBracket + 2)
+                require(RouteInputs.ip(host).family == 6)
+            } else {
+                require(value.count { it == ':' } == 1)
+                host = value.substringBeforeLast(':')
+                portText = value.substringAfterLast(':')
+                require(host.isNotBlank())
+                if (host.all { it.isDigit() || it == '.' }) {
+                    RouteInputs.ip(host)
+                } else {
+                    require(isValidHostname(host))
+                }
+            }
+            require(portText.toIntOrNull()?.let { it in 1..65_535 } == true)
+            true
+        } catch (_: IllegalArgumentException) {
+            false
+        }
+
+        private fun isValidHostname(value: String): Boolean {
+            val hostname = value.removeSuffix(".")
+            return hostname.length in 1..253 && hostname.split('.').all { HOST_LABEL.matches(it) }
+        }
+
+        private val HOST_LABEL = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
     }
 }
 

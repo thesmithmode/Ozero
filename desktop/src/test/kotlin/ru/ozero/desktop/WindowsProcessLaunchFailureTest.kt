@@ -100,6 +100,7 @@ class WindowsProcessLaunchFailureTest {
     private class CyclicIOException : IOException() {
         var next: Throwable? = null
 
-        override fun getCause(): Throwable? = next
+        override val cause: Throwable?
+            get() = next
     }
 }

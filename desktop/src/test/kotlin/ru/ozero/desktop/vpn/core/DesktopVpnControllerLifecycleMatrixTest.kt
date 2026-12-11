@@ -35,7 +35,7 @@ class DesktopVpnControllerLifecycleMatrixTest {
             events,
         )
         assertEquals(null, fixture.controller.failure)
-        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.closeAndState())
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.closeAndState())
     }
 
     @Test

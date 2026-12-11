@@ -142,6 +142,7 @@ class DesktopLinuxTrafficSamplerTest {
         val invalidValues = listOf(
             "",
             "-1",
+            "+1",
             "garbage",
             "9".repeat(33),
             "0".repeat(32) + "1",

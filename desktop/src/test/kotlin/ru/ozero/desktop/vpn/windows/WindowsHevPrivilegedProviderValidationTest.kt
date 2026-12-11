@@ -57,7 +57,13 @@ class WindowsHevPrivilegedProviderValidationTest {
         }
     }
 
-    private fun validRoutePlan() = RoutePlan(interfaceName = "ozero-test", mtu = 1500, fwmark = null)
+    private fun validRoutePlan() = RoutePlan(
+        interfaceName = "ozero-test",
+        mtu = 1500,
+        fwmark = null,
+        tunnelRoutes = listOf("0.0.0.0/0"),
+        bypassRoutes = listOf("198.51.100.8/32"),
+    )
 
     private fun withWindowsRuntime(block: () -> Unit) = withOsName("Windows 11", block)
 
