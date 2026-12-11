@@ -14,7 +14,6 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import io.mockk.coEvery
 import io.mockk.coVerify
-import io.mockk.capture
 import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
