@@ -14,11 +14,13 @@ internal class FakeTelegramWebSockets(
     private val connectFails: Boolean = false,
     private val rejectedHosts: Set<String> = emptySet(),
     private val deferOpen: Boolean = false,
+    private val queuedBytes: Long = 0,
+    private val sendLimit: Int = Int.MAX_VALUE,
 ) : WebSocket.Factory {
     val sessions = LinkedBlockingQueue<Session>()
 
     override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
-        val session = Session(request, listener)
+        val session = Session(request, listener, queuedBytes, sendLimit)
         sessions.add(session)
         if (connectFails || request.url.host in rejectedHosts) {
             listener.onFailure(session, java.io.IOException("test connection failure"), null)
@@ -31,6 +33,8 @@ internal class FakeTelegramWebSockets(
     internal class Session(
         private val originalRequest: Request,
         val listener: WebSocketListener,
+        private val queuedBytes: Long,
+        private val sendLimit: Int,
     ) : WebSocket {
         val sent = LinkedBlockingQueue<ByteString>()
         val cancelled = AtomicBoolean(false)
@@ -47,9 +51,9 @@ internal class FakeTelegramWebSockets(
         }
 
         override fun request(): Request = originalRequest
-        override fun queueSize(): Long = 0
+        override fun queueSize(): Long = queuedBytes
         override fun send(text: String): Boolean = false
-        override fun send(bytes: ByteString): Boolean = sent.offer(bytes)
+        override fun send(bytes: ByteString): Boolean = sent.size < sendLimit && sent.offer(bytes)
         override fun close(code: Int, reason: String?): Boolean = true
         override fun cancel() {
             cancelled.set(true)

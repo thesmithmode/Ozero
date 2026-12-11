@@ -22,10 +22,12 @@ class WarpRouteProbeResponseMatrixTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 
     @Test
-    fun `wrong UDP source and DNS id are rejected independently`() {
-        for (mutate in listOf<(ByteArray) -> Unit>(
-            { it[4] = 8 },
-            { it[10] = (it[10].toInt() xor 1).toByte() },
+    fun `truncated responses wrong UDP source and either incorrect DNS id byte are rejected independently`() {
+        for (mutate in listOf<(ByteArray) -> ByteArray>(
+            { it.copyOf(21) },
+            { it.apply { this[4] = 8 } },
+            { it.apply { this[10] = (this[10].toInt() xor 1).toByte() } },
+            { it.apply { this[11] = (this[11].toInt() xor 1).toByte() } },
         )) {
             DatagramSocket(InetSocketAddress(loopback, 0)).use { udp ->
                 udp.soTimeout = 3000
@@ -40,12 +42,26 @@ class WarpRouteProbeResponseMatrixTest {
                         reply(socket, status = 0, port = udp.localPort)
                         val query = DatagramPacket(ByteArray(128), 128)
                         udp.receive(query)
-                        val response = query.data.copyOf(query.length).apply(mutate)
+                        val valid = query.data.copyOf(query.length).apply { this[12] = 0x81.toByte() }
+                        val response = mutate(valid)
                         udp.send(DatagramPacket(response, response.size, query.socketAddress))
                     }
                 }) { port -> assertFalse(WarpRouteProbe.check(port) { factory }) }
             }
         }
+    }
+
+    @Test
+    fun `wrong SOCKS greeting version stops before the connect request`() {
+        withServer({ server ->
+            server.accept().use { socket ->
+                socket.soTimeout = 3000
+                val input = DataInputStream(socket.getInputStream())
+                input.readFully(ByteArray(3))
+                socket.getOutputStream().write(byteArrayOf(4))
+                check(input.read() == -1)
+            }
+        }) { port -> assertFalse(WarpRouteProbe.check(port) { error("Unexpected TLS handshake") }) }
     }
 
     private fun tlsFactory(): SSLSocketFactory {

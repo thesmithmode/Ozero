@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertSame
+import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -14,6 +16,10 @@ import org.robolectric.annotation.Config
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.corestorage.entity.ServerEntity
 import ru.ozero.corestorage.entity.SessionStatsEntity
+import java.util.concurrent.Callable
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
@@ -113,6 +119,69 @@ class CoreStorageDaoBranchMatrixTest {
             ),
         )
         assertEquals(listOf(AppSplitRule("com.example.keep", isExcluded = false)), dao.observeAll().first())
+    }
+
+    @Test
+    fun `paired and unpaired servers retain their identifiers across all read paths`() = runBlocking {
+        val dao = database.serverDao()
+        val entry = server("entry", "pair").copy(priority = 1)
+        val exit = server("exit", null).copy(priority = 2)
+        dao.upsertAll(listOf(entry, exit))
+
+        assertEquals(listOf(entry, exit), dao.observeAll().first())
+        assertEquals(listOf(entry, exit), dao.getAllServers())
+        assertEquals(listOf(entry, exit), dao.getLiveServers())
+
+        dao.setAlive("entry", alive = false, ts = 42)
+        assertEquals(listOf(exit), dao.getLiveServers())
+        assertEquals(entry.copy(isAlive = false, lastCheckedAt = 42), dao.findById("entry"))
+    }
+
+    @Test
+    fun `clearing tables inside an abandoned transaction restores the original rows`() = runBlocking {
+        val dao = database.serverDao()
+        val entry = server("entry", "pair")
+        dao.upsert(entry)
+        val sqlite = database.openHelper.writableDatabase
+
+        sqlite.beginTransaction()
+        try {
+            database.clearAllTables()
+            sqlite.query("SELECT COUNT(*) FROM servers").use {
+                assertTrue(it.moveToFirst())
+                assertEquals(0, it.getInt(0))
+            }
+        } finally {
+            sqlite.endTransaction()
+        }
+
+        assertEquals(listOf(entry), dao.getAllServers())
+    }
+
+    @Test
+    fun `simultaneous first access publishes a single instance of each DAO`() {
+        val executor = Executors.newFixedThreadPool(4)
+        try {
+            val accessors = listOf<() -> Any>(database::serverDao, database::sessionStatsDao, database::appSplitRuleDao)
+            for (getDao in accessors) {
+                val started = CountDownLatch(4)
+                val lookups = synchronized(database) {
+                    val tasks = List(4) {
+                        executor.submit(Callable {
+                            started.countDown()
+                            getDao()
+                        })
+                    }
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    tasks
+                }
+                val first = lookups.first().get(5, TimeUnit.SECONDS)
+                lookups.forEach { assertSame(first, it.get(5, TimeUnit.SECONDS)) }
+                assertSame(first, getDao())
+            }
+        } finally {
+            executor.shutdownNow()
+        }
     }
 
     private fun server(

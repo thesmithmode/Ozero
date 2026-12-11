@@ -14,8 +14,9 @@ import java.net.Socket
 import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 
 class TelegramWssProxyRaceCoverageTest {
     private val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
@@ -98,6 +99,50 @@ class TelegramWssProxyRaceCoverageTest {
         }
     }
 
+    @Test
+    fun `duplicate callbacks and a second successful probe cannot change the preferred route`() {
+        val direct = FakeTelegramWebSockets(deferOpen = true)
+        val fallback = FakeTelegramWebSockets()
+        val racing = object : WebSocket.Factory {
+            override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+                val session = fallback.newWebSocket(request, listener)
+                direct.sessions.peek()?.let {
+                    it.open()
+                    it.listener.onClosed(it, 1000, "done")
+                }
+                listener.onClosed(session, 1000, "done")
+                return session
+            }
+        }
+        TelegramWssProxy(direct, fallbackWebSockets = racing) {}.use { proxy ->
+            assertNotNull(proxy.probeRemote(100))
+            assertNotNull(proxy.probeRemote(100))
+            assertEquals(2, fallback.sessions.size)
+            assertEquals(1, direct.sessions.size)
+            assertTrue(direct.sessions.single().cancelled.get())
+            assertTrue(fallback.sessions.all { it.cancelled.get() })
+        }
+    }
+
+    @Test
+    fun `closing during an upgrade rejects late callbacks and stops launching probes`() {
+        lateinit var proxy: TelegramWssProxy
+        val endpoints = FakeTelegramWebSockets(deferOpen = true)
+        val closing = object : WebSocket.Factory {
+            override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket {
+                val session = endpoints.newWebSocket(request, listener)
+                proxy.close()
+                endpoints.sessions.single().open()
+                return session
+            }
+        }
+        proxy = TelegramWssProxy(closing) {}
+        proxy.use {
+            assertNull(it.probeRemote(10))
+            assertTrue(endpoints.sessions.single().cancelled.get())
+        }
+    }
+
     private class ThrowingFactory : WebSocket.Factory {
         override fun newWebSocket(request: Request, listener: WebSocketListener): WebSocket =
             throw IllegalArgumentException("unsupported endpoint ${request.url.host}")
@@ -118,6 +163,7 @@ class TelegramWssProxyRaceCoverageTest {
         val stream = cipher.update(ByteArray(64))
         for (index in 56..59) header[index] = (stream[index].toInt() xor 0xef).toByte()
         header[60] = (stream[60].toInt() xor 2).toByte()
+        header[61] = stream[61]
         return header to cipher.update(byteArrayOf(2) + ByteArray(8))
     }
 }
