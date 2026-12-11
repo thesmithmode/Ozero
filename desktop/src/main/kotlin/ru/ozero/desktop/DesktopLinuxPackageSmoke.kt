@@ -161,14 +161,20 @@ internal object DesktopLinuxPackageSmoke {
             driver.verifyUnknownStopDidNotLaunch()
 
             val first = driver.start(newLeaseId(), tgwssRequest(uid))
-            val second = driver.start(newLeaseId(), tgwssRequest(uid))
-            check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
-            check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
-            first.ready.token?.fill(0)
-            second.ready.token?.fill(0)
-            first.stop()
-            driver.stop(first.leaseId)
-            second.stop()
+            try {
+                val second = driver.start(newLeaseId(), tgwssRequest(uid))
+                try {
+                    check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
+                    check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
+                    first.stop()
+                    driver.stop(first.leaseId)
+                    second.stop()
+                } finally {
+                    second.ready.token?.fill(0)
+                }
+            } finally {
+                first.ready.token?.fill(0)
+            }
             reportPhase("installed-helper-leases-cleaned")
 
             check(driver.cancelPendingSmokeStart(uid)) {

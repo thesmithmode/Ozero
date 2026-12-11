@@ -38,6 +38,9 @@ class DesktopLinuxPackageSmokeTest {
             assertEquals(1, driver.invalidRequests)
             assertEquals(1, driver.routesRequests)
             assertEquals(2, driver.authorizationChecks)
+            assertEquals(2, driver.issuedTokens.size)
+            assertTrue(driver.issuedTokens.all { token -> token.all { it == 0.toByte() } })
+            assertEquals(2, driver.stoppedLeaseIds.distinct().size)
         } finally {
             directory.toFile().deleteRecursively()
         }
@@ -149,14 +152,17 @@ class DesktopLinuxPackageSmokeTest {
         var invalidRequests = 0
         var routesRequests = 0
         var authorizationChecks = 0
+        val issuedTokens = mutableListOf<ByteArray>()
+        val stoppedLeaseIds = mutableListOf<String>()
 
-        override fun stop(leaseId: String) = Unit
+        override fun stop(leaseId: String) { stoppedLeaseIds += leaseId }
         override fun verifyUnknownStopDidNotLaunch() = Unit
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             starts += 1
+            val token = ByteArray(readyTokenSize).also(issuedTokens::add)
             return LinuxHelperSessionLease(
                 leaseId,
-                LinuxHelperReady(ready = "ready", pid = 1, port = readyPort, token = ByteArray(readyTokenSize)),
+                LinuxHelperReady(ready = "ready", pid = 1, port = readyPort, token = token),
                 CompletableFuture(),
             ) {}
         }
