@@ -135,17 +135,63 @@ func expectDialFailure(t *testing.T, client net.Conn) {
 	}
 }
 
+func listenLoopbackWSS(t *testing.T) *net.TCPListener {
+	t.Helper()
+	listener, err := net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443})
+	if err != nil {
+		t.Fatalf("loopback port 443 unavailable: %v", err)
+	}
+	return listener
+}
+
+func TestAllowedDialPreservesAnnouncedSocket(t *testing.T) {
+	r := loopbackRelay(t)
+	listener := listenLoopbackWSS(t)
+	defer listener.Close()
+	events, output := captureEvents(t)
+	announcement := make(chan string, 1)
+	go func() {
+		defer close(announcement)
+		event, ok := <-events
+		if !ok {
+			return
+		}
+		if strings.HasPrefix(event, "FLOW 1 ") {
+			r.readCommands(bufio.NewReader(strings.NewReader("ALLOW 1\n")))
+		}
+		announcement <- event
+	}()
+	conn, err := r.dialTelegram(listener.Addr().(*net.TCPAddr))
+	if err != nil {
+		output.Close()
+		t.Fatalf("dial after %q: %v", <-announcement, err)
+	}
+	defer conn.Close()
+	local := conn.LocalAddr().(*net.TCPAddr)
+	want := fmt.Sprintf("FLOW 1 %d 127.0.0.1 %d 127.0.0.1 443", r.interfaceIdx, local.Port)
+	select {
+	case event := <-announcement:
+		if event != want || !local.IP.Equal(net.IPv4(127, 0, 0, 1)) {
+			t.Fatalf("announced %q for local socket %v, want %q", event, local, want)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("connected without a flow announcement")
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if event := nextEvent(t, events); event != "CLOSED 1" {
+		t.Fatalf("unexpected event %q", event)
+	}
+}
+
 func TestLoopbackFlowDecision(t *testing.T) {
 	for _, decision := range []string{"DENY", "CANCEL", "ALLOW"} {
 		t.Run(decision, func(t *testing.T) {
 			r := loopbackRelay(t)
 			var listener *net.TCPListener
 			if decision == "ALLOW" {
-				var err error
-				listener, err = net.ListenTCP("tcp4", &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443})
-				if err != nil {
-					t.Fatalf("loopback port 443 unavailable: %v", err)
-				}
+				listener = listenLoopbackWSS(t)
 				defer listener.Close()
 			}
 			events, _ := captureEvents(t)
