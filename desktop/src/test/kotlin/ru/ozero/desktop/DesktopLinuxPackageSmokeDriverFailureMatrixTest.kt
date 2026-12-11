@@ -50,6 +50,10 @@ class DesktopLinuxPackageSmokeDriverFailureMatrixTest {
                 assertTrue(driver.closed, "${scenario.name} must close the installed helper driver")
                 assertTrue(scenario.failureAt in driver.calls, "${scenario.name} must reach its injected failure")
                 assertEquals("close", driver.calls.last(), scenario.name)
+                assertTrue(
+                    driver.issuedTokens.all { token -> token.all { it == 0.toByte() } },
+                    "${scenario.name} must erase every issued readiness token",
+                )
             } finally {
                 directory.toFile().deleteRecursively()
             }
@@ -117,6 +121,7 @@ class DesktopLinuxPackageSmokeDriverFailureMatrixTest {
         var closed = false
         private var starts = 0
         private var stops = 0
+        val issuedTokens = mutableListOf<ByteArray>()
 
         override fun stop(leaseId: String) {
             calls += if (stops++ < 2) "unknown-stop" else "lease-stop"
@@ -131,9 +136,10 @@ class DesktopLinuxPackageSmokeDriverFailureMatrixTest {
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             calls += "start-${++starts}"
             failIf("start-$starts")
+            val token = ByteArray(32).also(issuedTokens::add)
             return LinuxHelperSessionLease(
                 leaseId,
-                LinuxHelperReady(ready = "ready", pid = 5, port = 1080, token = ByteArray(32)),
+                LinuxHelperReady(ready = "ready", pid = 5, port = 1080, token = token),
                 CompletableFuture(),
             ) {}
         }
