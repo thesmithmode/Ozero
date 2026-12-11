@@ -83,6 +83,35 @@ class RoutingPolicyEditorBranchMatrixTest {
     }
 
     @Test
+    fun staleEngineSelectionFallsBackToActiveEngineAndCanSelectAvailableEngine() = runComposeUiTest {
+        val policy = mutableStateOf(
+            RoutingPolicyModel(
+                defaultAction = RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "removed-engine"),
+            ),
+        )
+        setContent {
+            MaterialTheme {
+                RoutingPolicyEditorContent(
+                    policy = policy.value,
+                    engineOptions = engineOptions(),
+                    onPolicyChange = { policy.value = it },
+                    onImportJson = {},
+                    onExport = {},
+                )
+            }
+        }
+
+        onNodeWithText("Engine: Active engine").assertIsDisplayed().performClick()
+        onNodeWithText("Sing-box").performClick()
+        waitForIdle()
+
+        assertEquals(
+            RoutingPolicyTarget(RoutingPolicyActionKind.ENGINE, "singbox"),
+            policy.value.defaultAction,
+        )
+    }
+
+    @Test
     fun selectorMatrixNormalizesDomainsDeduplicatesAndKeepsRuleApplicableOnClear() = runComposeUiTest {
         val policy = mutableStateOf(policy())
         setContent {

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.io.ByteArrayInputStream
 import java.net.HttpURLConnection
 import java.net.Proxy
 import java.net.SocketTimeoutException
@@ -62,6 +63,7 @@ class SocksProbeClientLifecycleMatrixTest {
         val connection = mockk<HttpURLConnection>(relaxed = true)
         every { connection.responseCode } returns 204
         every { connection.contentLengthLong } returns 0L
+        every { connection.inputStream } returns ByteArrayInputStream(byteArrayOf())
         every { connection.disconnect() } throws IllegalStateException("already closed")
 
         val result = HttpSocksProbeClient(
