@@ -8,6 +8,7 @@ import android.system.OsConstants
 import io.nekohasekai.libbox.Libbox
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import java.net.NetworkInterface
@@ -166,6 +167,73 @@ class DefaultInterfaceEnumerationTest {
             assertEquals(0, value.dnsServer.len())
             assertFalse(value.dnsServer.hasNext())
             assertFalse(iterator.hasNext())
+        }
+    }
+
+    @Test
+    fun `interface disappearing during enumeration is skipped without dropping the remaining network`() {
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val props = mockk<LinkProperties>()
+        val physical = mockk<NetworkInterface>()
+        val eligible = capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            emptySet(),
+        )
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getNetworkCapabilities(network) } returns eligible
+        every { connectivity.getLinkProperties(network) } returns props
+        every { props.interfaceName } returns "mobile0"
+        every { props.dnsServers } returns emptyList()
+        every { physical.name } returns "mobile0"
+        every { physical.index } returns 0 andThen 27
+        val disappeared = java.net.SocketException("interface disappeared")
+        every { physical.mtu } throws disappeared
+        every { physical.interfaceAddresses } throws disappeared
+        every { physical.isLoopback } throws disappeared
+        every { physical.isPointToPoint } throws disappeared
+        every { physical.supportsMulticast() } throws disappeared
+        mockkStatic(NetworkInterface::class) {
+            every { NetworkInterface.getNetworkInterfaces() } returns null
+            every { NetworkInterface.getByName("mobile0") } throws disappeared andThen physical
+            assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
+            assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
+            val current = singboxNetworkInterfaces(connectivity).next()
+            assertEquals(27, current.index)
+            assertEquals(0, current.mtu)
+            assertFalse(current.addresses.hasNext())
+            assertEquals(OsConstants.IFF_UP or OsConstants.IFF_RUNNING, current.flags)
+        }
+    }
+
+    @Test
+    fun `point to point link flags survive loss of internet capability during conversion`() {
+        val connectivity = mockk<ConnectivityManager>()
+        val network = mockk<Network>()
+        val props = mockk<LinkProperties>()
+        val physical = mockk<NetworkInterface>()
+        val eligible = capabilities(
+            setOf(NetworkCapabilities.NET_CAPABILITY_INTERNET, NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED),
+            emptySet(),
+        )
+        val offline = capabilities(emptySet(), emptySet())
+        every { connectivity.allNetworks } returns arrayOf(network)
+        every { connectivity.getNetworkCapabilities(network) } returns eligible andThen offline
+        every { connectivity.getLinkProperties(network) } returns props
+        every { props.interfaceName } returns "ppp0"
+        every { props.dnsServers } returns emptyList()
+        every { physical.name } returns "ppp0"
+        every { physical.index } returns 17
+        every { physical.mtu } returns 1400
+        every { physical.interfaceAddresses } returns emptyList()
+        every { physical.isLoopback } returns false
+        every { physical.isPointToPoint } returns true
+        every { physical.supportsMulticast() } returns false
+        mockkStatic(NetworkInterface::class) {
+            every { NetworkInterface.getNetworkInterfaces() } returns Collections.enumeration(listOf(physical))
+            val current = singboxNetworkInterfaces(connectivity).next()
+            assertEquals(OsConstants.IFF_POINTOPOINT, current.flags)
+            assertEquals(1400, current.mtu)
         }
     }
 

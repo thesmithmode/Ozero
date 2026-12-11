@@ -10,6 +10,7 @@ import android.os.ParcelFileDescriptor
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.mutablePreferencesOf
+import io.mockk.coEvery
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
@@ -995,6 +996,41 @@ class SingboxEngineProbeTest {
         assertEquals(null, engine.privateField("serviceConn"))
         assertEquals(null, engine.privateField("pendingConfig"))
         assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+    }
+
+    @Test
+    fun `probe reports each routed failure without leaking remote details or dropping ownership`() = runTest {
+        val reasons = mapOf(
+            RoutedProbeResult.Reason.DNS to "outbound DNS failed",
+            RoutedProbeResult.Reason.CONNECT to "outbound connect failed",
+            RoutedProbeResult.Reason.TLS_CERTIFICATE to "TLS certificate verification failed",
+            RoutedProbeResult.Reason.TLS_HANDSHAKE to "TLS handshake failed",
+            RoutedProbeResult.Reason.TLS to "outbound TLS failed",
+            RoutedProbeResult.Reason.REMOTE_CLOSED to "outbound closed by remote",
+            RoutedProbeResult.Reason.TIMEOUT to "outbound timed out",
+            RoutedProbeResult.Reason.SOCKS_REPLY to "SOCKS proxy rejected outbound",
+            RoutedProbeResult.Reason.UNEXPECTED_RESPONSE to "connectivity endpoint returned unexpected response",
+            RoutedProbeResult.Reason.IO to "outbound I/O failed",
+            RoutedProbeResult.Reason.SOCKS_NOT_READY to "SOCKS5 listener is not ready",
+        )
+        val monitored = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        every { process.runtimeRunning() } returns true
+        monitored.setPrivateField("proxy", process)
+        val routed = mockk<SingboxRoutedProbe>()
+        monitored.routedProbe = routed
+        openLocalSocksListener().use { listener ->
+            monitored.setPrivateField("activeSocksPort", listener.localPort)
+            for ((reason, message) in reasons) {
+                coEvery { routed.probe(listener.localPort) } returns RoutedProbeResult.Failure(reason, "sensitive")
+                val failure = assertIs<ProbeResult.Failure>(monitored.probe())
+                assertEquals("sing-box $message", failure.reason)
+                assertEquals(ProbeResult.Failure.Code.ROUTED_PROBE_FAILED, failure.code)
+            }
+            coEvery { routed.probe(listener.localPort) } returns RoutedProbeResult.Success(12L)
+            assertEquals(ProbeResult.Success(12L), monitored.probe())
+            assertEquals(listener.localPort, monitored.privateIntField("activeSocksPort"))
+        }
     }
 
     private fun openLocalSocksListener(): ServerSocket {

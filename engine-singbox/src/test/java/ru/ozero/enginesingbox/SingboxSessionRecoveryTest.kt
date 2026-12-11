@@ -399,6 +399,50 @@ class SingboxSessionRecoveryTest {
         assertEquals(3, notifications)
     }
 
+    @Test
+    fun `binder dying during final health check rolls back the prepared TUN chain`() = runTest {
+        val selected = config().copy(
+            profileId = 51L,
+            chainBeanBlobs = listOf(blob("wrapper.example")),
+            chainProfileIds = listOf(52L),
+        )
+        val owners = mutableListOf<Long>()
+        val stops = mutableListOf<Long>()
+        val descriptor = mockk<ParcelFileDescriptor>(relaxUnitFun = true)
+        val configs = mutableListOf<String>()
+        every { process.startWithConfig(capture(owners), descriptor, capture(configs), any()) } returns Unit
+        every { process.stopAndWait(capture(stops), any()) } returns true
+        every { process.runtimeRunning() } answers {
+            deaths.single().binderDied()
+            true
+        }
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(71) } returns descriptor
+            assertIs<StartResult.Success>(engine.start(selected, Upstream.None))
+            assertEquals(TunAttachResult.Failure("stale sing-box attach"), engine.attachTun(71))
+            assertEquals(TunAttachResult.Failure("attachTun called before start()"), engine.attachTun(71))
+            verify(exactly = 1) { descriptor.close() }
+            verify(exactly = 0) { ParcelFileDescriptor.adoptFd(71) }
+        }
+        assertEquals(owners.single(), stops.single())
+        assertTrue("wrapper.example" in configs.single())
+        assertTrue("node.example" in configs.single())
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        engine.stop()
+        verify(exactly = 1) { context.unbindService(connections.single()) }
+    }
+
+    @Test
+    fun `missing IPC connection after link failure never starts a proxy owner`() = runTest {
+        every { binder.linkToDeath(any(), any()) } throws IllegalStateException("dead binder")
+        val failure = assertIs<StartResult.Failure>(engine.start(config(proxy = true), Upstream.None))
+        assertEquals("SingboxEngineService proxy null after bind", failure.reason)
+        verify(exactly = 0) { process.startProxyMode(any(), any(), any()) }
+        engine.stop()
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        verify(atLeast = 1) { context.unbindService(connections.single()) }
+    }
+
     private fun config(proxy: Boolean = false) =
         EngineConfig.Singbox(beanBlob = blob("node.example"), protocolType = SingboxEngine.PROTOCOL_VLESS, proxyMode = proxy)
 
