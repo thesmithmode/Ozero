@@ -11,6 +11,7 @@ class WindowsUnderlayPhysicalInterfaceValidationTest {
             localAddress = "192.168.10.20",
             localPort = 51_234,
             remoteAddress = "149.154.175.50",
+            remotePort = 443,
         )
 
         assertThrows(IllegalArgumentException::class.java) { flow.validatePhysicalInterface() }
