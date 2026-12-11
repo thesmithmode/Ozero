@@ -24,7 +24,11 @@ class DesktopSettingsAppearanceValueTest {
         )
 
         val copied = appearance.copy()
-        val (appMode, appModeSelected, colorMode, saveError, colorModeSelected) = copied
+        val appMode = copied.component1()
+        val appModeSelected = copied.component2()
+        val colorMode = copied.component3()
+        val saveError = copied.component4()
+        val colorModeSelected = copied.component5()
         appModeSelected(DesktopAppMode.SIMPLE)
         colorModeSelected(DesktopColorMode.DARK)
 
