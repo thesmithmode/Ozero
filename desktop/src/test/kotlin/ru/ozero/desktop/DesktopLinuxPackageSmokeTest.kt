@@ -31,6 +31,34 @@ class DesktopLinuxPackageSmokeTest {
     }
 
     @Test
+    fun `package smoke reports and rethrows installed helper callback failures`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val failure = IllegalStateException("installed-helper-sentinel")
+
+        val thrown = runCatching {
+            DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) { throw failure }
+        }.exceptionOrNull()
+
+        assertEquals(failure, thrown)
+    }
+
+    @Test
+    fun `package smoke rejects non Linux hosts before starting the runtime`() {
+        val previousOsName = System.getProperty("os.name")
+        try {
+            System.setProperty("os.name", "Windows 11")
+
+            val failure = runCatching { DesktopLinuxPackageSmoke.run() }.exceptionOrNull()
+
+            assertTrue(failure is IllegalStateException)
+            assertEquals("Linux package smoke is available only on Linux", failure?.message)
+        } finally {
+            if (previousOsName == null) System.clearProperty("os.name")
+            else System.setProperty("os.name", previousOsName)
+        }
+    }
+
+    @Test
     fun `installed package smoke invokes helper with persisted diagnostics`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         var invocationCount = 0
@@ -107,6 +135,19 @@ class DesktopLinuxPackageSmokeTest {
         assertTrue(diagnostic.startsWith("java.lang.IllegalStateException"))
         assertTrue(diagnostic.contains("DesktopLinuxPackageSmokeTest"))
         assertFalse(diagnostic.contains("IllegalStateException: null"))
+    }
+
+    @Test
+    fun `failure diagnostic retains only the newest log entries and stays bounded`() {
+        val diagnostic = DesktopLinuxPackageSmoke.failureDiagnostic(
+            IllegalStateException("diagnostic-sentinel"),
+            (0..60).map { "entry-$it" },
+        )
+
+        assertTrue(diagnostic.length <= 6_000)
+        assertTrue(diagnostic.contains("entry-60"))
+        assertTrue(diagnostic.contains("entry-13"))
+        assertFalse(diagnostic.contains("entry-12"))
     }
 
     @Test
