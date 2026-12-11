@@ -8,6 +8,21 @@ import org.junit.jupiter.api.Test
 
 class DesktopControlContrastTest {
     @Test
+    fun `dark theme matches Android text glass and state colors`() {
+        with(DesktopPalette.Dark) {
+            assertEquals(Color(0xB8F4F7FB), Text2)
+            assertEquals(Color(0x7AF4F7FB), Text3)
+            assertEquals(Color(0x1AFFFFFF), Line)
+            assertEquals(Color(0x2EFFFFFF), Line2)
+            assertEquals(Line, GlassEdge)
+            assertEquals(Color(0xFF6B7A93), StateOff)
+            assertEquals(Color(0xFFFF6B6B), StateDanger)
+            assertEquals(Color(0xFF8A6BFF), Violet)
+            assertEquals(Color(0xFFFFB86B), Amber)
+        }
+    }
+
+    @Test
     fun `explicit button and selected chip colors meet WCAG AA in both palettes`() {
         val darkButtonColors = desktopSurfaceButtonColorPolicy(DesktopPalette.Dark)
         val lightButtonColors = desktopSurfaceButtonColorPolicy(DesktopPalette.Light)

@@ -22,7 +22,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -37,7 +36,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogFilter
@@ -66,29 +64,59 @@ internal fun DesktopLogsScreen(
     LaunchedEffect(filteredEntries.size) {
         if (filteredEntries.isNotEmpty()) listState.animateScrollToItem(filteredEntries.lastIndex)
     }
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        Text("События VPN и ошибки подключения. Содержимое профилей не записывается.")
-        Text("Файл: $logLocation", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+    Column(modifier = modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "Файл: $logLocation",
+                modifier = Modifier.weight(1f),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            TextButton(onClick = onRefresh) { Text("Обновить") }
+            TextButton(
+                onClick = {
+                    onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
+                },
+                enabled = filteredEntries.isNotEmpty(),
+            ) { Text("Копировать") }
+        }
         error?.let { InfoCard(it) }
-        DesktopLogFilterRow(components, selectedComponent, onSelect = { selectedComponent = it })
+        DesktopLogFilterRow(
+            components,
+            selectedComponent,
+            modifier = Modifier.padding(vertical = 4.dp),
+            onSelect = { selectedComponent = it },
+        )
         DesktopLogFilterRow(
             listOf(DesktopLogFilter.ALL, "INFO", "WARN", "ERROR"),
             selectedLevel,
+            modifier = Modifier.padding(bottom = 6.dp),
             displayLevelLabels = true,
             onSelect = { selectedLevel = it },
         )
         Card(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
             shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2),
+            colors = CardDefaults.cardColors(
+                containerColor = if (OzeroDesktopPalette === DesktopPalette.Dark) {
+                    Color(0xFF04091A)
+                } else {
+                    OzeroDesktopPalette.Ink2
+                },
+            ),
             border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
         ) {
             if (filteredEntries.isEmpty()) {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text("Нет событий для выбранных фильтров.", color = OzeroDesktopPalette.Text3)
+                    Text(
+                        "Нет событий для выбранных фильтров.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text3,
+                        fontFamily = FontFamily.Monospace,
+                    )
                 }
             } else {
                 LazyColumn(
@@ -110,27 +138,18 @@ internal fun DesktopLogsScreen(
                 }
             }
         }
-        Text(
-            "${filteredEntries.size} / ${entries.size}",
-            color = OzeroDesktopPalette.Text3,
-            fontSize = 11.sp,
-        )
-        OutlinedButton(onClick = onRefresh, contentPadding = PaddingValues(horizontal = 12.dp)) { Text("Обновить") }
         Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(
+            Text(
+                "${filteredEntries.size} / ${entries.size}",
                 modifier = Modifier.weight(1f),
-                onClick = {
-                    onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
-                },
-                enabled = filteredEntries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) { Text("Копировать") }
+                color = OzeroDesktopPalette.Text3,
+                style = MaterialTheme.typography.labelSmall,
+                fontFamily = FontFamily.Monospace,
+            )
             TextButton(
-                modifier = Modifier.weight(1f),
                 onClick = {
                     val content = filteredEntries.joinToString(
                         separator = "\n",
@@ -139,15 +158,16 @@ internal fun DesktopLogsScreen(
                     onExport(DesktopLogExport.sanitize(content))
                 },
                 enabled = filteredEntries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
-            ) { Text("Экспорт .log") }
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+            ) {
+                Text("Экспорт .log", style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.Text2)
+            }
             TextButton(
-                modifier = Modifier.weight(1f),
                 onClick = { showClearConfirmation = true },
                 enabled = entries.isNotEmpty(),
-                contentPadding = PaddingValues(horizontal = 4.dp),
+                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
             ) {
-                Text("Очистить", color = OzeroDesktopPalette.StateDanger)
+                Text("Очистить", style = MaterialTheme.typography.labelSmall, color = OzeroDesktopPalette.StateDanger)
             }
         }
         actionMessage?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2) }
@@ -174,11 +194,12 @@ internal fun DesktopLogsScreen(
 private fun DesktopLogFilterRow(
     items: List<String>,
     selected: String,
+    modifier: Modifier = Modifier,
     displayLevelLabels: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
     ) {
         items.forEach { item ->

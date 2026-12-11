@@ -3579,11 +3579,7 @@ internal fun OzeroDesktopApp(
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab != DesktopTab.Home) {
                         DesktopHeader(
-                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
-                                SettingsDestination.Singbox.title
-                            } else {
-                                selectedTab.screenTitle
-                            },
+                            title = settingsDestination?.title ?: selectedTab.screenTitle,
                             onBack = navigationState::back,
                         )
                     }
