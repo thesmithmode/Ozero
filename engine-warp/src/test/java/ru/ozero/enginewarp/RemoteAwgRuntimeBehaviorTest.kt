@@ -25,7 +25,7 @@ class RemoteAwgRuntimeBehaviorTest {
         val context = mockk<Context>(relaxed = true)
         val connections = mutableListOf<ServiceConnection>()
         val process = FakeEngineProcess()
-        every { context.bindService(any(), any(), any()) } answers {
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
             secondArg<ServiceConnection>().also { connection ->
                 connections += connection
                 connection.onServiceConnected(serviceComponent, process)
@@ -56,8 +56,8 @@ class RemoteAwgRuntimeBehaviorTest {
         val context = mockk<Context>(relaxed = true)
         lateinit var connection: ServiceConnection
         val process = FakeEngineProcess()
-        every { context.bindService(any(), any(), any()) } answers {
-            connection = secondArg()
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            connection = secondArg<ServiceConnection>()
             connection.onServiceConnected(serviceComponent, process)
             true
         }

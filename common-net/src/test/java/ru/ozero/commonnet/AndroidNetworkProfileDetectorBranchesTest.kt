@@ -31,7 +31,9 @@ class AndroidNetworkProfileDetectorBranchesTest {
         )
 
         cases.forEach { (flags, expected) ->
-            val (context, _, capabilities) = networkContext()
+            val (context, manager, network) = networkContext()
+            val capabilities = mockk<NetworkCapabilities>()
+            every { manager.getNetworkCapabilities(network) } returns capabilities
             stubTransports(capabilities, flags)
 
             assertEquals(expected, AndroidNetworkProfileDetector(context).current().transport)

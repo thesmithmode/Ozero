@@ -5,8 +5,6 @@ import android.net.Network
 import android.net.NetworkRequest
 import android.os.Handler
 import io.nekohasekai.libbox.InterfaceUpdateListener
-import io.mockk.anyConstructed
-import io.mockk.capture
 import io.mockk.every
 import io.mockk.just
 import io.mockk.mockk

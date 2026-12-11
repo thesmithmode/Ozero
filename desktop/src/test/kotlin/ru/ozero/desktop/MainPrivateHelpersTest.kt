@@ -226,6 +226,10 @@ class MainPrivateHelpersTest {
         val owner = Class.forName("ru.ozero.desktop.MainKt")
         val method = owner.declaredMethods.single { it.name == name }
         method.isAccessible = true
-        return method.invoke(null, *arguments)
+        return try {
+            method.invoke(null, *arguments)
+        } catch (failure: java.lang.reflect.InvocationTargetException) {
+            throw failure.targetException
+        }
     }
 }

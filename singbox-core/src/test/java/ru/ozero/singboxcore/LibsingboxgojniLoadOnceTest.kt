@@ -1,6 +1,7 @@
 package ru.ozero.singboxcore
 
 import java.lang.reflect.Field
+import ru.ozero.enginescore.PersistentLoggers
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -38,6 +39,21 @@ class LibsingboxgojniLoadOnceTest {
 
         assertEquals("sentinel-after-first-attempt", Libsingboxgojni.loadError)
         assertFalse(Libsingboxgojni.libraryLoaded)
+    }
+
+    @Test
+    fun `missing logger does not prevent failure state from being recorded`() {
+        val previousLogger = PersistentLoggers.instance
+        PersistentLoggers.instance = null
+        try {
+            Libsingboxgojni.loadOnce()
+
+            assertFalse(Libsingboxgojni.libraryLoaded)
+            assertNotNull(Libsingboxgojni.loadError)
+            assertTrue(field("loadAttempted").getBoolean(Libsingboxgojni))
+        } finally {
+            PersistentLoggers.instance = previousLogger
+        }
     }
 
     private fun field(name: String): Field =

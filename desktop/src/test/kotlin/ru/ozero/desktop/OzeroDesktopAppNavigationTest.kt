@@ -529,7 +529,7 @@ class OzeroDesktopAppNavigationTest {
 
             // The first row cannot move up; move the second row both ways to cover the
             // boundary and persistence dispatch without another root composition.
-            onNodeWithContentDescription("Выше").assertIsNotEnabled()
+            onAllNodesWithContentDescription("Выше")[0].assertIsNotEnabled()
             onAllNodesWithContentDescription("Выше")[1].performClick()
             settle()
             assertEquals(
@@ -610,7 +610,7 @@ class OzeroDesktopAppNavigationTest {
             )
             withApp {
                 clickDock("Параметры")
-                onNodeWithText(destinationTitle).assertIsDisplayed()
+                onAllNodesWithText(destinationTitle)[0].assertIsDisplayed()
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
                 assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())

@@ -23,5 +23,13 @@ dependencies {
     testImplementation(libs.bundles.junit5)
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.bundles.testing.unit)
+    testImplementation(
+        fileTree(
+            mapOf(
+                "dir" to rootProject.file("singbox-core/libs-stubs"),
+                "include" to listOf("*.jar"),
+            ),
+        ),
+    )
     androidTestImplementation(libs.bundles.testing.android)
 }
