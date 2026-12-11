@@ -175,6 +175,7 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
             }
         } catch (e: CancellationException) {
             abortQueuedRestarts()
+            tunnelController.onSwitchingFinished("runtime config restart cancelled")
             throw e
         } catch (e: Exception) {
             abortQueuedRestarts()

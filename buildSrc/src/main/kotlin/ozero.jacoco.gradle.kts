@@ -145,7 +145,6 @@ val excludedClasses = listOf(
     "**/ui/strategy/AssetStrategyAssetSource*.*",
     "**/ui/strategy/*DialogState*.*",
     "**/ui/strategy/*UiPhase*.*",
-    "**/vpn/*Restart*.*",
     "**/urnetwork/RealUrnetworkBalanceRepository*.*",
     "**/parser/*Parser*.*",
     "**/ByeDpiEngine*.*",
