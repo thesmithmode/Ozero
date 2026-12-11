@@ -16,6 +16,7 @@ import com.bringyour.sdk.WalletAuthArgs
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkStatic
+import io.mockk.spyk
 import io.mockk.unmockkStatic
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -220,5 +221,71 @@ class RealUrnetworkAuthSessionTest {
         assertFailure("denied")
         api.create = { _, _ -> throw Exception() }
         assertFailure("API call failed")
+    }
+
+    @Test
+    fun `storage failure before runtime setup is reported without signing`() = session {
+        UrnetworkRuntime.release()
+        every { app.filesDir } throws IllegalStateException("no storage")
+        val message = "runtime init failed: no storage"
+        assertEquals(GuestJwtResult.Error(message), service.acquireGuestJwt())
+        assertEquals(ClientJwtResult.Error(message), service.acquireClientJwt("session"))
+        assertEquals(DeviceWalletJwtResult.Error(message), service.acquireDeviceWalletJwt(identity, "network"))
+        assertNull(signed)
+        assertNull(UrnetworkRuntime.space())
+    }
+
+    @Test
+    fun `transport exceptions retain details and failed local persistence does not hide server reply`() = walletSession {
+        val state = spyk(checkNotNull(space.asyncLocalState.localState))
+        every { state.byJwt = any() } throws IllegalStateException("storage unavailable")
+        space.asyncLocalState.localState = state
+        api.client = { _, _ -> error("client offline") }
+        api.create = { _, _ -> error("create offline") }
+        api.login = { _, _ -> error("login offline") }
+        assertEquals(ClientJwtResult.Error("client offline"), service.acquireClientJwt("session"))
+        assertEquals("session", api.byJwt)
+        assertEquals(GuestJwtResult.Error("create offline"), service.acquireGuestJwt())
+        assertEquals(
+            DeviceWalletJwtResult.Error("authLogin: login offline"),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
+        api.login = { args, cb -> cb.result(AuthLoginResult(walletAuth = args.walletAuth), null) }
+        assertEquals(
+            DeviceWalletJwtResult.Error("create offline"),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
+        api.create = { _, cb -> cb.result(NetworkCreateResult(), null) }
+        assertEquals(GuestJwtResult.Error("unrecognized response"), service.acquireGuestJwt())
+    }
+
+    @Test
+    fun `unreadable SDK fields cannot promote an incomplete wallet login to success`() = walletSession {
+        val login = spyk(AuthLoginResult())
+        val broken = IllegalStateException("released result")
+        every { login.network } throws broken
+        every { login.walletAuth } throws broken
+        api.login = { _, callback -> callback.result(login, null) }
+        assertEquals(
+            DeviceWalletJwtResult.Error("authLogin: unrecognized authLogin response"),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
+        val loginError = spyk(AuthLoginResultError("denied"))
+        every { loginError.message } throws broken
+        api.login = { _, cb -> cb.result(AuthLoginResult(error = loginError), null) }
+        assertEquals(
+            DeviceWalletJwtResult.Error("authLogin: authLogin error"),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
+        api.login = { args, cb -> cb.result(AuthLoginResult(walletAuth = args.walletAuth), null) }
+        val createError = spyk(NetworkCreateResultError("denied"))
+        every { createError.message } throws broken
+        val reply = spyk(NetworkCreateResult(error = createError))
+        every { reply.network } throws broken
+        api.create = { _, cb -> cb.result(reply, null) }
+        assertEquals(
+            DeviceWalletJwtResult.Error("networkCreate error"),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
     }
 }

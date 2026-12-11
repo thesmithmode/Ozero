@@ -2,8 +2,10 @@ package ru.ozero.singboxprocess
 
 import android.content.Context
 import android.net.ConnectivityManager
+import android.util.Base64
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.mockkStatic
 import org.junit.jupiter.api.Test
 import java.lang.reflect.Constructor
 import kotlin.test.assertEquals
@@ -41,6 +43,8 @@ class SingboxRuntimeCallbacksMatrixTest {
 
         handler.call("serviceStop")
         handler.call("serviceReload")
+        handler.call("writeDebugMessage", "statistics refreshed")
+        assertTrue(emitted.isEmpty())
         handler.call("setSystemProxyEnabled", true)
         val status = handler.call("getSystemProxyStatus")!!
 
@@ -93,6 +97,27 @@ class SingboxRuntimeCallbacksMatrixTest {
         val tunOptions = mockk<io.nekohasekai.libbox.TunOptions>(relaxed = true)
 
         assertEquals(91, platform.call("openTun", tunOptions))
+    }
+
+    @Test
+    fun `certificate iterator returns a fresh cursor over PEM trust anchors`() {
+        val connectivity = mockk<ConnectivityManager>(relaxed = true)
+        val context = mockk<Context>()
+        every { context.getSystemService(ConnectivityManager::class.java) } returns connectivity
+        val platform = newPlatform(context, 91, detached = null)
+        mockkStatic(Base64::class) {
+            every { Base64.encodeToString(any<ByteArray>(), Base64.NO_WRAP) } answers {
+                java.util.Base64.getEncoder().encodeToString(firstArg<ByteArray>())
+            }
+            val first = platform.call("systemCertificates") as io.nekohasekai.libbox.StringIterator
+            val second = platform.call("systemCertificates") as io.nekohasekai.libbox.StringIterator
+            assertTrue(first.hasNext())
+            assertEquals(first.len(), second.len())
+            val anchors = buildList { while (first.hasNext()) add(first.next()) }
+            assertEquals(first.len(), anchors.size)
+            assertTrue(anchors.all { it.startsWith("-----BEGIN CERTIFICATE-----") })
+            assertEquals(anchors.first(), second.next())
+        }
     }
 
     private fun newHandler(ownerId: Long, diagnostics: NativeFailureDiagnostics): Any {

@@ -27,6 +27,8 @@ class NetworkSpace {
     var device: DeviceLocal? = null
 }
 
+class LoginViewController
+
 class NetworkSpaceKey(val host: String, val env: String)
 class NetworkSpaceValues {
     var envSecret: String? = null
