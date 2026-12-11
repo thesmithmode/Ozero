@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ ${1:-} == /* ]] || { echo "Usage: $0 /absolute/output" >&2; exit 2; }
+tests=$(cd "$(dirname "$0")" && pwd)
+overlay=$(cd "$tests/../../../scripts/native/fptn/overlay" && pwd)
+mkdir -p "$1"
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+cd "$work"
+flags=(-std=c++20 -pthread -I"$tests/stubs" -I"$overlay")
+for name in fptn_host_api fptn_host_runner; do
+  g++ "${flags[@]}" --coverage -fprofile-abs-path -fprofile-update=atomic -c "$overlay/$name.cpp"
+done
+g++ "${flags[@]}" --coverage fptn_host_api.o fptn_host_runner.o -lcrypto -o runner
+g++ "${flags[@]}" -c "$tests/api.cpp"
+g++ "${flags[@]}" --coverage fptn_host_api.o api.o -lcrypto -o api
+timeout 15 ./api
+python3 "$tests/runner.py" ./runner
+gcov --json-format --branch-probabilities fptn_host_api.gcno fptn_host_runner.gcno > gcov.log
+cp fptn_host_{api,runner}.gcov.json.gz "$1/"
