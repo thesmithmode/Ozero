@@ -355,6 +355,123 @@ class GfVpnEngineSessionTest {
         assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
     }
 
+    @Test
+    fun `challenge resolved after session replacement cannot send an old probe`() = runBlocking {
+        attachSession()
+        challenge("http://127.0.0.1:1234/")
+        val blocked = async(start = CoroutineStart.UNDISPATCHED) { engine.probe() }
+        assertFalse(blocked.isCompleted)
+        drain { engine.stop() }
+        assertEquals(ProbeResult.Failure("gfVPN session changed"), blocked.await())
+        assertFalse(requests.contains(GfVpnProcessService.PROBE_TUN))
+    }
+
+    @Test
+    fun `disconnected and superseded requests cannot reissue an earlier start`() {
+        val early = runtime.probe()
+        main.idle()
+        assertEquals("Invalid runtime state", failure(early))
+        runtime.close()
+        val late = runtime.start("RU", "client")
+        main.idle()
+        assertEquals("Invalid runtime state", failure(late))
+        assertTrue(requests.isEmpty())
+
+        runtime = GfVpnRuntime(context)
+        start().get(1, TimeUnit.SECONDS)
+        connection.onServiceConnected(component, remote.binder)
+        main.idle()
+        assertEquals(listOf(GfVpnProcessService.START), requests)
+        respond = false
+        val hanging = runtime.networkChanged()
+        main.idle()
+        challenge("http://localhost:1234/")
+        assertFalse(requireNotNull(GfVpnCaptchaState.challenge.value).permits("http://127.0.0.1:1234/"))
+        challenge(null)
+        main.idleFor(15, TimeUnit.SECONDS)
+        assertEquals("gfVPN network-changed timed out", failure(hanging))
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `closing the session before a queued dismissal prevents late IPC`() {
+        start().get(1, TimeUnit.SECONDS)
+        challenge("http://localhost:1234/")
+        val active = requireNotNull(GfVpnCaptchaState.challenge.value)
+        runtime.close()
+        GfVpnCaptchaState.cancel(active)
+        main.idle()
+        assertFalse(requests.contains(GfVpnProcessService.CAPTCHA_DISMISS))
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `dismissal during binding and invalid prebind events never dispatch an SDK call`() {
+        val pending = runtime.start("RU", "client")
+        main.idle()
+        val field = GfVpnRuntime::class.java.getDeclaredField("replies").apply { isAccessible = true }
+        replies = field.get(runtime) as Messenger
+        challenge("https://example.invalid:8443/")
+        assertFalse(pending.isDone)
+        assertTrue(requests.isEmpty())
+        assertNull(GfVpnCaptchaState.challenge.value)
+        connection.onServiceConnected(component, remote.binder)
+        main.idle()
+        assertEquals(1080, pending.get().port)
+        assertEquals(listOf(GfVpnProcessService.START), requests)
+    }
+
+    @Test
+    fun `absent connectivity manager does not prevent session cleanup`() = runBlocking {
+        val noNetwork = object : ContextWrapper(context) {
+            override fun getApplicationContext(): Context = this
+            override fun getSystemService(name: String): Any? =
+                if (name == Context.CONNECTIVITY_SERVICE) null else super.getSystemService(name)
+        }
+        engine = GfVpnEngine(noNetwork)
+        attachSession()
+        GfVpnEngine::class.java.getDeclaredMethod("observeNetworks", GfVpnRuntime::class.java).apply {
+            isAccessible = true
+        }.invoke(engine, runtime)
+        assertEquals(ProbeResult.Success(17), drain { engine.probe() })
+        drain { engine.stop() }
+        assertEquals(1, unbinds)
+    }
+
+    @Test
+    fun `old and unattached network callbacks do not refresh a different session`() = runBlocking {
+        attachSession()
+        val notify = GfVpnEngine::class.java.getDeclaredMethod(
+            "notifyChanged", GfVpnRuntime::class.java, kotlin.coroutines.Continuation::class.java,
+        ).apply { isAccessible = true }
+        suspend fun deliver(owner: GfVpnRuntime) = kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Unit> {
+            notify.invoke(engine, owner, it)
+        }
+        val old = GfVpnRuntime(context)
+        deliver(old)
+        old.close()
+        GfVpnEngine::class.java.getDeclaredField("attached").apply { isAccessible = true }.setBoolean(engine, false)
+        deliver(runtime)
+        main.idle()
+        assertFalse(requests.contains(GfVpnProcessService.NETWORK_CHANGED))
+        drain { engine.stop() }
+    }
+
+    @Test
+    fun `stop while idle owner lock is held waits without sending an abort`() = runBlocking {
+        val lock = GfVpnEngine::class.java.getDeclaredField("mutex").apply {
+            isAccessible = true
+        }.get(engine) as kotlinx.coroutines.sync.Mutex
+        lock.lock()
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { engine.stop() }
+        assertFalse(stop.isCompleted)
+        lock.unlock()
+        stop.await()
+        main.idle()
+        assertTrue(requests.isEmpty())
+        assertEquals(0, unbinds)
+    }
+
     private fun start(): CompletableFuture<GfVpnRuntime.Session> {
         val started = runtime.start("RU", "client")
         main.idle()

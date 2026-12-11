@@ -150,6 +150,30 @@ public final class GfVpnProcessServiceDispatchTest {
         FakeSdkApi.allowStart.countDown();
     }
 
+    @Test public void manualChallengeDefersOnlyTheSoftStartupDeadline() throws Exception {
+        FakeSdkApi.blockStart = true;
+        FakeSdkApi.startEntered = new CountDownLatch(1);
+        FakeSdkApi.allowStart = new CountDownLatch(1);
+        Messenger remote = openService();
+        ((java.util.concurrent.ScheduledExecutorService) field(service, "watchdog")).shutdownNow();
+        ScheduledThreadPoolExecutor executor = new ScheduledThreadPoolExecutor(1);
+        setField(service, "watchdog", executor);
+        Map<Integer, CompletableFuture<Bundle>> replies = new ConcurrentHashMap<>();
+        CompletableFuture<Bundle> started = queuedResponse(remote, client(replies),
+            GfVpnProcessService.START, 41, replies);
+        assertTrue(FakeSdkApi.startEntered.await(5, TimeUnit.SECONDS));
+        ((java.util.concurrent.atomic.AtomicBoolean) field(service, "manualVerificationSeen")).set(true);
+        RunnableScheduledFuture<?> soft = (RunnableScheduledFuture<?>) executor.getQueue().peek();
+        assertEquals(2, executor.getQueue().size());
+        soft.run();
+        assertFalse(((java.util.concurrent.atomic.AtomicBoolean) field(service, "closing")).get());
+        assertFalse(started.isDone());
+        FakeSdkApi.allowStart.countDown();
+        assertTrue(response(41, started).getBoolean("ok"));
+        assertTrue(executor.getQueue().stream().allMatch(task ->
+            ((RunnableScheduledFuture<?>) task).isDone()));
+    }
+
     private Messenger openService() throws Exception {
         controller = Robolectric.buildService(GfVpnProcessService.class).create();
         service = controller.get();

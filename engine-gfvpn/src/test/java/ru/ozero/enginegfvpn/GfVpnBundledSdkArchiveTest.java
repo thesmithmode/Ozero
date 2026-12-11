@@ -102,6 +102,90 @@ public class GfVpnBundledSdkArchiveTest {
         assertTrue(retained.isFile());
     }
 
+    @Test public void nonDirectoryFilesRootRejectsStagingThenAllowsRetry() throws Exception {
+        Context input = context(1, 1);
+        File usable = files;
+        files = folder.newFile("blocked-root");
+        assertEquals("Cannot create gfVPN SDK staging directory", failure(input));
+        assertTrue(files.isFile());
+        files = usable;
+        assertEquals("Invalid bundled SDK size", failure(input));
+        assertEquals(0, usable.list().length);
+    }
+
+    @Test public void pinnedArchivePublishesReadOnlyFilesReusesCacheAndRejectsBlockedCodeCache() throws Exception {
+        AssetManager assets = pinnedAssets();
+        Context isolated = new ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public Context getApplicationContext() { return this; }
+            @Override public AssetManager getAssets() { return assets; }
+            @Override public File getFilesDir() { return files; }
+            // Stop before constructing a class loader. This test never loads DEX or JNI.
+            @Override public File getCodeCacheDir() { throw new SecurityException("cache access denied"); }
+        };
+        File target = GfVpnBundledSdk.prepare(isolated);
+        assertEquals(new File(files, DIRECTORY), target);
+        File dex = new File(target, "classes.dex");
+        File library = new File(target, "libgojni.so");
+        assertEquals(5_377_536L, dex.length());
+        assertEquals(75_485_264L, library.length());
+        assertFalse(dex.canWrite());
+        assertFalse(library.canWrite());
+        assertEquals(1, files.list().length);
+        // An intact cache needs no extraction, even if an old stage cannot be reaped.
+        File abandoned = new File(files, DIRECTORY + "-stage-unrelated");
+        assertTrue(abandoned.mkdir());
+        assertTrue(new File(abandoned, "keep").createNewFile());
+        assertEquals(target, GfVpnBundledSdk.prepare(isolated));
+        GfVpnSdk sdk = new GfVpnSdk(isolated, ignored -> {});
+        GfVpnSdk.StartupFailure failure = assertThrows(GfVpnSdk.StartupFailure.class,
+            () -> sdk.start("RU", "test", ru.ozero.enginescore.settings.GfVpnOptions.DEFAULT));
+        assertEquals("LOAD_SDK: SecurityException", failure.getMessage());
+        assertThrows(IOException.class, sdk::requireSession);
+        assertTrue(abandoned.isDirectory());
+    }
+
+    @Test public void racingPublicationPreservesExistingTargetAndRemovesItsOwnStage() throws Exception {
+        AssetManager assets = pinnedAssets();
+        File target = new File(files, DIRECTORY);
+        File owner = new File(target, "keep");
+        Context racing = new ContextWrapper(RuntimeEnvironment.getApplication()) {
+            @Override public File getFilesDir() { return files; }
+            @Override public AssetManager getAssets() {
+                File[] stages = files.listFiles((dir, name) -> name.startsWith(DIRECTORY + "-stage-"));
+                if (stages != null && stages.length != 0 && !target.exists()) {
+                    assertTrue(target.mkdir());
+                    assertTrue(owner.mkdir());
+                }
+                return assets;
+            }
+        };
+        assertEquals("Cannot publish gfVPN SDK", failure(racing));
+        assertTrue(owner.isDirectory());
+        assertEquals(1, files.list().length);
+    }
+
+    private AssetManager pinnedAssets() throws Exception {
+        File source = new File("vendor/runtime-bundle-1.0.6.zip");
+        assertEquals(29_546_886L, source.length());
+        File apk = folder.newFile();
+        try (java.util.zip.ZipFile bundle = new java.util.zip.ZipFile(source);
+             ZipOutputStream output = new ZipOutputStream(new FileOutputStream(apk))) {
+            output.setLevel(0);
+            for (String name : new String[]{"classes.dex", "libgojni.so"}) {
+                output.putNextEntry(new ZipEntry("assets/gfvpn-sdk/" + name));
+                try (java.io.InputStream input = bundle.getInputStream(bundle.getEntry(name))) {
+                    input.transferTo(output);
+                }
+                output.closeEntry();
+            }
+        }
+        AssetManager assets = AssetManager.class.getDeclaredConstructor().newInstance();
+        int cookie = (int) AssetManager.class.getMethod("addAssetPath", String.class)
+            .invoke(assets, apk.getAbsolutePath());
+        assertTrue(cookie > 0);
+        return assets;
+    }
+
     private static String failure(Context context) {
         return assertThrows(IOException.class, () -> GfVpnBundledSdk.prepare(context)).getMessage();
     }

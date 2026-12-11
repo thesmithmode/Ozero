@@ -81,6 +81,18 @@ public class GfVpnCaptchaNotifierTest {
         assertNull(notifications.getNotification(0x4746));
     }
 
+    @Test @Config(sdk = 24)
+    public void preChannelDevicesUseHighPriorityWithoutRequestingNotificationPermission() {
+        installLauncher();
+        notifier.show();
+        Notification notification = notifications.getNotification(0x4746);
+        assertNotNull(notification);
+        assertEquals(Notification.PRIORITY_HIGH, notification.priority);
+        assertEquals(Notification.VISIBILITY_PRIVATE, notification.visibility);
+        notifier.cancel();
+        assertNull(notifications.getNotification(0x4746));
+    }
+
     private void installLauncher() {
         ShadowPackageManager packages = shadowOf(app.getPackageManager());
         ComponentName component = new ComponentName(app.getPackageName(), app.getPackageName() + ".Launcher");

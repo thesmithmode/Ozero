@@ -16,7 +16,9 @@ import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.yield
@@ -102,6 +104,40 @@ class GfVpnEngineBindingTest {
     @After
     fun restoreBuild() {
         ShadowBuild.setSupported64BitAbis(originalAbis)
+    }
+
+    @Test
+    fun `settings timeout and repository failures leave no worker and allow retry`() = runTest {
+        var settings = flow<SettingsModel> { kotlinx.coroutines.awaitCancellation() }
+        val repository = Proxy.newProxyInstance(
+            SettingsRepository::class.java.classLoader,
+            arrayOf(SettingsRepository::class.java),
+        ) { _, method, _ ->
+            check(method.name == "getSettings")
+            settings
+        } as SettingsRepository
+        val engine = GfVpnEngine(context, repository)
+        suspend fun expectFailure(detail: String) {
+            val result = engine.start(EngineConfig.GfVpn, Upstream.None) as StartResult.Failure
+            assertEquals("gfVPN startup failed: $detail", result.reason)
+            main.idle()
+            assertTrue(starts.isEmpty())
+            assertEquals(ProbeResult.Failure("gfVPN not started"), engine.probe())
+        }
+        expectFailure("gfVPN settings unavailable")
+        for (message in listOf(null, "private repository path", "gfVPN: profile unavailable")) {
+            settings = flow { throw java.io.IOException(message) }
+            expectFailure(if (message?.startsWith("gfVPN:") == true) message else "IOException")
+        }
+        settings = flowOf(SettingsModel())
+        val retry = async(start = CoroutineStart.UNDISPATCHED) { engine.start(EngineConfig.GfVpn, Upstream.None) }
+        main.idle()
+        assertEquals(StartResult.Success(0), retry.await())
+        val stop = async(start = CoroutineStart.UNDISPATCHED) { engine.stop() }
+        main.idle()
+        stop.await()
+        main.idle()
+        assertEquals(1, unbinds)
     }
 
     @Test
