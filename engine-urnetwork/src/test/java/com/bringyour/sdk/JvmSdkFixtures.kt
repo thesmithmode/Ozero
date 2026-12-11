@@ -129,3 +129,36 @@ open class ConnectViewController : Sub {
         closed = true
     }
 }
+
+class LocationsViewController : Sub {
+    lateinit var listener: FilteredLocationsListener
+    var started = 0
+    var stopped = 0
+    var closed = 0
+    var failFilter = false
+
+    fun addFilteredLocationsListener(next: FilteredLocationsListener): Sub {
+        listener = next
+        return Sub {}
+    }
+
+    fun start() {
+        started++
+    }
+
+    fun filterLocations(query: String) {
+        check(query.isEmpty() && !failFilter)
+    }
+
+    fun stop() {
+        stopped++
+    }
+
+    override fun close() {
+        closed++
+    }
+}
+
+fun interface FilteredLocationsListener {
+    fun filteredLocationsChanged(locations: FilteredLocations?, state: String)
+}
