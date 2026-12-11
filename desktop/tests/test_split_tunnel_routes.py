@@ -469,6 +469,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
                 "query_ip_json",
                 side_effect=[[], standard_rules, [], [], [], standard_rules, []],
             ),
+            mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
             mock.patch.object(helper, "find_tunnel_fd_owner") as owner_lookup,
         ):
             helper.validate_route_network_state("ozero-sbox")
@@ -674,6 +675,7 @@ Link 7 (vpn0)
                 "query_ip_json",
                 side_effect=[[], standard_rules, [], [], [], standard_rules, []],
             ) as query_ip_json,
+            mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None),
         ):
             helper.validate_route_network_state("ozero-sbox")
         query_ip_json.assert_any_call(

@@ -34,19 +34,22 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         )
         self.assertIn("implementation(libs.coroutines.swing)", build)
         self.assertIn('fun main(args: Array<String>)', main)
-        self.assertIn('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))', main)
+        self.assertIn("when (desktopCliCommand(args))", main)
+        self.assertIn('LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke")', main)
         self.assertIn("runByeDpiPackageUiSmoke()", main)
         main_entry = main[main.index("fun main(args: Array<String>)"):]
-        smoke_dispatch = main_entry.index('args.contentEquals(arrayOf("--linux-bye-dpi-ui-smoke"))')
+        smoke_dispatch = main_entry.index("DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE ->")
         smoke_return = main_entry.index("return", smoke_dispatch)
         normal_ui_launch = main_entry.index("launch = ::runDesktopApplication", smoke_dispatch)
         self.assertLess(smoke_dispatch, smoke_return)
         self.assertLess(smoke_return, normal_ui_launch)
-        self.assertIn("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)", main_entry)
         package_smoke_dispatch = main_entry[
-            main_entry.index('args.contentEquals(arrayOf("--linux-package-smoke"))'):]
+            main_entry.index("DesktopCliCommand.LINUX_PACKAGE_SMOKE ->"):
+            main_entry.index("DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE ->")
+        ]
+        self.assertIn("DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)", package_smoke_dispatch)
         self.assertIn("kotlin.system.exitProcess(0)", package_smoke_dispatch)
-        self.assertIn('args.contentEquals(arrayOf("--windows-network-service"))', main_entry)
+        self.assertIn("DesktopCliCommand.WINDOWS_NETWORK_SERVICE ->", main_entry)
         self.assertIn("internal fun ByeDpiDesktopSettingsScreen(", bye_dpi_screen)
         self.assertIn("ByeDpiDesktopSettingsScreen(", smoke)
         self.assertIn("OzeroDesktopTheme", smoke)

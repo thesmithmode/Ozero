@@ -24,10 +24,16 @@ static void *stop_many(void *unused) {
 
 int main(void) {
     for (int i = 0; i < 100; i++) {
+        int before_start = listener();
+        assert(ozero_listener_publish(before_start) == -1);
+        assert(close(before_start) == 0);
+
         assert(ozero_listener_begin());
         assert(!ozero_listener_begin());
+        assert(ozero_listener_publish(-1) == -1);
         int original = listener();
         assert(ozero_listener_publish(original) == 0);
+        assert(ozero_listener_publish(original) == -1);
         assert(close(original) == 0);
         int unrelated = open("/dev/null", O_RDONLY);
         assert(unrelated >= 0);

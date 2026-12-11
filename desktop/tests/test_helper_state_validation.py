@@ -81,6 +81,8 @@ class HelperStateValidationTest(unittest.TestCase):
             dict(state, phase="unknown"),
             dict(state, interfaceName="eth0"),
             dict(state, socketName="other.sock"),
+            dict(state, plan=dict(state["plan"], mode="unknown")),
+            dict(state, plan=None),
             dict(state, plan=dict(state["plan"], interfaceName="ozero987654321")),
             dict(state, dnsServers=[]),
             dict(state, dnsServers=["not-an-ip"]),
