@@ -22,7 +22,6 @@ object TProxyService {
     @Volatile
     private var loadAttempted: Boolean = false
     private val loadLock = Any()
-    private var libraryLoader: (String) -> Unit = { System.loadLibrary(it) }
 
     @JvmStatic
     fun loadOnce() {
@@ -37,7 +36,7 @@ object TProxyService {
                 "sdk=${Build.VERSION.SDK_INT}"
             PersistentLoggers.instance?.info(TAG, "loadLibrary begin $ctx")
             try {
-                libraryLoader("hev-ozero-socks5-tunnel")
+                System.loadLibrary("hev-ozero-socks5-tunnel")
                 libraryLoaded = true
                 val dtMs = (System.nanoTime() - t0) / 1_000_000
                 PersistentLoggers.instance?.info(TAG, "libhev-ozero-socks5-tunnel loaded OK dt=${dtMs}ms")
