@@ -27,6 +27,36 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
     @Test
+    fun `all severity filters remain reachable without scrolling on a narrow window`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                DesktopLogsScreen(
+                    modifier = Modifier.size(340.dp, 640.dp),
+                    entries = listOf(
+                        "2026-12-08T10:00:00Z WARN [Desktop] retrying",
+                        "2026-12-08T10:01:00Z ERROR [Desktop] failed",
+                    ),
+                    error = null,
+                    actionMessage = null,
+                    logLocation = "logs/app.log",
+                    onRefresh = {},
+                    onClear = {},
+                    onCopy = {},
+                    onExport = {},
+                )
+            }
+        }
+
+        val warning = onNode(hasClickAction() and hasText("Предупреждение")).assertIsDisplayed()
+        val error = onNode(hasClickAction() and hasText("Ошибка")).assertIsDisplayed()
+        assertTrue(error.fetchSemanticsNode().boundsInRoot.top >= warning.fetchSemanticsNode().boundsInRoot.bottom)
+        error.performClick()
+        onNodeWithText("1 / 2").assertIsDisplayed()
+        onNodeWithText("failed").assertIsDisplayed()
+        onNodeWithText("retrying").assertDoesNotExist()
+    }
+
+    @Test
     fun `component filter resets when refreshed entries no longer contain that component`() = runComposeUiTest {
         var entries by mutableStateOf(
             listOf(

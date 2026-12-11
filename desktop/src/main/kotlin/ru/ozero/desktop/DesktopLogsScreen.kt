@@ -8,6 +8,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -190,6 +192,7 @@ internal fun DesktopLogsScreen(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DesktopLogFilterRow(
     items: List<String>,
@@ -198,9 +201,12 @@ private fun DesktopLogFilterRow(
     displayLevelLabels: Boolean = false,
     onSelect: (String) -> Unit,
 ) {
-    Row(
-        modifier = modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+    // Only the component list can grow without bound. Keep all four severity filters visible.
+    val scroll = if (displayLevelLabels) Modifier else Modifier.horizontalScroll(rememberScrollState())
+    FlowRow(
+        modifier = modifier.fillMaxWidth().then(scroll).padding(horizontal = 12.dp),
         horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         items.forEach { item ->
             val shape = RoundedCornerShape(8.dp)

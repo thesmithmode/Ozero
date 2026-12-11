@@ -89,7 +89,7 @@ class DesktopServersScreenTest {
 
         onNodeWithText("Выберите сервер").assertIsDisplayed()
         onNodeWithText("Сервер не выбран").assertIsDisplayed()
-        onNodeWithText("Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно.")
+        onNodeWithText("Только просмотр")
             .assertIsDisplayed()
         onNodeWithText("Сохранить выбор").assertIsNotEnabled()
         onNodeWithText("Очистить выбор")
@@ -126,10 +126,8 @@ class DesktopServersScreenTest {
         }
 
         onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE, substring = true).assertIsDisplayed()
-        onNodeWithText(
-            "Встроенный статичный список ID скопирован из Android-каталога. " +
-                "Он не обновляется и не проверяет доступность серверов.",
-        ).assertIsDisplayed()
+        onAllNodesWithText("статичный список ID", substring = true).assertCountEquals(1)
+        onNodeWithText("Парный маршрут Entry/Exit", substring = true).assertIsDisplayed()
         onNodeWithText("Выберите сервер").assertIsDisplayed().performClick()
         onNodeWithText(option.label).performClick()
         waitForIdle()
