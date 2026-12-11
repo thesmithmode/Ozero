@@ -51,8 +51,22 @@ class VpnIntentLauncherMatrixTest {
             for (mode in TrafficMode.entries) {
                 for (notificationGranted in listOf(false, true)) {
                     if (mode == TrafficMode.TUN) {
-                        add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = Activity.RESULT_OK))
-                        add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = Activity.RESULT_CANCELED))
+                        add(
+                            PermissionCase(
+                                mode,
+                                notificationGranted,
+                                preparedIntent = true,
+                                permissionResult = Activity.RESULT_OK,
+                            ),
+                        )
+                        add(
+                            PermissionCase(
+                                mode,
+                                notificationGranted,
+                                preparedIntent = true,
+                                permissionResult = Activity.RESULT_CANCELED,
+                            ),
+                        )
                         add(PermissionCase(mode, notificationGranted, preparedIntent = false, permissionResult = null))
                     } else {
                         add(PermissionCase(mode, notificationGranted, preparedIntent = true, permissionResult = null))
@@ -96,14 +110,30 @@ class VpnIntentLauncherMatrixTest {
                         verify(exactly = 0) { fixture.vpnPermissionLauncher.launch(any()) }
                     }
 
-                    val shouldStart = case.mode == TrafficMode.PROXY || !case.preparedIntent ||
+                    val shouldStart = case.mode == TrafficMode.PROXY ||
+                        !case.preparedIntent ||
                         case.permissionResult == Activity.RESULT_OK
                     verify(exactly = if (shouldStart) 1 else 0) { fixture.viewModel.onVpnPermissionGranted() }
-                    verify(exactly = if (case.mode == TrafficMode.TUN && case.preparedIntent && !shouldStart) 1 else 0) {
+                    verify(
+                        exactly = if (case.mode == TrafficMode.TUN &&
+                            case.preparedIntent &&
+                            !shouldStart
+                        ) {
+                            1
+                        } else {
+                            0
+                        }
+                    ) {
                         fixture.viewModel.onVpnPermissionDenied()
                     }
                     verify(exactly = if (shouldStart) 1 else 0) {
-                        ContextCompat.startForegroundService(fixture.activity, match { it.action == OzeroVpnService.ACTION_START })
+                        ContextCompat.startForegroundService(
+                            fixture.activity,
+                            match {
+                                it.action ==
+                                    OzeroVpnService.ACTION_START
+                            }
+                        )
                     }
                     assertEquals(if (shouldStart) 1 else 0, fixture.startedCount.get())
                 }
@@ -140,7 +170,12 @@ class VpnIntentLauncherMatrixTest {
             verify(exactly = if (granted) 1 else 0) { fixture.viewModel.onVpnPermissionGranted() }
             verify(exactly = if (granted) 0 else 1) { fixture.viewModel.onVpnPermissionDenied() }
             verify(exactly = if (granted) 1 else 0) {
-                ContextCompat.startForegroundService(fixture.activity, match { it.action == OzeroVpnService.ACTION_START })
+                ContextCompat.startForegroundService(
+                    fixture.activity,
+                    match {
+                        it.action == OzeroVpnService.ACTION_START
+                    }
+                )
             }
             assertEquals(if (granted) 1 else 0, fixture.startedCount.get())
         }

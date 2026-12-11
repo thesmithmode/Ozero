@@ -7,14 +7,12 @@ import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
-import android.content.Intent
 import android.content.pm.ServiceInfo
-import android.os.IBinder
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.thirdArg
 import org.junit.Test
 import org.junit.runner.RunWith
-import org.robolectric.Robolectric
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
@@ -135,11 +133,9 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
 
     @Test
     fun `enterForeground uses special use then manifest fallback on Android 14`() {
-        val service = Robolectric.buildService(ProbeService::class.java).create().get().apply {
-            throwOnSpecialUse = true
-        }
+        val service = foregroundService(throwOnSpecialUse = true)
 
-        val result = OzeroNotificationFactory(service).enterForeground(service)
+        val result = OzeroNotificationFactory(RuntimeEnvironment.getApplication()).enterForeground(service.service)
 
         assertTrue(result)
         assertEquals(
@@ -153,9 +149,9 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
 
     @Test
     fun `enterForeground accepts special use on Android 14 when the system permits it`() {
-        val service = Robolectric.buildService(ProbeService::class.java).create().get()
+        val service = foregroundService()
 
-        val result = OzeroNotificationFactory(service).enterForeground(service)
+        val result = OzeroNotificationFactory(RuntimeEnvironment.getApplication()).enterForeground(service.service)
 
         assertTrue(result)
         assertEquals(listOf(ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE), service.foregroundTypes)
@@ -163,11 +159,9 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
 
     @Test
     fun `enterForeground reports false after both Android 14 foreground attempts fail`() {
-        val service = Robolectric.buildService(ProbeService::class.java).create().get().apply {
-            failAllForegroundCalls = true
-        }
+        val service = foregroundService(failAllForegroundCalls = true)
 
-        val result = OzeroNotificationFactory(service).enterForeground(service)
+        val result = OzeroNotificationFactory(RuntimeEnvironment.getApplication()).enterForeground(service.service)
 
         assertFalse(result)
         assertEquals(2, service.foregroundTypes.size)
@@ -176,40 +170,46 @@ class OzeroNotificationFactoryRuntimeMatrixTest {
     @Test
     @Config(sdk = [33])
     fun `enterForeground uses legacy service overload before Android 14`() {
-        val service = Robolectric.buildService(ProbeService::class.java).create().get()
+        val service = foregroundService()
 
-        val result = OzeroNotificationFactory(service).enterForeground(service)
+        val result = OzeroNotificationFactory(RuntimeEnvironment.getApplication()).enterForeground(service.service)
 
         assertTrue(result)
-        assertEquals(1, service.legacyForegroundCalls)
+        assertEquals(1, service.legacyForegroundCalls[0])
         assertTrue(service.foregroundTypes.isEmpty())
     }
 
-    private class ProbeService : Service() {
-        val foregroundTypes = mutableListOf<Int>()
-        var legacyForegroundCalls = 0
-        var throwOnSpecialUse = false
-        var failAllForegroundCalls = false
+    private data class ForegroundServiceProbe(
+        val service: Service,
+        val foregroundTypes: MutableList<Int>,
+        val legacyForegroundCalls: IntArray,
+    )
 
-        override fun startForeground(id: Int, notification: Notification, foregroundServiceType: Int) {
-            foregroundTypes += foregroundServiceType
+    private fun foregroundService(
+        throwOnSpecialUse: Boolean = false,
+        failAllForegroundCalls: Boolean = false,
+    ): ForegroundServiceProbe {
+        val service = mockk<Service>()
+        val foregroundTypes = mutableListOf<Int>()
+        val legacyForegroundCalls = intArrayOf(0)
+        every { service.startForeground(any(), any(), any()) } answers {
+            val type = thirdArg<Int>()
+            foregroundTypes += type
             if (failAllForegroundCalls ||
-                (throwOnSpecialUse && foregroundServiceType == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+                (throwOnSpecialUse && type == ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
             ) {
                 throw SecurityException("foreground type rejected")
             }
         }
-
-        override fun startForeground(id: Int, notification: Notification) {
-            legacyForegroundCalls += 1
+        every { service.startForeground(any(), any()) } answers {
+            legacyForegroundCalls[0] += 1
             if (failAllForegroundCalls) throw SecurityException("legacy foreground rejected")
         }
-
-        override fun onBind(intent: Intent?): IBinder? = null
+        return ForegroundServiceProbe(service, foregroundTypes, legacyForegroundCalls)
     }
 
     private class ContextWithoutNotificationManager(base: Context) : ContextWrapper(base) {
-        override fun <T : Any?> getSystemService(serviceClass: Class<T>): T? =
-            if (serviceClass == NotificationManager::class.java) null else super.getSystemService(serviceClass)
+        override fun getSystemService(name: String): Any? =
+            if (name == Context.NOTIFICATION_SERVICE) null else super.getSystemService(name)
     }
 }

@@ -29,7 +29,6 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginemasque.MasqueTransport
 import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 import ru.ozero.enginefptn.FptnBypassMethod
-import ru.ozero.enginefptn.FptnConfig
 import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnTokenData
 
@@ -114,7 +113,9 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_working)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_register)).assertIsNotEnabled()
 
-        composeRule.runOnIdle { stateFlow.value = MasqueSettingsUiState(loaded = true, registered = true, error = true) }
+        composeRule.runOnIdle {
+            stateFlow.value = MasqueSettingsUiState(loaded = true, registered = true, error = true)
+        }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_registered)).assertIsDisplayed()
         composeRule.onNodeWithText(composeRule.appString(R.string.masque_error)).assertIsDisplayed()
@@ -153,14 +154,18 @@ class AccountAndDeployScreenBranchMatrixTest {
             MasterDnsDeployState.Removing to R.string.masterdns_deploy_state_removing,
         )
         progress.forEach { (deployState, labelId) ->
-            composeRule.runOnIdle { stateFlow.value = MasterDnsSettingsState(serverIp = "vpn.example", deployState = deployState) }
+            composeRule.runOnIdle {
+                stateFlow.value =
+                    MasterDnsSettingsState(serverIp = "vpn.example", deployState = deployState)
+            }
             composeRule.waitForIdle()
             composeRule.onNodeWithText(composeRule.appString(labelId)).assertIsDisplayed()
             composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_button)).assertDoesNotExist()
         }
 
         composeRule.runOnIdle {
-            stateFlow.value = MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Done("config"))
+            stateFlow.value =
+                MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Done("config"))
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_state_done)).assertIsDisplayed()
@@ -168,7 +173,8 @@ class AccountAndDeployScreenBranchMatrixTest {
         verify { viewModel.onUndeployClick("vpn.example", 22, "root", any()) }
 
         composeRule.runOnIdle {
-            stateFlow.value = MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Removed)
+            stateFlow.value =
+                MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Removed)
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_state_removed)).assertIsDisplayed()
@@ -176,7 +182,11 @@ class AccountAndDeployScreenBranchMatrixTest {
         verify { viewModel.onDeployReset() }
 
         composeRule.runOnIdle {
-            stateFlow.value = MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.PortBusy("udp", "0.0.0.0:53", "dnsmasq"))
+            stateFlow.value =
+                MasterDnsSettingsState(
+                    serverIp = "vpn.example",
+                    deployState = MasterDnsDeployState.PortBusy("udp", "0.0.0.0:53", "dnsmasq"),
+                )
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText("dnsmasq", substring = true).assertIsDisplayed()
@@ -184,7 +194,11 @@ class AccountAndDeployScreenBranchMatrixTest {
         verify(atLeast = 2) { viewModel.onDeployReset() }
 
         composeRule.runOnIdle {
-            stateFlow.value = MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Error("auth_failed"))
+            stateFlow.value =
+                MasterDnsSettingsState(
+                    serverIp = "vpn.example",
+                    deployState = MasterDnsDeployState.Error("auth_failed"),
+                )
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_error_auth)).assertIsDisplayed()
@@ -198,8 +212,12 @@ class AccountAndDeployScreenBranchMatrixTest {
             )
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_amnezia_dns_conflict_text)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_amnezia_dns_conflict_remove_continue)).performClick()
+        composeRule.onNodeWithText(
+            composeRule.appString(R.string.masterdns_amnezia_dns_conflict_text),
+        ).assertIsDisplayed()
+        composeRule.onNodeWithText(
+            composeRule.appString(R.string.masterdns_amnezia_dns_conflict_remove_continue),
+        ).performClick()
         verify { viewModel.onAmneziaDnsRemoveAndContinue() }
     }
 

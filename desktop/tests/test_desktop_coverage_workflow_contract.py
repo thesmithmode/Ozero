@@ -7,6 +7,15 @@ GRADLE_BUILD = WORKFLOW.parents[2] / "desktop" / "build.gradle.kts"
 
 
 class DesktopCoverageWorkflowContractTest(unittest.TestCase):
+    def test_pc_coverage_does_not_skip_pushes_with_an_open_pr_or_desktop_only_changes(self):
+        workflow = (WORKFLOW.parents[2] / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8")
+
+        self.assertIn("const isPcValidation =", workflow)
+        self.assertIn("context.ref === 'refs/heads/PC'", workflow)
+        self.assertIn("context.payload.pull_request?.base?.ref === 'PC'", workflow)
+        self.assertRegex(workflow, r"const runCi\s*=\s*\n\s*isPcValidation\s*\|\|")
+        self.assertIn("((isPullRequestToProtectedBase || (isNonMainNonPullRequest && !skipPush)) && !desktopOnly)", workflow)
+
     def test_every_run_enforces_the_full_final_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
 
@@ -18,11 +27,15 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
         self.assertNotIn("Enforce interim Kotlin no-regression baseline", workflow)
         self.assertNotIn("if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode", workflow)
-        self.assertIn("jacocoTestCoverageVerification --console=plain", workflow)
+        self.assertIn("-p desktop jacocoTestCoverageVerification", workflow)
+        self.assertIn("jacocoTestCoverageVerification -x test", workflow)
+        self.assertIn("--console=plain", workflow)
         self.assertIn("desktop-ref:\n        description: Commit SHA from the desktop branch to build\n        required: true", workflow)
         self.assertIn("package-version:\n        description: Release version to use for desktop installer metadata\n        required: true", workflow)
         self.assertIn("coverage-mode:\n        description: Reusable workflow validation mode; must remain final\n        required: false\n        type: string\n        default: final", workflow)
-        self.assertIn("ktlintCheck detekt jacocoTestReport", workflow)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
+        self.assertIn("Generate desktop JaCoCo report from completed tests", workflow)
+        self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
 
     def test_final_gate_keeps_exact_line_and_branch_thresholds_and_scope(self):
         build = GRADLE_BUILD.read_text(encoding="utf-8")
@@ -37,9 +50,12 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("changed_paths=", workflow)
         self.assertNotIn("coverage_scope.py)", workflow)
-        self.assertIn("jacocoTestCoverageVerification --console=plain", workflow)
+        self.assertIn("-p desktop jacocoTestCoverageVerification", workflow)
+        self.assertIn("jacocoTestCoverageVerification -x test", workflow)
+        self.assertIn("--console=plain", workflow)
         self.assertNotIn("verify_coverage_baseline.py", workflow)
-        self.assertIn("test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport", workflow)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
+        self.assertIn("Generate desktop JaCoCo report from completed tests", workflow)
 
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")

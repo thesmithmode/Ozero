@@ -666,7 +666,10 @@ class SettingsRepositoryTest {
 
         @JvmStatic
         fun hostsInputCases(): Stream<Arguments> = Stream.of(
-            Arguments.of(listOf(" vpn.example ", "node_1:443", "-edge.example-"), "vpn.example,node_1:443,-edge.example-"),
+            Arguments.of(
+                listOf(" vpn.example ", "node_1:443", "-edge.example-"),
+                "vpn.example,node_1:443,-edge.example-",
+            ),
             Arguments.of(listOf("a".repeat(253)), "a".repeat(253)),
             Arguments.of(listOf("a".repeat(254), "bad host", "bad/host", " "), null),
             Arguments.of(listOf("good.example", "bad host", "other.example"), "good.example,other.example"),

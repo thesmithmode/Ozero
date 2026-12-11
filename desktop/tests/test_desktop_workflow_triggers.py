@@ -36,7 +36,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-linux-helper-tests", "linux-route-preflight",
             "native-windows", "native-windows-fptn", "linux-routing-smokes",
             "linux-functional-smokes", "windows-routing-smokes", "windows-functional-smokes",
-            "windows-tests", "windows-service-package-contract", "windows-package",
+            "windows-service-package-contract", "windows-package",
         ):
             with self.subTest(job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
@@ -117,9 +117,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         workflow = ".github/workflows/desktop.yml"
         kotlin = job_block(workflow, "desktop-kotlin-coverage")
 
-        self.assertIn("needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]", kotlin)
+        self.assertIn("needs: [desktop-coverage-scope, native-linux, native-artifact-reuse, windows-tests]", kotlin)
         self.assertIn("always()", kotlin)
-        self.assertIn("needs.native-artifact-reuse.outputs.reuse == 'true'", kotlin)
+        self.assertIn("needs.native-artifact-reuse.result == 'success'", kotlin)
+        windows_guard = "Require Windows JaCoCo data when Windows tests run"
+        self.assertIn(windows_guard, kotlin)
+        self.assertIn('WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}', kotlin)
+        self.assertIn('if [[ "$WINDOWS_TESTS_RESULT" != success ]]', kotlin)
+        self.assertIn('if [[ "$execution_data_count" != 4 ]]', kotlin)
         self.assertNotIn("native-linux-fptn", kotlin)
         self.assertIn("Download Linux sing-box runtime for bundled-config checks", kotlin)
         self.assertIn("Download reused Linux sing-box runtime for bundled-config checks", kotlin)
@@ -446,7 +451,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("desktop-kotlin-coverage", package)
         self.assertNotIn(":shared-routing-ui:jvmTest", package)
         self.assertNotIn("desktop test packageDistributionForCurrentOS", package)
-        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt jacocoTestReport)", kotlin)
+        self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", kotlin)
+        report = "Generate desktop JaCoCo report from completed tests"
+        verify = "Enforce 95 percent Kotlin line and branch coverage"
+        self.assertIn(report, kotlin)
+        self.assertIn(verify, kotlin)
+        self.assertLess(kotlin.index(report), kotlin.index(verify))
 
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
         smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(
@@ -483,7 +493,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for invariant in (
             "requireLoopbackOnlyNetworkNamespace()",
             "connection.connectWithOutcome(profile)",
-            "connection.snapshot().diagnosticFailure",
+            "session.snapshot().diagnosticFailure",
             'reportStage("connect-failed")',
             "activeTunnelInterface()",
             'requestThroughTunnel(TEST_DESTINATION, "ipv4")',
@@ -492,18 +502,18 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             'reportStage("ipv6-marker-request-started")',
             'reportStage("dns-request-started")',
             "repeat(CONNECTION_CYCLES)",
-            "InstalledDnsProbe.verify(TEST_DESTINATION)",
+            "session.verifyDns(TEST_DESTINATION)",
             'reportStage("reconnect-and-cleanup-verified")',
             "connection.disconnect()",
-            "networkSnapshot() == initialNetwork",
+            "networkSnapshot(dependencies::ip) == initialNetwork",
             "helper broker remained alive",
             "refuses external interfaces",
             "DirectProbeServer",
             'reportStage("tunnel-route-verified")',
-            'val activeRouteIpv6 = ip("-6", "route", "get", TEST_DESTINATION_IPV6)',
+            'val activeRouteIpv6 = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)',
             'reportStage("ipv6-tunnel-route-verified")',
-            'check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0)',
-            'check(ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0)',
+            'check(dependencies.ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0)',
+            'check(dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0)',
             'reportStage("marker-traffic-through-tunnel-verified")',
             'reportStage("network-restoration-verified")',
             'reportStage("helper-process-exit-verified")',

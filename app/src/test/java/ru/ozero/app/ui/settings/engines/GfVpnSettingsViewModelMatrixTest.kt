@@ -43,14 +43,22 @@ class GfVpnSettingsViewModelMatrixTest {
             val viewModel = GfVpnSettingsViewModel(repo, tunnel)
             advanceUntilIdle()
 
-            assertEquals(SettingsModel.DEFAULT.gfVpnOptions, viewModel.settings.value.gfVpnOptions, "$name initial settings")
+            assertEquals(
+                SettingsModel.DEFAULT.gfVpnOptions,
+                viewModel.settings.value.gfVpnOptions,
+                "$name initial settings",
+            )
             assertEquals(name == "idle", viewModel.editable.value, "$name editable state")
 
             if (name == "idle") {
                 val next = GfVpnOptions.DEFAULT.copy(serverSelection = "performance", bypassLocalServices = true)
                 viewModel.updateOptions { next }
                 advanceUntilIdle()
-                assertEquals(next, viewModel.settings.value.gfVpnOptions, "idle StateFlow must reflect persisted options")
+                assertEquals(
+                    next,
+                    viewModel.settings.value.gfVpnOptions,
+                    "idle StateFlow must reflect persisted options",
+                )
             }
         }
     }
@@ -84,7 +92,11 @@ class GfVpnSettingsViewModelMatrixTest {
         advanceUntilIdle()
 
         assertTrue(activeRepo.gfVpnOptionsUpdates.isEmpty(), "active tunnel must not call updateGfVpnOptions")
-        assertEquals(original, activeRepo.settings.first().gfVpnOptions, "active tunnel must leave repository unchanged")
+        assertEquals(
+            original,
+            activeRepo.settings.first().gfVpnOptions,
+            "active tunnel must leave repository unchanged",
+        )
         assertFalse(activeViewModel.editable.value)
     }
 }

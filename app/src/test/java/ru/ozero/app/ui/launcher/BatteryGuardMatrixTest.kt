@@ -65,10 +65,12 @@ class BatteryGuardMatrixTest {
 
             coVerify(exactly = 1) { flags.markBatteryPromptShown() }
             verify {
-                launcher.launch(match {
-                    it.action == Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS &&
-                        it.data == Uri.parse("package:${activity.packageName}")
-                })
+                launcher.launch(
+                    match {
+                        it.action == Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS &&
+                            it.data == Uri.parse("package:${activity.packageName}")
+                    }
+                )
             }
         }
 

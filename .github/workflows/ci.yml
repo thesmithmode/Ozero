@@ -90,9 +90,12 @@ jobs:
             const isNonMainNonPullRequest =
               context.eventName !== 'pull_request' &&
               context.ref !== 'refs/heads/main';
+            const isPcValidation =
+              context.ref === 'refs/heads/PC' ||
+              (context.eventName === 'pull_request' && context.payload.pull_request?.base?.ref === 'PC');
             const runCi =
-              (isPullRequestToProtectedBase || (isNonMainNonPullRequest && !skipPush)) &&
-              !desktopOnly;
+              isPcValidation ||
+              ((isPullRequestToProtectedBase || (isNonMainNonPullRequest && !skipPush)) && !desktopOnly);
             core.setOutput('skip_push', skipPush ? 'true' : 'false');
             core.setOutput('run_ci', runCi ? 'true' : 'false');
 

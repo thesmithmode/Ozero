@@ -60,7 +60,7 @@ class ServerDaoBehaviorMatrixTest {
         val dao = database.serverDao()
         val original = server("entry", priority = 4, checkedAt = 10)
         dao.upsertPair(original, server("exit", priority = 5, checkedAt = 20))
-        dao.upsertAll(listOf(original.copy(country = "CA", priority = 2, alive = false)))
+        dao.upsertAll(listOf(original.copy(country = "CA", priority = 2, isAlive = false)))
 
         assertEquals("CA", dao.findById("entry")?.country)
         assertEquals(false, dao.findById("entry")?.isAlive)

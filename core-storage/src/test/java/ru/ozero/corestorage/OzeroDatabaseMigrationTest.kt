@@ -1,7 +1,6 @@
 package ru.ozero.corestorage
 
 import android.content.Context
-import androidx.room.Room
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -11,7 +10,6 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
-import ru.ozero.corestorage.entity.ServerEntity
 import ru.ozero.corestorage.entity.SessionStatsEntity
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -33,16 +31,19 @@ class OzeroDatabaseMigrationTest {
                     id TEXT NOT NULL, country TEXT NOT NULL, role TEXT NOT NULL, protocol TEXT NOT NULL,
                     uri TEXT NOT NULL, port INTEGER NOT NULL, priority INTEGER NOT NULL,
                     isAlive INTEGER NOT NULL, lastCheckedAt INTEGER NOT NULL, PRIMARY KEY(id)
-                )""".trimIndent(),
+                )
+                """.trimIndent(),
             )
             legacy.execSQL(
                 """CREATE TABLE app_split_rules (
                     packageName TEXT NOT NULL, isExcluded INTEGER NOT NULL, PRIMARY KEY(packageName)
-                )""".trimIndent(),
+                )
+                """.trimIndent(),
             )
             legacy.execSQL(
                 """INSERT INTO servers (id, country, role, protocol, uri, port, priority, isAlive, lastCheckedAt)
-                    VALUES ('legacy', 'US', 'entry', 'vless', 'legacy.example', 443, 7, 1, 123)""".trimIndent(),
+                    VALUES ('legacy', 'US', 'entry', 'vless', 'legacy.example', 443, 7, 1, 123)
+                """.trimIndent(),
             )
             legacy.setVersion(1)
         }

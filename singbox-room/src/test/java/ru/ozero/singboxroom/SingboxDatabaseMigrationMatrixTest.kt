@@ -14,7 +14,6 @@ import ru.ozero.singboxroom.entity.ProxyChainStep
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], manifest = Config.NONE)
@@ -155,20 +154,23 @@ class SingboxDatabaseMigrationMatrixTest {
                     1, 'preserved group', 'https://remote.example/sub', 1, 0, 360, 100,
                     ${if (oldSchemaHasRefreshStatus) "222, 'timeout', 12," else ""}
                     321, 654, 987, 3, 0
-                )""".trimIndent(),
+                )
+                """.trimIndent(),
             )
             if (version == 1) {
                 database.execSQL(
                     """INSERT INTO subscription_groups (
                         id, name, subscriptionUrl, isBuiltin, autoUpdate, autoUpdateDelay, lastUpdated,
                         bytesUsed, bytesRemaining, expiryDate, userOrder, updateWhenConnectedOnly
-                    ) VALUES (2, 'builtin manual', '', 1, 1, 360, 0, 0, 0, 0, 4, 0)""".trimIndent(),
+                    ) VALUES (2, 'builtin manual', '', 1, 1, 360, 0, 0, 0, 0, 4, 0)
+                    """.trimIndent(),
                 )
                 database.execSQL(
                     """INSERT INTO subscription_groups (
                         id, name, subscriptionUrl, isBuiltin, autoUpdate, autoUpdateDelay, lastUpdated,
                         bytesUsed, bytesRemaining, expiryDate, userOrder, updateWhenConnectedOnly
-                    ) VALUES (3, 'user remote', 'https://user.example/sub', 0, 0, 360, 0, 0, 0, 0, 5, 0)""".trimIndent(),
+                    ) VALUES (3, 'user remote', 'https://user.example/sub', 0, 0, 360, 0, 0, 0, 0, 5, 0)
+                    """.trimIndent(),
                 )
             }
 
@@ -195,7 +197,8 @@ class SingboxDatabaseMigrationMatrixTest {
                 ) VALUES (
                     41, 1, 'preserved profile', X'020406', 7, 8, 9
                     ${if (oldSchemaHasProbeFields) ", 'timeout', 1234" else ""}
-                )""".trimIndent(),
+                )
+                """.trimIndent(),
             )
 
             if (oldSchemaHasChainSteps) createChainStepsTable(database)
@@ -210,7 +213,8 @@ class SingboxDatabaseMigrationMatrixTest {
                 profileId INTEGER NOT NULL,
                 userOrder INTEGER NOT NULL,
                 FOREIGN KEY(profileId) REFERENCES proxy_profiles(id) ON UPDATE NO ACTION ON DELETE CASCADE
-            )""".trimIndent(),
+            )
+            """.trimIndent(),
         )
         database.execSQL("CREATE INDEX index_proxy_chain_steps_profileId ON proxy_chain_steps(profileId)")
         database.execSQL("CREATE INDEX index_proxy_chain_steps_userOrder ON proxy_chain_steps(userOrder)")
