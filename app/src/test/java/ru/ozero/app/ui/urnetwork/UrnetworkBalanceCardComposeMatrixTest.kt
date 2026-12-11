@@ -17,6 +17,7 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.app.ui.utils.formatBytes
+import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge.SubscriptionBalanceSnapshot
 import kotlin.test.assertEquals
 
