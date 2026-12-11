@@ -226,9 +226,9 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
     }
 
     private fun sendVpnAction(action: String) {
-        context.startService(
-            Intent(action).setClass(context, OzeroVpnService::class.java),
-        )
+        val intent = Intent(action)
+        intent.setClass(context, OzeroVpnService::class.java)
+        context.startService(intent)
     }
 
     private companion object {

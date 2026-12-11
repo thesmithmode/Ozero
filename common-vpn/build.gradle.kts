@@ -54,7 +54,7 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
-    robolectricRuntimeDeps21("org.robolectric:android-all-instrumented:5.0.2_r3-robolectric-r0-i4")
+    robolectricRuntimeDeps21("org.robolectric:android-all-instrumented:5.0.2_r3-robolectric-r0-i6")
     robolectricRuntimeDeps24("org.robolectric:android-all-instrumented:7.0.0_r1-robolectric-r1-i6")
     robolectricRuntimeDeps28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i6")
     robolectricRuntimeDeps29("org.robolectric:android-all-instrumented:10-robolectric-5803371-i6")

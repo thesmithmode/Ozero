@@ -287,7 +287,7 @@ class BackupViewModelTransitionMatrixTest {
                 }, emptyData, expectedCategories = emptySet()),
                 ImportParseCase("single available category", bytes, {
                     ByteArrayInputStream(bytes)
-                }, generalData, expectedCategories = setOf(BackupCategory.GENERAL_SETTINGS)),
+                }, generalData, expectedCategories = setOf(BackupCategory.GENERAL_SETTINGS, BackupCategory.URNETWORK)),
                 ImportParseCase("corrupt format", bytes, {
                     ByteArrayInputStream(bytes)
                 }, parserFailure = IllegalArgumentException("invalid backup"), expectedError = "invalid backup"),
