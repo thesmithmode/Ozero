@@ -15,15 +15,20 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.nonExecutableRegularFile
 
 class DesktopSingboxProcessLifecycleMatrixTest {
     @TempDir
     lateinit var temp: Path
 
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `availability covers unsupported missing non executable and supported files`() {
         val previous = System.getProperty("os.name")
         val executable = temp.resolve("sing-box")
+        val dataFile = nonExecutableRegularFile()
         try {
             System.setProperty("os.name", "Plan9")
             assertFalse(DesktopSingboxProcess(executable).availability().supportedOs)
@@ -34,20 +39,20 @@ class DesktopSingboxProcessLifecycleMatrixTest {
             assertFalse(missing.executablePresent)
             assertFalse(missing.canStart)
 
-            Files.writeString(executable, "binary")
-            executable.toFile().setExecutable(false)
-            val nonExecutable = DesktopSingboxProcess(executable).availability()
+            val nonExecutable = DesktopSingboxProcess(dataFile).availability()
             assertFalse(nonExecutable.executablePresent)
             assertFalse(nonExecutable.canStart)
             assertTrue(nonExecutable.reason.orEmpty().contains("not executable"))
 
+            Files.writeString(executable, "binary")
             executable.toFile().setExecutable(true)
+            assertTrue(Files.isExecutable(executable))
             val available = DesktopSingboxProcess(executable).availability()
             assertTrue(available.canStart)
             assertNull(available.reason)
 
             System.setProperty("os.name", "Windows 11")
-            executable.toFile().setExecutable(false)
+            assertTrue(DesktopSingboxProcess(dataFile).availability().canStart)
             assertTrue(DesktopSingboxProcess(executable).availability().canStart)
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)

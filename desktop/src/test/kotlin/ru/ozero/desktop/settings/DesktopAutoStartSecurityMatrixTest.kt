@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.nonExecutableRegularFile
 
 class DesktopAutoStartSecurityMatrixTest {
     @Test
@@ -53,8 +54,7 @@ class DesktopAutoStartSecurityMatrixTest {
 
     @Test
     fun `availability requires an executable packaged launcher`() = withLayout { root, configHome, _ ->
-        val regularNonExecutable = root.resolve("not-executable")
-        Files.writeString(regularNonExecutable, "data")
+        val regularNonExecutable = nonExecutableRegularFile()
         val missing = DesktopAutoStartManager(
             osName = "Linux",
             launcherProvider = { root.resolve("missing") },
