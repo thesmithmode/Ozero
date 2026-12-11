@@ -30,7 +30,8 @@ class OzeroQuickTileRuntimeMatrixTest {
         val state = MutableStateFlow<TunnelState>(TunnelState.Idle)
         val controller = mockk<TunnelController>()
         every { controller.state } returns state
-        val tile = Robolectric.buildService(TestQuickTile::class.java).create().get().apply {
+        val service = Robolectric.buildService(TestQuickTile::class.java).create()
+        val tile = service.get().apply {
             tunnelController = controller
         }
 
@@ -56,7 +57,8 @@ class OzeroQuickTileRuntimeMatrixTest {
         val state = MutableStateFlow<TunnelState>(TunnelState.Idle)
         val controller = mockk<TunnelController>()
         every { controller.state } returns state
-        val tile = Robolectric.buildService(TestQuickTile::class.java).create().get().apply {
+        val service = Robolectric.buildService(TestQuickTile::class.java).create()
+        val tile = service.get().apply {
             tunnelController = controller
         }
 
@@ -87,7 +89,7 @@ class OzeroQuickTileRuntimeMatrixTest {
         tile.onStartListening()
         idleMainLooper()
         assertEquals(Tile.STATE_ACTIVE, tile.tileStates.last())
-        tile.onDestroy()
+        service.destroy()
         val updateCountAfterDestroy = tile.tileStates.size
         state.value = TunnelState.Idle
         idleMainLooper()

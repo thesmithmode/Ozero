@@ -530,7 +530,7 @@ class EngineWarpAdditionalCoverageTest {
     @Test
     fun `stop clears proxy mode exit node`() = runTest {
         val bridge = FakeBridge(proxyResult = WarpSdkBridge.ProxyResult.Success)
-        val engine = newEngine(bridge = bridge)
+        val engine = newEngine(bridge = bridge, scope = backgroundScope)
 
         engine.start(EngineConfig.WarpProxy(19091), Upstream.None)
         engine.stop()

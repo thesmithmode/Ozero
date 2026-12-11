@@ -327,8 +327,8 @@ class HelperRouteNetworkStateTest(unittest.TestCase):
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "query_ip_json", return_value=[]), \
                 mock.patch.object(helper, "describe_conflicting_tunnel", return_value=None), \
-                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "describe_main_route_conflict", side_effect=[conflict, None]), \
+                mock.patch.object(helper, "conflicting_resolved_dns_tunnel", return_value=None), \
                 mock.patch.object(helper, "network_manager_vpn_for_device", return_value=None), \
                 mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, function, return_value=discovered), \
