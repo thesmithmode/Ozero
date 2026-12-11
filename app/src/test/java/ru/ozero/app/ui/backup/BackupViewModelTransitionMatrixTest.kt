@@ -96,7 +96,7 @@ class BackupViewModelTransitionMatrixTest {
     @ParameterizedTest(name = "import parse: {0}")
     @MethodSource("importParseCases")
     fun `beginImport maps readable payloads and parser failures`(case: ImportParseCase) = runTest(dispatcher) {
-        val context = case.inputFactory()?.let(::contextWithInput) ?: contextWithMissingInput()
+        val context = case.inputFactory?.invoke()?.let(::contextWithInput) ?: contextWithMissingInput()
         if (case.parserFailure != null) {
             every { AppBackupSerializer.deserializeAuto(any()) } throws case.parserFailure
         } else if (case.parseResult != null) {
@@ -135,7 +135,7 @@ class BackupViewModelTransitionMatrixTest {
             Unit
         }
         val vm = BackupViewModel(manager)
-        vm.beginImport(contextWithInput(payloadBytes), uri())
+        vm.beginImport(contextWithInput(ByteArrayInputStream(payloadBytes)), uri())
         advanceUntilIdle()
         assertIs<BackupUiState.PendingImport>(vm.uiState.value)
 
@@ -161,7 +161,7 @@ class BackupViewModelTransitionMatrixTest {
         every { AppBackupSerializer.deserializeAuto(payloadBytes) } returns payload
         val vm = BackupViewModel(manager)
         if (case.hasPending) {
-            vm.beginImport(contextWithInput(payloadBytes), uri())
+            vm.beginImport(contextWithInput(ByteArrayInputStream(payloadBytes)), uri())
             advanceUntilIdle()
             assertIs<BackupUiState.PendingImport>(vm.uiState.value)
         }
@@ -338,6 +338,19 @@ class BackupViewModelTransitionMatrixTest {
             CancelCase("cancel while idle", false),
             CancelCase("cancel pending confirmation", true),
         )
+
+        private fun backupData() = AppBackupData(
+            exportedAt = "2026-06-07T00:00:00Z",
+            settings = BackupSettings(
+                splitMode = "auto", ipv6Enabled = true, autoStart = false, manualEngine = "warp",
+                bydpiWinningArgs = "--ok", urnetworkEnabled = true, urnetworkJwt = "jwt",
+                customDnsServers = "1.1.1.1", hostsMode = "block", hostsList = "a.example",
+                uiLocaleTag = "ru", appMode = "vpn",
+            ),
+            urnetwork = BackupUrnetwork(byJwt = "jwt"),
+            warpSlots = emptyList(),
+            splitRules = emptyList(),
+        )
     }
 
     private object MissingOutputStream : OutputStream() {
@@ -380,16 +393,4 @@ class BackupViewModelTransitionMatrixTest {
         }
     }
 
-    private fun backupData() = AppBackupData(
-        exportedAt = "2026-06-07T00:00:00Z",
-        settings = BackupSettings(
-            splitMode = "auto", ipv6Enabled = true, autoStart = false, manualEngine = "warp",
-            bydpiWinningArgs = "--ok", urnetworkEnabled = true, urnetworkJwt = "jwt",
-            customDnsServers = "1.1.1.1", hostsMode = "block", hostsList = "a.example",
-            uiLocaleTag = "ru", appMode = "vpn",
-        ),
-        urnetwork = BackupUrnetwork(byJwt = "jwt"),
-        warpSlots = emptyList(),
-        splitRules = emptyList(),
-    )
 }

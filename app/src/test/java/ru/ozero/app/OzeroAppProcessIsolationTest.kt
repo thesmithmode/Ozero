@@ -13,7 +13,7 @@ class OzeroAppProcessIsolationTest {
 
     @ParameterizedTest
     @MethodSource("processCases")
-    fun `process suffix matrix selects the matching application startup policy`(
+    internal fun `process suffix matrix selects the matching application startup policy`(
         processName: String?,
         expected: OzeroProcessKind,
     ) {
