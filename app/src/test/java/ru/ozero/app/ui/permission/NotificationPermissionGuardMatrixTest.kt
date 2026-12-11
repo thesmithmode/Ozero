@@ -4,19 +4,18 @@ import android.app.Application
 import android.Manifest
 import androidx.activity.ComponentActivity
 import androidx.compose.material3.Text
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.fetchSemanticsNodes
+import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.setContent
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
-import kotlin.test.assertTrue
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class)
@@ -38,9 +37,7 @@ class NotificationPermissionGuardMatrixTest {
     fun `permission guard exposes request state when permission has not been granted`() {
         composeRule.setContent { PermissionStateLabel() }
 
-        val requestPending = composeRule.onAllNodesWithText("NeedsRequest").fetchSemanticsNodes().isNotEmpty()
-        val deniedAfterPlatformResponse = composeRule.onAllNodesWithText("Denied").fetchSemanticsNodes().isNotEmpty()
-        assertTrue(requestPending || deniedAfterPlatformResponse)
+        composeRule.onNode(hasText("NeedsRequest") or hasText("Denied")).assertExists()
     }
 
     @Test
