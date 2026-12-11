@@ -112,6 +112,22 @@ class DesktopVpnControllerLifecycleMatrixTest {
     }
 
     @Test
+    fun `engine that exits during route activation releases tunnel and acquired route lease`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, engineExitsDuringRouteActivation = true)
+
+        val failure = assertThrows(IllegalStateException::class.java) { fixture.connect() }
+
+        assertTrue(failure.message.orEmpty().contains("Proxy engine exited during route activation"))
+        assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+        assertEquals(
+            listOf("engine-start", "hev-start", "route-activate", "hev-close", "proxy-close", "route-close"),
+            events,
+        )
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+    }
+
+    @Test
     fun `unexpected process exit fails closed and keeps route lease until stop`() {
         val events = mutableListOf<String>()
         val fixture = fixture(events)
@@ -168,15 +184,26 @@ class DesktopVpnControllerLifecycleMatrixTest {
         processCloseFailures: Int = 0,
         processCount: Int = 1,
         engineExitsBeforeRouteActivation: Boolean = false,
+        engineExitsDuringRouteActivation: Boolean = false,
     ): Fixture {
         val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
         var routeActivations = 0
+        val engineExit = if (engineExitsBeforeRouteActivation || engineExitsDuringRouteActivation) {
+            CompletableFuture<Int>()
+        } else {
+            null
+        }
         val controller = DesktopVpnController(
             routeConfigurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable {
                     routeActivations++
                     events += "route-activate"
+                    if (engineExitsDuringRouteActivation) {
+                        engineExit?.completeExceptionally(
+                            IllegalStateException("engine exited during route activation"),
+                        )
+                    }
                     return AutoCloseable { events += "route-close" }
                 }
             },
@@ -191,9 +218,10 @@ class DesktopVpnControllerLifecycleMatrixTest {
                 engineStarts++
                 events += "engine-start"
                 engineFailure?.let { throw it }
-                val exit = if (engineExitsBeforeRouteActivation) CompletableFuture<Int>() else null
-                if (exit != null) exit.completeExceptionally(IllegalStateException("engine exited"))
-                return ProxyEngineSession("127.0.0.1", 10_801, onExit = exit) {
+                if (engineExitsBeforeRouteActivation) {
+                    engineExit?.completeExceptionally(IllegalStateException("engine exited"))
+                }
+                return ProxyEngineSession("127.0.0.1", 10_801, onExit = engineExit) {
                     proxyCloseAttempts++
                     events += "proxy-close"
                 }
