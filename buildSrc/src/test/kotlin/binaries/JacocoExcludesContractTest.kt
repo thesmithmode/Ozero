@@ -230,6 +230,27 @@ class JacocoExcludesContractTest {
     }
 
     @Test
+    fun `coverage includes engine result capability routing and wireguard models`() {
+        listOf(
+            "EngineCapabilities",
+            "EnginePreflight",
+            "EngineStats",
+            "ExitNodeStrategy",
+            "IpProbeRoute",
+            "ProbeResult",
+            "StartResult",
+            "TunAttachResult",
+            "TunFdAcceptor",
+            "Upstream",
+            "WireGuardOutboundConfig",
+        ).forEach { className ->
+            assertThat(jacocoScript)
+                .withFailMessage("$className is deterministic engine API behavior and must stay in the coverage gate.")
+                .doesNotContain("**/$className*.*")
+        }
+    }
+
+    @Test
     fun `coverage includes Room DAO source contracts and transactions`() {
         listOf("**/*Dao*.*", "**/dao/**", "**/entity/**").forEach { mask ->
             assertThat(jacocoScript)
