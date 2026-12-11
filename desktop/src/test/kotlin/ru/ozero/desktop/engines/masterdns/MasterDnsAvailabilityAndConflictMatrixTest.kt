@@ -105,7 +105,7 @@ class MasterDnsAvailabilityAndConflictMatrixTest {
             val state = adapter.start(config())
 
             assertTrue(state is MasterDnsDesktopState.Running, output)
-            assertEquals(listOf(18_000, 18_001), launchedPorts, output)
+            assertEquals(listOf(18_001), launchedPorts, output)
             assertEquals(1, retryAllocations, output)
             adapter.stop()
             assertTrue(Files.list(directory.resolve("work-$index")).use { it.findAny().isEmpty })
@@ -117,7 +117,7 @@ class MasterDnsAvailabilityAndConflictMatrixTest {
         val nonConflicts = listOf(
             "listen tcp 127.0.0.1:18001: bind: address already in use",
             "listen tcp 0.0.0.0:18000: bind: address already in use",
-            "listen tcp 127.0.0.1:18000: only one usage of each socket address",
+            "listen tcp 127.0.0.1:18000: permission denied",
             "resolver: address already in use",
         )
 
@@ -142,7 +142,7 @@ class MasterDnsAvailabilityAndConflictMatrixTest {
             val state = adapter.start(config())
 
             assertEquals("MasterDNS exited during startup (exit=2)", (state as MasterDnsDesktopState.Failed).reason)
-            assertEquals(1, launches)
+            assertEquals(0, launches)
             assertEquals(0, retryAllocations)
             assertTrue(Files.list(directory.resolve("work-${index + 10}")).use { it.findAny().isEmpty })
         }

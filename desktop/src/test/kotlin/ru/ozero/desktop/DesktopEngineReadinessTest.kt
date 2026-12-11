@@ -1,0 +1,78 @@
+package ru.ozero.desktop
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopEngineOption
+
+class DesktopEngineReadinessTest {
+    @Test
+    fun `availability maps each configured desktop engine independently`() {
+        val readiness = DesktopEngineReadiness(
+            warpSupported = true,
+            byeDpiSupported = true,
+            singboxConfigured = true,
+            operaConfigured = true,
+            masqueConfigured = true,
+            masterDnsConfigured = true,
+            fptnConfigured = true,
+            urNetworkSupported = true,
+        )
+
+        DesktopEngineOption.entries.forEach { engine ->
+            assertEquals(
+                engine !in setOf(DesktopEngineOption.GFVPN, DesktopEngineOption.TGWSS),
+                readiness.isAvailable(engine.name),
+                engine.name,
+            )
+        }
+        assertEquals(false, readiness.isAvailable("unknown"))
+    }
+
+    @Test
+    fun `support keeps platform engines and unavailable desktop engines distinct`() {
+        val unsupportedPlatform = DesktopEngineReadiness()
+        val expectedSupported = setOf(
+            DesktopEngineOption.SINGBOX.name,
+            DesktopEngineOption.OPERA.name,
+            DesktopEngineOption.MASQUE.name,
+            DesktopEngineOption.MASTERDNS.name,
+            DesktopEngineOption.FPTN.name,
+        )
+        DesktopEngineOption.entries.forEach { engine ->
+            assertEquals(engine.name in expectedSupported, unsupportedPlatform.isSupported(engine.name), engine.name)
+        }
+        assertEquals(false, unsupportedPlatform.isSupported("unknown"))
+
+        val platformSupported = DesktopEngineReadiness(
+            warpSupported = true,
+            byeDpiSupported = true,
+            urNetworkSupported = true,
+        )
+        listOf(DesktopEngineOption.WARP, DesktopEngineOption.BYEDPI, DesktopEngineOption.URNETWORK)
+            .forEach { assertEquals(true, platformSupported.isSupported(it.name), it.name) }
+        assertEquals(false, platformSupported.isSupported(DesktopEngineOption.GFVPN.name))
+        assertEquals(false, platformSupported.isSupported(DesktopEngineOption.TGWSS.name))
+    }
+
+    @Test
+    fun `setup guidance is only shown for supported engines missing configuration`() {
+        val expected = mapOf(
+            DesktopEngineOption.SINGBOX.name to "Импортируйте или выберите профиль Sing-box в его настройках.",
+            DesktopEngineOption.OPERA.name to "Добавьте адрес сервера Opera Proxy в настройках движка.",
+            DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
+            DesktopEngineOption.MASTERDNS.name to "Настройте конфигурацию и резолверы MasterDNS.",
+            DesktopEngineOption.FPTN.name to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
+        )
+        val unconfigured = DesktopEngineReadiness()
+        DesktopEngineOption.entries.forEach { engine ->
+            assertEquals(expected[engine.name], unconfigured.setupMessage(engine.name), engine.name)
+        }
+        assertEquals(null, unconfigured.setupMessage("unknown"))
+
+        val configured = unconfigured.copy(singboxConfigured = true)
+        assertEquals(null, configured.setupMessage(DesktopEngineOption.SINGBOX.name))
+        assertEquals(null, configured.setupMessage(DesktopEngineOption.WARP.name))
+        assertEquals(null, configured.setupMessage(DesktopEngineOption.GFVPN.name))
+        assertEquals(null, configured.setupMessage(DesktopEngineOption.TGWSS.name))
+    }
+}

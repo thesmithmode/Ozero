@@ -1,14 +1,16 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollToNode
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -19,6 +21,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppTrafficStatsActionsTest {
@@ -51,40 +54,48 @@ class DesktopAppTrafficStatsActionsTest {
         val deletableId = store.startSession("WARP", startedAt = now - 30 * 60 * 1000L)
         store.finishSession(deletableId, endedAt = now - 29 * 60 * 1000L)
 
-        DesktopAppTestFixture(home).use { fixture ->
+        DesktopAppTestFixture(home, trafficStatsStore = store).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                val settingsScroll = ScrollState(0)
-                setContent { fixture.Content(settingsScrollState = settingsScroll) }
-                settle()
-                onNodeWithText("Настройки").performClick()
-                settle()
-                runOnIdle { settingsScroll.dispatchRawDelta(1200f) }
-                settle()
-                onNodeWithText("Статистика трафика").performClick()
+                val statsScroll = LazyListState()
+                fixture.navigationState.openHomeDestination(SettingsDestination.TrafficStats)
+                setContent {
+                    fixture.Content(
+                        trafficStatsListState = statsScroll,
+                    )
+                }
                 settle()
 
+                scrollToNode("2 сессий")
                 onNodeWithText("2 сессий").assertIsDisplayed()
-                scrollTo("История сессий")
-                onNodeWithText("История сессий", substring = true).performClick()
+                scrollToNode("История сессий")
+                onNodeWithText("История сессий", substring = true)
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                onAllNodesWithText("×")[0].performClick()
-                awaitText("1 сессий")
+                scrollToTag("desktop-traffic-session-delete-$deletableId")
+                onNodeWithTag("desktop-traffic-session-delete-$deletableId")
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
                 org.junit.jupiter.api.Assertions.assertEquals(
                     listOf(clearableId),
-                    DesktopTrafficStatsStore().load().map { it.id },
+                    store.load().map { it.id },
                 )
+                settle()
+                scrollToNode("1 сессий")
+                onNodeWithText("1 сессий").assertIsDisplayed()
 
-                scrollTo("История сессий")
-                onNodeWithText("Очистить").performClick()
+                scrollToNode("История сессий")
+                onNodeWithText("Очистить").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
                 onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
-                onAllNodesWithText("Очистить")[1].performClick()
+                onAllNodesWithText("Очистить")[1].performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                scrollToNode("Нет сохранённых завершённых сессий")
                 awaitText("Нет сохранённых завершённых сессий")
             }
         }
 
-        org.junit.jupiter.api.Assertions.assertTrue(DesktopTrafficStatsStore().load().isEmpty())
+        org.junit.jupiter.api.Assertions.assertTrue(store.load().isEmpty())
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.settle() {
@@ -92,25 +103,19 @@ class DesktopAppTrafficStatsActionsTest {
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollTo(text: String) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text, substring = true))
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
-        }
+    private fun androidx.compose.ui.test.ComposeUiTest.scrollToNode(text: String) {
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
+            .performScrollToNode(hasText(text, substring = true))
+        waitForIdle()
+    }
+
+    private fun androidx.compose.ui.test.ComposeUiTest.scrollToTag(tag: String) {
+        onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag(tag))
+        waitForIdle()
     }
 
     private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
-        }
+        settle()
+        onNodeWithText(text, substring = true).assertIsDisplayed()
     }
 }

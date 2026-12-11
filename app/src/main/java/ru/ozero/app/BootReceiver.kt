@@ -10,6 +10,7 @@ import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
@@ -25,10 +26,12 @@ class BootReceiver : BroadcastReceiver() {
     @Inject
     lateinit var settingsDataStore: DataStore<Preferences>
 
+    internal var coroutineDispatcher: CoroutineDispatcher = Dispatchers.IO
+
     override fun onReceive(context: Context, intent: Intent) {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED) return
         val pendingResult = goAsync()
-        CoroutineScope(Dispatchers.IO).launch {
+        CoroutineScope(coroutineDispatcher).launch {
             try {
                 if (!isAutoStartEnabled(context)) return@launch
                 if (currentTrafficMode() == TrafficMode.TUN && VpnService.prepare(context) != null) {

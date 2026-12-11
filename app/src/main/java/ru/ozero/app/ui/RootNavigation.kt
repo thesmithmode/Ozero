@@ -8,31 +8,9 @@ import androidx.compose.runtime.saveable.listSaver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.enginescore.EngineId
-import ru.ozero.app.ui.about.AboutScreen
-import ru.ozero.app.ui.backup.BackupScreen
-import ru.ozero.app.ui.logs.LogsScreen
-import ru.ozero.app.ui.servers.ServersScreen
-import ru.ozero.app.ui.settings.AutoModeSettingsScreen
-import ru.ozero.app.ui.settings.LanguageScreen
-import ru.ozero.app.ui.settings.SettingsScreen
-import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.FptnEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.MasqueSettingsScreen
-import ru.ozero.app.ui.settings.engines.MasterDnsSettingsScreen
-import ru.ozero.app.ui.settings.engines.OperaEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.TelegramWssSettingsScreen
-import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficScreen
-import ru.ozero.app.ui.settings.engines.WarpEngineSettingsScreen
-import ru.ozero.app.ui.settings.engines.singbox.SingboxAdvancedSettingsScreen
-import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
-import ru.ozero.app.ui.splittunnel.SplitTunnelScreen
-import ru.ozero.app.ui.stats.TrafficStatsScreen
-import ru.ozero.app.ui.strategy.StrategyTestScreen
 
-private fun engineParamsTarget(engineId: EngineId?): TopScreen = when (engineId) {
+internal fun engineParamsTarget(engineId: EngineId?): TopScreen = when (engineId) {
     null -> TopScreen.AutoModeSettings
     EngineId.WARP -> TopScreen.WarpEngineSettings
     EngineId.MASQUE -> TopScreen.MasqueSettings
@@ -51,10 +29,33 @@ internal val screenHistorySaver = listSaver<List<TopScreen>, String>(
     restore = { names -> names.map(TopScreen::valueOf) },
 )
 
+internal data class RootNavigationDestination(
+    val screen: TopScreen,
+    val onBack: () -> Unit,
+    val onConnectClick: () -> Unit,
+    val onOpenEngineParams: (EngineId?) -> Unit,
+    val destinations: Map<TopScreen, () -> Unit>,
+) {
+    fun open(target: TopScreen) {
+        checkNotNull(destinations[target]) { "No navigation action from $screen to $target" }.invoke()
+    }
+}
+
+internal typealias RootNavigationDestinationRenderer = @Composable (RootNavigationDestination) -> Unit
+
 @Composable
 fun RootNavigation(
     viewModel: MainViewModel,
     onConnectClick: () -> Unit,
+) {
+    val destinationRenderer = LocalRootNavigationDestinationRendererFactory.current(viewModel)
+    RootNavigationHost(onConnectClick, destinationRenderer)
+}
+
+@Composable
+private fun RootNavigationHost(
+    onConnectClick: () -> Unit,
+    destinationRenderer: RootNavigationDestinationRenderer,
 ) {
     var history by rememberSaveable(stateSaver = screenHistorySaver) { mutableStateOf(listOf(TopScreen.Main)) }
     val screen = history.last()
@@ -67,92 +68,60 @@ fun RootNavigation(
     BackHandler(enabled = history.size > 1) { back() }
     val stateHolder = rememberSaveableStateHolder()
     stateHolder.SaveableStateProvider(key = screen.name) {
-        NavigationContent(screen, viewModel, onConnectClick, ::navigate, ::back)
+        NavigationContent(screen, onConnectClick, ::navigate, ::back, destinationRenderer)
     }
+}
+
+private fun destinationActions(
+    screen: TopScreen,
+    navigate: (TopScreen) -> Unit,
+): Map<TopScreen, () -> Unit> {
+    val targets = when (screen) {
+        TopScreen.Main -> listOf(TopScreen.Settings, TopScreen.SplitTunnel)
+        TopScreen.Settings -> listOf(
+            TopScreen.SplitTunnel,
+            TopScreen.Servers,
+            TopScreen.About,
+            TopScreen.Logs,
+            TopScreen.ByeDpiEngineSettings,
+            TopScreen.UrnetworkEngineSettings,
+            TopScreen.WarpEngineSettings,
+            TopScreen.MasqueSettings,
+            TopScreen.MasterDnsSettings,
+            TopScreen.FptnSettings,
+            TopScreen.SingboxSettings,
+            TopScreen.TelegramWssSettings,
+            TopScreen.OperaSettings,
+            TopScreen.GfVpnSettings,
+            TopScreen.StatsHistory,
+            TopScreen.Backup,
+            TopScreen.AutoModeSettings,
+            TopScreen.Language,
+        )
+        TopScreen.ByeDpiEngineSettings -> listOf(TopScreen.StrategyTest)
+        TopScreen.UrnetworkEngineSettings -> listOf(TopScreen.UrnetworkSharedTraffic)
+        TopScreen.GfVpnSettings -> listOf(TopScreen.SplitTunnel)
+        TopScreen.SingboxSettings -> listOf(TopScreen.SingboxAdvancedSettings)
+        TopScreen.TelegramWssSettings -> listOf(TopScreen.SplitTunnel, TopScreen.WarpEngineSettings)
+        else -> emptyList()
+    }
+    return targets.associateWith { target -> { navigate(target) } }
 }
 
 @Composable
 private fun NavigationContent(
     screen: TopScreen,
-    viewModel: MainViewModel,
     onConnectClick: () -> Unit,
     navigate: (TopScreen) -> Unit,
     back: () -> Unit,
+    destinationRenderer: RootNavigationDestinationRenderer,
 ) {
-    when (screen) {
-        TopScreen.Settings ->
-            SettingsScreen(
-                onBack = { back() },
-                onOpenAllowedApps = { navigate(TopScreen.SplitTunnel) },
-                onOpenServers = { navigate(TopScreen.Servers) },
-                onOpenAbout = { navigate(TopScreen.About) },
-                onOpenLogs = { navigate(TopScreen.Logs) },
-                onOpenByeDpiEngineSettings = { navigate(TopScreen.ByeDpiEngineSettings) },
-                onOpenUrnetworkSettings = { navigate(TopScreen.UrnetworkEngineSettings) },
-                onOpenWarpSettings = { navigate(TopScreen.WarpEngineSettings) },
-                onOpenMasqueSettings = { navigate(TopScreen.MasqueSettings) },
-                onOpenMasterDnsSettings = { navigate(TopScreen.MasterDnsSettings) },
-                onOpenFptnSettings = { navigate(TopScreen.FptnSettings) },
-                onOpenSingboxSettings = { navigate(TopScreen.SingboxSettings) },
-                onOpenTelegramWssSettings = { navigate(TopScreen.TelegramWssSettings) },
-                onOpenOperaSettings = { navigate(TopScreen.OperaSettings) },
-                onOpenGfVpnSettings = { navigate(TopScreen.GfVpnSettings) },
-                onOpenStatsHistory = { navigate(TopScreen.StatsHistory) },
-                onOpenBackup = { navigate(TopScreen.Backup) },
-                onOpenAutoModeSettings = { navigate(TopScreen.AutoModeSettings) },
-                onOpenLanguage = { navigate(TopScreen.Language) },
-            )
-        TopScreen.AutoModeSettings -> AutoModeSettingsScreen(onBack = { back() })
-        TopScreen.Language -> LanguageScreen(onBack = { back() })
-        TopScreen.Backup -> BackupScreen(onBack = { back() })
-        TopScreen.Logs -> LogsScreen(onBack = { back() })
-        TopScreen.SplitTunnel -> SplitTunnelScreen(onBack = { back() })
-        TopScreen.Servers -> ServersScreen(onBack = { back() })
-        TopScreen.About -> AboutScreen(onBack = { back() })
-        TopScreen.ByeDpiEngineSettings ->
-            ByeDpiEngineSettingsScreen(
-                onBack = { back() },
-                onOpenStrategyTest = { navigate(TopScreen.StrategyTest) },
-            )
-        TopScreen.UrnetworkEngineSettings -> UrnetworkEngineSettingsScreen(
-            onBack = { back() },
-            onOpenSharedTraffic = { navigate(TopScreen.UrnetworkSharedTraffic) },
-        )
-        TopScreen.UrnetworkSharedTraffic -> UrnetworkSharedTrafficScreen(onBack = { back() })
-        TopScreen.WarpEngineSettings -> WarpEngineSettingsScreen(onBack = { back() })
-        TopScreen.MasqueSettings -> MasqueSettingsScreen(onBack = { back() })
-        TopScreen.MasterDnsSettings -> MasterDnsSettingsScreen(onBack = { back() })
-        TopScreen.FptnSettings -> FptnEngineSettingsScreen(onBack = { back() })
-        TopScreen.OperaSettings -> OperaEngineSettingsScreen(onBack = { back() })
-        TopScreen.GfVpnSettings -> ru.ozero.app.ui.settings.engines.GfVpnSettingsScreen(
-            onBack = back,
-            onOpenSplitTunnel = { navigate(TopScreen.SplitTunnel) },
-        )
-        TopScreen.SingboxSettings -> SingboxEngineSettingsScreen(
-            onBack = { back() },
-            onOpenAdvanced = { navigate(TopScreen.SingboxAdvancedSettings) },
-        )
-        TopScreen.SingboxAdvancedSettings -> SingboxAdvancedSettingsScreen(onBack = { back() })
-        TopScreen.TelegramWssSettings -> {
-            val state by viewModel.state.collectAsStateWithLifecycle()
-            val trafficMode by viewModel.trafficMode.collectAsStateWithLifecycle()
-            TelegramWssSettingsScreen(
-                state = state,
-                trafficMode = trafficMode,
-                onBack = { back() },
-                onOpenSplitTunnel = { navigate(TopScreen.SplitTunnel) },
-                onOpenWarp = { navigate(TopScreen.WarpEngineSettings) },
-            )
-        }
-        TopScreen.StrategyTest -> StrategyTestScreen(onBack = { back() })
-        TopScreen.StatsHistory -> TrafficStatsScreen(onBack = { back() })
-        TopScreen.Main ->
-            MainScreen(
-                viewModel = viewModel,
-                onConnectClick = onConnectClick,
-                onOpenSettings = { navigate(TopScreen.Settings) },
-                onOpenSplitTunnel = { navigate(TopScreen.SplitTunnel) },
-                onOpenEngineParams = { engineId -> navigate(engineParamsTarget(engineId)) },
-            )
-    }
+    val destination = RootNavigationDestination(
+        screen = screen,
+        onBack = back,
+        onConnectClick = onConnectClick,
+        onOpenEngineParams = { engineId -> navigate(engineParamsTarget(engineId)) },
+        destinations = destinationActions(screen, navigate),
+    )
+    destinationRenderer(destination)
 }

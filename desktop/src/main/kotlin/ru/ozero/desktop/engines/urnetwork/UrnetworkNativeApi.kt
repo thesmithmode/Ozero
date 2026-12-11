@@ -106,8 +106,12 @@ internal object UrnetworkNativeLibrary {
     }
 
     private fun target(): Target {
-        val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
-        val arch = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
+        return target(System.getProperty("os.name").orEmpty(), System.getProperty("os.arch").orEmpty())
+    }
+
+    internal fun target(osName: String, architecture: String): Target {
+        val os = osName.lowercase(Locale.ROOT)
+        val arch = architecture.lowercase(Locale.ROOT)
         require(arch in setOf("amd64", "x86_64", "x64")) { "URnetwork desktop supports x86_64 only" }
         return when {
             os.startsWith("linux") -> Target(
@@ -122,8 +126,15 @@ internal object UrnetworkNativeLibrary {
         }
     }
 
-    private fun copyResource(resource: String, destination: java.nio.file.Path) {
-        val stream = UrnetworkNativeLibrary::class.java.getResourceAsStream(resource)
+    internal fun copyResource(
+        resource: String,
+        destination: java.nio.file.Path,
+        maxBytes: Long = MAX_LIBRARY_BYTES,
+        openResource: (String) -> java.io.InputStream? = { path ->
+            UrnetworkNativeLibrary::class.java.getResourceAsStream(path)
+        },
+    ) {
+        val stream = openResource(resource)
             ?: throw IOException("The pinned URnetwork SDK runtime is missing from this desktop package")
         stream.use { input ->
             Files.newOutputStream(destination).use { output ->
@@ -133,7 +144,7 @@ internal object UrnetworkNativeLibrary {
                     val count = input.read(buffer)
                     if (count < 0) break
                     bytes += count
-                    if (bytes > MAX_LIBRARY_BYTES) throw IOException("URnetwork SDK runtime exceeds the size limit")
+                    if (bytes > maxBytes) throw IOException("URnetwork SDK runtime exceeds the size limit")
                     output.write(buffer, 0, count)
                 }
                 if (bytes == 0L) throw IOException("URnetwork SDK runtime is empty")
@@ -182,5 +193,5 @@ internal object UrnetworkNativeLibrary {
     }
 
     data class Loaded(val api: UrnetworkNativeApi, val version: String)
-    private data class Target(val resource: String, val fileName: String)
+    internal data class Target(val resource: String, val fileName: String)
 }

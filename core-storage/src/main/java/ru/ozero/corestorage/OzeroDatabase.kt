@@ -58,10 +58,10 @@ abstract class OzeroDatabase : RoomDatabase() {
                             engineId TEXT NOT NULL,
                             startedAt INTEGER NOT NULL,
                             endedAt INTEGER,
-                            rxBytes INTEGER NOT NULL DEFAULT 0,
-                            txBytes INTEGER NOT NULL DEFAULT 0,
-                            durationMs INTEGER NOT NULL DEFAULT 0,
-                            finalStatus TEXT NOT NULL DEFAULT 'running'
+                            rxBytes INTEGER NOT NULL,
+                            txBytes INTEGER NOT NULL,
+                            durationMs INTEGER NOT NULL,
+                            finalStatus TEXT NOT NULL
                         )
                         """.trimIndent(),
                     )

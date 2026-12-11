@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -39,11 +40,12 @@ fun DesktopMasqueSettingsScreen(
     onTransport: (MasqueTransport) -> Unit,
     onAutoEnabled: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     var consent by remember { mutableStateOf(false) }
     var clearConfirmation by remember { mutableStateOf(false) }
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("WARP 2 (MASQUE)", style = MaterialTheme.typography.titleLarge)

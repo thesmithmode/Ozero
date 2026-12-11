@@ -134,6 +134,97 @@ internal object DesktopLinuxPackageSmoke {
         hasInstalledHelperRequestDiagnostic(logEntries) &&
             logEntries.any { it.contains("validate_session_start_payload") }
 
+    internal interface InstalledHelperSmokeDriver : AutoCloseable {
+        fun stop(leaseId: String)
+        fun verifyUnknownStopDidNotLaunch()
+        fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long = 15_000): LinuxHelperSessionLease
+        fun cancelPendingSmokeStart(uid: Long): Boolean
+        fun verifySingleProductionLaunch(helperPath: Path)
+        fun startInvalidRequest(leaseId: String): Throwable?
+        fun startInvalidRoutesRequest()
+        fun verifyAuthorizationCleanup(uid: Long)
+        fun verifyPkexecCancellation(helperPath: Path, uid: Long)
+    }
+
+    internal fun runInstalledHelperSessionSmoke(
+        store: DesktopLogStore,
+        driver: InstalledHelperSmokeDriver,
+        uid: Long,
+        helperPath: Path,
+        warpReadinessSmoke: (DesktopLogStore) -> Unit = ::verifyWarpBrokerReadinessTimeoutFinishesConnect,
+    ) {
+        reportPhase("installed-helper-client-ready")
+        try {
+            val unknownLeaseId = newLeaseId()
+            driver.stop(unknownLeaseId)
+            driver.stop(unknownLeaseId)
+            driver.verifyUnknownStopDidNotLaunch()
+
+            val first = driver.start(newLeaseId(), tgwssRequest(uid))
+            val second = driver.start(newLeaseId(), tgwssRequest(uid))
+            check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
+            check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
+            first.ready.token?.fill(0)
+            second.ready.token?.fill(0)
+            first.stop()
+            driver.stop(first.leaseId)
+            second.stop()
+            reportPhase("installed-helper-leases-cleaned")
+
+            check(driver.cancelPendingSmokeStart(uid)) {
+                "Installed helper did not accept cancellation of a pending TGWSS lease"
+            }
+            reportPhase("installed-helper-cancel-complete")
+            driver.verifySingleProductionLaunch(helperPath)
+
+            val rejectedLeaseId = newLeaseId()
+            val rejectedStartFailure = driver.startInvalidRequest(rejectedLeaseId)
+            check(rejectedStartFailure != null) {
+                "Installed helper accepted an invalid engine start request"
+            }
+            driver.stop(rejectedLeaseId)
+            driver.stop(rejectedLeaseId)
+            driver.verifySingleProductionLaunch(helperPath)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            var logEntries = store.readRecent()
+            while (System.nanoTime() < deadline && !hasInstalledHelperRequestStackDiagnostic(logEntries)) {
+                Thread.sleep(25)
+                logEntries = store.readRecent()
+            }
+            check(hasInstalledHelperRequestDiagnostic(logEntries)) {
+                "Installed helper rejection details and request ID were not persisted"
+            }
+            check(logEntries.any { it.contains("validate_session_start_payload") }) {
+                "Installed helper diagnostic stack was not persisted"
+            }
+            check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
+                "Helper diagnostics exposed the smoke caller identity"
+            }
+            reportPhase("installed-helper-invalid-request-logged")
+
+            driver.startInvalidRoutesRequest()
+            val routeValidationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
+            logEntries = store.readRecent()
+            while (System.nanoTime() < routeValidationDeadline && !hasRouteValidationDiagnostic(logEntries)) {
+                Thread.sleep(25)
+                logEntries = store.readRecent()
+            }
+            check(logEntries.any { it.contains("Route plan schema is invalid") }) {
+                "Installed helper did not dispatch routes requests through production validation"
+            }
+            check(logEntries.any { it.contains("validate_routes_request") }) {
+                "Installed helper route validation stack was not persisted"
+            }
+            reportPhase("installed-helper-route-validation-logged")
+            driver.verifyAuthorizationCleanup(uid)
+            driver.verifyPkexecCancellation(helperPath, uid)
+            reportPhase("installed-pkexec-cancellation-cleanup-complete")
+        } finally {
+            driver.close()
+        }
+        warpReadinessSmoke(store)
+    }
+
     private fun runInstalledHelperSessionSmoke(store: DesktopLogStore) {
         val helperPath = "/usr/libexec/ozero/ozero-net-helper"
         check(Files.isExecutable(java.nio.file.Path.of(helperPath))) {
@@ -156,103 +247,44 @@ internal object DesktopLinuxPackageSmoke {
                 DesktopConnectionDiagnostics.recordFailure(store, "Linux helper broker", message, failure)
             },
         )
-        reportPhase("installed-helper-client-ready")
-        try {
-            val unknownLeaseId = newLeaseId()
-            client.stop(unknownLeaseId)
-            client.stop(unknownLeaseId)
-            check(launches.get() == 0) {
-                "Repeated Stop for a lease that was never acquired launched the privileged helper"
+        val driver = object : InstalledHelperSmokeDriver {
+            override fun stop(leaseId: String) = client.stop(leaseId)
+            override fun verifyUnknownStopDidNotLaunch() {
+                check(launches.get() == 0) {
+                    "Repeated Stop for a lease that was never acquired launched the privileged helper"
+                }
+                check(brokerCommands.isEmpty()) {
+                    "Stopping an unknown lease invoked the production broker launcher"
+                }
             }
-            check(brokerCommands.isEmpty()) {
-                "Stopping an unknown lease invoked the production broker launcher"
+            override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long) =
+                client.start(leaseId, payload, timeoutMillis)
+            override fun cancelPendingSmokeStart(uid: Long) = this@DesktopLinuxPackageSmoke.cancelPendingSmokeStart(client, uid)
+            override fun verifySingleProductionLaunch(helperPath: Path) {
+                check(launches.get() == 1) { "Network operations launched more than one helper broker" }
+                check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath.toString(), "session")) {
+                    "The production broker factory did not build the exact installed pkexec session command"
+                }
             }
-
-            val first = client.start(newLeaseId(), tgwssRequest(uid))
-            val second = client.start(newLeaseId(), tgwssRequest(uid))
-            check(first.ready.port in 1..65_535 && first.ready.token?.size == 32)
-            check(second.ready.port in 1..65_535 && second.ready.token?.size == 32)
-            first.ready.token?.fill(0)
-            second.ready.token?.fill(0)
-            first.stop()
-            client.stop(first.leaseId)
-            second.stop()
-            reportPhase("installed-helper-leases-cleaned")
-
-            check(cancelPendingSmokeStart(client, uid)) {
-                "Installed helper did not accept cancellation of a pending TGWSS lease"
-            }
-            reportPhase("installed-helper-cancel-complete")
-            check(launches.get() == 1) { "Network operations launched more than one helper broker" }
-            check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath, "session")) {
-                "The production broker factory did not build the exact installed pkexec session command"
-            }
-
-            val rejectedLeaseId = newLeaseId()
-            val rejectedStartFailure = runCatching {
-                client.start(rejectedLeaseId, JSONObject().put("version", 1).put("mode", "invalid"), 5_000)
+            override fun startInvalidRequest(leaseId: String) = runCatching {
+                client.start(leaseId, JSONObject().put("version", 1).put("mode", "invalid"), 5_000)
             }.exceptionOrNull()
-            check(rejectedStartFailure != null) {
-                "Installed helper accepted an invalid engine start request"
+            override fun startInvalidRoutesRequest() {
+                runCatching { client.start(newLeaseId(), JSONObject().put("version", 1).put("mode", "routes"), 5_000) }
             }
-            client.stop(rejectedLeaseId)
-            client.stop(rejectedLeaseId)
-            check(launches.get() == 1) {
-                "A failed installed-helper start or repeated stop launched another privileged helper"
+            override fun verifyAuthorizationCleanup(uid: Long) {
+                verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
+                reportPhase("authorization-denial-cleanup-complete")
+                verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
+                reportPhase("authorization-timeout-cleanup-complete")
+                verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
+                reportPhase("authorization-cancellation-cleanup-complete")
             }
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            var logEntries = store.readRecent()
-            while (System.nanoTime() < deadline &&
-                !hasInstalledHelperRequestStackDiagnostic(logEntries)
-            ) {
-                Thread.sleep(25)
-                logEntries = store.readRecent()
-            }
-            check(hasInstalledHelperRequestDiagnostic(logEntries)) {
-                "Installed helper rejection details and request ID were not persisted"
-            }
-            check(logEntries.any { it.contains("validate_session_start_payload") }) {
-                "Installed helper diagnostic stack was not persisted"
-            }
-            check(logEntries.none { it.contains("PKEXEC_UID=$uid") }) {
-                "Helper diagnostics exposed the smoke caller identity"
-            }
-            reportPhase("installed-helper-invalid-request-logged")
-
-            runCatching {
-                client.start(
-                    newLeaseId(),
-                    JSONObject().put("version", 1).put("mode", "routes"),
-                    5_000,
-                )
-            }
-            val routeValidationDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-            logEntries = store.readRecent()
-            while (System.nanoTime() < routeValidationDeadline &&
-                !hasRouteValidationDiagnostic(logEntries)
-            ) {
-                Thread.sleep(25)
-                logEntries = store.readRecent()
-            }
-            check(logEntries.any { it.contains("Route plan schema is invalid") }) {
-                "Installed helper did not dispatch routes requests through production validation"
-            }
-            check(logEntries.any { it.contains("validate_routes_request") }) {
-                "Installed helper route validation stack was not persisted"
-            }
-            reportPhase("installed-helper-route-validation-logged")
-            verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid)
-            reportPhase("authorization-denial-cleanup-complete")
-            verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid)
-            reportPhase("authorization-timeout-cleanup-complete")
-            verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid)
-            reportPhase("authorization-cancellation-cleanup-complete")
-            verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(Path.of(helperPath), uid)
-            reportPhase("installed-pkexec-cancellation-cleanup-complete")
-        } finally {
-            client.close()
+            override fun verifyPkexecCancellation(helperPath: Path, uid: Long) =
+                verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(helperPath, uid)
+            override fun close() = client.close()
         }
-        verifyWarpBrokerReadinessTimeoutFinishesConnect(store)
+        runInstalledHelperSessionSmoke(store, driver, uid, Path.of(helperPath))
     }
 
     internal fun verifyWarpBrokerReadinessTimeoutFinishesConnect(
@@ -526,13 +558,7 @@ internal object DesktopLinuxPackageSmoke {
     internal fun verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(helperPath: Path, uid: Long) {
         val sourceDirectory = Files.createTempDirectory("ozero-pkexec-smoke-")
         val sourceExecutable = sourceDirectory.resolve("pkexec")
-        val commands = mutableListOf<List<String>>()
-        val process = AtomicReference<Process?>()
-        val brokerLaunched = CountDownLatch(1)
-        val startFailure = AtomicReference<Throwable?>()
         var helperDirectory: Path? = null
-        var client: LinuxHelperSessionBrokerClient? = null
-        var start: Thread? = null
         try {
             val createdHelperDirectory = Path.of(
                 runPrivilegedSmokeCommand(
@@ -561,9 +587,46 @@ internal object DesktopLinuxPackageSmoke {
                 ),
             )
             runPrivilegedSmokeCommand(listOf("sudo", "-n", "chmod", "0755", createdHelperDirectory.toString()))
-
-            val installedClient = LinuxHelperSessionBroker.createClient(
+            verifyPkexecCommandCancellationWithClientFactory(
                 pkexecPath = trustedFakePkexec,
+                helperPath = helperPath,
+                uid = uid,
+            )
+        } finally {
+            helperDirectory?.let { directory ->
+                runPrivilegedSmokeCommand(listOf("sudo", "-n", "rm", "-rf", "--", directory.toString()))
+            }
+            sourceDirectory.toFile().deleteRecursively()
+        }
+    }
+
+    internal fun verifyPkexecCommandCancellationWithClientFactory(
+        pkexecPath: Path,
+        helperPath: Path,
+        uid: Long,
+        clientFactory: ((
+            Path,
+            Path,
+            MutableList<List<String>>,
+            AtomicReference<Process?>,
+            CountDownLatch,
+        ) -> LinuxHelperSessionBrokerClient)? = null,
+    ) {
+        val commands = mutableListOf<List<String>>()
+        val process = AtomicReference<Process?>()
+        val brokerLaunched = CountDownLatch(1)
+        val startFailure = AtomicReference<Throwable?>()
+        var client: LinuxHelperSessionBrokerClient? = null
+        var start: Thread? = null
+        try {
+            val installedClient = clientFactory?.invoke(
+                pkexecPath,
+                helperPath,
+                commands,
+                process,
+                brokerLaunched,
+            ) ?: LinuxHelperSessionBroker.createClient(
+                pkexecPath = pkexecPath,
                 helperPath = helperPath,
                 startupTimeoutMillis = 10_000,
                 defaultRequestTimeoutMillis = 1_000,
@@ -587,7 +650,7 @@ internal object DesktopLinuxPackageSmoke {
             }
             start = startThread
             check(brokerLaunched.await(2, TimeUnit.SECONDS)) { "The installed pkexec command was not launched" }
-            check(commands.singleOrNull() == listOf(trustedFakePkexec.toString(), helperPath.toString(), "session")) {
+            check(commands.singleOrNull() == listOf(pkexecPath.toString(), helperPath.toString(), "session")) {
                 "The installed broker did not launch pkexec with the installed helper session command"
             }
             check(installedClient.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
@@ -611,10 +674,6 @@ internal object DesktopLinuxPackageSmoke {
             process.get()?.destroyForcibly()
             client?.let { runCatching { it.close() } }
             start?.join(1_000)
-            helperDirectory?.let { directory ->
-                runPrivilegedSmokeCommand(listOf("sudo", "-n", "rm", "-rf", "--", directory.toString()))
-            }
-            sourceDirectory.toFile().deleteRecursively()
         }
     }
 

@@ -92,7 +92,7 @@ class SplitTunnelContentBranchMatrixTest {
         onNodeWithTag(SplitTunnelContentTags.SEARCH).assertDoesNotExist()
         onNodeWithText("Path selector").assertIsDisplayed()
         onNodeWithText("Unavailable").assertIsDisplayed()
-        onNode(hasSetTextAction()).assertIsNotEnabled()
+        onNode(hasSetTextAction()).assertDoesNotExist()
         assertEquals(false, changed)
     }
 

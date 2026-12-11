@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -45,6 +46,7 @@ fun FptnDesktopSettingsScreen(
     onSelectServer: (FptnDesktopServer) -> Unit,
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     val active = state in setOf(
         DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -57,7 +59,7 @@ fun FptnDesktopSettingsScreen(
         state == DesktopVpnController.State.STOPPED &&
         !operationPending
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp),
+        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(horizontal = 20.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("FPTN", style = MaterialTheme.typography.headlineSmall)

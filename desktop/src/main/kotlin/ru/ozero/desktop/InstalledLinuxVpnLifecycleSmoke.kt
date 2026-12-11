@@ -22,89 +22,84 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
-    fun run() {
+    fun run() = run(RealRunDependencies)
+
+    internal fun run(dependencies: RunDependencies) {
         reportStage("startup")
-        check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+        check(dependencies.osName.startsWith("Linux", ignoreCase = true)) {
             "Installed Linux VPN smoke is available only on Linux"
         }
-        check(Files.isExecutable(Path.of(HELPER_PATH))) { "Installed Linux network helper is unavailable" }
-        requireLoopbackOnlyNetworkNamespace()
+        check(dependencies.helperAvailable) { "Installed Linux network helper is unavailable" }
+        val links = dependencies.ip("-o", "link", "show")
+        val ipv4Preflight = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
+        val ipv6Preflight = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+        validateLoopbackOnlyNetworkNamespace(
+            linksExitCode = links.exitCode,
+            linksOutput = links.stdout,
+            ipv4RouteExitCode = ipv4Preflight.exitCode,
+            ipv6RouteExitCode = ipv6Preflight.exitCode,
+        )
         reportStage("loopback-namespace-validated")
-        val pkexecAuthorized = pkexecAuthorizationAvailable()
+        val pkexecAuthorized = dependencies.pkexecAuthorizationAvailable()
         reportStage(if (pkexecAuthorized) "pkexec-authorization-available" else "pkexec-authorization-unavailable")
 
-        val initialNetwork = networkSnapshot()
+        val initialNetwork = networkSnapshot(dependencies::ip)
         reportStage("initial-network-snapshot-captured")
-        val upstream = ControlledSocksUpstream(
-            TEST_DESTINATION,
-            TEST_PORT,
-            HTTP_MARKER,
-            CONNECTION_CYCLES,
-            ipv6Destination = TEST_DESTINATION_IPV6,
-        )
-        val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
-        val helperProcess = AtomicReference<Process?>()
-        val helperDiagnostics = InstalledHelperDiagnosticCapture()
-        val brokerClient = createInstalledBrokerClient(helperProcess, pkexecAuthorized, helperDiagnostics)
-        val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(brokerClient)
-        val connection = SingboxDesktopConnection()
-        val directProbe = DirectProbeServer(DIRECT_MARKER, probes = CONNECTION_CYCLES + 1)
+        val session = dependencies.openSession(initialNetwork, pkexecAuthorized)
         var connected = false
         var connectionStopped = false
         try {
-            check(directProbe.request() == DIRECT_MARKER) {
+            check(session.directProbeRequest() == DIRECT_MARKER) {
                 "Ordinary loopback network failed before the installed VPN connection"
             }
             reportStage("direct-loopback-probe-passed")
             repeat(CONNECTION_CYCLES) { cycle ->
                 reportStage(if (cycle == 0) "initial-cycle" else "reconnect-cycle")
                 reportStage("connect-started")
-                val attempt = connection.connectWithOutcome(profile)
-                val outcome = attempt.get(75, TimeUnit.SECONDS)
+                val outcome = session.connect()
                 if (outcome != DesktopEngineStartOutcome.Started) {
                     typedFailureCodeMarker(outcome)?.let(::println)
                     System.out.flush()
                     reportStage("connect-failed")
-                    if (helperDiagnostics.await()) {
+                    if (session.awaitHelperDiagnostic()) {
                         reportStage("helper-diagnostic-captured")
                     } else {
                         reportStage("helper-diagnostic-unavailable")
                     }
-                    val failure = connection.snapshot().diagnosticFailure
                     throw IllegalStateException(
                         "Installed app did not complete its normal VPN connect path: $outcome",
-                        failure,
+                        session.snapshot().diagnosticFailure,
                     )
                 }
                 connected = true
                 reportStage("connect-completed")
                 reportStage("bundled-sing-box-connected")
                 check(
-                    connection.snapshot().state ==
+                    session.snapshot().state ==
                         ru.ozero.desktop.vpn.core.DesktopVpnController.State.ACTIVE_UNVERIFIED,
                 ) {
                     "Installed app did not retain an active VPN session after connect"
                 }
 
-                val tunnelInterface = activeTunnelInterface()
-                val activeRoute = ip("-4", "route", "get", TEST_DESTINATION)
+                val tunnelInterface = session.activeTunnelInterface()
+                val activeRoute = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
                 check(activeRoute.exitCode == 0 && activeRoute.stdout.contains("dev $tunnelInterface")) {
                     "The controlled profile destination is not routed through the HEV tunnel"
                 }
                 reportStage("tunnel-route-verified")
-                val activeRouteIpv6 = ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+                val activeRouteIpv6 = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
                 check(activeRouteIpv6.exitCode == 0 && activeRouteIpv6.stdout.contains("dev $tunnelInterface")) {
                     "The controlled IPv6 profile destination is not routed through the HEV tunnel"
                 }
                 reportStage("ipv6-tunnel-route-verified")
                 reportStage("ipv4-marker-request-started")
-                val tunneledResponse = requestThroughTunnel(TEST_DESTINATION, "ipv4")
+                val tunneledResponse = session.requestThroughTunnel(TEST_DESTINATION, "ipv4")
                 check(tunneledResponse.contains(HTTP_MARKER)) {
                     "The marker response did not return through the installed HEV tunnel"
                 }
                 reportStage("ipv4-marker-response-verified")
                 reportStage("ipv6-marker-request-started")
-                val tunneledIpv6Response = requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")
+                val tunneledIpv6Response = session.requestThroughTunnel(TEST_DESTINATION_IPV6, "ipv6")
                 check(tunneledIpv6Response.contains(HTTP_MARKER)) {
                     "The IPv6 marker response did not return through the installed HEV tunnel"
                 }
@@ -112,61 +107,127 @@ internal object InstalledLinuxVpnLifecycleSmoke {
 
                 reportStage("marker-traffic-through-tunnel-verified")
                 reportStage("dns-request-started")
-                InstalledDnsProbe.verify(TEST_DESTINATION)
+                session.verifyDns(TEST_DESTINATION)
                 reportStage("dns-tcp-through-tunnel-verified")
-                connection.disconnect()
-                awaitDisconnected(connection)
+                session.disconnect()
+                session.awaitDisconnected()
                 connected = false
                 reportStage("disconnect-completed")
-                check(networkSnapshot() == initialNetwork) {
+                check(networkSnapshot(dependencies::ip) == initialNetwork) {
                     "Disconnect did not restore the isolated network routes, rules, and interfaces"
                 }
-                check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
+                check(dependencies.ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
                     "The VPN destination remained routed after disconnect"
                 }
-                check(ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
+                check(dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
                     "The IPv6 VPN destination remained routed after disconnect"
                 }
-                check(ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
+                check(dependencies.ip("link", "show", "dev", tunnelInterface).exitCode != 0) {
                     "The HEV tunnel interface remained after disconnect"
                 }
-                check(directProbe.request() == DIRECT_MARKER) {
+                check(session.directProbeRequest() == DIRECT_MARKER) {
                     "Ordinary loopback network was not available after VPN disconnect"
                 }
                 reportStage("network-restoration-verified")
             }
-            upstream.awaitRequests()
+            session.awaitRequests()
             reportStage("reconnect-and-cleanup-verified")
         } finally {
             if (connected) {
-                connection.disconnect()
-                runCatching { awaitDisconnected(connection) }
+                session.disconnect()
+                runCatching { session.awaitDisconnected() }
             }
-            connectionStopped = connection.stopAndClose()
-            try {
-                directProbe.close()
-            } finally {
-                try {
-                    upstream.close()
-                } finally {
-                    try {
-                        brokerClient.close()
-                    } finally {
-                        brokerScope.close()
-                    }
-                }
-            }
+            connectionStopped = session.stopAndClose()
+            session.closeResources()
         }
         check(connectionStopped) { "Installed VPN smoke could not cleanly stop the app connection" }
-        check(helperProcess.get()?.waitFor(5, TimeUnit.SECONDS) == true) {
+        check(session.awaitHelperExit()) {
             "Installed helper broker remained alive after VPN disconnect"
         }
         reportStage("helper-process-exit-verified")
-        check(networkSnapshot() == initialNetwork) {
+        check(networkSnapshot(dependencies::ip) == initialNetwork) {
             "Installed VPN smoke left network routes, rules, or interfaces behind"
         }
         reportStage("cleanup-verified")
         println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK")
+    }
+
+    internal interface RunDependencies {
+        val osName: String
+        val helperAvailable: Boolean
+        fun ip(vararg arguments: String): CommandResult
+        fun pkexecAuthorizationAvailable(): Boolean
+        fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): LifecycleSession
+    }
+
+    internal interface LifecycleSession {
+        fun directProbeRequest(): String
+        fun connect(): DesktopEngineStartOutcome
+        fun snapshot(): SingboxDesktopConnection.Snapshot
+        fun awaitHelperDiagnostic(): Boolean
+        fun activeTunnelInterface(): String
+        fun requestThroughTunnel(destination: String, addressFamily: String): String
+        fun verifyDns(destination: String)
+        fun disconnect()
+        fun awaitDisconnected()
+        fun awaitRequests()
+        fun stopAndClose(): Boolean
+        fun closeResources()
+        fun awaitHelperExit(): Boolean
+    }
+
+    private object RealRunDependencies : RunDependencies {
+        override val osName: String get() = System.getProperty("os.name")
+        override val helperAvailable: Boolean get() = Files.isExecutable(Path.of(HELPER_PATH))
+        override fun ip(vararg arguments: String): CommandResult = runIp(*arguments)
+        override fun pkexecAuthorizationAvailable(): Boolean = probePkexecAuthorization()
+
+        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): LifecycleSession {
+            val upstream = ControlledSocksUpstream(
+                TEST_DESTINATION,
+                TEST_PORT,
+                HTTP_MARKER,
+                CONNECTION_CYCLES,
+                ipv6Destination = TEST_DESTINATION_IPV6,
+            )
+            val profile = SingboxDesktopProfile.parse(socksProfile(upstream.port))
+            val helperProcess = AtomicReference<Process?>()
+            val helperDiagnostics = InstalledHelperDiagnosticCapture()
+            val brokerClient = createInstalledBrokerClient(helperProcess, pkexecAuthorized, helperDiagnostics)
+            val brokerScope = LinuxHelperSessionBroker.installClientForPackageSmoke(brokerClient)
+            val connection = SingboxDesktopConnection()
+            val directProbe = DirectProbeServer(DIRECT_MARKER, probes = CONNECTION_CYCLES + 1)
+            return object : LifecycleSession {
+                override fun directProbeRequest() = directProbe.request()
+                override fun connect() = connection.connectWithOutcome(profile).get(75, TimeUnit.SECONDS)
+                override fun snapshot() = connection.snapshot()
+                override fun awaitHelperDiagnostic() = helperDiagnostics.await()
+                override fun activeTunnelInterface() = this@InstalledLinuxVpnLifecycleSmoke.activeTunnelInterface()
+                override fun requestThroughTunnel(destination: String, addressFamily: String) =
+                    this@InstalledLinuxVpnLifecycleSmoke.requestThroughTunnel(destination, addressFamily)
+                override fun verifyDns(destination: String) = InstalledDnsProbe.verify(destination)
+                override fun disconnect() = connection.disconnect()
+                override fun awaitDisconnected() = this@InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(connection)
+                override fun awaitRequests() = upstream.awaitRequests()
+                override fun stopAndClose() = connection.stopAndClose()
+                override fun closeResources() {
+                    try {
+                        directProbe.close()
+                    } finally {
+                        try {
+                            upstream.close()
+                        } finally {
+                            try {
+                                brokerClient.close()
+                            } finally {
+                                brokerScope.close()
+                            }
+                        }
+                    }
+                }
+                override fun awaitHelperExit() = helperProcess.get()?.waitFor(5, TimeUnit.SECONDS) == true
+            }
+        }
     }
 
     private fun reportStage(stage: String) {
@@ -268,7 +329,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
     }
 
-    private fun pkexecAuthorizationAvailable(): Boolean = runCatching {
+    private fun probePkexecAuthorization(): Boolean = runCatching {
         val probe = ProcessBuilder(
             "/usr/bin/pkexec",
             "--disable-internal-agent",
@@ -284,32 +345,48 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }.getOrDefault(false)
 
     private fun requireLoopbackOnlyNetworkNamespace() {
-        val links = ip("-o", "link", "show")
-        check(links.exitCode == 0) { "Could not inspect the installed VPN smoke network namespace" }
-        val names = links.stdout.lineSequence().filter(String::isNotBlank).map { line ->
+        val links = runIp("-o", "link", "show")
+        val ipv4Route = runIp("-4", "route", "get", TEST_DESTINATION)
+        val ipv6Route = runIp("-6", "route", "get", TEST_DESTINATION_IPV6)
+        validateLoopbackOnlyNetworkNamespace(
+            linksExitCode = links.exitCode,
+            linksOutput = links.stdout,
+            ipv4RouteExitCode = ipv4Route.exitCode,
+            ipv6RouteExitCode = ipv6Route.exitCode,
+        )
+    }
+
+    internal fun validateLoopbackOnlyNetworkNamespace(
+        linksExitCode: Int,
+        linksOutput: String,
+        ipv4RouteExitCode: Int,
+        ipv6RouteExitCode: Int,
+    ) {
+        check(linksExitCode == 0) { "Could not inspect the installed VPN smoke network namespace" }
+        val names = linksOutput.lineSequence().filter(String::isNotBlank).map { line ->
             Regex("^\\d+: ([^:@]+)").find(line)?.groupValues?.get(1)
                 ?: error("Could not parse an interface name in the isolated smoke namespace")
         }.toList()
         check(names == listOf("lo")) {
             "Installed VPN smoke requires a loopback-only namespace and refuses external interfaces"
         }
-        check(ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
+        check(ipv4RouteExitCode != 0) {
             "Installed VPN smoke refuses a namespace with a pre-existing IPv4 route to its test destination"
         }
-        check(ip("-6", "route", "get", TEST_DESTINATION_IPV6).exitCode != 0) {
+        check(ipv6RouteExitCode != 0) {
             "Installed VPN smoke refuses a namespace with a pre-existing IPv6 route to its test destination"
         }
     }
 
-    private fun networkSnapshot(): List<String> = listOf(
-        ip("-j", "link", "show").requireSuccess(),
-        ip("-4", "-j", "route", "show", "table", "all").requireSuccess(),
-        ip("-6", "-j", "route", "show", "table", "all").requireSuccess(),
-        ip("-4", "-j", "rule", "show").requireSuccess(),
-        ip("-6", "-j", "rule", "show").requireSuccess(),
+    private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
+        ip(arrayOf("-j", "link", "show")).requireSuccess(),
+        ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(),
+        ip(arrayOf("-6", "-j", "route", "show", "table", "all")).requireSuccess(),
+        ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(),
+        ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
     )
 
-    private fun ip(vararg arguments: String): CommandResult {
+    private fun runIp(vararg arguments: String): CommandResult {
         val process = ProcessBuilder("/usr/sbin/ip", *arguments).redirectErrorStream(true).start()
         val output = process.inputStream.bufferedReader().use { it.readText() }
         check(process.waitFor(10, TimeUnit.SECONDS)) { "Isolated ip inspection did not finish" }
@@ -322,7 +399,11 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     private fun activeTunnelInterface(): String {
-        val links = ip("-o", "link", "show").requireSuccess()
+        val links = runIp("-o", "link", "show").requireSuccess()
+        return findActiveTunnelInterface(links)
+    }
+
+    internal fun findActiveTunnelInterface(links: String): String {
         val names = links.lineSequence().filter(String::isNotBlank).mapNotNull { line ->
             Regex("^\\d+: ([^:@]+)").find(line)?.groupValues?.get(1)
         }.filter { it.startsWith("ozero") && it != "lo" }.toList()
@@ -343,9 +424,17 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.FAILED
 
     private fun awaitDisconnected(connection: SingboxDesktopConnection) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
+        awaitDisconnected(connection::snapshot)
+    }
+
+    internal fun awaitDisconnected(
+        snapshotProvider: () -> SingboxDesktopConnection.Snapshot,
+        timeoutMillis: Long = 30_000,
+        sleep: (Long) -> Unit = Thread::sleep,
+    ) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         while (System.nanoTime() < deadline) {
-            val snapshot = connection.snapshot()
+            val snapshot = snapshotProvider()
             if (!snapshot.operationPending &&
                 snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED
             ) {
@@ -354,10 +443,10 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             check(!isTerminalDisconnectFailure(snapshot)) {
                 "Installed VPN disconnect failed: ${snapshot.errorMessage}"
             }
-            Thread.sleep(25)
+            sleep(25)
         }
         error("Installed VPN disconnect did not reach STOPPED within 30 seconds")
     }
 
-    private data class CommandResult(val exitCode: Int, val stdout: String)
+    internal data class CommandResult(val exitCode: Int, val stdout: String)
 }

@@ -1,0 +1,127 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopHomeIpInfoPresentationMatrixTest {
+    @Test
+    fun `ip card handles unavailable data optional location and country flag forms`() = runComposeUiTest {
+        var metadata by mutableStateOf<DesktopConnectionIpMetadata?>(null)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(900.dp, 900.dp)) {
+                    HomePage(model = model(metadata), actions = actions())
+                }
+            }
+        }
+
+        onNodeWithText("IP-адрес").assertDoesNotExist()
+        metadata = DesktopConnectionIpMetadata("WARP", null)
+        waitForIdle()
+        onNodeWithText("IP-адрес").assertExists()
+        onNodeWithText("IP не определён").assertExists()
+
+        metadata = info(null)
+        waitForIdle()
+        onNodeWithText("203.0.113.7").assertExists()
+        onNodeWithText("Austin, United States").assertDoesNotExist()
+
+        metadata = info("US", city = "Austin", country = "United States")
+        waitForIdle()
+        onNodeWithText("Austin, United States").assertExists()
+
+        metadata = info("us", city = "Austin")
+        waitForIdle()
+        onNodeWithText("us").assertExists()
+        onNodeWithText("Austin").assertExists()
+
+        metadata = info("U", country = "Onlyland")
+        waitForIdle()
+        onNodeWithText("U").assertExists()
+        onNodeWithText("Onlyland").assertExists()
+
+        metadata = info("1!", country = null)
+        waitForIdle()
+        onNodeWithText("1!").assertExists()
+        onNodeWithText("Onlyland").assertDoesNotExist()
+    }
+
+    private fun info(
+        countryCode: String?,
+        city: String? = null,
+        country: String? = null,
+    ) = DesktopConnectionIpMetadata(
+        "WARP",
+        DesktopIpInfo("203.0.113.7", country, countryCode, city),
+    )
+
+    private fun model(metadata: DesktopConnectionIpMetadata?) = DesktopHomePageModel(
+        profileError = null,
+        session = DesktopHomePageSession(
+            connection = DesktopHomePageConnection(
+                snapshot = SingboxDesktopConnection.Snapshot(
+                    state = DesktopVpnController.State.STOPPED,
+                    operationPending = false,
+                    disconnecting = false,
+                    errorMessage = null,
+                ),
+                activeProxyEndpoint = null,
+                ipMetadata = metadata,
+            ),
+            warpSnapshot = DesktopWarpConnection.Snapshot(
+                state = DesktopWarpConnection.State.STOPPED,
+                operationPending = false,
+                errorMessage = null,
+                activeProfileName = null,
+                peerHandshakeConfirmed = false,
+                receivedBytes = null,
+                sentBytes = null,
+            ),
+            otherSession = DesktopHomeOtherSession(
+                active = false,
+                label = null,
+                state = DesktopVpnController.State.STOPPED,
+                operationPending = false,
+            ),
+            liveTraffic = DesktopLiveTraffic.EMPTY,
+        ),
+        controls = DesktopHomePageControls(
+            appMode = DesktopAppMode.SIMPLE,
+            manualEngineId = null,
+            engineAutoPriority = emptyList(),
+            supportedEngineIds = emptySet(),
+            selectedEngineAvailable = true,
+            selectedEngineSupported = false,
+            engineIdsNeedingConfiguration = emptySet(),
+            showSwitchEngine = false,
+        ),
+        autoConnectAtLaunch = false,
+        showCancelConnect = false,
+    )
+
+    private fun actions() = DesktopHomePageActions(
+        onAutoConnectHandled = {},
+        onAutoConnectUnavailable = {},
+        onManualEngineSelect = { true },
+        onCancelConnect = {},
+        onConnect = {},
+        onDisconnect = {},
+        onDisconnectOther = {},
+        onOpenManualEngineSettings = {},
+    )
+}

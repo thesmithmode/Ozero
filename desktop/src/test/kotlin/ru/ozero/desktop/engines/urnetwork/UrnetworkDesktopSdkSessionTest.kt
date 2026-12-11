@@ -58,7 +58,9 @@ class UrnetworkDesktopSdkSessionTest {
         bridge: UrnetworkPacketTunnelBridge,
         calls: MutableList<String>,
     ): UrnetworkDesktopSdkSession {
-        val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single()
+        val constructor = UrnetworkDesktopSdkSession::class.java.declaredConstructors.single {
+            it.parameterCount == 7
+        }
         constructor.isAccessible = true
         return constructor.newInstance(
             api,

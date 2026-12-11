@@ -67,14 +67,19 @@ class UrnetworkDesktopEgressMetadataMatrixTest {
             UrnetworkControlPlaneEndpoint("extra.bringyour.com", "2001:db8::9"),
             UrnetworkControlPlaneEndpoint("extra.bringyour.com", "2001:db8::10"),
         )
-        assertThrows(IllegalArgumentException::class.java) {
+        assertEquals(
+            listOf(
+                "198.51.100.9/32",
+                "2001:db8::10/128",
+                "2001:db8::9/128",
+            ),
             UrnetworkDesktopEgressMetadata(
                 "ozero-urnet",
                 listOf("10.88.0.2/32", "fd88::2/128"),
                 1500,
                 endpoints,
-            )
-        }
+            ).bypassRoutes,
+        )
 
         val repeatedRoutes = listOf(
             UrnetworkControlPlaneEndpoint("api.bringyour.com", "198.51.100.9"),

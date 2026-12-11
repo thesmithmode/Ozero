@@ -52,9 +52,9 @@ class DesktopRoutingPolicyCompilerMatrixTest {
             assertEquals(if (mode == DesktopRoutingMatchMode.ALL) 3 else 7, compiled.length())
             assertEquals(
                 selectors.keys,
-                selectorsCompiled.mapNotNull { selector ->
-                    selectors.keys.firstOrNull(selector::has)
-                }.toSet()
+                selectorsCompiled.flatMap { selector ->
+                    selectors.keys.filter(selector::has)
+                }.toSet(),
             )
             selectorsCompiled.forEach { selector ->
                 assertEquals("bridge-warp", selector.getString("outbound"))

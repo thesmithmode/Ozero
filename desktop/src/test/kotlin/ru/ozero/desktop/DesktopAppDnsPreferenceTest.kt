@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.filterToOne
@@ -9,7 +10,6 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.semantics.SemanticsActions
@@ -54,9 +54,10 @@ class DesktopAppDnsPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
-                openSettings()
+                openSettings(settingsScroll)
                 openDnsSettings()
                 onNodeWithText("DNS-сервер").performClick()
                 onNodeWithTag("desktop-dns-preset-google").performClick()
@@ -69,31 +70,22 @@ class DesktopAppDnsPreferenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
-                openSettings()
+                openSettings(settingsScroll)
                 openDnsSettings()
                 onNodeWithText("Google · 8.8.8.8").assertExists()
             }
         }
     }
 
-    private fun ComposeUiTest.openSettings() {
+    private fun ComposeUiTest.openSettings(settingsScroll: ScrollState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        scrollTo(onAllNodesWithText("DNS для TUN").filterToOne(hasClickAction() and !isSelectable()))
+        scrollToEnd(settingsScroll)
         settle()
-    }
-
-    private fun ComposeUiTest.scrollTo(node: androidx.compose.ui.test.SemanticsNodeInteraction) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            node.performScrollTo()
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
-        }
     }
 
     private fun ComposeUiTest.openDnsSettings() {
@@ -105,5 +97,11 @@ class DesktopAppDnsPreferenceTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

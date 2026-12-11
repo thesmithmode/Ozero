@@ -62,4 +62,108 @@ class DesktopProxyEngineFactoryRuntimeTest {
             assertEquals(before, proxyWorkspaces(), "$engineId must delete its workspace on close")
         }
     }
+
+    @Test
+    fun `runtime target selection covers supported operating systems and x64 aliases`() =
+        withHostProperties {
+            val platforms = listOf(
+                Host("Linux", "amd64"),
+                Host("linux", "x86_64"),
+                Host("Windows 11", "x64"),
+                Host("WINDOWS Server", "AMD64"),
+            )
+            for (host in platforms) {
+                System.setProperty("os.name", host.os)
+                System.setProperty("os.arch", host.arch)
+                for (engineId in DesktopProxyEngineFactory.supportedEngineIds().sorted()) {
+                    val before = proxyWorkspaces()
+                    val engine = try {
+                        DesktopProxyEngineFactory.create(engineId)
+                    } catch (missing: IOException) {
+                        assertTrue(
+                            missing.message == "A required desktop proxy runtime is missing from the package." ||
+                                missing.message == "A required desktop proxy runtime is empty.",
+                            "${host.os}/${host.arch}/$engineId: ${missing.message}",
+                        )
+                        assertEquals(before, proxyWorkspaces(), "$host/$engineId failure must clean the workspace")
+                        continue
+                    }
+                    assertEquals(1, (proxyWorkspaces() - before).size, "$host/$engineId must create one workspace")
+                    (engine as AutoCloseable).close()
+                    assertEquals(before, proxyWorkspaces(), "$host/$engineId close must clean the workspace")
+                }
+            }
+        }
+
+    @Test
+    fun `runtime target rejects unsupported architecture before operating system`() =
+        withHostProperties {
+            val hosts = listOf(
+                Host("Linux", "aarch64"),
+                Host("Windows 11", "arm64"),
+                Host("Plan 9", "riscv64"),
+                Host("", ""),
+            )
+            for (host in hosts) {
+                System.setProperty("os.name", host.os)
+                System.setProperty("os.arch", host.arch)
+                for (engineId in DesktopProxyEngineFactory.supportedEngineIds()) {
+                    val before = proxyWorkspaces()
+                    val failure = assertThrows(IllegalArgumentException::class.java) {
+                        DesktopProxyEngineFactory.create(engineId)
+                    }
+                    assertEquals("Desktop proxy runtimes are available on x64 only.", failure.message)
+                    assertEquals(before, proxyWorkspaces(), "$host/$engineId must not create a workspace")
+                }
+            }
+        }
+
+    @Test
+    fun `runtime target rejects unsupported operating systems for every packaged engine`() =
+        withHostProperties {
+            val operatingSystems = listOf("macOS", "FreeBSD", "Plan 9", "", "WinNT")
+            for (os in operatingSystems) {
+                System.setProperty("os.name", os)
+                System.setProperty("os.arch", "amd64")
+                for (engineId in DesktopProxyEngineFactory.supportedEngineIds()) {
+                    val before = proxyWorkspaces()
+                    val failure = assertThrows(UnsupportedOperationException::class.java) {
+                        DesktopProxyEngineFactory.create(engineId)
+                    }
+                    assertEquals("Desktop proxy runtimes support Windows and Linux only.", failure.message)
+                    assertEquals(before, proxyWorkspaces(), "$os/$engineId must not create a workspace")
+                }
+            }
+        }
+
+    @Test
+    fun `accepted masque registration stages then cleans its runtime workspace`() = withHostProperties {
+        System.setProperty("os.name", "Linux")
+        System.setProperty("os.arch", "amd64")
+        val before = proxyWorkspaces()
+        try {
+            DesktopProxyEngineFactory.registerMasque(acceptedTerms = true)
+        } catch (missing: IOException) {
+            assertTrue(
+                missing.message == "A required desktop proxy runtime is missing from the package." ||
+                    missing.message == "A required desktop proxy runtime is empty.",
+                missing.message,
+            )
+        }
+        assertEquals(before, proxyWorkspaces(), "registration failure must clean its private workspace")
+    }
+
+    private data class Host(val os: String, val arch: String)
+
+    private inline fun <T> withHostProperties(block: () -> T): T = synchronized(System.getProperties()) {
+        val properties = System.getProperties()
+        val originalOs = properties.getProperty("os.name")
+        val originalArch = properties.getProperty("os.arch")
+        try {
+            block()
+        } finally {
+            if (originalOs == null) properties.remove("os.name") else properties.setProperty("os.name", originalOs)
+            if (originalArch == null) properties.remove("os.arch") else properties.setProperty("os.arch", originalArch)
+        }
+    }
 }

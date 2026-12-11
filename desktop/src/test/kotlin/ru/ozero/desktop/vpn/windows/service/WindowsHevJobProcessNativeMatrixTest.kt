@@ -1,0 +1,334 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import com.sun.jna.Memory
+import com.sun.jna.Native
+import com.sun.jna.Pointer
+import java.io.IOException
+import java.nio.file.Path
+import java.util.ArrayDeque
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class WindowsHevJobProcessNativeMatrixTest {
+    @Test
+    fun `start captures output redacts secrets reports exit and closes every owned handle once`() {
+        val native = FakeNative(
+            outputChunks = listOf("private_key=abc token=xyz\nERROR\tline".toByteArray()),
+        )
+        val process = start(native)
+
+        assertTrue(process.awaitExit(0xffff_ffffL))
+        assertEquals(0xffff_fffe.toInt(), native.lastWaitTimeout)
+        assertFalse(process.isAlive())
+        assertEquals(0, process.exitCodeOrNull())
+        assertEquals("private_key=<redacted> token=<redacted> ERROR line", process.diagnosticTail())
+
+        process.close()
+        process.close()
+
+        assertEquals(1, native.closeCount(READ_HANDLE))
+        assertEquals(1, native.closeCount(WRITE_HANDLE))
+        assertEquals(1, native.closeCount(INPUT_HANDLE))
+        assertEquals(1, native.closeCount(THREAD_HANDLE))
+        assertEquals(1, native.closeCount(PROCESS_HANDLE))
+        assertEquals(1, native.closeCount(JOB_HANDLE))
+        assertEquals(0, native.terminateJobCalls)
+    }
+
+    @Test
+    fun `wait timeout and unexpected wait status have distinct results`() {
+        val native = FakeNative().apply { waitResult = WAIT_TIMEOUT }
+        val process = start(native)
+
+        assertFalse(process.awaitExit(5))
+        native.waitResult = 7
+        val failure = assertThrows(IOException::class.java) { process.awaitExit(5) }
+        assertEquals("Could not wait for the service-owned HEV process", failure.message)
+
+        native.exitCode = 0
+        process.close()
+    }
+
+    @Test
+    fun `exit query failure and active sentinel are distinguished`() {
+        val native = FakeNative().apply { exitCode = STILL_ACTIVE }
+        val process = start(native)
+        assertTrue(process.isAlive())
+        assertEquals(null, process.exitCodeOrNull())
+
+        native.exitQueryResult = 0
+        val failure = assertThrows(IllegalStateException::class.java) { process.exitCodeOrNull() }
+        assertEquals("Could not query the service-owned HEV process", failure.message)
+
+        native.exitCode = 0
+        native.exitQueryResult = 1
+        process.close()
+    }
+
+    @Test
+    fun `close terminates live job waits then releases output reader and owned handles`() {
+        val native = FakeNative(
+            outputChunks = emptyList(),
+            blockReadUntilOutputClosed = true,
+        ).apply { exitCode = STILL_ACTIVE }
+        val process = start(native)
+        assertTrue(native.readerStarted.await(1, TimeUnit.SECONDS))
+
+        process.close()
+
+        assertEquals(1, native.terminateJobCalls)
+        assertEquals(1, native.closeCount(JOB_HANDLE))
+        assertTrue(native.closeCount(READ_HANDLE) >= 1)
+        assertEquals(1, native.closeCount(THREAD_HANDLE))
+        assertEquals(1, native.closeCount(PROCESS_HANDLE))
+    }
+
+    @Test
+    fun `failed termination or timed out shutdown retains a retryable process`() {
+        val terminationFailure = FakeNative(outputChunks = emptyList()).apply {
+            exitCode = STILL_ACTIVE
+            terminateJobResult = 0
+        }
+        val process = start(terminationFailure)
+        val failure = assertThrows(IllegalStateException::class.java) { process.close() }
+        assertEquals("Could not stop the service-owned HEV job", failure.message)
+
+        terminationFailure.terminateJobResult = 1
+        terminationFailure.waitResult = WAIT_TIMEOUT
+        val timeout = assertThrows(IllegalStateException::class.java) { process.close() }
+        assertEquals("Service-owned HEV process did not stop", timeout.message)
+
+        terminationFailure.waitResult = WAIT_OBJECT_0
+        process.close()
+        assertEquals(1, terminationFailure.closeCount(JOB_HANDLE))
+    }
+
+    @Test
+    fun `startup failures unwind only handles already acquired`() {
+        val jobFailure = FakeNative().apply { failAt = "SetInformationJobObject" }
+        val jobException = assertThrows(IOException::class.java) { start(jobFailure) }
+        assertEquals("Could not start HEV in an owned Windows job", jobException.message)
+        assertEquals(1, jobFailure.closeCount(JOB_HANDLE))
+        assertEquals(1, jobFailure.terminateJobCalls)
+        assertEquals(0, jobFailure.closeCount(READ_HANDLE))
+
+        val pipeFailure = FakeNative().apply { failAt = "CreatePipe" }
+        assertThrows(IOException::class.java) { start(pipeFailure) }
+        assertEquals(1, pipeFailure.closeCount(JOB_HANDLE))
+        assertEquals(0, pipeFailure.closeCount(READ_HANDLE))
+
+        val processFailure = FakeNative().apply { failAt = "CreateProcessW" }
+        assertThrows(IOException::class.java) { start(processFailure) }
+        assertEquals(1, processFailure.closeCount(JOB_HANDLE))
+        assertEquals(1, processFailure.closeCount(READ_HANDLE))
+        assertEquals(1, processFailure.closeCount(WRITE_HANDLE))
+        assertEquals(1, processFailure.closeCount(INPUT_HANDLE))
+
+        val assignmentFailure = FakeNative().apply { failAt = "AssignProcessToJobObject" }
+        assertThrows(IOException::class.java) { start(assignmentFailure) }
+        assertEquals(1, assignmentFailure.terminateProcessCalls)
+        assertEquals(1, assignmentFailure.terminateJobCalls)
+        assertEquals(1, assignmentFailure.closeCount(THREAD_HANDLE))
+        assertEquals(1, assignmentFailure.closeCount(PROCESS_HANDLE))
+        assertEquals(1, assignmentFailure.closeCount(JOB_HANDLE))
+        assertEquals(1, assignmentFailure.closeCount(READ_HANDLE))
+
+        val resumeFailure = FakeNative().apply { failAt = "ResumeThread" }
+        assertThrows(IOException::class.java) { start(resumeFailure) }
+        assertEquals(1, resumeFailure.terminateProcessCalls)
+        assertEquals(1, resumeFailure.closeCount(THREAD_HANDLE))
+        assertEquals(1, resumeFailure.closeCount(PROCESS_HANDLE))
+    }
+
+    @Test
+    fun `startup rejects invalid native handles and releases only valid handles`() {
+        val missingJob = FakeNative().apply { invalidPointerAt = "CreateJobObjectW" }
+        assertThrows(IOException::class.java) { start(missingJob) }
+        assertEquals(0, missingJob.closeCount(JOB_HANDLE))
+
+        val badPipe = FakeNative().apply { invalidPipeHandle = "read" }
+        assertThrows(IOException::class.java) { start(badPipe) }
+        assertEquals(1, badPipe.closeCount(JOB_HANDLE))
+        assertEquals(0, badPipe.closeCount(READ_HANDLE))
+        assertEquals(1, badPipe.closeCount(WRITE_HANDLE))
+
+        val badPipeWrite = FakeNative().apply { invalidPipeHandle = "write" }
+        assertThrows(IOException::class.java) { start(badPipeWrite) }
+        assertEquals(1, badPipeWrite.closeCount(JOB_HANDLE))
+        assertEquals(1, badPipeWrite.closeCount(READ_HANDLE))
+        assertEquals(0, badPipeWrite.closeCount(WRITE_HANDLE))
+
+        val missingInput = FakeNative().apply { invalidPointerAt = "CreateFileW" }
+        assertThrows(IOException::class.java) { start(missingInput) }
+        assertEquals(1, missingInput.closeCount(JOB_HANDLE))
+        assertEquals(1, missingInput.closeCount(READ_HANDLE))
+        assertEquals(1, missingInput.closeCount(WRITE_HANDLE))
+
+        val missingProcess = FakeNative().apply { invalidProcessHandle = true }
+        assertThrows(IOException::class.java) { start(missingProcess) }
+        assertEquals(1, missingProcess.closeCount(JOB_HANDLE))
+        assertEquals(1, missingProcess.closeCount(THREAD_HANDLE))
+        assertEquals(0, missingProcess.terminateProcessCalls)
+
+        val missingThread = FakeNative().apply { invalidThreadHandle = true }
+        assertThrows(IOException::class.java) { start(missingThread) }
+        assertEquals(1, missingThread.closeCount(JOB_HANDLE))
+        assertEquals(1, missingThread.closeCount(PROCESS_HANDLE))
+        assertEquals(1, missingThread.terminateProcessCalls)
+    }
+
+    @Test
+    fun `output capture stops on an empty successful read and diagnostic tail is bounded`() {
+        val native = FakeNative(
+            outputChunks = listOf(ByteArray(0), "not read".toByteArray()),
+        )
+        val process = start(native)
+        native.exitCode = 0
+
+        assertEquals("", process.diagnosticTail())
+        assertEquals(1, native.readCalls)
+        process.close()
+
+        val longNative = FakeNative(outputChunks = listOf("x".repeat(4096).toByteArray(), "yz".toByteArray()))
+        val longProcess = start(longNative)
+        longNative.exitCode = 0
+        assertEquals(4096, longProcess.diagnosticTail().length)
+        longProcess.close()
+    }
+
+    private fun start(native: FakeNative) = WindowsHevJobProcess.startWithNativeCalls(
+        executable = Path.of("C:/Ozero/hev.exe"),
+        config = Path.of("C:/ProgramData/Ozero/hev.yaml"),
+        workingDirectory = Path.of("C:/ProgramData/Ozero"),
+        nativeCalls = native,
+    )
+
+    private class FakeNative(
+        outputChunks: List<ByteArray> = emptyList(),
+        private val blockReadUntilOutputClosed: Boolean = false,
+    ) : WindowsHevJobNativeCalls {
+        private val chunks = ArrayDeque(outputChunks)
+        private val closedHandles = java.util.Collections.synchronizedList(mutableListOf<Long>())
+        val readerStarted = CountDownLatch(1)
+        private val releaseRead = CountDownLatch(1)
+        var failAt: String? = null
+        var invalidPointerAt: String? = null
+        var invalidPipeHandle: String? = null
+        var invalidProcessHandle: Boolean = false
+        var invalidThreadHandle: Boolean = false
+        var exitCode: Int = 0
+        var exitQueryResult: Int = 1
+        var waitResult: Int = WAIT_OBJECT_0
+        var terminateJobResult: Int = 1
+        var lastWaitTimeout: Int? = null
+        var terminateJobCalls: Int = 0
+        var terminateProcessCalls: Int = 0
+        var readCalls: Int = 0
+
+        override fun invokePointer(name: String, arguments: Array<out Any?>): Pointer? = when (name) {
+            "CreateJobObjectW" -> if (invalidPointerAt == name) Pointer.NULL else JOB_HANDLE.pointer
+            "CreateFileW" -> if (invalidPointerAt == name) Pointer.NULL else INPUT_HANDLE.pointer
+            else -> error("Unexpected pointer call $name")
+        }
+
+        override fun invokeInt(name: String, arguments: Array<out Any?>): Int = when (name) {
+            "SetInformationJobObject", "SetHandleInformation", "AssignProcessToJobObject" -> {
+                if (failAt == name) 0 else 1
+            }
+            "CreatePipe" -> {
+                if (failAt == name) {
+                    0
+                } else {
+                    (arguments[0] as Memory).setPointer(
+                        0,
+                        if (invalidPipeHandle == "read") Pointer.NULL else READ_HANDLE.pointer,
+                    )
+                    (arguments[1] as Memory).setPointer(
+                        0,
+                        if (invalidPipeHandle == "write") Pointer.NULL else WRITE_HANDLE.pointer,
+                    )
+                    1
+                }
+            }
+            "CreateProcessW" -> {
+                if (failAt == name) {
+                    0
+                } else {
+                    val info = arguments[9] as Memory
+                    info.setPointer(0, if (invalidProcessHandle) Pointer.NULL else PROCESS_HANDLE.pointer)
+                    info.setPointer(
+                        Native.POINTER_SIZE.toLong(),
+                        if (invalidThreadHandle) Pointer.NULL else THREAD_HANDLE.pointer,
+                    )
+                    1
+                }
+            }
+            "ResumeThread" -> if (failAt == name) -1 else 1
+            "TerminateJobObject" -> {
+                terminateJobCalls++
+                if (terminateJobResult != 0) exitCode = 0
+                terminateJobResult
+            }
+            "TerminateProcess" -> {
+                terminateProcessCalls++
+                exitCode = 0
+                1
+            }
+            "WaitForSingleObject" -> {
+                lastWaitTimeout = arguments[1] as Int
+                waitResult
+            }
+            "GetExitCodeProcess" -> {
+                (arguments[1] as Memory).setInt(0, exitCode)
+                exitQueryResult
+            }
+            "ReadFile" -> readFile(arguments)
+            "CloseHandle" -> {
+                val handle = Pointer.nativeValue(arguments[0] as Pointer)
+                closedHandles += handle
+                if (blockReadUntilOutputClosed && handle == READ_HANDLE.value) releaseRead.countDown()
+                1
+            }
+            else -> error("Unexpected function call $name")
+        }
+
+        fun closeCount(handle: Handle) = closedHandles.count { it == handle.value }
+
+        private fun readFile(arguments: Array<out Any?>): Int {
+            readCalls++
+            readerStarted.countDown()
+            if (blockReadUntilOutputClosed) {
+                releaseRead.await(2, TimeUnit.SECONDS)
+                return 0
+            }
+            if (chunks.isEmpty()) return 0
+            val chunk = chunks.removeFirst()
+            val buffer = arguments[1] as Memory
+            val size = minOf(chunk.size, arguments[2] as Int)
+            if (size > 0) buffer.write(0, chunk, 0, size)
+            (arguments[3] as Memory).setInt(0, size)
+            return 1
+        }
+    }
+
+    private data class Handle(val value: Long) {
+        val pointer: Pointer get() = Pointer.createConstant(value)
+    }
+
+    private companion object {
+        const val WAIT_OBJECT_0 = 0
+        const val WAIT_TIMEOUT = 258
+        const val STILL_ACTIVE = 259
+        val JOB_HANDLE = Handle(0x100)
+        val PROCESS_HANDLE = Handle(0x101)
+        val THREAD_HANDLE = Handle(0x102)
+        val READ_HANDLE = Handle(0x103)
+        val WRITE_HANDLE = Handle(0x104)
+        val INPUT_HANDLE = Handle(0x105)
+    }
+}

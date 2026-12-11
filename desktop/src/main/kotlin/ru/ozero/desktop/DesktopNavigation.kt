@@ -9,20 +9,22 @@ internal fun desktopNavigationTarget(
     if (tab != DesktopTab.Servers) {
         tab to null
     } else {
-        DesktopTab.Settings to when (manualEngineId) {
-            DesktopEngineOption.BYEDPI.name -> SettingsDestination.ByeDpi
-            DesktopEngineOption.URNETWORK.name -> SettingsDestination.Urnetwork
-            DesktopEngineOption.WARP.name -> SettingsDestination.Warp
-            DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
-            DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
-            DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
-            DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
-            DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
-            DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
-            DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
-            else -> SettingsDestination.AutoMode
-        }
+        DesktopTab.Settings to (desktopHomeEngineSettingsDestination(manualEngineId) ?: SettingsDestination.AutoMode)
     }
+
+internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDestination? = when (engineId) {
+    DesktopEngineOption.BYEDPI.name -> SettingsDestination.ByeDpi
+    DesktopEngineOption.URNETWORK.name -> SettingsDestination.Urnetwork
+    DesktopEngineOption.WARP.name -> SettingsDestination.Warp
+    DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
+    DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
+    DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
+    DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
+    DesktopEngineOption.TGWSS.name -> SettingsDestination.TelegramWss
+    DesktopEngineOption.MASQUE.name -> SettingsDestination.Masque
+    DesktopEngineOption.GFVPN.name -> SettingsDestination.GfVpn
+    else -> null
+}
 
 internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"

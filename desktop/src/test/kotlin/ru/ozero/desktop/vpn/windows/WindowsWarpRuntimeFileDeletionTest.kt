@@ -189,4 +189,36 @@ class WindowsWarpRuntimeFileDeletionTest {
             WindowsWarpRuntimeFileDeletion.role("unrecognized.bin", isDirectory = false),
         )
     }
+
+    @Test
+    fun `interrupted retry sleep restores the interrupt flag and aborts cleanup`() {
+        val thread = Thread.currentThread()
+        val wasInterrupted = Thread.interrupted()
+        try {
+            thread.interrupt()
+            val failure = assertThrows(java.io.IOException::class.java) {
+                WindowsWarpRuntimeFileDeletion.delete(
+                    assertTunnelUnregistered = {},
+                    inspect = {
+                        WindowsWarpRuntimeDeleteTarget(
+                            WindowsWarpRuntimeFileRole.EXECUTABLE,
+                            isDirectory = false,
+                            isReadOnly = false,
+                        )
+                    },
+                    delete = {
+                        WindowsWarpRuntimeDeleteResult(
+                            deleted = false,
+                            errorCode = WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION,
+                        )
+                    },
+                )
+            }
+            assertTrue(failure.message.orEmpty().contains("retry was interrupted"))
+            assertTrue(thread.isInterrupted)
+        } finally {
+            Thread.interrupted()
+            if (wasInterrupted) thread.interrupt()
+        }
+    }
 }

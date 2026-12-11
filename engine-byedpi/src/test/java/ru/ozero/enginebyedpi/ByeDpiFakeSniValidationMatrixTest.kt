@@ -63,7 +63,7 @@ class ByeDpiFakeSniValidationMatrixTest {
     }
 
     private fun assertIncludesFakeSni(value: String) {
-        assertTrue("-n$value" in buildArgs(value), "Expected accepted SNI: $value")
+        assertTrue("-n${value.trim()}" in buildArgs(value), "Expected accepted SNI: $value")
     }
 
     private fun assertOmittedFakeSni(value: String) {

@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -60,9 +61,10 @@ class DesktopAppUrnetworkTermsPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
-                openUrnetworkSettings()
+                openUrnetworkSettings(settingsScroll)
                 onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
                 onNodeWithText("Просмотреть и принять").performSemanticsAction(SemanticsActions.OnClick)
                 onNodeWithText("Условия URnetwork").assertIsDisplayed()
@@ -101,9 +103,10 @@ class DesktopAppUrnetworkTermsPersistenceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
-                openUrnetworkSettings()
+                openUrnetworkSettings(settingsScroll)
                 onNodeWithText("Условия подтверждены.").assertIsDisplayed()
                 assertEquals(0, onAllNodesWithText("Просмотреть и принять").fetchSemanticsNodes().size)
                 assertTrue(preferencesStore.load().urNetworkTermsAccepted)
@@ -111,11 +114,12 @@ class DesktopAppUrnetworkTermsPersistenceTest {
         }
     }
 
-    private fun ComposeUiTest.openUrnetworkSettings() {
+    private fun ComposeUiTest.openUrnetworkSettings(settingsScroll: ScrollState) {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("URnetwork").filterToOne(hasClickAction())
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.URNETWORK)
+        onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

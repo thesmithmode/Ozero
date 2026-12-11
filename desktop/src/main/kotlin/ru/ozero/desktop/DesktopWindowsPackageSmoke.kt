@@ -19,27 +19,29 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 
 internal object DesktopWindowsPackageSmoke {
 
-    fun run(reportStage: (String) -> Unit = {}) {
-        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+    fun run(reportStage: (String) -> Unit = {}) = runWith(InstalledDependencies, reportStage)
+
+    internal fun runWith(
+        dependencies: Dependencies,
+        reportStage: (String) -> Unit = {},
+    ) {
+        check(dependencies.isWindows()) {
             "Windows package smoke is available only on Windows"
         }
         reportStage("package:platform-verified")
-        check(WindowsElevationGate.currentStatus() == WindowsElevationStatus.UNELEVATED) {
+        check(dependencies.elevationStatus() == WindowsElevationStatus.UNELEVATED) {
             "Installed Windows package smoke must run with an unelevated UI token"
         }
         reportStage("package:unelevated-token-verified")
         reportStage("package:generated-warp-started")
         runBlocking {
-            DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(
-                linux = false,
-                reportStage = reportStage,
-            )
+            dependencies.verifyGeneratedWarp(reportStage)
         }
         reportStage("package:warp-runtime-verified")
         reportStage("package:health-check-started")
         reportStage("package:broker-health-check-started")
         try {
-            WindowsNetworkBrokerClient.shared.healthCheck(UUID.randomUUID()) { stage ->
+            dependencies.healthCheck(UUID.randomUUID()) { stage ->
                 runCatching { reportStage("package:broker-health-$stage") }
             }
         } catch (failure: Throwable) {
@@ -49,18 +51,68 @@ internal object DesktopWindowsPackageSmoke {
         reportStage("package:broker-health-verified")
         reportStage("package:health-verified")
         reportStage("package:warp-rollback-started")
-        verifyInstalledWarpFailureRollback(reportStage)
+        dependencies.verifyWarpFailureRollback(reportStage)
         reportStage("package:warp-rollback-verified")
         reportStage("package:hev-started")
-        verifyInstalledHevTraffic(reportStage)
-        val userTemp = System.getenv("LOCALAPPDATA")
-            ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
+        dependencies.verifyHevTraffic(reportStage)
+        val userTemp = dependencies.userTempDirectory()
             ?: error("The Windows package smoke user directory is not configured")
-        val resultPath = System.getenv("OZERO_WINDOWS_PACKAGE_SMOKE_RESULT")
-            ?.let { Path.of(it).toAbsolutePath().normalize() }
+        val resultPath = dependencies.resultPath()
             ?: error("The Windows package smoke result path is not configured")
         check(resultPath.parent == userTemp) { "The Windows package smoke result must stay in the user temp directory" }
-        Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
+        dependencies.writeSuccess(resultPath)
+    }
+
+    internal interface Dependencies {
+        fun isWindows(): Boolean
+
+        fun elevationStatus(): WindowsElevationStatus
+
+        suspend fun verifyGeneratedWarp(reportStage: (String) -> Unit)
+
+        fun healthCheck(requestId: UUID, reportStage: (String) -> Unit)
+
+        fun verifyWarpFailureRollback(reportStage: (String) -> Unit)
+
+        fun verifyHevTraffic(reportStage: (String) -> Unit)
+
+        fun userTempDirectory(): Path?
+
+        fun resultPath(): Path?
+
+        fun writeSuccess(resultPath: Path)
+    }
+
+    private object InstalledDependencies : Dependencies {
+        override fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
+        override fun elevationStatus(): WindowsElevationStatus = WindowsElevationGate.currentStatus()
+
+        override suspend fun verifyGeneratedWarp(reportStage: (String) -> Unit) {
+            DesktopWarpPackageSmoke.verifyGeneratedIpv4OnlyProfile(linux = false, reportStage = reportStage)
+        }
+
+        override fun healthCheck(requestId: UUID, reportStage: (String) -> Unit) {
+            WindowsNetworkBrokerClient.shared.healthCheck(requestId, reportStage)
+        }
+
+        override fun verifyWarpFailureRollback(reportStage: (String) -> Unit) {
+            verifyInstalledWarpFailureRollback(reportStage)
+        }
+
+        override fun verifyHevTraffic(reportStage: (String) -> Unit) {
+            verifyInstalledHevTraffic(reportStage)
+        }
+
+        override fun userTempDirectory(): Path? = System.getenv("LOCALAPPDATA")
+            ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
+
+        override fun resultPath(): Path? = System.getenv("OZERO_WINDOWS_PACKAGE_SMOKE_RESULT")
+            ?.let { Path.of(it).toAbsolutePath().normalize() }
+
+        override fun writeSuccess(resultPath: Path) {
+            Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
+        }
     }
 
     private fun verifyInstalledHevTraffic(reportStage: (String) -> Unit) {
@@ -252,7 +304,7 @@ internal object DesktopWindowsPackageSmoke {
         }
     }
 
-    private fun requireInstalledWarpRollbackLease(
+    internal fun requireInstalledWarpRollbackLease(
         result: DesktopWarpConnection.StartupAttemptResult,
         failureInjectedAfterLease: Boolean,
         diagnosticFailure: Throwable?,
@@ -283,7 +335,7 @@ internal object DesktopWindowsPackageSmoke {
         FINAL_CLEANUP_FAILED("final-cleanup-failed"),
     }
 
-    private fun routeSnapshot(
+    internal fun routeSnapshot(
         prefixes: Set<String>,
         reportStage: ((String) -> Unit)? = null,
     ): List<String> {
@@ -291,7 +343,7 @@ internal object DesktopWindowsPackageSmoke {
         return requestObserverSnapshot("ROUTES", prefixes.sorted(), reportStage)
     }
 
-    private fun warpTunnelServiceExists(tunnelName: String): Boolean {
+    internal fun warpTunnelServiceExists(tunnelName: String): Boolean {
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {
             "The installed WARP rollback returned an invalid tunnel identity"
         }
@@ -310,6 +362,16 @@ internal object DesktopWindowsPackageSmoke {
         val directory = System.getenv("OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY")
             ?.let { Path.of(it).toAbsolutePath().normalize() }
             ?: error("The Windows route observer is not configured")
+        return requestObserverSnapshotAt(directory, operation, values, reportStage)
+    }
+
+    internal fun requestObserverSnapshotAt(
+        observerDirectory: Path,
+        operation: String,
+        values: List<String>,
+        reportStage: ((String) -> Unit)? = null,
+    ): List<String> {
+        val directory = observerDirectory.toAbsolutePath().normalize()
         check(Files.isDirectory(directory)) { "The Windows route observer is unavailable" }
         val nonce = UUID.randomUUID().toString()
         val requestDirectory = directory.resolve("requests")

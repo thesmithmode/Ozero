@@ -20,7 +20,7 @@ import javax.inject.Inject
 
 @AndroidEntryPoint
 @RequiresApi(Build.VERSION_CODES.N)
-class OzeroQuickTile : TileService() {
+open class OzeroQuickTile : TileService() {
 
     @Inject lateinit var tunnelController: TunnelController
 
@@ -70,24 +70,34 @@ class OzeroQuickTile : TileService() {
     }
 
     private fun startVpn() {
-        ContextCompat.startForegroundService(
-            this,
+        dispatchServiceIntent(
             Intent(this, OzeroVpnService::class.java).apply {
                 action = OzeroVpnService.ACTION_START
             },
+            foreground = true,
         )
     }
 
     private fun stopVpn() {
-        startService(
+        dispatchServiceIntent(
             Intent(this, OzeroVpnService::class.java).apply {
                 action = OzeroVpnService.ACTION_STOP
             },
+            foreground = false,
         )
         updateTile(Tile.STATE_INACTIVE)
     }
 
-    private fun updateTile(state: Int) {
+    /** Keeps Android service dispatch behind a narrow seam for Robolectric service tests. */
+    internal open fun dispatchServiceIntent(intent: Intent, foreground: Boolean) {
+        if (foreground) {
+            ContextCompat.startForegroundService(this, intent)
+        } else {
+            startService(intent)
+        }
+    }
+
+    internal open fun updateTile(state: Int) {
         val tile = qsTile ?: return
         tile.state = state
         tile.updateTile()

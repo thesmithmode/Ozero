@@ -816,7 +816,7 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification :engine-gfvpn:testDebugUnitTest --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
         run: |
@@ -832,6 +832,7 @@ jobs:
           path: |
             engine-fptn/build/reports/jacoco/**
             engine-opera/build/reports/jacoco/**
+            engine-gfvpn/build/reports/jacoco/**
           retention-days: 14
 
       - name: Upload test reports

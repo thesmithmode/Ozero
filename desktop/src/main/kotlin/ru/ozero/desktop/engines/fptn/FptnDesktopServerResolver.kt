@@ -11,10 +11,10 @@ internal class FptnDesktopServerResolver(
         val routes = try {
             upstreamResolver.resolve(listOf(host))
         } catch (failure: RouteConfigurationException) {
-            throw RouteConfigurationException("FPTN server has no secure IPv4 upstream address", failure)
+            throw RouteConfigurationException("Could not resolve FPTN server to a secure IPv4 upstream address", failure)
         }
         return routes.firstOrNull { it.endsWith("/32") }
             ?.substringBefore('/')
-            ?: throw RouteConfigurationException("FPTN server has no secure IPv4 upstream address")
+            ?: throw RouteConfigurationException("Could not resolve FPTN server to a secure IPv4 upstream address")
     }
 }

@@ -85,7 +85,7 @@ class ByeDpiProcessLaunchersMatrixTest {
     @EnabledOnOs(OS.LINUX)
     fun `JVM launcher reports process creation errors without a managed process`() {
         assumeSetprivAvailable()
-        val missing = temp.resolve("missing executable")
+        val missing = temp.resolve("missing directory").resolve("missing executable")
 
         assertThrows(IOException::class.java) {
             JvmByeDpiProcessLauncher().start(missing, 1080, listOf("-s5"))
@@ -122,9 +122,12 @@ class ByeDpiProcessLaunchersMatrixTest {
         )
         assertEquals(438, request.getInt("socketMark"))
         assertEquals(32_768, request.getInt("listenPort"))
-        assertEquals(arguments, request.getJSONArray("arguments").let { array ->
-            (0 until array.length()).map(array::getString)
-        })
+        assertEquals(
+            arguments,
+            request.getJSONArray("arguments").let { array ->
+                (0 until array.length()).map(array::getString)
+            },
+        )
     }
 
     @Test

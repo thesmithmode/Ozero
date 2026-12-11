@@ -1,0 +1,266 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.Base64
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class WindowsRoutePowerShellRunnerTest {
+    @TempDir
+    lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `find route sanitizes child environment and parses valid route snapshot`() {
+        val output = "noise\nROUTE|5|12|192.0.2.1|0.0.0.0/0|42|True\n"
+        val fixture = createRunner(output)
+        val runner = fixture.runner
+        val launches = fixture.launches
+
+        val route = runner.findRoute("Ozero1", "198.51.100.2")
+
+        assertEquals(UpstreamRoute(5, 12, "192.0.2.1", "0.0.0.0/0", true), route)
+        val launch = launches.single()
+        assertEquals(
+            listOf(
+                fixture.executable.toString(),
+                "-NoLogo",
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-EncodedCommand",
+                launch.command().last(),
+            ),
+            launch.command(),
+        )
+        assertEquals("Ozero1", launch.environment()["OZERO_TUNNEL_ALIAS"])
+        assertEquals("198.51.100.2", launch.environment()["OZERO_REMOTE_IP"])
+        assertEquals(fixture.modulesDirectory.toString(), launch.environment()["PSModulePath"])
+        assertEquals(fixture.modulesDirectory.toString(), launch.environment()["OZERO_TRUSTED_PS_MODULE_PATH"])
+        assertFalse(launch.environment().containsKey("HOME"))
+        val encodedScript = launch.command().last()
+        val decodedScript = String(Base64.getDecoder().decode(encodedScript), StandardCharsets.UTF_16LE)
+        assertTrue(decodedScript.startsWith("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH"))
+        assertTrue(decodedScript.contains("Find-NetRoute"))
+    }
+
+    @Test
+    fun `find route rejects malformed field count numeric values families and flags`() {
+        val malformedOutputs = listOf(
+            "no route record",
+            "ROUTE|1|2|192.0.2.1",
+            "ROUTE|x|2|192.0.2.1|0.0.0.0/0|1|True",
+            "ROUTE|1|x|192.0.2.1|0.0.0.0/0|1|True",
+            "ROUTE|1|2|hostname|0.0.0.0/0|1|True",
+            "ROUTE|1|2|192.0.2.1|not-a-prefix|1|True",
+            "ROUTE|1|2|192.0.2.1|0.0.0.0/0|x|True",
+            "ROUTE|0|2|192.0.2.1|0.0.0.0/0|1|True",
+            "ROUTE|1|2|192.0.2.1|0.0.0.0/0|-1|False",
+            "ROUTE|1|2|192.0.2.1|0.0.0.0/0|1|maybe",
+            "ROUTE|1|2|2001:db8::1|0.0.0.0/0|1|True",
+        )
+
+        malformedOutputs.forEach { output ->
+            val runner = createRunner(output).runner
+            assertThrows(RouteConfigurationException::class.java) {
+                runner.findRoute("Ozero1", "198.51.100.2")
+            }
+        }
+    }
+
+    @Test
+    fun `existing routes ignores unrelated output and validates route records`() {
+        val runner = createRunner("header\nROUTE|12|192.0.2.1|8\nROUTE|7|192.0.2.2|15\n").runner
+        assertEquals(
+            listOf(
+                RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 8),
+                RouteEntry("198.51.100.2/32", 7, "192.0.2.2", 15),
+            ),
+            runner.existingRoutes("198.51.100.2/32"),
+        )
+
+        val emptyRunner = createRunner("NONE\n").runner
+        assertTrue(emptyRunner.existingRoutes("198.51.100.2/32").isEmpty())
+
+        listOf(
+            "ROUTE|x|192.0.2.1|8",
+            "ROUTE|0|192.0.2.1|8",
+            "ROUTE|1|hostname|8",
+            "ROUTE|1|192.0.2.1|-1",
+        ).forEach { output ->
+            val runner = createRunner(output).runner
+            assertThrows(RouteConfigurationException::class.java) {
+                runner.existingRoutes("198.51.100.2/32")
+            }
+        }
+    }
+
+    @Test
+    fun `bridge adapter output is returned and adapter records are validated by resolver`() {
+        val runner = createRunner("BRIDGE|17|Ozero1|Up|False").runner
+        val output = runner.findBridgeAdapter("Ozero1")
+        assertEquals(17, WindowsBridgeAdapterResolver.interfaceIndexForEgress("Ozero1", output))
+
+        val emptyRunner = createRunner("noise").runner
+        val malformedOutput = emptyRunner.findBridgeAdapter("Ozero2")
+        assertEquals("noise", malformedOutput)
+        assertThrows(RouteConfigurationException::class.java) {
+            WindowsBridgeAdapterResolver.interfaceIndexForEgress("Ozero2", malformedOutput)
+        }
+    }
+
+    @Test
+    fun `DNS snapshot parses empty and populated families and rejects invalid records`() {
+        val runner = createRunner("DNS|IPv4|1.1.1.1,8.8.8.8\nDNS|IPv6|2606:4700:4700::1111").runner
+        assertEquals(
+            WindowsDnsSnapshot(listOf("1.1.1.1", "8.8.8.8"), listOf("2606:4700:4700::1111")),
+            runner.snapshot(8),
+        )
+        val emptyRunner = createRunner("DNS|IPv4|\nDNS|IPv6|").runner
+        assertEquals(WindowsDnsSnapshot(emptyList(), emptyList()), emptyRunner.snapshot(8))
+        assertThrows(IllegalArgumentException::class.java) { runner.snapshot(0) }
+
+        listOf(
+            "DNS|IPv4|1.1.1.1",
+            "DNS|IPv4|1.1.1.1\nDNS|IPv4|8.8.8.8",
+            "DNS|IPv4|2606:4700:4700::1111\nDNS|IPv6|",
+            "DNS|IPv4|bad-address\nDNS|IPv6|",
+        ).forEach { output ->
+            val badRunner = createRunner(output).runner
+            assertThrows(RouteConfigurationException::class.java) { badRunner.snapshot(8) }
+        }
+    }
+
+    @Test
+    fun `DNS and route mutations validate inputs and send trusted script parameters`() {
+        val fixture = createRunner("OK")
+        val runner = fixture.runner
+        val launches = fixture.launches
+        runner.set(8, listOf("1.1.1.1", "1.1.1.1"), listOf("2606:4700:4700::1111"))
+        assertEquals("8", launches.single().environment()["OZERO_INTERFACE_INDEX"])
+        assertEquals("1.1.1.1,2606:4700:4700::1111", launches.single().environment()["OZERO_DNS_SERVERS"])
+
+        assertThrows(IllegalArgumentException::class.java) { runner.set(0, emptyList(), emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { runner.set(8, listOf("::1"), emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { runner.set(8, emptyList(), listOf("1.1.1.1")) }
+
+        val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 7)
+        runner.addRoute(route)
+        runner.removeRoute(route)
+        assertEquals("12", launches[1].environment()["OZERO_INTERFACE_INDEX"])
+        assertEquals("192.0.2.1", launches[1].environment()["OZERO_NEXT_HOP"])
+        assertEquals("198.51.100.2/32", launches[2].environment()["OZERO_DESTINATION_PREFIX"])
+    }
+
+    @Test
+    fun `process start and nonzero exit failures preserve useful diagnostics`() {
+        val startFailureRunner = createRunner("unused", processLauncher = { throw IOException("spawn failed") }).runner
+        val startFailure = assertThrows(RouteConfigurationException::class.java) {
+            startFailureRunner.findBridgeAdapter("Ozero1")
+        }
+        assertTrue(startFailure.message.orEmpty().contains("Could not start Windows PowerShell"))
+        assertTrue(startFailure.cause is IOException)
+
+        val exitFailureRunner = createRunner("failure detail", exitCode = 7).runner
+        val exitFailure = assertThrows(RouteConfigurationException::class.java) {
+            exitFailureRunner.findBridgeAdapter("Ozero1")
+        }
+        assertTrue(exitFailure.message.orEmpty().contains("status 7"))
+        assertTrue(exitFailure.message.orEmpty().contains("failure detail"))
+    }
+
+    @Test
+    fun `timed out child is forcefully stopped and surfaces timeout error`() {
+        val fixture = createRunner("unused", timeout = true)
+        val runner = fixture.runner
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            runner.findRoute("Ozero1", "198.51.100.2")
+        }
+
+        assertEquals("Windows route command timed out", failure.message)
+        assertEquals(1, fixture.process?.forcefulShutdownCount)
+        assertFalse(fixture.process?.isAlive ?: true)
+    }
+
+    private fun createRunner(
+        output: String,
+        exitCode: Int = 0,
+        timeout: Boolean = false,
+        processLauncher: ((ProcessBuilder) -> Process)? = null,
+    ): RunnerFixture {
+        val launches = mutableListOf<ProcessBuilder>()
+        val executable = fakePowerShellPath()
+        var process: FakeProcess? = null
+        val runner = WindowsRouteConfigurator.PowerShellRunner(
+            systemDirectoryOverride = executable.parent.parent.parent,
+            processLauncher = { builder ->
+                launches += builder
+                processLauncher?.invoke(builder) ?: FakeProcess(output, exitCode, timeout).also { process = it }
+            },
+        )
+        val modulesDirectory = executable.parent.resolve("Modules")
+        return RunnerFixture(runner, launches, executable, modulesDirectory) { process }
+    }
+
+    private fun fakePowerShellPath(): Path {
+        val systemDirectory = temporaryDirectory.resolve("Windows/System32")
+        val home = systemDirectory.resolve("WindowsPowerShell/v1.0")
+        Files.createDirectories(home.resolve("Modules"))
+        val executable = home.resolve("powershell.exe")
+        Files.write(executable, byteArrayOf(0))
+        return executable
+    }
+
+    private data class RunnerFixture(
+        val runner: WindowsRouteConfigurator.PowerShellRunner,
+        val launches: MutableList<ProcessBuilder>,
+        val executable: Path,
+        val modulesDirectory: Path,
+        val lastProcess: () -> FakeProcess?,
+    ) {
+        val process: FakeProcess? get() = lastProcess()
+    }
+
+    private class FakeProcess(
+        output: String,
+        private val exitCode: Int,
+        timeout: Boolean = false,
+    ) : Process() {
+        private val input = ByteArrayInputStream(output.toByteArray(StandardCharsets.UTF_8))
+        private var alive = timeout
+        var forcefulShutdownCount = 0
+            private set
+
+        override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = input
+        override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun waitFor(): Int = exitCode
+        override fun exitValue(): Int {
+            if (alive) throw IllegalThreadStateException("still running")
+            return exitCode
+        }
+        override fun destroy() {
+            alive = false
+        }
+        override fun isAlive(): Boolean = alive
+        override fun destroyForcibly(): Process {
+            forcefulShutdownCount++
+            alive = false
+            return this
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+    }
+}

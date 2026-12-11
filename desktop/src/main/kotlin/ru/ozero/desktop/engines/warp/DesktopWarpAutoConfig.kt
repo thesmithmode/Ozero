@@ -149,7 +149,8 @@ internal class DesktopWarpAutoConfig(
             }
         }
         sequenceOf("data", "config", "wireguard", "conf").forEach { key ->
-            findInterfaceBlock(json.optString(key))?.let { return it }
+            val value = json.opt(key) as? String ?: return@forEach
+            findInterfaceBlock(value)?.let { return it }
         }
         sequenceOf("data", "configs", "config").forEach { key ->
             val nested = json.optJSONObject(key) ?: return@forEach
@@ -274,7 +275,9 @@ internal class DesktopWarpAutoConfig(
     }
 }
 
-private class UrlConnectionWarpRegistrationTransport : DesktopWarpRegistrationTransport {
+internal class UrlConnectionWarpRegistrationTransport(
+    private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
+) : DesktopWarpRegistrationTransport {
     override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
         val job = currentCoroutineContext().job
         return withContext(Dispatchers.IO) {
@@ -291,7 +294,7 @@ private class UrlConnectionWarpRegistrationTransport : DesktopWarpRegistrationTr
         val cancellation = job.invokeOnCompletion { activeConnection?.disconnect() }
         try {
             for (redirectCount in 0..MAX_REDIRECTS) {
-                val connection = URL(target.toASCIIString()).openConnection() as HttpURLConnection
+                val connection = openConnection(URL(target.toASCIIString()))
                 activeConnection = connection
                 connection.requestMethod = "POST"
                 connection.connectTimeout = DEFAULT_TIMEOUT_MS

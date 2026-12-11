@@ -6,9 +6,11 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -23,6 +25,8 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX
+import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -73,16 +77,19 @@ class DesktopAppGfVpnSelectionTest {
                 onAllNodesWithText(savedOption.label).assertCountEquals(2)
                 onNodeWithText("Сохранить выбор").assertIsNotEnabled()
 
-                onAllNodesWithText(savedOption.label)[0].performClick()
-                onNodeWithText(draftOption.label).performClick()
+                onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG)
+                    .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                onAllNodesWithText(draftOption.label).assertCountEquals(2)
+                onNodeWithTag("$DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX${draftOption.id}")
+                    .performSemanticsAction(SemanticsActions.OnClick)
+                settle()
+                onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG).assertTextContains(draftOption.label)
                 onNodeWithText("Сохранить выбор").assertIsNotEnabled()
                 assertEquals(savedOption.id, preferencesStore.load().selectedServerId)
 
-                onNodeWithText("Очистить выбор").performClick()
+                onNodeWithText("Очистить выбор").performSemanticsAction(SemanticsActions.OnClick)
                 settle()
-                onNodeWithText("Выберите сервер").assertIsDisplayed()
+                onNodeWithTag(DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG).assertTextContains("Выберите сервер")
                 onNodeWithText("Сервер не выбран").assertIsDisplayed()
                 onNodeWithText("Сохранить выбор").assertIsNotEnabled()
                 onNodeWithText("Очистить выбор").assertIsNotEnabled()

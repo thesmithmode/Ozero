@@ -31,6 +31,16 @@ class JacocoExcludesContractTest {
     }
 
     @Test
+    fun `coverage keeps root navigation dispatch in the coverage gate`() {
+        assertThat(jacocoScript)
+            .withFailMessage("RootNavigation routes and action mapping are deterministic and must remain in coverage.")
+            .doesNotContain("\"**/ui/RootNavigationKt*.*\"")
+        assertThat(jacocoScript)
+            .withFailMessage("Only the Hilt-backed root screen adapter may use a navigation coverage exclusion.")
+            .contains("\"**/ui/RootNavigationScreensKt*.*\"")
+    }
+
+    @Test
     fun `coverage excludes do not hide deterministic business logic`() {
         listOf(
             "StartSequenceCoordinator",
@@ -93,6 +103,149 @@ class JacocoExcludesContractTest {
                 .withFailMessage("$className is deterministic production logic and must stay in coverage gate.")
                 .doesNotContain(className)
         }
+    }
+
+    @Test
+    fun `coverage excludes do not hide view model behavior`() {
+        assertThat(jacocoScript)
+            .withFailMessage("ViewModel state and action logic is testable and must remain in coverage.")
+            .doesNotContain("ViewModel")
+    }
+
+    @Test
+    fun `coverage includes production screen composables`() {
+        assertThat(jacocoScript)
+            .withFailMessage("Screen composables have Robolectric Compose matrices and must remain in coverage.")
+            .doesNotContain("**/ui/**/*ScreenKt*.*")
+    }
+
+    @Test
+    fun `coverage includes production card composables`() {
+        assertThat(jacocoScript)
+            .withFailMessage("Card composables have Robolectric Compose coverage and must remain in coverage.")
+            .doesNotContain("**/ui/**/*CardKt*.*")
+    }
+
+    @Test
+    fun `coverage includes production component section and content composables`() {
+        listOf(
+            "**/ui/components/**",
+            "**/ui/**/*SectionKt*.*",
+            "**/ui/**/*ContentKt*.*",
+            "**/ui/**/*DialogKt*.*",
+        ).forEach { mask ->
+            assertThat(jacocoScript)
+                .withFailMessage("$mask hides UI behavior exercised by Compose matrices.")
+                .doesNotContain(mask)
+        }
+    }
+
+    @Test
+    fun `coverage includes deterministic Android UI helpers`() {
+        listOf(
+            "**/ui/launcher/**",
+            "**/*Receiver*.*",
+            "**/OzeroQuickTile*.*",
+            "**/*Tile*.*",
+            "**/*Notification*.*",
+            "**/ui/theme/**",
+            "**/ui/TopScreen*.*",
+            "**/ui/*MainState*.*",
+            "**/ui/ExitNodeResolver*.*",
+            "**/ui/SpeedSample*.*",
+            "**/ui/*MainCallbacks*.*",
+            "**/ui/TimeframeOption*.*",
+            "**/ui/settings/SettingsNavActions*.*",
+            "**/ui/settings/LocaleApplier*.*",
+            "**/ui/splittunnel/AppListProvider*.*",
+            "**/ui/splittunnel/AppRow*.*",
+            "**/logging/*.*",
+            "**/*Worker*.*",
+        ).forEach { mask ->
+            assertThat(jacocoScript)
+                .withFailMessage("$mask hides deterministic UI code exercised by tests.")
+                .doesNotContain(mask)
+        }
+    }
+
+    @Test
+    fun `coverage excludes only the Android Hilt activity lifecycle adapter`() {
+        assertThat(jacocoScript)
+            .withFailMessage("MainActivity is only Android/Hilt lifecycle wiring; launcher behavior is tested directly.")
+            .contains("**/MainActivity*.*")
+        assertThat(jacocoScript)
+            .withFailMessage("An Activity wildcard would hide other testable activity code.")
+            .doesNotContain("**/*Activity*.*")
+    }
+
+    @Test
+    fun `coverage includes settings repositories backed by DataStore matrices`() {
+        listOf(
+            "**/settings/SettingsRepositoryImpl*.*",
+            "**/settings/UserFlagsRepositoryImpl*.*",
+            "**/settings/AppMode*.*",
+            "**/settings/HostsMode*.*",
+            "**/settings/SettingsKeys*.*",
+            "**/settings/SettingsModel*.*",
+            "**/settings/SplitTunnelMode*.*",
+            "**/settings/TrafficMode*.*",
+        ).forEach { mask ->
+            assertThat(jacocoScript)
+                .withFailMessage("$mask hides settings behavior exercised by model and DataStore tests.")
+                .doesNotContain(mask)
+        }
+    }
+
+    @Test
+    fun `coverage does not broadly exclude application classes`() {
+        assertThat(jacocoScript)
+            .withFailMessage("Only OzeroApp has a Hilt/native Application lifecycle without an integration matrix.")
+            .doesNotContain("**/*Application*.*")
+        assertThat(jacocoScript)
+            .withFailMessage("Keep the Hilt/native Application exception narrow to OzeroApp.")
+            .contains("**/OzeroApp*.*")
+    }
+
+    @Test
+    fun `coverage includes split tunnel rules provider`() {
+        assertThat(jacocoScript)
+            .withFailMessage("RoomSplitTunnelRulesProvider has deterministic allowlist and blocklist behavior with failure-path tests.")
+            .doesNotContain("**/RoomSplitTunnelRulesProvider*.*")
+    }
+
+    @Test
+    fun `coverage includes callback methods in websocket JNI wrappers`() {
+        assertThat(jacocoScript)
+            .withFailMessage("FptnNativeWebSocket callback and library-load paths have JVM tests.")
+            .doesNotContain("**/*WebSocket*.*")
+    }
+
+    @Test
+    fun `coverage includes engine configuration and engine identifiers`() {
+        listOf("**/EngineConfig*.*", "**/EngineId*.*").forEach { mask ->
+            assertThat(jacocoScript)
+                .withFailMessage("$mask hides engine identity/configuration behavior covered by matrices.")
+                .doesNotContain(mask)
+        }
+    }
+
+    @Test
+    fun `coverage includes Room DAO source contracts and transactions`() {
+        listOf("**/*Dao*.*", "**/dao/**", "**/entity/**").forEach { mask ->
+            assertThat(jacocoScript)
+                .withFailMessage("$mask hides Room persistence and entity behavior exercised by tests.")
+                .doesNotContain(mask)
+        }
+    }
+
+    @Test
+    fun `Room database migrations remain in coverage after legacy schema matrices`() {
+        assertThat(jacocoScript)
+            .withFailMessage("The broad Database exclusion hides the tested OzeroDatabase migration path.")
+            .doesNotContain("**/*Database*.*")
+        assertThat(jacocoScript)
+            .withFailMessage("SingboxDatabase v1 and v4 legacy upgrade paths have real Room validation matrices.")
+            .doesNotContain("**/SingboxDatabase*.*")
     }
 
     @Test

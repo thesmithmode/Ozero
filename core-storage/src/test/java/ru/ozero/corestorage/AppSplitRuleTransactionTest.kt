@@ -43,4 +43,31 @@ class AppSplitRuleTransactionTest {
             database.close()
         }
     }
+
+    @Test
+    fun `replaceAll matrix replaces stale rows and accepts empty single duplicate and mixed input`() = runBlocking {
+        val database = Room.inMemoryDatabaseBuilder(RuntimeEnvironment.getApplication(), OzeroDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val dao = database.appSplitRuleDao()
+            val cases = listOf(
+                emptyList(),
+                listOf(AppSplitRule("com.one")),
+                listOf(AppSplitRule("com.allow"), AppSplitRule("com.block", isExcluded = true)),
+                listOf(AppSplitRule("com.duplicate"), AppSplitRule("com.duplicate", isExcluded = true)),
+            )
+
+            cases.forEachIndexed { index, requested ->
+                dao.replaceAll(listOf(AppSplitRule("com.stale-$index")))
+                dao.replaceAll(requested)
+
+                val persisted = dao.observeAll().first().associateBy(AppSplitRule::packageName)
+                val expected = requested.associateBy(AppSplitRule::packageName)
+                assertEquals(expected, persisted, "replacement case $index must atomically match requested rows")
+            }
+        } finally {
+            database.close()
+        }
+    }
 }

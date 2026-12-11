@@ -1,6 +1,7 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -57,6 +58,7 @@ import ru.ozero.enginewarp.draftFromConfig
 
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
 internal const val DESKTOP_WARP_RUNTIME_TITLE = "Работа WARP на компьютере"
+internal const val DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG = "desktop-warp-settings-scroll"
 
 internal data class WarpInfoLinkEnvironment(
     val canOpenLinks: Boolean,
@@ -74,6 +76,7 @@ internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
 @Composable
 internal fun WarpProfileSettingsScreen(
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
     profiles: List<DesktopWarpProfileSlot>,
     selectedProfileId: String?,
     importError: String?,
@@ -113,7 +116,8 @@ internal fun WarpProfileSettingsScreen(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
+            .testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
             .padding(horizontal = 20.dp, vertical = 8.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {

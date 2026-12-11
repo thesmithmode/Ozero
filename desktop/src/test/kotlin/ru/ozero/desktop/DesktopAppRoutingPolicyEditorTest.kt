@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -59,17 +60,19 @@ class DesktopAppRoutingPolicyEditorTest {
         DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openRoutingSettings()
-                scrollTo(onNodeWithText("Блокировать")).performClick()
+                scrollToEnd(splitTunnelScroll)
+                onNodeWithText("Блокировать").performClick()
                 assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
                 val savedBytes = Files.readAllBytes(policyFile)
 
-                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT)).performClick()
-                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)).performTextInput("{invalid")
-                scrollTo(onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)).performClick()
-                scrollTo(onNodeWithText("Routing policy JSON is invalid")).assertIsDisplayed()
+                onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+                onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("{invalid")
+                onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
+                onNodeWithText("Routing policy JSON is invalid").assertIsDisplayed()
                 assertArrayEquals(savedBytes, Files.readAllBytes(policyFile))
             }
         }
@@ -77,10 +80,12 @@ class DesktopAppRoutingPolicyEditorTest {
         DesktopAppTestFixture(home, routingPolicyStore = routingPolicyStore).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val splitTunnelScroll = ScrollState(0)
+                setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openRoutingSettings()
-                val blockAction = scrollTo(onNodeWithText("Блокировать")).fetchSemanticsNode()
+                scrollToEnd(splitTunnelScroll)
+                val blockAction = onNodeWithText("Блокировать").fetchSemanticsNode()
                 assertTrue(blockAction.config[SemanticsProperties.Selected])
                 assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
             }
@@ -95,5 +100,11 @@ class DesktopAppRoutingPolicyEditorTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

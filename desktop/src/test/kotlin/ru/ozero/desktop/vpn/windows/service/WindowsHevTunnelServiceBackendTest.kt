@@ -41,7 +41,7 @@ class WindowsHevTunnelServiceBackendTest {
             udp = true,
         )
 
-        val yaml = backend.invokePrivate("buildYaml", request) as String
+        val yaml = backend.buildYaml(request)
 
         assertTrue(yaml.contains("name: 'ozeroTest'"))
         assertTrue(yaml.contains("ipv6: 'fd00::1/128'"))
@@ -54,7 +54,7 @@ class WindowsHevTunnelServiceBackendTest {
 
     @Test
     fun `HEV YAML omits optional fields and selects TCP mode`() {
-        val yaml = WindowsHevTunnelServiceBackend().invokePrivate("buildYaml", startRequest()) as String
+        val yaml = WindowsHevTunnelServiceBackend().buildYaml(startRequest())
 
         assertTrue(yaml.contains("udp: tcp"))
         assertFalse(yaml.contains("ipv6:"))
@@ -68,9 +68,9 @@ class WindowsHevTunnelServiceBackendTest {
         val bytes = "pinned fixture".toByteArray()
         val digest = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
 
-        backend.invokePrivate("verifySha256", bytes, digest, "fixture")
+        backend.verifySha256(bytes, digest, "fixture")
         val failure = assertThrows(IOException::class.java) {
-            backend.invokePrivate("verifySha256", bytes, digest.uppercase(), "fixture")
+            backend.verifySha256(bytes, digest.uppercase(), "fixture")
         }
         assertTrue(failure.message.orEmpty().contains("did not match"))
     }
@@ -82,15 +82,15 @@ class WindowsHevTunnelServiceBackendTest {
         try {
             val nested = Files.createDirectories(root.resolve("lease").resolve("nested"))
             Files.writeString(nested.resolve("config"), "data")
-            backend.invokePrivate("deleteTree", root.resolve("lease"))
+            backend.deleteTree(root.resolve("lease"))
             assertFalse(Files.exists(root.resolve("lease")))
-            backend.invokePrivate("deleteTree", root.resolve("already-removed"))
+            backend.deleteTree(root.resolve("already-removed"))
 
             val target = Files.createDirectory(root.resolve("target"))
             val link = root.resolve("link")
             Files.createSymbolicLink(link, target.fileName)
             val failure = assertThrows(IllegalArgumentException::class.java) {
-                backend.invokePrivate("deleteTree", link)
+                backend.deleteTree(link)
             }
             assertTrue(failure.message.orEmpty().contains("Refusing to delete"))
         } finally {
@@ -125,14 +125,4 @@ class WindowsHevTunnelServiceBackendTest {
             bypassRoutes = listOf("198.51.100.8/32"),
         ),
     )
-
-    private fun Any.invokePrivate(name: String, vararg args: Any): Any? {
-        val method = javaClass.declaredMethods.single { it.name == name && it.parameterCount == args.size }
-        method.isAccessible = true
-        return try {
-            method.invoke(this, *args)
-        } catch (failure: java.lang.reflect.InvocationTargetException) {
-            throw failure.targetException
-        }
-    }
 }

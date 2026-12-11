@@ -35,6 +35,26 @@ internal data class WindowsWarpRuntimeDeleteTarget(
 
 internal data class WindowsWarpRuntimeDeleteResult(val deleted: Boolean, val errorCode: Int = 0)
 
+/** Keeps install rollback ordering independently testable without invoking SCM, DPAPI, or ProcessBuilder. */
+internal object WindowsAmneziaWarpInstallFailureCleanup {
+    fun rethrow(
+        failure: Throwable,
+        installAttempted: Boolean,
+        recover: () -> Unit,
+        deleteRuntime: () -> Unit,
+    ): Nothing {
+        if (installAttempted) {
+            runCatching(recover).onFailure {
+                failure.addSuppressed(it)
+                throw IOException("AmneziaWG installation failed and service cleanup remains pending.", failure)
+            }
+        }
+        runCatching(deleteRuntime).onFailure(failure::addSuppressed)
+        if (failure is IOException || failure is IllegalArgumentException) throw failure
+        throw IOException("The official AmneziaWG Windows tunnel service could not be started.", failure)
+    }
+}
+
 internal class WindowsWarpRuntimeDeletionFailure(
     val role: WindowsWarpRuntimeFileRole,
     val isReadOnly: Boolean,
@@ -182,6 +202,8 @@ internal fun interface WindowsAmneziaWarpProcessExitHandle {
     fun awaitExit(timeoutMillis: Int): Boolean
 }
 
+internal interface WindowsAmneziaWarpCapturedProcessHandle : WindowsAmneziaWarpProcessExitHandle, AutoCloseable
+
 internal object WindowsAmneziaWarpProcessWait {
     fun awaitAll(
         handles: List<WindowsAmneziaWarpProcessExitHandle>,
@@ -199,9 +221,8 @@ internal object WindowsAmneziaWarpProcessWait {
     }
 }
 
-private class WindowsAmneziaWarpProcessHandle(private val handle: Pointer) :
-    WindowsAmneziaWarpProcessExitHandle,
-    AutoCloseable {
+internal class WindowsAmneziaWarpProcessHandle(private val handle: Pointer) :
+    WindowsAmneziaWarpCapturedProcessHandle {
     private val kernel = WindowsSystemLibraries.kernel32
     private var closed = false
 
@@ -222,11 +243,13 @@ private class WindowsAmneziaWarpProcessHandle(private val handle: Pointer) :
     }
 }
 
-private class WindowsWarpRuntimeTreeCleaner(
+internal class WindowsWarpRuntimeTreeCleaner(
     private val runtimeRoot: Path,
     private val tunnelDirectory: Path,
     private val assertTunnelUnregistered: () -> Unit,
     private val requireSecureDirectory: (Path) -> Unit,
+    private val inspectOverride: ((Path) -> WindowsWarpRuntimeDeleteTarget?)? = null,
+    private val deleteOverride: ((Path, WindowsWarpRuntimeDeleteTarget) -> WindowsWarpRuntimeDeleteResult)? = null,
 ) {
     fun delete() {
         assertTunnelUnregistered()
@@ -239,8 +262,16 @@ private class WindowsWarpRuntimeTreeCleaner(
                 }
                 WindowsWarpRuntimeFileDeletion.delete(
                     assertTunnelUnregistered = assertTunnelUnregistered,
-                    inspect = { inspect(normalized) },
-                    delete = { target -> deleteEntry(normalized, target) },
+                    inspect = {
+                        if (inspectOverride != null) inspectOverride.invoke(normalized) else inspect(normalized)
+                    },
+                    delete = { target ->
+                        if (deleteOverride != null) {
+                            deleteOverride.invoke(normalized, target)
+                        } else {
+                            deleteEntry(normalized, target)
+                        }
+                    },
                     retryStartedAtNanos = retryStartedAtNanos,
                 )
             }
@@ -295,91 +326,147 @@ private class WindowsWarpRuntimeTreeCleaner(
     }
 }
 
-private object WindowsAmneziaWarpServiceProcessInspector {
-    fun queryWindowsServiceBinaryPath(name: String): String? {
+internal object WindowsAmneziaWarpServiceProcessInspector {
+    /** Small seam around SCM and process calls so ownership and cleanup branches can be tested off Windows. */
+    internal interface NativeCalls {
+        fun openManager(): Pointer?
+        fun openService(manager: Pointer?, name: String): Pointer?
+        fun queryBinaryPath(service: Pointer?): String
+        fun queryStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus
+        fun openProcess(processId: Int): Pointer?
+        fun lastError(): Int
+        fun closeServiceHandle(handle: Pointer)
+        fun closeProcessHandle(handle: Pointer)
+        fun createProcessHandle(handle: Pointer): WindowsAmneziaWarpCapturedProcessHandle
+    }
+
+    private val nativeCalls: NativeCalls = JnaNativeCalls
+
+    internal fun queryWindowsServiceBinaryPath(name: String): String? {
+        return queryWindowsServiceBinaryPath(name, nativeCalls)
+    }
+
+    internal fun queryWindowsServiceBinaryPath(name: String, calls: NativeCalls): String? {
         require(
             WindowsAmneziaWarpServiceIdentity.supports(name),
         ) {
             "Invalid AmneziaWG service identity."
         }
-        val advapi = WindowsSystemLibraries.advapi32
         var manager: Pointer? = null
         var service: Pointer? = null
         try {
-            manager = advapi.getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            manager = calls.openManager()
             if (!validHandle(manager)) throw IOException("Windows Service Control Manager could not be opened.")
-            service = advapi.getFunction("OpenServiceW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(manager, WString(name), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+            service = calls.openService(manager, name)
             if (!validHandle(service)) {
-                if (Native.getLastError() == ERROR_SERVICE_DOES_NOT_EXIST) return null
+                if (calls.lastError() == ERROR_SERVICE_DOES_NOT_EXIST) return null
                 throw IOException("Windows tunnel service identity could not be queried.")
             }
-            return queryServiceBinaryPath(service)
+            return calls.queryBinaryPath(service)
         } finally {
             service?.takeIf(::validHandle)?.let {
-                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                calls.closeServiceHandle(it)
             }
             manager?.takeIf(::validHandle)?.let {
-                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                calls.closeServiceHandle(it)
             }
         }
     }
 
-    fun captureOwnedServiceProcess(name: String, expectedExecutable: Path): WindowsAmneziaWarpProcessHandle? {
-        val advapi = WindowsSystemLibraries.advapi32
-        val kernel = WindowsSystemLibraries.kernel32
+    internal fun captureOwnedServiceProcess(name: String, expectedExecutable: Path): WindowsAmneziaWarpCapturedProcessHandle? {
+        return captureOwnedServiceProcess(name, expectedExecutable, nativeCalls)
+    }
+
+    internal fun captureOwnedServiceProcess(
+        name: String,
+        expectedExecutable: Path,
+        calls: NativeCalls,
+    ): WindowsAmneziaWarpCapturedProcessHandle? {
+        require(WindowsAmneziaWarpServiceIdentity.supports(name)) {
+            "Invalid AmneziaWG service identity."
+        }
         var manager: Pointer? = null
         var service: Pointer? = null
         var process: Pointer? = null
         try {
-            manager = advapi.getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            manager = calls.openManager()
             if (!validHandle(manager)) throw IOException("Windows Service Control Manager could not be opened.")
-            service = advapi.getFunction("OpenServiceW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(manager, WString(name), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+            service = calls.openService(manager, name)
             if (!validHandle(service)) {
-                if (Native.getLastError() == ERROR_SERVICE_DOES_NOT_EXIST) return null
+                if (calls.lastError() == ERROR_SERVICE_DOES_NOT_EXIST) return null
                 throw IOException("AmneziaWG service identity could not be revalidated.")
             }
-            val configuredBinary = queryServiceBinaryPath(service)
+            val configuredBinary = calls.queryBinaryPath(service)
             check(WindowsAmneziaWarpSessionProvider().isOwnedServiceBinary(configuredBinary, expectedExecutable)) {
                 "AmneziaWG service binary changed during cleanup."
             }
-            val initialStatus = queryAmneziaWarpServiceStatus(service)
+            val initialStatus = calls.queryStatus(service)
             val processId = WindowsAmneziaWarpServiceProcessIdentity.processId(initialStatus) ?: return null
-            process = kernel.getFunction("OpenProcess", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(PROCESS_SYNCHRONIZE, 0, processId))
+            process = calls.openProcess(processId)
             if (!validHandle(process)) {
-                val error = Native.getLastError()
-                val currentStatus = queryAmneziaWarpServiceStatus(service)
+                val error = calls.lastError()
+                val currentStatus = calls.queryStatus(service)
                 check(WindowsAmneziaWarpServiceProcessIdentity.processId(currentStatus) == null) {
                     "AmneziaWG service process handle could not be acquired (Win32 error $error)."
                 }
                 return null
             }
-            val currentBinary = queryServiceBinaryPath(service)
+            val currentBinary = calls.queryBinaryPath(service)
             check(WindowsAmneziaWarpSessionProvider().isOwnedServiceBinary(currentBinary, expectedExecutable)) {
                 "AmneziaWG service binary changed during cleanup."
             }
-            val currentStatus = queryAmneziaWarpServiceStatus(service)
+            val currentStatus = calls.queryStatus(service)
+            val processHandle = requireNotNull(process)
             if (!WindowsAmneziaWarpServiceProcessIdentity.requireSameRunningProcess(processId, currentStatus)) {
-                kernel.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(process))
+                calls.closeProcessHandle(processHandle)
                 process = null
                 return null
             }
-            return WindowsAmneziaWarpProcessHandle(process).also { process = null }
+            return calls.createProcessHandle(processHandle).also { process = null }
         } finally {
             process?.takeIf(::validHandle)?.let {
-                kernel.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                calls.closeProcessHandle(it)
             }
             service?.takeIf(::validHandle)?.let {
-                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                calls.closeServiceHandle(it)
             }
             manager?.takeIf(::validHandle)?.let {
-                advapi.getFunction("CloseServiceHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                calls.closeServiceHandle(it)
             }
         }
+    }
+
+    private object JnaNativeCalls : NativeCalls {
+        override fun openManager(): Pointer? = WindowsSystemLibraries.advapi32
+            .getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
+            .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+
+        override fun openService(manager: Pointer?, name: String): Pointer? = WindowsSystemLibraries.advapi32
+            .getFunction("OpenServiceW", Function.ALT_CONVENTION)
+            .invokePointer(arrayOf(manager, WString(name), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+
+        override fun queryBinaryPath(service: Pointer?): String = queryServiceBinaryPath(service)
+
+        override fun queryStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus = queryAmneziaWarpServiceStatus(service)
+
+        override fun openProcess(processId: Int): Pointer? = WindowsSystemLibraries.kernel32
+            .getFunction("OpenProcess", Function.ALT_CONVENTION)
+            .invokePointer(arrayOf(PROCESS_SYNCHRONIZE, 0, processId))
+
+        override fun lastError(): Int = Native.getLastError()
+
+        override fun closeServiceHandle(handle: Pointer) {
+            WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(handle))
+        }
+
+        override fun closeProcessHandle(handle: Pointer) {
+            WindowsSystemLibraries.kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION)
+                .invokeInt(arrayOf(handle))
+        }
+
+        override fun createProcessHandle(handle: Pointer): WindowsAmneziaWarpCapturedProcessHandle =
+            WindowsAmneziaWarpProcessHandle(handle)
     }
 
     private fun queryServiceBinaryPath(service: Pointer?): String {
@@ -410,7 +497,7 @@ private object WindowsAmneziaWarpServiceProcessInspector {
         return status
     }
 
-    private fun validHandle(handle: Pointer?): Boolean = handle != null && Pointer.nativeValue(handle) != 0L
+    internal fun validHandle(handle: Pointer?): Boolean = handle != null && Pointer.nativeValue(handle) != 0L
 
     private const val SC_MANAGER_CONNECT = 0x0001
     private const val SERVICE_QUERY_CONFIG = 0x0001
@@ -502,15 +589,12 @@ class WindowsAmneziaWarpSessionProvider {
             )
             return WindowsAmneziaWarpSession(tunnelName)
         } catch (failure: Throwable) {
-            if (installAttempted) {
-                runCatching { recoverServiceTunnel(tunnelName) }.onFailure {
-                    failure.addSuppressed(it)
-                    throw IOException("AmneziaWG installation failed and service cleanup remains pending.", failure)
-                }
-            }
-            runCatching { deleteTree(directory, root) }.onFailure(failure::addSuppressed)
-            if (failure is IOException || failure is IllegalArgumentException) throw failure
-            throw IOException("The official AmneziaWG Windows tunnel service could not be started.", failure)
+            WindowsAmneziaWarpInstallFailureCleanup.rethrow(
+                failure = failure,
+                installAttempted = installAttempted,
+                recover = { recoverServiceTunnel(tunnelName) },
+                deleteRuntime = { deleteTree(directory, root) },
+            )
         }
     }
 
@@ -531,7 +615,7 @@ class WindowsAmneziaWarpSessionProvider {
         val serviceNames = tunnelServiceNames(tunnelName).mapNotNull { name ->
             WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(name)?.let { name to it }
         }
-        val processHandles = mutableListOf<WindowsAmneziaWarpProcessHandle>()
+        val processHandles = mutableListOf<WindowsAmneziaWarpCapturedProcessHandle>()
         var processExit = "not-observed"
         try {
             if (serviceNames.isNotEmpty()) {

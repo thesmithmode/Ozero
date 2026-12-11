@@ -175,6 +175,22 @@ jobs:
         with:
           pattern: desktop-jacoco-windows-*
           path: desktop/build/jacoco/windows
+      - name: Require Windows JaCoCo data when Windows tests run
+        if: always()
+        env:
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$WINDOWS_TESTS_RESULT" != success ]]; then
+            echo "::error::Windows test shards did not pass (result: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+          execution_data_count=$(find desktop/build/jacoco/windows -type f -name test.exec 2>/dev/null | wc -l | tr -d ' ')
+          if [[ "$execution_data_count" != 4 ]]; then
+            echo "::error::Expected JaCoCo execution data from all 4 Windows test shards; found $execution_data_count file(s)."
+            exit 1
+          fi
       - name: Download Linux sing-box runtime for bundled-config checks
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
@@ -292,6 +308,9 @@ jobs:
           path: |
             desktop/build/reports/jacoco/test/html/**
             desktop/build/reports/jacoco/test/jacocoTestReport.xml
+            desktop/build/jacoco/test.exec
+            desktop/build/jacoco/windows/**/*.exec
+            shared-routing-ui/build/jacoco/jvmTest.exec
             desktop/build/reports/tests/test/**
             shared-routing-ui/build/reports/tests/jvmTest/**
           if-no-files-found: warn

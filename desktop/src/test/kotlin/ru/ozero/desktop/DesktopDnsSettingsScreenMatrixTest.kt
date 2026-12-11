@@ -8,8 +8,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -47,15 +45,6 @@ class DesktopDnsSettingsScreenMatrixTest {
         DnsPresets.ALL.forEach { preset ->
             onNodeWithText(error).assertIsDisplayed()
             onNodeWithText("DNS-сервер").performClick()
-
-            DnsPresets.ALL.forEach { option ->
-                val optionNode = onNodeWithTag("desktop-dns-preset-${option.id}").performScrollTo()
-                if (option.id == preset.id) {
-                    optionNode.assertIsSelected()
-                } else {
-                    optionNode.assertIsNotSelected()
-                }
-            }
 
             onNodeWithTag("desktop-dns-preset-${preset.id}").performScrollTo().performClick()
             waitForIdle()

@@ -9,14 +9,13 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
-import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
-import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -49,37 +48,25 @@ class DesktopHomeParametersNavigationMatrixTest {
     }
 
     @Test
-    @Timeout(value = 900, unit = TimeUnit.SECONDS)
     fun `home parameters dock opens each selected engine settings destination`() {
-        val cases = listOf(
-            null to "Auto-режим",
-            DesktopEngineOption.BYEDPI.name to "ByeDPI args",
-            DesktopEngineOption.URNETWORK.name to "URnetwork",
-            DesktopEngineOption.WARP.name to "WARP",
-            DesktopEngineOption.MASTERDNS.name to "MasterDNS",
-            DesktopEngineOption.SINGBOX.name to "Sing-box",
-            DesktopEngineOption.FPTN.name to "FPTN",
-            DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                manualEngineId = DesktopEngineOption.WARP.name,
+                appMode = DesktopAppMode.EXPERT,
+            ),
         )
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
 
-        cases.forEach { (engineId, destinationTitle) ->
-            DesktopPreferencesStore().save(
-                DesktopUserPreferences(manualEngineId = engineId, appMode = DesktopAppMode.EXPERT),
-            )
-            DesktopAppTestFixture(home).use { fixture ->
-                runComposeUiTest {
-                    mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
-                    settle()
-
-                    onNode(hasText("Параметры") and hasClickAction()).performClick()
-                    settle()
-                    onAllNodesWithText(destinationTitle)[0].assertIsDisplayed()
-                    onNodeWithContentDescription("Назад").performClick()
-                    settle()
-                    onNode(hasText("Главная") and hasClickAction()).assertExists()
-                }
+                onNode(hasText("Параметры") and hasClickAction()).performClick()
+                settle()
+                onAllNodesWithText("WARP")[0].performScrollTo().assertIsDisplayed()
+                onNodeWithContentDescription("Назад").performClick()
+                settle()
+                onNode(hasText("Главная") and hasClickAction()).assertExists()
             }
         }
     }

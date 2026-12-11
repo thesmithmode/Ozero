@@ -14,6 +14,9 @@ import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -25,7 +28,9 @@ import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.SplitTunnelMode
 import ru.ozero.enginescore.settings.TrafficMode
 import java.io.File
+import java.util.stream.Stream
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -397,6 +402,58 @@ class SettingsRepositoryTest {
         assertEquals(listOf("2001:4860:4860::8888"), repository.settings.first().customDnsServers)
     }
 
+    @ParameterizedTest
+    @MethodSource("customDnsInputCases")
+    fun `custom DNS input matrix trims and validates every entry`(
+        input: List<String>,
+        expected: String?,
+    ) = runTest {
+        repository.setCustomDnsServers(input)
+
+        assertEquals(expected, dataStore.data.first()[SettingsKeys.CUSTOM_DNS_SERVERS])
+        assertEquals(
+            expected?.split(",") ?: SettingsModel.DEFAULT_CUSTOM_DNS_SERVERS,
+            repository.settings.first().customDnsServers,
+        )
+    }
+
+    @ParameterizedTest
+    @MethodSource("hostsInputCases")
+    fun `hosts input matrix trims and enforces hostname length and characters`(
+        input: List<String>,
+        expected: String?,
+    ) = runTest {
+        repository.setHosts(input)
+
+        assertEquals(expected, dataStore.data.first()[SettingsKeys.HOSTS_LIST])
+        assertEquals(
+            expected?.split(",") ?: SettingsModel.DEFAULT_HOSTS,
+            repository.settings.first().hosts,
+        )
+    }
+
+    @Test
+    fun `Opera setter validation leaves prior preferences intact`() = runTest {
+        repository.setOperaRegion("AS")
+        repository.setOperaSelection("random")
+        repository.setOperaServerAddress("edge.example,192.0.2.2:443")
+
+        listOf("eu", "NA", "", " AS ").forEach { invalidRegion ->
+            assertFailsWith<IllegalArgumentException> { repository.setOperaRegion(invalidRegion) }
+        }
+        listOf("Random", "slowest", "", " random ").forEach { invalidSelection ->
+            assertFailsWith<IllegalArgumentException> { repository.setOperaSelection(invalidSelection) }
+        }
+        listOf("", "invalid host", "host,", "example.com,999.0.0.1:443").forEach { invalidAddress ->
+            assertFailsWith<IllegalArgumentException> { repository.setOperaServerAddress(invalidAddress) }
+        }
+
+        val persisted = repository.settings.first()
+        assertEquals("AS", persisted.operaRegion)
+        assertEquals("random", persisted.operaSelection)
+        assertEquals("edge.example,192.0.2.2:443", persisted.operaServerAddress)
+    }
+
     @Test
     fun `customDnsServers from DataStore validates raw CSV before emitting`() = runTest {
         dataStore.edit { prefs ->
@@ -595,5 +652,25 @@ class SettingsRepositoryTest {
         override fun setAutoStart(enabled: Boolean) {
             invocations += enabled
         }
+    }
+
+    companion object {
+        @JvmStatic
+        fun customDnsInputCases(): Stream<Arguments> = Stream.of(
+            Arguments.of(listOf("  0.0.0.0 ", "255.255.255.255"), "0.0.0.0,255.255.255.255"),
+            Arguments.of(listOf(" 2001:db8::1 ", "fe80::abcd"), "2001:db8::1,fe80::abcd"),
+            Arguments.of(listOf("1.2.3.4", "256.1.1.1", "1.2.3", "bad:xyz", "a,b", " "), "1.2.3.4"),
+            Arguments.of(listOf(" ", "256.256.256.256", "garbage"), null),
+            Arguments.of(emptyList<String>(), null),
+        )
+
+        @JvmStatic
+        fun hostsInputCases(): Stream<Arguments> = Stream.of(
+            Arguments.of(listOf(" vpn.example ", "node_1:443", "-edge.example-"), "vpn.example,node_1:443,-edge.example-"),
+            Arguments.of(listOf("a".repeat(253)), "a".repeat(253)),
+            Arguments.of(listOf("a".repeat(254), "bad host", "bad/host", " "), null),
+            Arguments.of(listOf("good.example", "bad host", "other.example"), "good.example,other.example"),
+            Arguments.of(emptyList<String>(), null),
+        )
     }
 }

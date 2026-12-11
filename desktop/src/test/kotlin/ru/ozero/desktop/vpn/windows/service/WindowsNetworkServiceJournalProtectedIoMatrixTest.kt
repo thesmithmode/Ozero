@@ -1,0 +1,250 @@
+package ru.ozero.desktop.vpn.windows.service
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.AclEntry
+import java.nio.file.attribute.AclEntryPermission
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.UserPrincipal
+import java.util.UUID
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertDoesNotThrow
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+class WindowsNetworkServiceJournalProtectedIoMatrixTest {
+    @TempDir
+    lateinit var temp: Path
+
+    @Test
+    fun `native path attribute interpretation rejects inaccessible and reparse paths`() {
+        assertDoesNotThrow { requireWindowsJournalPathAttributes(0x10) }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireWindowsJournalPathAttributes(WINDOWS_INVALID_FILE_ATTRIBUTES)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            requireWindowsJournalPathAttributes(WINDOWS_FILE_ATTRIBUTE_REPARSE_POINT)
+        }
+    }
+
+    @Test
+    fun `protected write validates paths owner and ACL then atomically publishes with checkpoints`() {
+        val fixture = fixture()
+        val stages = mutableListOf<WindowsWarpStartupStage>()
+
+        // The trace target starts absent, exercising the protected-parent walk before file creation.
+        fixture.journal.beginWarpStartupTrace()
+        fixture.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL) { stages += it }
+
+        assertTrue(Files.isRegularFile(fixture.directory.resolve("warp-lease.bin")))
+        assertTrue(Files.isRegularFile(fixture.directory.resolve("warp-startup-stage.txt")))
+        assertEquals(
+            listOf(
+                WindowsWarpStartupStage.PENDING_JOURNAL_STARTED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TARGET_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITTEN,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_ASSIGN_STARTED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WITHIN_PROGRAMDATA,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_REPARSE_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_READ,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED,
+                WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_SIZED,
+                WindowsWarpStartupStage.PENDING_JOURNALED,
+            ),
+            stages,
+        )
+        assertTrue(fixture.security.checkedReparsePaths.contains(fixture.directory))
+        assertTrue(fixture.security.checkedAclPaths.contains(fixture.directory))
+    }
+
+    @Test
+    fun `escaped directory and reparse paths fail before creating journal or temporary file`() {
+        val escaped = fixture(
+            directory = temp.resolve("outside"),
+            programData = temp.resolve("ProgramData"),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            escaped.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL)
+        }
+        assertNoTemporaryFiles(escaped.directory)
+
+        val reparse = fixture()
+        reparse.security.reparsePath = reparse.directory
+        assertThrows(IllegalArgumentException::class.java) {
+            reparse.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL)
+        }
+        assertFalse(Files.exists(reparse.directory.resolve("warp-lease.bin")))
+        assertNoTemporaryFiles(reparse.directory)
+    }
+
+    @Test
+    fun `directory owner and ACL rejection occurs before the temporary write`() {
+        val wrongOwner = fixture()
+        wrongOwner.security.ownerOverrides[wrongOwner.directory] = wrongOwner.security.untrusted
+        assertThrows(IllegalArgumentException::class.java) {
+            wrongOwner.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL)
+        }
+        assertNoTemporaryFiles(wrongOwner.directory)
+
+        val unsafeAcl = fixture()
+        unsafeAcl.security.aclOverrides[unsafeAcl.directory] = listOf(
+            acl(unsafeAcl.security.untrusted, AclEntryPermission.WRITE_DATA),
+        )
+        assertThrows(IllegalArgumentException::class.java) {
+            unsafeAcl.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL)
+        }
+        assertNoTemporaryFiles(unsafeAcl.directory)
+
+        val changedOwner = fixture()
+        changedOwner.security.directoryOwnerMismatchAfterPathValidation = changedOwner.directory
+        assertThrows(IllegalArgumentException::class.java) {
+            changedOwner.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL)
+        }
+        assertNoTemporaryFiles(changedOwner.directory)
+    }
+
+    @Test
+    fun `temporary owner and ACL failures remove fresh temporary file and do not publish target`() {
+        val wrongTempOwner = fixture()
+        val target = wrongTempOwner.directory.resolve("warp-lease.bin")
+        wrongTempOwner.security.temporaryOwnerOverride = wrongTempOwner.security.untrusted
+        val ownerStages = mutableListOf<WindowsWarpStartupStage>()
+        val ownerFailure = assertThrows(IllegalArgumentException::class.java) {
+            wrongTempOwner.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL) { ownerStages += it }
+        }
+        assertFalse(Files.exists(target))
+        assertNoTemporaryFiles(wrongTempOwner.directory)
+        assertTrue(
+            ownerStages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_OWNER_READ),
+            "stages=$ownerStages failure=${ownerFailure.message}",
+        )
+        assertFalse(ownerStages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED))
+
+        val unsafeTempAcl = fixture()
+        val aclTarget = unsafeTempAcl.directory.resolve("warp-lease.bin")
+        unsafeTempAcl.security.temporaryAclOverride = listOf(
+            acl(unsafeTempAcl.security.untrusted, AclEntryPermission.DELETE),
+        )
+        val aclStages = mutableListOf<WindowsWarpStartupStage>()
+        assertThrows(IllegalArgumentException::class.java) {
+            unsafeTempAcl.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL) { aclStages += it }
+        }
+        assertNoTemporaryFiles(unsafeTempAcl.directory)
+        assertFalse(Files.exists(aclTarget))
+        assertTrue(aclStages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_ACL_VIEW_AVAILABLE))
+        assertFalse(aclStages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_WRITE_ACL_VALIDATED))
+    }
+
+    @Test
+    fun `temporary reparse rejection cleans up fresh write`() {
+        val fixture = fixture()
+        fixture.security.rejectTemporaryReparse = true
+        val stages = mutableListOf<WindowsWarpStartupStage>()
+
+        assertThrows(IllegalArgumentException::class.java) {
+            fixture.journal.persistWarpPending(UUID.randomUUID(), OWNER_SID, TUNNEL) { stages += it }
+        }
+
+        assertFalse(Files.exists(fixture.directory.resolve("warp-lease.bin")))
+        assertNoTemporaryFiles(fixture.directory)
+        assertTrue(stages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_CREATED))
+        assertFalse(stages.contains(WindowsWarpStartupStage.PENDING_JOURNAL_TEMP_VALIDATED))
+    }
+
+    private fun fixture(
+        directory: Path = temp.resolve("Ozero/NetworkService"),
+        programData: Path = temp,
+    ): Fixture {
+        Files.createDirectories(directory)
+        val security = FakeSecurity(programData)
+        return Fixture(directory, security, WindowsNetworkServiceJournal(directory, security))
+    }
+
+    private fun assertNoTemporaryFiles(directory: Path) {
+        Files.list(directory).use { paths ->
+            assertTrue(paths.noneMatch { it.fileName.toString().endsWith(".tmp") })
+        }
+    }
+
+    private data class Fixture(
+        val directory: Path,
+        val security: FakeSecurity,
+        val journal: WindowsNetworkServiceJournal,
+    )
+
+    private class FakeSecurity(private val programData: Path) : WindowsNetworkServiceJournalSecurity {
+        val system = Principal("system")
+        val administrators = Principal("administrators")
+        val untrusted = Principal("untrusted")
+        val checkedReparsePaths = mutableListOf<Path>()
+        val checkedAclPaths = mutableListOf<Path>()
+        val ownerOverrides = mutableMapOf<Path, UserPrincipal>()
+        val ownerReadCounts = mutableMapOf<Path, Int>()
+        val aclOverrides = mutableMapOf<Path, List<AclEntry>>()
+        var temporaryOwnerOverride: UserPrincipal? = null
+        var temporaryAclOverride: List<AclEntry>? = null
+        var reparsePath: Path? = null
+        var rejectTemporaryReparse = false
+        var directoryOwnerMismatchAfterPathValidation: Path? = null
+
+        override fun programDataDirectory(): Path = programData
+
+        override fun verifyNotReparsePoint(path: Path) {
+            checkedReparsePaths.add(path)
+            require(path != reparsePath) { "simulated reparse point" }
+            require(!(rejectTemporaryReparse && path.fileName.toString().endsWith(".tmp"))) {
+                "simulated temporary reparse point"
+            }
+        }
+
+        override fun owner(path: Path): UserPrincipal {
+            if (path.fileName.toString().endsWith(".tmp")) {
+                return temporaryOwnerOverride ?: system
+            }
+            if (path == directoryOwnerMismatchAfterPathValidation) {
+                val readCount = (ownerReadCounts[path] ?: 0) + 1
+                ownerReadCounts[path] = readCount
+                return if (readCount == 1) system else untrusted
+            }
+            return ownerOverrides[path] ?: system
+        }
+
+        override fun aclEntries(path: Path): List<AclEntry> {
+            checkedAclPaths.add(path)
+            if (path.fileName.toString().endsWith(".tmp")) {
+                return temporaryAclOverride ?: listOf(acl(system, AclEntryPermission.WRITE_DATA))
+            }
+            return aclOverrides[path] ?: listOf(acl(system, AclEntryPermission.WRITE_DATA))
+        }
+
+        override fun systemPrincipal(): UserPrincipal = system
+        override fun administratorsPrincipal(): UserPrincipal = administrators
+
+        override fun setOwner(path: Path, owner: UserPrincipal) {
+            // Fake the ownership change while leaving host filesystem ownership untouched.
+        }
+    }
+
+    private data class Principal(private val value: String) : UserPrincipal {
+        override fun getName(): String = value
+    }
+
+    private companion object {
+        const val OWNER_SID = "S-1-5-21-1-2-3-1001"
+        const val TUNNEL = "ozero123456789"
+
+        fun acl(principal: UserPrincipal, permission: AclEntryPermission): AclEntry =
+            AclEntry.newBuilder()
+                .setType(AclEntryType.ALLOW)
+                .setPrincipal(principal)
+                .setPermissions(permission)
+                .build()
+    }
+}

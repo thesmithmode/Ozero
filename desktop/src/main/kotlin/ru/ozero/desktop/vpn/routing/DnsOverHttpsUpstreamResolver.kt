@@ -68,11 +68,11 @@ internal class DnsOverHttpsUpstreamResolver(
             if (Thread.currentThread().isInterrupted) cancellation.cancel()
             val responseBytes = call.execute().use { response ->
                 require(response.code == 200) { "Secure upstream DNS returned an unsuccessful HTTP status" }
-                require(
-                    response.body?.contentType()?.type == "application" &&
-                        response.body?.contentType()?.subtype == "dns-message"
-                ) { "Secure upstream DNS returned an unexpected media type" }
                 val body = response.body ?: throw IOException("Secure upstream DNS response has no body")
+                require(
+                    body.contentType()?.type == "application" &&
+                        body.contentType()?.subtype == "dns-message"
+                ) { "Secure upstream DNS returned an unexpected media type" }
                 val contentLength = body.contentLength()
                 require(contentLength == -1L || contentLength <= MAX_RESPONSE_BYTES) {
                     "Secure upstream DNS response exceeds the size limit"

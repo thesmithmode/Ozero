@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -36,6 +37,7 @@ fun DesktopMasterDnsSettingsScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
 ) {
     var toml by remember(configToml) { mutableStateOf(configToml) }
     var resolverText by remember(resolvers) { mutableStateOf(resolvers.joinToString("\n")) }
@@ -45,7 +47,7 @@ fun DesktopMasterDnsSettingsScreen(
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending
     val connectionPresentation = desktopMasterDnsConnectionPresentation(state)
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("MasterDNS", style = MaterialTheme.typography.titleLarge)

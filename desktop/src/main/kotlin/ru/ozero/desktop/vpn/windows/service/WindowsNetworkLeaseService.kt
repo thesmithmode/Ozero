@@ -124,6 +124,22 @@ internal class WindowsHevStartFailure(
     cause: Throwable,
 ) : IllegalStateException("HEV startup failed and its service process remains owned", cause)
 
+/** Operations consumed by the broker request loop; kept separate so its transport is fakeable in tests. */
+internal interface WindowsNetworkBrokerOperations {
+    fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan)
+    fun startWarp(caller: WindowsPipeCaller, leaseId: UUID, configIni: String, bypassLan: Boolean,
+                  egressOnly: Boolean, onStartupStage: (WindowsWarpStartupStage) -> Unit = {}): String
+    fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev)
+    fun attachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan)
+    fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID)
+    fun stop(caller: WindowsPipeCaller, leaseId: UUID)
+    fun permitWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID, interfaceName: String,
+                       interfaceIndex: Int, localAddress: String, localPort: Int, remoteAddress: String)
+    fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID)
+    fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int?
+    fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller)
+}
+
 /** Service-owned route lease registry. A single system-wide lease avoids ambiguous overlapping DNS/WFP ownership. */
 internal class WindowsNetworkLeaseService(
     private val configurator: RouteConfigurator,
@@ -134,7 +150,7 @@ internal class WindowsNetworkLeaseService(
     private val warpJournal: WindowsWarpTunnelJournal? = null,
     private val warpBackend: WindowsWarpTunnelBackend? = null,
     private val hevBackend: WindowsHevTunnelBackend? = null,
-) {
+) : WindowsNetworkBrokerOperations {
     private data class FlowLease(val id: UUID, val resource: AutoCloseable)
     private data class Lease(
         val id: UUID,
@@ -172,7 +188,7 @@ internal class WindowsNetworkLeaseService(
     private var mutationInProgress = false
 
     @Synchronized
-    fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) {
+    override fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan) {
         caller.requireInteractiveLocal()
         require(plan.fwmark == null) { "Windows network service rejects Linux route plans" }
         require(plan.warpTelegramRoutes.isEmpty()) {
@@ -224,13 +240,13 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun startWarp(
+    override fun startWarp(
         caller: WindowsPipeCaller,
         leaseId: UUID,
         configIni: String,
         bypassLan: Boolean,
         egressOnly: Boolean,
-        onStartupStage: (WindowsWarpStartupStage) -> Unit = {},
+        onStartupStage: (WindowsWarpStartupStage) -> Unit,
     ): String {
         caller.requireInteractiveLocal()
         require(!egressOnly || !bypassLan) { "WARP egress mode cannot bypass LAN" }
@@ -387,7 +403,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun attachWarpPolicy(
+    override fun attachWarpPolicy(
         caller: WindowsPipeCaller,
         leaseId: UUID,
         attachmentId: UUID,
@@ -453,7 +469,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID) {
+    override fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID) {
         caller.requireInteractiveLocal()
         val lease = requireOwnedLease(caller, leaseId)
         val attachment = lease.policyAttachment ?: return
@@ -469,7 +485,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
+    override fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev) {
         caller.requireInteractiveLocal()
         check(current == null && !mutationInProgress) { "Another Windows network lease is active" }
         require(request.routePlan.interfaceName == request.interfaceName && request.routePlan.fwmark == null) {
@@ -546,7 +562,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int? {
+    override fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int? {
         caller.requireInteractiveLocal()
         val lease = current ?: return null
         require(lease.owner == caller && lease.id == leaseId) { "HEV status request does not own the active lease" }
@@ -566,7 +582,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
+    override fun stop(caller: WindowsPipeCaller, leaseId: UUID) {
         caller.requireInteractiveLocal()
         val lease = current ?: return // Stop is idempotent after a completed cleanup.
         require(lease.owner == caller) { "Windows network lease belongs to another interactive process" }
@@ -640,7 +656,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller) {
+    override fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller) {
         val lease = current ?: return
         if (lease.owner != caller) return
         stop(caller, lease.id)
@@ -659,7 +675,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun permitWarpFlow(
+    override fun permitWarpFlow(
         caller: WindowsPipeCaller,
         leaseId: UUID,
         flowId: UUID,
@@ -698,7 +714,7 @@ internal class WindowsNetworkLeaseService(
     }
 
     @Synchronized
-    fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID) {
+    override fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID) {
         caller.requireInteractiveLocal()
         val lease = current ?: return
         require(lease.owner == caller && lease.id == leaseId) { "WARP flow belongs to another network lease" }

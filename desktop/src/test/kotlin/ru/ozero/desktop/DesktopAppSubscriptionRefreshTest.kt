@@ -1,13 +1,17 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import com.sun.net.httpserver.HttpServer
 import java.net.InetSocketAddress
@@ -66,15 +70,23 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
+                    val settingsScroll = ScrollState(0)
+                    val singboxScroll = ScrollState(0)
+                    setContent {
+                        fixture.Content(
+                            settingsScrollState = settingsScroll,
+                            singboxSettingsScrollState = singboxScroll,
+                        )
+                    }
                     settle()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Automatic refresh should reach loopback server")
-                    openSingboxSettings()
+                    openSingboxSettings(settingsScroll)
                     awaitText("Сервер подписки вернул ошибку HTTP.")
-                    scrollTo(onNodeWithText("Сервер подписки вернул ошибку HTTP.")).assertIsDisplayed()
-                    scrollTo(onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось."))
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
+                    onNodeWithText("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
                         .assertIsDisplayed()
-                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
+                    onNodeWithText("Cached primary").assertIsDisplayed()
                 }
             }
             val saved = DesktopSubscriptionStore().load().single()
@@ -102,11 +114,19 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
+                    val settingsScroll = ScrollState(0)
+                    val singboxScroll = ScrollState(0)
+                    setContent {
+                        fixture.Content(
+                            settingsScrollState = settingsScroll,
+                            singboxSettingsScrollState = singboxScroll,
+                        )
+                    }
                     settle()
                     assertTrue(!unexpectedRequest.await(250, TimeUnit.MILLISECONDS))
-                    openSingboxSettings()
-                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
+                    openSingboxSettings(settingsScroll)
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("Cached primary").assertIsDisplayed()
                     assertTrue(
                         onAllNodesWithText("Сервер подписки вернул ошибку HTTP.").fetchSemanticsNodes().isEmpty(),
                     )
@@ -135,14 +155,23 @@ class DesktopAppSubscriptionRefreshTest {
             withApp { fixture ->
                 runComposeUiTest {
                     mainClock.autoAdvance = false
-                    setContent { fixture.Content() }
+                    val settingsScroll = ScrollState(0)
+                    val singboxScroll = ScrollState(0)
+                    setContent {
+                        fixture.Content(
+                            settingsScrollState = settingsScroll,
+                            singboxSettingsScrollState = singboxScroll,
+                        )
+                    }
                     settle()
                     assertTrue(!attempted.await(250, TimeUnit.MILLISECONDS))
-                    openSingboxSettings()
-                    onNodeWithText("Обновить").performClick()
+                    openSingboxSettings(settingsScroll)
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("Обновить").assertIsDisplayed().performClick()
                     assertTrue(attempted.await(5, TimeUnit.SECONDS), "Manual refresh should reach loopback server")
                     awaitText("Сервер подписки вернул ошибку HTTP.")
-                    scrollTo(onNodeWithText("Cached primary")).assertIsDisplayed()
+                    scrollToEnd(singboxScroll)
+                    onNodeWithText("Cached primary").assertIsDisplayed()
                 }
             }
             val saved = DesktopSubscriptionStore().load().single()
@@ -199,10 +228,13 @@ class DesktopAppSubscriptionRefreshTest {
         DesktopAppTestFixture(home).use(content)
     }
 
-    private fun ComposeUiTest.openSingboxSettings() {
-        onNodeWithText("Настройки").performClick()
+    private fun ComposeUiTest.openSingboxSettings(settingsScroll: ScrollState) {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("Sing-box").filterToOne(hasClickAction()).performClick()
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.SINGBOX)
+        onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX)
+            .assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
 
@@ -212,14 +244,14 @@ class DesktopAppSubscriptionRefreshTest {
     }
 
     private fun ComposeUiTest.awaitText(text: String) {
-        val previousAutoAdvance = mainClock.autoAdvance
-        mainClock.autoAdvance = true
-        try {
-            waitUntil(timeoutMillis = 10_000) {
-                onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
-            }
-        } finally {
-            mainClock.autoAdvance = previousAutoAdvance
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

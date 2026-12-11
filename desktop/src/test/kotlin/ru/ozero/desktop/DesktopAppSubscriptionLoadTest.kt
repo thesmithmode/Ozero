@@ -1,9 +1,16 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
@@ -51,15 +58,17 @@ class DesktopAppSubscriptionLoadTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
-                mainClock.advanceTimeBy(600)
-                waitForIdle()
-                onNodeWithText("Настройки").performClick()
-                mainClock.advanceTimeBy(600)
-                waitForIdle()
-                onNodeWithText("Sing-box").performClick()
-                mainClock.advanceTimeBy(600)
-                waitForIdle()
+                val settingsScroll = ScrollState(0)
+                val singboxScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(
+                        settingsScrollState = settingsScroll,
+                        singboxSettingsScrollState = singboxScroll,
+                    )
+                }
+                settle()
+                openSingboxSettings(settingsScroll)
+                scrollToEnd(singboxScroll)
                 onNodeWithText("Не удалось загрузить подписки sing-box.").assertIsDisplayed()
             }
         }
@@ -68,5 +77,26 @@ class DesktopAppSubscriptionLoadTest {
             "{malformed subscription data",
             Files.readString(subscriptionFile),
         )
+    }
+
+    private fun ComposeUiTest.openSingboxSettings(settingsScroll: ScrollState) {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.SINGBOX)
+        val singboxEntry = onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX)
+        singboxEntry.assertIsDisplayed().performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+    }
+
+    private fun ComposeUiTest.settle() {
+        mainClock.advanceTimeBy(600)
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

@@ -13,6 +13,45 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerReadinessTest {
     @Test
+    fun `nonpositive timeout configuration is rejected for each broker phase`() {
+        val launch: () -> Process = { error("Timeout validation must precede launch") }
+
+        val invalidConfigurations: List<() -> LinuxHelperSessionBrokerClient> = listOf(
+            { LinuxHelperSessionBrokerClient(launch, authorizationTimeoutMillis = 0) },
+            { LinuxHelperSessionBrokerClient(launch, authorizationTimeoutMillis = -1) },
+            { LinuxHelperSessionBrokerClient(launch, startupTimeoutMillis = 0) },
+            { LinuxHelperSessionBrokerClient(launch, startupTimeoutMillis = -1) },
+            { LinuxHelperSessionBrokerClient(launch, defaultRequestTimeoutMillis = 0) },
+            { LinuxHelperSessionBrokerClient(launch, defaultRequestTimeoutMillis = -1) },
+            { LinuxHelperSessionBrokerClient(launch, shutdownTimeoutMillis = 0) },
+            { LinuxHelperSessionBrokerClient(launch, shutdownTimeoutMillis = -1) },
+        )
+        invalidConfigurations.forEach { create ->
+            assertThrows(IllegalArgumentException::class.java) { create() }
+        }
+    }
+
+    @Test
+    fun `orphan stop rejects nonpositive request timeout before launching broker`() {
+        var launches = 0
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { launches++; error("Invalid timeout must precede launch") },
+            expectedUid = { 1000L },
+        )
+        try {
+            assertThrows(IllegalArgumentException::class.java) {
+                client.stopOrphanedLease(uuid(), timeoutMillis = 0)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                client.stopOrphanedLease(uuid(), timeoutMillis = -1)
+            }
+            assertEquals(0, launches)
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
     fun `ready response keeps optional mode metadata bounded and redacts session token`() {
         val token = "A".repeat(43)
         val process = FakeBrokerProcess(
@@ -58,11 +97,20 @@ class LinuxHelperSessionBrokerReadinessTest {
         val invalidResults = listOf(
             JSONObject().put("unexpected", "field") to "unexpected readiness metadata",
             JSONObject().put("ready", 7) to "invalid readiness metadata",
+            JSONObject().put("ready", JSONObject.NULL) to "invalid readiness metadata",
+            JSONObject().put("pid", "42") to "invalid process identity",
             JSONObject().put("pid", 0) to "invalid process identity",
+            JSONObject().put("pid", -42) to "invalid process identity",
             JSONObject().put("pid", 12.5) to "invalid process identity",
+            JSONObject().put("port", 0) to "invalid port",
+            JSONObject().put("port", -1) to "invalid port",
             JSONObject().put("port", 65_536) to "invalid port",
+            JSONObject().put("port", 4_294_967_296L) to "invalid port",
+            JSONObject().put("port", "12345") to "invalid port",
             JSONObject().put("port", 1.5) to "invalid port",
+            JSONObject().put("token", JSONObject.NULL) to "invalid session credentials",
             JSONObject().put("token", "invalid") to "invalid session credentials",
+            JSONObject().put("token", "A".repeat(42) + "!") to "invalid session credentials",
             JSONObject().put("token", "A".repeat(42) + "B") to "invalid session credentials",
         )
 

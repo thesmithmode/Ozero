@@ -123,7 +123,8 @@ class DesktopSubscriptionStoreTest {
         val path = temp.resolve("subscriptions.json")
         val store = DesktopSubscriptionStore(path)
         writeGroups(path, listOf(groupJson(), groupJson().put("userOrder", 1)))
-        assertThrows(IOException::class.java) { store.load() }
+        val duplicateIdFailure = assertThrows(IOException::class.java) { store.load() }
+        assertTrue(duplicateIdFailure.cause is IllegalArgumentException)
 
         writeGroups(path, listOf(groupJson(), groupJson().put("id", "subscription-b").put("userOrder", 2)))
         assertThrows(IOException::class.java) { store.load() }

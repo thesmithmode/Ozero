@@ -28,7 +28,7 @@ import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.routing.DesktopRoutePlanFactory
 import ru.ozero.desktop.vpn.windows.WindowsHevPrivilegedProvider
 
-class BundledSingboxRuntime private constructor(
+class BundledSingboxRuntime internal constructor(
     internal val executable: Path,
     internal val runtimeDirectory: Path,
 ) : AutoCloseable {

@@ -10,6 +10,33 @@ import org.junit.jupiter.api.Test
 
 class WindowsGuardLifecycleFailureRecoveryTest {
     @Test
+    fun `semaphore acquisition failure during orphan recovery releases the process claim for retry`() {
+        val active = AtomicBoolean()
+        val acquisitionFailure = IllegalStateException("native semaphore acquisition failed")
+        var acquisitions = 0
+        var recoveryAttempts = 0
+        val lifecycle = WindowsGuardLifecycle(active) {
+            acquisitions++
+            if (acquisitions == 1) throw acquisitionFailure
+            FakeSemaphore()
+        }
+
+        val thrown = assertThrows(IllegalStateException::class.java) {
+            lifecycle.recover { recoveryAttempts++ }
+        }
+
+        assertSame(acquisitionFailure, thrown)
+        assertEquals(0, recoveryAttempts)
+        assertFalse(active.get())
+
+        lifecycle.recover { recoveryAttempts++ }
+
+        assertEquals(2, acquisitions)
+        assertEquals(1, recoveryAttempts)
+        assertFalse(active.get())
+    }
+
+    @Test
     fun `semaphore acquisition failure releases the process claim without installing filters`() {
         val active = AtomicBoolean()
         val acquisitionFailure = IllegalStateException("native semaphore acquisition failed")

@@ -52,7 +52,7 @@ internal object DesktopWarpPackageSmoke {
         }
     }
 
-    private fun verifyWindowsConnectionRoutePlan(
+    internal fun verifyWindowsConnectionRoutePlan(
         profile: DesktopWarpProfile,
         reportStage: (String) -> Unit,
     ) {
@@ -145,7 +145,7 @@ internal object DesktopWarpPackageSmoke {
         }
     }
 
-    private fun DesktopWarpConnection.StartupAttemptResult.stageCode(): String = when (this) {
+    internal fun DesktopWarpConnection.StartupAttemptResult.stageCode(): String = when (this) {
         DesktopWarpConnection.StartupAttemptResult.Active -> "ACTIVE"
         DesktopWarpConnection.StartupAttemptResult.Cancelled -> "CANCELLED"
         DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> "FAILED_CLEANUP_COMPLETE"
@@ -153,7 +153,7 @@ internal object DesktopWarpPackageSmoke {
         DesktopWarpConnection.StartupAttemptResult.NotStarted -> "NOT_STARTED"
     }
 
-    private fun safeFailureKind(failure: Throwable?): String = when (failure) {
+    internal fun safeFailureKind(failure: Throwable?): String = when (failure) {
         null -> "NONE"
         is RouteConfigurationException -> "ROUTE_CONFIGURATION"
         is SecurityException -> "SECURITY"

@@ -1,0 +1,155 @@
+package ru.ozero.app.ui
+
+import android.app.Application
+import android.content.Context
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.test.core.app.ApplicationProvider
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.commonnet.IpInfo
+import kotlin.test.assertEquals
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class MainScreenIpInfoCardMatrixTest {
+    @get:Rule
+    val composeRule = createComposeRule()
+
+    @Test
+    fun `exit node content matrix covers each data state and incomplete metadata`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val state = mutableStateOf<IpInfoState>(IpInfoState.Idle)
+        composeRule.setContent {
+            OzeroTheme {
+                IpInfoCard(state = state.value, onRefresh = {})
+            }
+        }
+
+        val cases = listOf(
+            Case(IpInfoState.Idle, context.getString(R.string.ip_card_loading), null),
+            Case(IpInfoState.Loading, context.getString(R.string.ip_card_loading), null),
+            Case(IpInfoState.AutoSelected, context.getString(R.string.urnetwork_auto_select), null),
+            Case(
+                IpInfoState.Loaded(IpInfo("203.0.113.7", "Exampleland", "US", "Example City", 1L)),
+                "203.0.113.7",
+                "Example City, Exampleland",
+            ),
+            Case(
+                IpInfoState.Loaded(IpInfo("", "Exampleland", null, "Example City", 2L)),
+                "Exampleland",
+                null,
+            ),
+            Case(
+                IpInfoState.Loaded(IpInfo("  ", " ", "USA", null, 3L)),
+                context.getString(R.string.ip_card_country_unknown),
+                null,
+            ),
+            Case(
+                IpInfoState.Loaded(IpInfo("198.51.100.9", null, null, null, 4L)),
+                "198.51.100.9",
+                context.getString(R.string.ip_card_country_unknown),
+            ),
+            Case(
+                IpInfoState.Loaded(IpInfo("192.0.2.1", null, "USA", "Example City", 5L)),
+                "192.0.2.1",
+                "Example City, ${context.getString(R.string.ip_card_country_unknown)}",
+            ),
+        )
+
+        cases.forEach { case ->
+            composeRule.runOnIdle { state.value = case.state }
+            composeRule.waitForIdle()
+            composeRule.onNodeWithText(case.primary).assertIsDisplayed()
+            case.location?.let { composeRule.onNodeWithText(it).assertIsDisplayed() }
+            if (case.location == null && case.primary != context.getString(R.string.ip_card_country_unknown)) {
+                composeRule.onNodeWithText(context.getString(R.string.ip_card_country_unknown))
+                    .assertDoesNotExist()
+            }
+        }
+
+        val error = "gateway timeout"
+        composeRule.runOnIdle { state.value = IpInfoState.Error(error) }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(context.getString(R.string.ip_card_error, error)).assertIsDisplayed()
+        composeRule.onNodeWithText(context.getString(R.string.ip_card_refresh)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `peer column matrix distinguishes hidden empty unavailable searching and count`() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val peers = mutableStateOf<PeerCase?>(null)
+        composeRule.setContent {
+            OzeroTheme {
+                val value = peers.value
+                IpInfoCard(
+                    state = IpInfoState.AutoSelected,
+                    onRefresh = {},
+                    urnetworkPeerCount = value?.count,
+                    urnetworkSearchSeconds = value?.searchSeconds,
+                )
+            }
+        }
+
+        val unavailable = context.getString(R.string.engine_status_peers_unavailable)
+        val searching = context.getString(R.string.engine_status_peers_searching_value, 20)
+        val cases = listOf(
+            PeerCase(null, null, expected = null),
+            PeerCase(0, null, expected = unavailable),
+            PeerCase(0, 19, expected = unavailable),
+            PeerCase(0, 20, expected = searching),
+            PeerCase(3, 60, expected = "3"),
+            PeerCase(-1, 21, expected = context.getString(R.string.engine_status_peers_searching_value, 21)),
+            PeerCase(null, 0, expected = unavailable),
+        )
+        cases.forEach { case ->
+            composeRule.runOnIdle { peers.value = case }
+            composeRule.waitForIdle()
+            if (case.expected == null) {
+                composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_title)).assertDoesNotExist()
+                composeRule.onNodeWithText(unavailable).assertDoesNotExist()
+            } else {
+                composeRule.onNodeWithText(context.getString(R.string.engine_status_peers_title)).assertIsDisplayed()
+                composeRule.onNodeWithText(case.expected).assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
+    fun `clicking info card refreshes exactly once`() {
+        val calls = AtomicInteger()
+        composeRule.setContent {
+            OzeroTheme {
+                IpInfoCard(state = IpInfoState.Idle, onRefresh = { calls.incrementAndGet() })
+            }
+        }
+
+        composeRule.onNodeWithTag(MainScreenTestTags.IP_CARD).performClick()
+        composeRule.runOnIdle { assertEquals(1, calls.get()) }
+    }
+
+    private data class Case(
+        val state: IpInfoState,
+        val primary: String,
+        val location: String?,
+    )
+
+    private data class PeerCase(
+        val count: Int?,
+        val searchSeconds: Int?,
+        val expected: String?,
+    )
+}

@@ -15,9 +15,13 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
 /** Launches the root-owned marked CIADPI build through the lease-based Linux helper. */
-internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
+internal class LinuxByeDpiProcessLauncher(
+    private val runtimePath: Path = Path.of(BYEDPI_RUNTIME),
+    private val helper: LinuxByeDpiHelper = SystemLinuxByeDpiHelper,
+    private val processAlive: (Long) -> Boolean = LinuxByeDpiProcessLauncher::isProcessAlive,
+) : ByeDpiProcessLauncher {
     fun cancelPendingStart(): Boolean = runCatching {
-        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("byedpi"), CANCEL_TIMEOUT_MILLIS)
+        helper.cancelPendingStart(CANCEL_TIMEOUT_MILLIS)
     }.getOrDefault(false)
 
     override fun start(executable: Path, port: Int, arguments: List<String>): ByeDpiManagedProcess {
@@ -30,17 +34,17 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
         try {
-            lease = LinuxHelperSessionBroker.start(
+            lease = helper.start(
                 leaseId,
                 JSONObject(serializeRequest(port, arguments)),
                 READY_TIMEOUT_SECONDS * 1_000,
             )
             val pid = lease.ready.pid
                 ?: throw IOException("Linux ByeDPI helper returned no process identity")
-            if (lease.ready.ready != "READY $pid" || !isProcessAlive(pid) || lease.exitSignal.isDone) {
+            if (lease.ready.ready != "READY $pid" || !processAlive(pid) || lease.exitSignal.isDone) {
                 throw IOException("Linux ByeDPI helper exited or returned invalid readiness metadata")
             }
-            return LinuxManagedByeDpiProcess(lease, pid)
+            return LinuxManagedByeDpiProcess(lease, pid, processAlive)
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }
@@ -48,6 +52,17 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
             }
             if (failure is IOException) throw failure
             throw IOException("Could not start the Linux ByeDPI process", failure)
+        }
+    }
+
+    private fun verifyBundledExecutable(executable: Path) {
+        require(Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(executable)) {
+            "Bundled ByeDPI executable is unavailable"
+        }
+        val bundledDigest = sha256(executable)
+        val installedDigest = sha256(runtimePath)
+        require(bundledDigest == installedDigest) {
+            "Installed ByeDPI runtime does not match the bundled build"
         }
     }
 
@@ -106,17 +121,6 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
             }
         }
 
-        private fun verifyBundledExecutable(executable: Path) {
-            require(Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS) && !Files.isSymbolicLink(executable)) {
-                "Bundled ByeDPI executable is unavailable"
-            }
-            val bundledDigest = sha256(executable)
-            val installedDigest = sha256(Path.of(BYEDPI_RUNTIME))
-            require(bundledDigest == installedDigest) {
-                "Installed ByeDPI runtime does not match the bundled build"
-            }
-        }
-
         private fun sha256(path: Path): String {
             val digest = MessageDigest.getInstance("SHA-256")
             Files.newInputStream(path).use { input ->
@@ -143,13 +147,28 @@ internal class LinuxByeDpiProcessLauncher : ByeDpiProcessLauncher {
     }
 }
 
+internal interface LinuxByeDpiHelper {
+    fun cancelPendingStart(timeoutMillis: Long): Boolean
+
+    fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease
+}
+
+private object SystemLinuxByeDpiHelper : LinuxByeDpiHelper {
+    override fun cancelPendingStart(timeoutMillis: Long): Boolean =
+        LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("byedpi"), timeoutMillis)
+
+    override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease =
+        LinuxHelperSessionBroker.start(leaseId, payload, timeoutMillis)
+}
+
 private class LinuxManagedByeDpiProcess(
     private val lease: LinuxHelperSessionLease,
     override val pid: Long,
+    private val processAlive: (Long) -> Boolean,
 ) : ByeDpiManagedProcess {
     override val exitSignal = lease.exitSignal
 
-    override fun isAlive(): Boolean = !exitSignal.isDone && LinuxByeDpiProcessLauncher.isProcessAlive(pid)
+    override fun isAlive(): Boolean = !exitSignal.isDone && processAlive(pid)
 
     override fun drainOutputWithoutLogging() = Unit
 

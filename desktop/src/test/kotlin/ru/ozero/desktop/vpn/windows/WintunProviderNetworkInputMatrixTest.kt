@@ -32,6 +32,8 @@ class WintunProviderNetworkInputMatrixTest {
             "fe80::1%12/64",
             "[2001:db8::1]/64",
             "2001:db8:::1/64",
+            ":2001:db8::1/64",
+            "2001:db8::1:/64",
         ).forEach { cidr ->
             assertThrows(IllegalArgumentException::class.java) {
                 provider().open(TunnelOptions(addresses = listOf(cidr)))

@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -63,13 +64,15 @@ class DesktopAppConnectGuidanceTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                setContent { fixture.Content(settingsScrollState = settingsScroll) }
                 settle()
                 mainClock.advanceTimeBy(10_000)
                 waitForIdle()
 
                 openSettings()
-                scrollTo(onNodeWithText("Автоподключение не выполнено: настройте выбранный движок и его профиль."))
+                scrollToEnd(settingsScroll)
+                onNodeWithText("Автоподключение не выполнено: настройте выбранный движок и его профиль.")
                     .assertIsDisplayed()
                 assertEquals(true, preferencesStore.load().autoConnect)
                 assertEquals(listOf("OPERA"), preferencesStore.load().engineAutoPriority)
@@ -113,5 +116,11 @@ class DesktopAppConnectGuidanceTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }

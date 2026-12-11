@@ -209,9 +209,9 @@ object ByeDpiDesktopArguments {
         ValueKind.POSITION -> POSITION.matches(value)
         ValueKind.ROUND -> ROUND.matches(value)
         ValueKind.DOMAIN -> isDomain(value)
-        ValueKind.AUTO_EVENTS -> hasOnlyCharacters(value, "trs,nc")
-        ValueKind.PROTOCOLS -> hasOnlyCharacters(value, "thui,")
-        ValueKind.HTTP_MODIFIERS -> hasOnlyCharacters(value, "hdr,")
+        ValueKind.AUTO_EVENTS -> hasCommaSeparatedCharacters(value, "trsnc")
+        ValueKind.PROTOCOLS -> hasCommaSeparatedCharacters(value, "thui")
+        ValueKind.HTTP_MODIFIERS -> hasCommaSeparatedCharacters(value, "hdr")
         ValueKind.INLINE_FAKE_DATA -> isInlineValue(value) { it.code in VISIBLE_ASCII }
         ValueKind.INLINE_HOSTS -> isInlineValue(value) { it.isLetterOrDigit() || it in ".- " }
         ValueKind.INLINE_IPSET -> isInlineValue(value) { it.isLetterOrDigit() || it in ".,:/ " }
@@ -223,8 +223,9 @@ object ByeDpiDesktopArguments {
     private fun integerInRange(value: String, range: IntRange): Boolean =
         value.toIntOrNull()?.let(range::contains) == true
 
-    private fun hasOnlyCharacters(value: String, allowed: String): Boolean =
-        value.isNotEmpty() && value.all { it in allowed }
+    private fun hasCommaSeparatedCharacters(value: String, allowed: String): Boolean =
+        value.isNotEmpty() && !value.startsWith(',') && ",," !in value &&
+            value.split(',').dropLastWhile(String::isEmpty).all { group -> group.all { it in allowed } }
 
     private fun isInlineValue(value: String, isAllowed: (Char) -> Boolean): Boolean {
         if (!value.startsWith(':')) return false

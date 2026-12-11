@@ -1,8 +1,10 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -41,6 +43,7 @@ class LinuxHelperSessionBrokerEventProtocolTest {
             exitEvent(uuid(), 1).put("extra", "field"),
             exitEvent(uuid(), 256),
             JSONObject().put("event", "exit").put("leaseId", uuid()).put("exitCode", "1"),
+            JSONObject().put("event", "exit").put("leaseId", uuid()).put("exitCode", 1.5),
         )
 
         invalidEvents.forEach { invalidEvent ->
@@ -83,6 +86,60 @@ class LinuxHelperSessionBrokerEventProtocolTest {
             } finally {
                 client.close()
             }
+        }
+    }
+
+    @Test
+    fun `lease exit event before readiness fails startup without sending a lease request`() {
+        val verifiedAuthorization = CountDownLatch(1)
+        val process = FakeBrokerProcess(sendReady = false)
+        val failure = AtomicReference<Throwable?>()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { verifiedAuthorization.countDown(); 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            shutdownTimeoutMillis = 100,
+        )
+        val start = Thread {
+            runCatching { client.start(uuid(), JSONObject().put("mode", "hev")) }
+                .onFailure(failure::set)
+        }.apply {
+            isDaemon = true
+            start()
+        }
+
+        try {
+            assertTrue(verifiedAuthorization.await(2, TimeUnit.SECONDS))
+            process.send(exitEvent(uuid(), 0))
+            start.join(2_000)
+
+            assertFalse(start.isAlive)
+            assertTrue(failure.get() is LinuxHelperBrokerException)
+            assertTrue(failure.get()?.message.orEmpty().contains("exit event before readiness"))
+            assertEquals(0, process.requestCount.get())
+        } finally {
+            process.destroy()
+            client.close()
+            start.join(1_000)
+        }
+    }
+
+    @Test
+    fun `child exit after readiness fails active lease with the process status`() {
+        val process = FakeBrokerProcess(shutdownExitCode = 23)
+        val client = newClient(process)
+        try {
+            val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+            process.destroy()
+
+            val failure = assertThrows(ExecutionException::class.java) {
+                lease.exitSignal.get(2, TimeUnit.SECONDS)
+            }
+            assertTrue(failure.cause is LinuxHelperBrokerException)
+            assertTrue(failure.cause?.message.orEmpty().contains("exited with status 23"))
+        } finally {
+            runCatching(client::close)
         }
     }
 

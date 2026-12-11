@@ -1,0 +1,144 @@
+package ru.ozero.app.ui.urnetwork
+
+import android.app.Application
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertCountEquals
+import androidx.compose.ui.test.assertDoesNotExist
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.junit4.createComposeRule
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import androidx.test.core.app.ApplicationProvider
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.app.ui.utils.formatBytes
+import ru.ozero.engineurnetwork.UrnetworkSdkBridge.SubscriptionBalanceSnapshot
+import kotlin.test.assertEquals
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h900dp")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class UrnetworkBalanceCardComposeMatrixTest {
+    @get:Rule val composeRule = createComposeRule()
+
+    @Test
+    fun `error empty and zero snapshot states choose the right card content`() {
+        val state = mutableStateOf(UrnetworkBalanceState.INITIAL)
+        composeRule.setContent { OzeroTheme { UrnetworkBalanceCard(state.value) } }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val emptyLabel = app.getString(R.string.urnetwork_balance_empty)
+        val availableLabel = app.getString(R.string.urnetwork_balance_available)
+        val usedLabel = app.getString(R.string.urnetwork_balance_used)
+        val dailyLabel = app.getString(R.string.urnetwork_daily_allocation)
+        val pendingLabel = app.getString(R.string.urnetwork_balance_pending)
+
+        composeRule.onNodeWithText(emptyLabel).assertIsDisplayed()
+        composeRule.runOnIdle { state.value = UrnetworkBalanceState(null, isLoading = true, lastError = "offline") }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_balance_error, "offline")).assertIsDisplayed()
+        composeRule.onNodeWithText(emptyLabel).assertDoesNotExist()
+        composeRule.runOnIdle {
+            state.value = UrnetworkBalanceState(
+                snapshot = SubscriptionBalanceSnapshot(5L, 0L, 5L, 0L, null, null),
+                isLoading = false,
+                lastError = "stale",
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_balance_error, "stale")).assertIsDisplayed()
+        composeRule.onNodeWithText(availableLabel).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            state.value = UrnetworkBalanceState(
+                snapshot = SubscriptionBalanceSnapshot(0L, 0L, -10L, 0L, null, null),
+                isLoading = false,
+                lastError = null,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText(emptyLabel).assertDoesNotExist()
+        composeRule.onAllNodesWithText(availableLabel).assertCountEquals(2)
+        composeRule.onAllNodesWithText(usedLabel).assertCountEquals(2)
+        composeRule.onNodeWithText(dailyLabel).assertIsDisplayed()
+        composeRule.onAllNodesWithText(formatBytes(0L)).assertCountEquals(3)
+        composeRule.onAllNodesWithText(pendingLabel).assertCountEquals(1)
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertDoesNotExist()
+    }
+
+    @Test
+    fun `balance details matrix shows positive traffic segments pending row and optional bonus rows`() {
+        val state = mutableStateOf(UrnetworkBalanceState.INITIAL)
+        composeRule.setContent { OzeroTheme { UrnetworkBalanceCard(state.value) } }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val gib = 1024L * 1024L * 1024L
+        val snapshot = SubscriptionBalanceSnapshot(
+            balanceBytes = gib,
+            pendingBytes = gib / 4,
+            startBalanceBytes = 3 * gib,
+            usedBytes = 2 * gib,
+            plan = "fixture",
+            store = "fixture",
+        )
+
+        composeRule.runOnIdle {
+            state.value = UrnetworkBalanceState(
+                snapshot = snapshot,
+                isLoading = false,
+                lastError = null,
+            )
+        }
+        composeRule.waitForIdle()
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_balance_available)).assertCountEquals(2)
+        composeRule.onNodeWithText(formatBytes(gib)).assertIsDisplayed()
+        composeRule.onAllNodesWithText(app.getString(R.string.urnetwork_balance_pending)).assertCountEquals(2)
+        composeRule.onNodeWithText(formatBytes(gib / 4)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(2 * gib)).assertIsDisplayed()
+        composeRule.onNodeWithText(formatBytes(3 * gib)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 0.0)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertDoesNotExist()
+
+        composeRule.runOnIdle {
+            state.value = UrnetworkBalanceState(
+                snapshot = snapshot,
+                isLoading = false,
+                lastError = null,
+                meanReliabilityWeight = 2.0,
+                totalReferrals = 3L,
+            )
+        }
+        composeRule.waitForIdle()
+        val cappedBonusBytes = 100L * gib
+        composeRule.onNodeWithText(formatBytes(gib + cappedBonusBytes)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 200.0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_bonus, 100.0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 3L)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referral_bonus, 90L)).assertIsDisplayed()
+    }
+
+    @Test
+    fun `reliability only metrics branch preserves an empty referrals row`() {
+        val state = mutableStateOf(
+            UrnetworkBalanceState(
+                snapshot = SubscriptionBalanceSnapshot(100L, 0L, 100L, 0L, null, null),
+                isLoading = false,
+                lastError = null,
+                meanReliabilityWeight = 0.25,
+                totalReferrals = 0L,
+            ),
+        )
+        composeRule.setContent { OzeroTheme { UrnetworkBalanceCard(state.value) } }
+        val app = ApplicationProvider.getApplicationContext<Application>()
+
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_label, 25.0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_reliability_bonus, 25.0)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referrals_label, 0L)).assertDoesNotExist()
+        composeRule.onNodeWithText(app.getString(R.string.urnetwork_referral_bonus, 0L)).assertDoesNotExist()
+        assertEquals(25L * 1024L * 1024L * 1024L + 100L, state.value.availableBytes)
+    }
+}

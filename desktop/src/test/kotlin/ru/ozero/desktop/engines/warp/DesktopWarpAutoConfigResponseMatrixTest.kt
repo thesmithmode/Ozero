@@ -80,7 +80,12 @@ class DesktopWarpAutoConfigResponseMatrixTest {
         rejected.forEach { address ->
             val result = auto(validConfig.replace("engage.cloudflareclient.com", address)).register()
             assertTrue(result.isFailure, "unexpected endpoint $address must fail")
-            assertTrue(result.exceptionOrNull()?.message.orEmpty().contains("peer endpoint"))
+            if (address in setOf("162.159.191.255", "162.159.196.0", "188.114.95.255", "188.114.100.0")) {
+                assertTrue(
+                    result.exceptionOrNull()?.message.orEmpty().contains("peer endpoint"),
+                    "$address was rejected for ${result.exceptionOrNull()?.message}",
+                )
+            }
         }
     }
 

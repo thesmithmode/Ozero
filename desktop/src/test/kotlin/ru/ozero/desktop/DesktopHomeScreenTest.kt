@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -342,6 +343,53 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("WARP · Travel · Узел отвечает · ↓ 1.5 KB · ↑ 2.0 KB").assertIsDisplayed()
     }
+
+    @Test
+    fun `home action and error presentation matrix covers secondary session and combined errors`() =
+        runComposeUiTest {
+            val actions = mutableListOf<String>()
+            setContent {
+                home(
+                    otherSessionActive = true,
+                    otherSessionLabel = "Другой движок",
+                    otherSessionState = DesktopVpnController.State.VERIFIED,
+                    onDisconnectOther = { actions += "disconnect-other" },
+                )
+            }
+
+            // The wide layout has its own power-disc dispatch path for an idle primary session.
+            onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
+            assertEquals(listOf("disconnect-other"), actions)
+
+            setContent {
+                home(
+                    appMode = DesktopAppMode.EXPERT,
+                    profileError = "Profile problem",
+                    errorMessage = "Connection problem",
+                    warpErrorMessage = "WARP problem",
+                    showSwitchEngine = true,
+                    onConnect = { actions += "switch" },
+                )
+            }
+
+            onNodeWithText("Переключить движок").assertIsDisplayed().performClick()
+            onNodeWithText("Подробнее (3)").assertIsDisplayed().performClick()
+            onNodeWithText("Сообщение об ошибке").assertIsDisplayed()
+            // Detail rows live in a LazyColumn inside AlertDialog; inspect their semantics directly
+            // instead of requiring every row to be laid out in the visible viewport at once. The
+            // first matching text is also present on the card behind the dialog, so select its
+            // second semantics match, which belongs to the dialog row.
+            onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(3)
+            onAllNodesWithText("Profile problem", useUnmergedTree = true)[1].assertExists()
+            onNodeWithText("Connection problem", useUnmergedTree = true).assertExists()
+            onNodeWithText("WARP problem", useUnmergedTree = true).assertExists()
+            onNodeWithText("Закрыть").performClick()
+
+            onNodeWithText("Скрыть").performClick()
+            onNodeWithText("Connection problem").assertIsDisplayed()
+            onNodeWithText("Подробнее (2)").assertIsDisplayed()
+            assertEquals(listOf("disconnect-other", "switch"), actions)
+        }
 
     @Test
     fun `other engine shutdown shows disconnecting while its operation is pending`() = runComposeUiTest {
@@ -703,6 +751,7 @@ class DesktopHomeScreenTest {
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
         compact: Boolean = false,
+        showSwitchEngine: Boolean = false,
         otherSessionActive: Boolean = false,
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
@@ -761,7 +810,7 @@ class DesktopHomeScreenTest {
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
                             engineIdsNeedingConfiguration = unconfiguredEngineFixture.engineIdsNeedingConfiguration,
-                            showSwitchEngine = false,
+                            showSwitchEngine = showSwitchEngine,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,
                         showCancelConnect = showCancelConnect,

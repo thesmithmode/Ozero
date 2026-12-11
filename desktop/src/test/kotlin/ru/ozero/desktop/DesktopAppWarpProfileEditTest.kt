@@ -1,13 +1,16 @@
 package ru.ozero.desktop
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -31,6 +34,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppWarpProfileEditTest {
@@ -69,13 +73,24 @@ class DesktopAppWarpProfileEditTest {
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
-                setContent { fixture.Content() }
+                val settingsScroll = ScrollState(0)
+                val warpScroll = ScrollState(0)
+                setContent {
+                    fixture.Content(
+                        settingsScrollState = settingsScroll,
+                        warpSettingsScrollState = warpScroll,
+                    )
+                }
                 settle()
-                openWarpSettings()
+                openWarpSettings(settingsScroll)
 
+                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("invalid")
+                val initialMtu = onNode(hasSetTextAction() and hasText("1280"))
+                scrollToWarpTarget(warpScroll, initialMtu)
+                initialMtu.performTextReplacement("invalid")
+                scrollToWarpTarget(warpScroll, onNodeWithText("Сохранить"))
                 onNodeWithText("Сохранить").performClick()
                 settle()
                 onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
@@ -85,16 +100,23 @@ class DesktopAppWarpProfileEditTest {
                 settle()
                 onNodeWithText("Проверьте поля профиля WARP и повторите сохранение.").assertExists()
 
+                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
+                val retryMtu = onNode(hasSetTextAction() and hasText("1280"))
+                scrollToWarpTarget(warpScroll, retryMtu)
+                retryMtu.performTextReplacement("1360")
+                scrollToWarpTarget(warpScroll, onNodeWithText("Сохранить"))
                 onNodeWithText("Сохранить").performClick()
                 settle()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
 
+                scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                onNode(hasSetTextAction() and hasText("1360")).performTextReplacement("1400")
+                val cancelMtu = onNode(hasSetTextAction() and hasText("1360"))
+                scrollToWarpTarget(warpScroll, cancelMtu)
+                cancelMtu.performTextReplacement("1400")
                 onNodeWithText("Отмена").performClick()
                 settle()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
@@ -102,13 +124,21 @@ class DesktopAppWarpProfileEditTest {
         }
     }
 
-    private fun ComposeUiTest.openWarpSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and !isSelectable())
+    private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {
+        onAllNodesWithText("Настройки").filterToOne(hasClickAction() and isSelectable())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        onAllNodesWithText("WARP").filterToOne(isSelectable())
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.WARP)
+        onNodeWithTag(DesktopSettingsNavTestTags.WARP).assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
+    }
+
+    private fun ComposeUiTest.scrollToWarpTarget(
+        scrollState: ScrollState,
+        target: androidx.compose.ui.test.SemanticsNodeInteraction,
+    ) {
+        scrollToTarget(scrollState, DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG, target)
     }
 
     private fun ComposeUiTest.settle() {

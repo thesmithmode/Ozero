@@ -781,7 +781,7 @@ private fun PowerDiscState.toBackgroundState(): OzeroBackgroundState = when (thi
 }
 
 @Composable
-private fun IpInfoCard(
+internal fun IpInfoCard(
     state: IpInfoState,
     onRefresh: () -> Unit,
     modifier: Modifier = Modifier,

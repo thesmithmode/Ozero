@@ -66,12 +66,13 @@ class DesktopAppAppearancePreferenceTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                val settingsScrollState = ScrollState(0)
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(settingsScrollState = ScrollState(0)) }
+                setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
                 openSettings()
+                scrollToEnd(settingsScrollState)
                 val lightChoice = onAllNodesWithText("Светлая").filterToOne(isSelectable())
-                scrollTo(lightChoice)
                 lightChoice.performClick()
                 settle()
                 assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
@@ -86,12 +87,13 @@ class DesktopAppAppearancePreferenceTest {
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
+                val settingsScrollState = ScrollState(0)
                 mainClock.autoAdvance = false
-                setContent { fixture.Content(settingsScrollState = ScrollState(0)) }
+                setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
                 openSettings()
+                scrollToEnd(settingsScrollState)
                 val lightChoice = onAllNodesWithText("Светлая").filterToOne(isSelectable())
-                scrollTo(lightChoice)
                 lightChoice.assertIsSelected()
                 assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
                 assertEquals("fr-CA", preferencesStore.load().languageTag)
@@ -100,12 +102,11 @@ class DesktopAppAppearancePreferenceTest {
                 try {
                     Files.writeString(settingsDirectory, "blocked preferences directory")
                     val darkChoice = onAllNodesWithText("Тёмная").filterToOne(isSelectable())
-                    scrollTo(darkChoice)
                     darkChoice.performClick()
                     settle()
                     onAllNodesWithText("Светлая").filterToOne(isSelectable()).assertIsSelected()
                     val error = onNodeWithText("Не удалось сохранить тему оформления.")
-                    scrollTo(error)
+                    scrollToEnd(settingsScrollState)
                     error.assertIsDisplayed()
                     assertArrayEquals(
                         savedLightBytes,
@@ -131,6 +132,11 @@ class DesktopAppAppearancePreferenceTest {
 
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
-        waitForIdle()
+    }
+
+    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
+        mainClock.advanceTimeBy(100)
+        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        mainClock.advanceTimeBy(100)
     }
 }
