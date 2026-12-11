@@ -21,13 +21,13 @@ class DesktopLogRetentionPrivacyMatrixTest {
     @Test
     fun `append bounds component and message after sanitizing`() {
         val store = DesktopLogStore(directory.resolve("desktop.log"), fixedClock())
-        val component = ("component\n" + "C".repeat(60))
+        val component = ("component\n" + "界".repeat(60))
         val message = "界".repeat(3_000)
 
         store.append(DesktopLogStore.Level.ERROR, component, message)
 
         val entry = store.readRecent().single()
-        assertTrue(entry.contains("ERROR [component " + "C".repeat(38) + "]"))
+        assertTrue(entry.contains("ERROR [component " + "界".repeat(38) + "]"))
         assertEquals(2_048, entry.substringAfter("] ").length)
         assertEquals("界".repeat(2_048), entry.substringAfter("] "))
         assertTrue(Files.size(store.location()) < DesktopLogStore.MAX_FILE_SIZE_BYTES)

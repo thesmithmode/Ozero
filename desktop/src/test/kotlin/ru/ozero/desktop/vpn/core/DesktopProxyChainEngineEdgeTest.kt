@@ -27,7 +27,8 @@ class DesktopProxyChainEngineEdgeTest {
             .getJSONArray("outbounds")
 
         assertEquals("ozero-chain-upstream", outbounds.getJSONObject(0).getString("detour"))
-        (1..7).forEach { index -> assertFalse(outbounds.getJSONObject(index).has("detour")) }
+        (1..6).forEach { index -> assertFalse(outbounds.getJSONObject(index).has("detour")) }
+        assertEquals("existing", outbounds.getJSONObject(7).getString("detour"))
         assertEquals("ozero-chain-upstream", outbounds.getJSONObject(8).getString("tag"))
         assertEquals("::1", outbounds.getJSONObject(8).getString("server"))
         assertEquals(65535, outbounds.getJSONObject(8).getInt("server_port"))
