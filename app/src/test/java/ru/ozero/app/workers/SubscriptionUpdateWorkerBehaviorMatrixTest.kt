@@ -38,8 +38,12 @@ class SubscriptionUpdateWorkerBehaviorMatrixTest {
             val dao = mockk<SubscriptionGroupDao>()
             val updater = mockk<RawUpdater>()
             coEvery { dao.getAll() } returns listOf(group)
-            coEvery { updater.refresh(group) } returns case.failure?.let { Result.failure<Int>(it) }
-                ?: Result.success(1)
+            val refreshResult: Result<Int> = if (case.failure == null) {
+                Result.success(1)
+            } else {
+                Result.failure(case.failure)
+            }
+            coEvery { updater.refresh(group) } returns refreshResult
 
             val result = worker(dao, updater).doWork()
 
