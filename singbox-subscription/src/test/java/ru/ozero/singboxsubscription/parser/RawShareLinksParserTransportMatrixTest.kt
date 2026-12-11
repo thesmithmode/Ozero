@@ -8,6 +8,17 @@ import kotlin.test.assertEquals
 
 class RawShareLinksParserTransportMatrixTest {
     @Test
+    fun `space and tab delimiters separate inline share links while preserving names`() {
+        val first = "trojan://one@first.example:443#First"
+        val second = "trojan://two@second.example:443#Second"
+        for (separator in listOf(" ", "\t")) {
+            val beans = RawShareLinksParser.parse(first + separator + second)
+            assertEquals(listOf("First", "Second"), beans.map { it.name })
+            assertEquals(listOf("first.example", "second.example"), beans.map { it.serverAddress })
+        }
+    }
+
+    @Test
     fun `sing-box transport host variants preserve array values and header precedence`() {
         val cases = listOf(
             TransportCase("string host", "edge.example.com", null, "edge.example.com"),
