@@ -1,0 +1,119 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import java.io.IOException
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
+    @Test
+    fun `switching to FPTN releases WARP before starting egress and failed startup can be disconnected`() {
+        saveLocalFptnToken()
+        val warp = DesktopWarpConnection()
+        val fptn = FptnDesktopConnection()
+        val events = CopyOnWriteArrayList<String>()
+        warp.startupOutcomeProvider = { _, _ ->
+            DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { events += "warp closed" })
+        }
+        fptn.runnerStarterForTests = { _, server, _, _, mode ->
+            events += "${server.host}:$mode"
+            throw IOException("FPTN authentication failed")
+        }
+        val fixture = DesktopAppTestFixture(home, warpConnection = warp, fptnConnection = fptn)
+        app(SettingsDestination.Fptn, fixture) {
+            val slot = localWarpSlot("Switch")
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                warp.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
+            )
+            awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ACTIVE_UNVERIFIED" in it } }
+            click("Подключить FPTN")
+            awaitMessage("Не удалось запустить FPTN.")
+            assertEquals(listOf("warp closed", "node.example:EGRESS_ONLY"), events.toList())
+            assertFalse(warp.snapshot().sessionPresent)
+            assertEquals(DesktopWarpConnection.State.STOPPED, warp.snapshot().state)
+            assertEquals(DesktopVpnController.State.FAILED, fptn.snapshot().state)
+            awaitMessage("Проверьте токен и выбранный сервер FPTN.")
+            click("Отключить FPTN")
+            awaitMessage("Подключить FPTN")
+            awaitState { fptn.snapshot().state == DesktopVpnController.State.STOPPED && !fptn.snapshot().operationPending }
+            settle()
+            onNodeWithText("Подключить FPTN").assertIsEnabled()
+        }
+    }
+
+    @Test
+    fun `home cancellation releases pending FPTN startup and a new attempt has independent errors`() {
+        saveLocalFptnToken()
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "FPTN"),
+        )
+        val fptn = FptnDesktopConnection()
+        val release = CountDownLatch(1)
+        val starts = AtomicInteger()
+        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+            if (starts.incrementAndGet() == 1) check(release.await(15, TimeUnit.SECONDS))
+            throw IOException("FPTN server could not be reached")
+        }
+        app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) { fixture ->
+            try {
+                click(onNodeWithContentDescription("Подключить VPN"))
+                awaitState { starts.get() == 1 }
+                click(onNodeWithContentDescription("Отменить подключение"))
+            } finally {
+                release.countDown()
+            }
+            awaitState {
+                !fptn.snapshot().operationPending &&
+                    onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1
+            }
+            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+            assertEquals(null, fptn.snapshot().diagnosticFailure)
+            click(onNodeWithContentDescription("Подключить VPN"))
+            awaitState { fixture.logStore.readRecent().any { "Не удалось запустить FPTN." in it } }
+            assertEquals(2, starts.get())
+            assertEquals(DesktopVpnController.State.FAILED, fptn.snapshot().state)
+            assertTrue(fptn.snapshot().diagnosticFailure is IOException)
+        }
+    }
+
+    @Test
+    fun `a missing subscription chain node stops manual startup before any tunnel is created`() {
+        val group = cachedSource("Primary")
+        DesktopSubscriptionStore().save(listOf(group))
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "singbox",
+            manualEngineId = "SINGBOX",
+            selectedServerId = "sb-${group.profiles.first().id}",
+            singboxChainProfileIds = listOf("0".repeat(64)),
+        )
+        DesktopPreferencesStore().save(preferences)
+        app { fixture ->
+            click(onNodeWithContentDescription("Подключить VPN"))
+            awaitState {
+                fixture.logStore.readRecent().any { "один из узлов цепочки больше недоступен" in it }
+            }
+            assertEquals(DesktopVpnController.State.STOPPED, fixture.connection.snapshot().state)
+            assertEquals(preferences, DesktopPreferencesStore().load())
+            assertEquals(listOf(group), DesktopSubscriptionStore().load())
+        }
+    }
+}
