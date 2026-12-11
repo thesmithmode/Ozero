@@ -46,6 +46,23 @@ val excludedClasses = listOf(
 )
 
 if (isAndroid) {
+    // AGP 8.7 compiles Java and Kotlin into separate variant output directories.
+    // The old transformDebugClassesWithAsm/dirs location is not populated by
+    // testDebugUnitTest in every module, which can make JaCoCo silently report
+    // an empty bundle.
+    val androidMainClassDirectories = files(
+        layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
+        layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
+    ).asFileTree.matching { exclude(excludedClasses) }
+
+    fun requireAndroidMainClasses() {
+        val classFiles = androidMainClassDirectories.matching { include("**/*.class") }.files
+        check(classFiles.isNotEmpty()) {
+            "JaCoCo found no debug main class files in ${androidMainClassDirectories.files}; " +
+                "refusing to report or verify empty coverage for ${project.path}"
+        }
+    }
+
     tasks.withType<Test>().configureEach {
         extensions.configure<JacocoTaskExtension> {
             isIncludeNoLocationClasses = true
@@ -63,12 +80,10 @@ if (isAndroid) {
         sourceDirectories.setFrom(
             layout.projectDirectory.files("src/main/java", "src/main/kotlin")
         )
-        classDirectories.setFrom(
-            layout.buildDirectory
-                .dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
-                .map { it.asFileTree.matching { exclude(excludedClasses) } }
-        )
+        classDirectories.setFrom(androidMainClassDirectories)
         executionData.setFrom(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+
+        doFirst { requireAndroidMainClasses() }
 
         reports {
             html.required.set(true)
@@ -85,12 +100,10 @@ if (isAndroid) {
         sourceDirectories.setFrom(
             layout.projectDirectory.files("src/main/java", "src/main/kotlin")
         )
-        classDirectories.setFrom(
-            layout.buildDirectory
-                .dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
-                .map { it.asFileTree.matching { exclude(excludedClasses) } }
-        )
+        classDirectories.setFrom(androidMainClassDirectories)
         executionData.setFrom(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+
+        doFirst { requireAndroidMainClasses() }
 
         violationRules {
             rule {
