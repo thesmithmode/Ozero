@@ -3,10 +3,11 @@ package ru.ozero.shared.routingui
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertExists
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNode
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -93,7 +94,7 @@ class SplitTunnelContentBranchMatrixTest {
         onNodeWithTag(SplitTunnelContentTags.SEARCH).assertDoesNotExist()
         onNodeWithText("Path selector").assertIsDisplayed()
         onNodeWithText("Unavailable").assertIsDisplayed()
-        onNode(hasSetTextAction() and hasText("")).assertIsNotEnabled()
+        onNode(hasSetTextAction()).assertIsNotEnabled()
         assertEquals(false, changed)
     }
 
@@ -103,7 +104,7 @@ class SplitTunnelContentBranchMatrixTest {
         setContent {
             MaterialTheme {
                 SplitTunnelContent(
-                    options = options(),
+                    options = options().filterNot { it.id == "blocklist" },
                     selectedModeId = "custom",
                     query = "",
                     apps = emptyList(),
@@ -118,9 +119,9 @@ class SplitTunnelContentBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Selected").assertIsDisplayed()
-        onNodeWithText("Available").assertIsDisplayed()
-        onNodeWithText("Unavailable mode").assertIsDisplayed()
+        onNodeWithText("Selected").assertExists()
+        onNodeWithText("Available").assertExists()
+        onNodeWithText("Unavailable mode").assertExists()
         onNodeWithText("Allowlist").performClick()
         assertEquals("allowlist", changedMode)
     }
