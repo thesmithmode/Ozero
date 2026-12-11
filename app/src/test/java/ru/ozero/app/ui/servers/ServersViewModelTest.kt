@@ -52,7 +52,27 @@ class ServersViewModelTest {
     }
 
     @Test
+    fun `starts Loading before server source emits`() {
+        assertIs<ServersUiState.Loading>(viewModel.uiState.value)
+    }
+
+    @Test
     fun `empty servers gives Empty state`() = runTest {
+        advanceUntilIdle()
+        assertIs<ServersUiState.Empty>(viewModel.uiState.value)
+    }
+
+    @Test
+    fun `state transitions between empty content and empty as server list changes`() = runTest {
+        advanceUntilIdle()
+        assertIs<ServersUiState.Empty>(viewModel.uiState.value)
+
+        dao.emit(sample)
+        advanceUntilIdle()
+        val content = assertIs<ServersUiState.Content>(viewModel.uiState.value)
+        assertEquals(sample, content.servers)
+
+        dao.emit(emptyList())
         advanceUntilIdle()
         assertIs<ServersUiState.Empty>(viewModel.uiState.value)
     }
