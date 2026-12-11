@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -42,6 +43,7 @@ class DesktopBackupScreenTest {
             }
         }
 
+        onNodeWithTag("desktop-backup-progress").assertIsDisplayed()
         onNodeWithText("Обработка резервной копии…").assertIsDisplayed().assertIsNotEnabled()
         onNodeWithText("Импортировать настройки из зашифрованной копии").assertIsNotEnabled()
         runOnIdle { assertEquals(emptyList<String>(), actions) }
@@ -50,6 +52,7 @@ class DesktopBackupScreenTest {
         message = "Не удалось открыть копию. Проверьте пароль и повторите попытку."
         waitForIdle()
 
+        onNodeWithTag("desktop-backup-progress").assertDoesNotExist()
         onNodeWithText("Не удалось открыть копию. Проверьте пароль и повторите попытку.")
             .assertIsDisplayed()
         onNodeWithText("Экспортировать настройки в зашифрованную копию")

@@ -9,6 +9,7 @@ import ru.ozero.enginewarp.WarpIniBuilder
 /** LocalSystem-only WARP adapter. The client supplies profile data, never an executable, path, or command. */
 internal class WindowsWarpTunnelServiceBackend(
     private val provider: WindowsAmneziaWarpSessionProvider = WindowsAmneziaWarpSessionProvider(),
+    private val handshake: WindowsWarpHandshake = WindowsWarpHandshake(),
 ) : WindowsWarpTunnelBackend {
     override fun validateAndBuildPlan(
         configIni: String,
@@ -41,6 +42,9 @@ internal class WindowsWarpTunnelServiceBackend(
             ?: throw IllegalArgumentException("The WARP profile is invalid")
         return provider.installServiceTunnel(WarpIniBuilder.build(config), tunnelName)
     }
+
+    override fun awaitHandshake(tunnelName: String, installedAt: Long): Boolean =
+        handshake.await(tunnelName, installedAt)
 
     override fun recover(tunnelName: String) = provider.recoverServiceTunnel(tunnelName)
 

@@ -58,6 +58,8 @@ class UrnetworkDesktopSettingsScreenTest {
 
             onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
             onNodeWithText("Условия URnetwork").assertIsDisplayed()
+            onNodeWithText("Отмена").performClick()
+            onNodeWithText("Не удалось сохранить подтверждение условий.").assertDoesNotExist()
             runOnIdle { assertEquals(1, acceptanceAttempts) }
         }
 
@@ -111,6 +113,7 @@ class UrnetworkDesktopSettingsScreenTest {
             }
         }
 
+        onNodeWithText("URnetwork").assertDoesNotExist()
         onNodeWithText("Встроенный runtime доступен на Windows и Linux x64.").assertExists()
         onNodeWithText("Сеанс: подключён, сквозной трафик не подтверждён")
             .assertExists()

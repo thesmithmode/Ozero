@@ -8,9 +8,14 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -19,6 +24,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import java.io.IOException
@@ -184,6 +190,7 @@ internal class DesktopByeDpiSettingsStore(
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DesktopByeDpiSettingsEditor(
     settings: DesktopByeDpiSettings,
@@ -200,51 +207,52 @@ fun DesktopByeDpiSettingsEditor(
     }
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     Column(
-        modifier.fillMaxWidth().padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp),
+        modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
-        Text("Режим настройки")
-        Column(Modifier.selectableGroup()) {
-            listOf(false to "Простой", true to "Командная строка").forEach { (isCommandLine, label) ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = commandLineMode == isCommandLine,
-                            enabled = enabled,
-                            role = Role.RadioButton,
-                            onClick = {
-                                commandLineMode = isCommandLine
-                                validationError = null
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+        Text("Режим настройки", style = MaterialTheme.typography.titleSmall)
+        SingleChoiceSegmentedButtonRow(
+            modifier = Modifier.fillMaxWidth().testTag("byedpi_mode_segmented"),
+        ) {
+            listOf("Простой", "Командная строка").forEachIndexed { index, label ->
+                val isCommandLine = index == 1
+                val tag = if (isCommandLine) "byedpi_mode_cmd_segment" else "byedpi_mode_ui_segment"
+                SegmentedButton(
+                    selected = commandLineMode == isCommandLine,
+                    enabled = enabled,
+                    onClick = {
+                        commandLineMode = isCommandLine
+                        validationError = null
+                    },
+                    shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
+                    modifier = Modifier.testTag(tag),
                 ) {
-                    RadioButton(
-                        selected = commandLineMode == isCommandLine,
-                        onClick = null,
-                        enabled = enabled,
-                    )
                     Text(label)
                 }
             }
         }
         if (commandLineMode) {
-            Text("Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.")
+            Text(
+                "Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             OutlinedTextField(
                 args,
                 { args = it },
-                Modifier.fillMaxWidth(),
+                Modifier.fillMaxWidth().testTag("byedpi_args_field"),
                 label = { Text("Параметры") },
                 enabled = enabled,
                 singleLine = true,
             )
         } else {
-            Text("Простой режим сохраняет текущие аргументы без изменений.")
+            Text(
+                "Простой режим сохраняет текущие аргументы без изменений.",
+                style = MaterialTheme.typography.bodySmall,
+            )
         }
-        Text("Фильтр hosts")
+        HorizontalDivider()
+        Text("Фильтр hosts", style = MaterialTheme.typography.titleSmall)
         Column(Modifier.selectableGroup()) {
             DesktopByeDpiHostsMode.entries.forEach { option ->
                 Row(
@@ -265,7 +273,9 @@ fun DesktopByeDpiSettingsEditor(
                             DesktopByeDpiHostsMode.DISABLED -> "Выключен"
                             DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
                             DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
-                        }
+                        },
+                        modifier = Modifier.padding(start = 8.dp),
+                        style = MaterialTheme.typography.bodyMedium,
                     )
                 }
             }
@@ -275,7 +285,7 @@ fun DesktopByeDpiSettingsEditor(
             enabled = enabled, minLines = 3,
         )
         (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(onClick = {
+        Button(modifier = Modifier.fillMaxWidth().testTag("byedpi_save_btn"), onClick = {
             runCatching {
                 val candidate =
                     DesktopByeDpiSettings(

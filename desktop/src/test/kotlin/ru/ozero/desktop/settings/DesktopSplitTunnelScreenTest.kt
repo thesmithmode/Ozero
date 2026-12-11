@@ -15,8 +15,8 @@ import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
@@ -61,7 +61,10 @@ class DesktopSplitTunnelScreenTest {
             }
         }
 
-        onNodeWithText("Режимы разделения трафика").assertExists()
+        onNodeWithText("Режимы разделения трафика").assertDoesNotExist()
+        val mode = onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan")
+        val description = onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION)
+        assertTrue(mode.fetchSemanticsNode().boundsInRoot.bottom <= description.fetchSemanticsNode().boundsInRoot.top)
         onNodeWithText("Движок").assertIsDisplayed()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertExists()
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(allDescription)

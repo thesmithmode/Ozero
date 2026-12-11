@@ -16,6 +16,22 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
     private val command = "\"$executable\" /service"
 
     @Test
+    fun `different pipe owner is rejected before opening service process`() {
+        val calls = Calls().apply {
+            binaryPaths += command
+            statuses += status(4, 321)
+        }
+
+        val handle = WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+            serviceName, executable, calls, pipePid = 322,
+        )
+
+        assertNull(handle)
+        assertEquals(listOf("service", "manager"), calls.closedServiceHandles)
+        assertTrue(calls.closedProcessHandles.isEmpty())
+    }
+
+    @Test
     fun `service binary query covers SCM handles config failures and cleanup`() {
         val success = Calls().apply { binaryPaths += command }
         assertEquals(command, WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(serviceName, success))

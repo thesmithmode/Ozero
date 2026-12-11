@@ -234,7 +234,7 @@ class OzeroDesktopAppNavigationTest {
                 for (destination in destinations) {
                     println("navigation: $destination at ${System.currentTimeMillis()}")
                     clickDock("Настройки")
-                    clickText(destination)
+                    clickText(if (destination == "Статистика трафика") "История сессий" else destination)
                     onAllNodesWithText(destination).fetchSemanticsNodes().let {
                         assertTrue(it.isNotEmpty(), "$destination page must render its title")
                     }
