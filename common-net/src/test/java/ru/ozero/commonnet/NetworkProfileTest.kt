@@ -2,39 +2,66 @@ package ru.ozero.commonnet
 
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 
 class NetworkProfileTest {
 
     @Test
-    fun `NONE has stable id and transport`() {
+    fun `NONE has stable id transport and null label`() {
+        assertEquals("none", NetworkProfile.NONE_ID)
         assertEquals("none", NetworkProfile.NONE.id)
         assertEquals(NetworkProfile.Transport.NONE, NetworkProfile.NONE.transport)
+        assertNull(NetworkProfile.NONE.label)
+        assertEquals(NetworkProfile("none", NetworkProfile.Transport.NONE), NetworkProfile.NONE)
     }
 
     @Test
-    fun `equality covers id transport label`() {
-        val a = NetworkProfile(id = "abc", transport = NetworkProfile.Transport.WIFI, label = "Home")
-        val b = NetworkProfile(id = "abc", transport = NetworkProfile.Transport.WIFI, label = "Home")
-        assertEquals(a, b)
+    fun `every transport preserves all fields through construction copy and components`() {
+        NetworkProfile.Transport.entries.forEachIndexed { index, transport ->
+            val id = "network-$index"
+            val label = "Label $index"
+            val profile = NetworkProfile(id, transport, label)
+            val equivalent = NetworkProfile(id, transport, label)
+
+            assertEquals(equivalent, profile, "transport=$transport")
+            assertEquals(equivalent.hashCode(), profile.hashCode(), "transport=$transport")
+            assertEquals(id, profile.component1(), "transport=$transport")
+            assertEquals(transport, profile.component2(), "transport=$transport")
+            assertEquals(label, profile.component3(), "transport=$transport")
+            assertEquals(profile, profile.copy(), "transport=$transport")
+            assertEquals(NetworkProfile(id, transport, null), profile.copy(label = null))
+        }
     }
 
     @Test
-    fun `different id makes profiles unequal`() {
-        val a = NetworkProfile(id = "x", transport = NetworkProfile.Transport.WIFI)
-        val b = NetworkProfile(id = "y", transport = NetworkProfile.Transport.WIFI)
-        assertNotEquals(a, b)
+    fun `equality detects changes to each field`() {
+        val base = NetworkProfile("id", NetworkProfile.Transport.WIFI, "Home")
+        assertNotEquals(base, base.copy(id = "other"))
+        assertNotEquals(base, base.copy(transport = NetworkProfile.Transport.MOBILE))
+        assertNotEquals(base, base.copy(label = "Work"))
+        assertNotEquals(base, null)
+        assertFalse(base.equals("id"))
     }
 
     @Test
-    fun `default label is null`() {
-        val p = NetworkProfile(id = "x", transport = NetworkProfile.Transport.WIFI)
-        assertEquals(null, p.label)
+    fun `empty id and label and null label remain distinct supported values`() {
+        val empty = NetworkProfile("", NetworkProfile.Transport.OTHER, "")
+        val nullLabel = NetworkProfile("", NetworkProfile.Transport.OTHER)
+
+        assertEquals("", empty.id)
+        assertEquals("", empty.label)
+        assertNull(nullLabel.label)
+        assertNotEquals(empty, nullLabel)
+        assertEquals(empty, empty.copy(id = "", label = ""))
     }
 
     @Test
     fun `transport enum exposes all expected values`() {
-        val values = NetworkProfile.Transport.entries.map { it.name }.toSet()
-        assertEquals(setOf("WIFI", "MOBILE", "ETHERNET", "VPN", "OTHER", "NONE"), values)
+        assertEquals(
+            listOf("WIFI", "MOBILE", "ETHERNET", "VPN", "OTHER", "NONE"),
+            NetworkProfile.Transport.entries.map { it.name },
+        )
     }
 }
