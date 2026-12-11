@@ -1,0 +1,110 @@
+package ru.ozero.singboxroom
+
+import androidx.room.Room
+import kotlinx.coroutines.runBlocking
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Before
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.RuntimeEnvironment
+import org.robolectric.annotation.Config
+import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.SubscriptionGroup
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [33])
+class RoomDaoTransactionalEdgeCoverageTest {
+    private lateinit var db: SingboxDatabase
+
+    @Before
+    fun setUp() {
+        db = Room.inMemoryDatabaseBuilder(
+            RuntimeEnvironment.getApplication(),
+            SingboxDatabase::class.java,
+        ).allowMainThreadQueries().build()
+    }
+
+    @After
+    fun tearDown() {
+        db.close()
+    }
+
+    @Test
+    fun `replaceForGroupAndReturnRemovedIds replaces group when refresh contains only new profiles`() = runBlocking {
+        val groupId = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Remote"))
+        val dao = db.proxyProfileDao()
+        val oldIds = listOf(
+            dao.insert(profile(groupId, "Old A")),
+            dao.insert(profile(groupId, "Old B")),
+        ).toSet()
+
+        val removed = dao.replaceForGroupAndReturnRemovedIds(
+            groupId,
+            listOf(profile(groupId, "New")),
+        )
+
+        assertEquals(oldIds, removed)
+        val result = dao.getByGroupId(groupId)
+        assertEquals(listOf("New"), result.map { it.name })
+        assertNotEquals(0L, result.single().id)
+    }
+
+    @Test
+    fun `replaceForGroupAndReturnRemovedIds updates retained rows and inserts new rows together`() = runBlocking {
+        val groupId = db.subscriptionGroupDao().insert(SubscriptionGroup(name = "Remote"))
+        val dao = db.proxyProfileDao()
+        val retainedId = dao.insert(profile(groupId, "Before"))
+        val removedId = dao.insert(profile(groupId, "Removed"))
+
+        val removed = dao.replaceForGroupAndReturnRemovedIds(
+            groupId,
+            listOf(
+                profile(groupId, "After", id = retainedId),
+                profile(groupId, "Added"),
+            ),
+        )
+
+        assertEquals(setOf(removedId), removed)
+        val profiles = dao.getByGroupId(groupId)
+        assertEquals(listOf("After", "Added"), profiles.map { it.name })
+        assertEquals(retainedId, profiles.first().id)
+        assertNotEquals(0L, profiles.last().id)
+    }
+
+    @Test
+    fun `deleteBuiltinGroupWithProfiles deletes only builtins and cascades profiles`() = runBlocking {
+        val groups = db.subscriptionGroupDao()
+        val profiles = db.proxyProfileDao()
+        val builtinId = groups.insert(SubscriptionGroup(name = "Builtin", isBuiltin = true))
+        val customId = groups.insert(SubscriptionGroup(name = "Custom", isBuiltin = false))
+        profiles.insert(profile(builtinId, "Builtin profile"))
+        profiles.insert(profile(customId, "Custom profile"))
+
+        groups.deleteBuiltinGroupWithProfiles(groups.getById(customId)!!)
+
+        assertEquals(2, groups.count())
+        assertEquals(1, profiles.countByGroupId(builtinId))
+
+        groups.deleteBuiltinGroupWithProfiles(groups.getById(builtinId)!!)
+
+        assertEquals(1, groups.count())
+        assertEquals(0, profiles.countByGroupId(builtinId))
+        assertEquals(1, profiles.countByGroupId(customId))
+        assertTrue(groups.getById(customId) != null)
+        assertFalse(groups.getById(builtinId) != null)
+    }
+
+    private fun profile(groupId: Long, name: String, id: Long = 0L) =
+        ProxyProfile(
+            id = id,
+            groupId = groupId,
+            name = name,
+            beanBlob = name.encodeToByteArray(),
+            protocolType = 1,
+        )
+}

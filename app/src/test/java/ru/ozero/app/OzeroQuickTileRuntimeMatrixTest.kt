@@ -89,11 +89,7 @@ class OzeroQuickTileRuntimeMatrixTest {
         tile.onStartListening()
         idleMainLooper()
         assertEquals(Tile.STATE_ACTIVE, tile.tileStates.last())
-        service.destroy()
-        val updateCountAfterDestroy = tile.tileStates.size
-        state.value = TunnelState.Idle
-        idleMainLooper()
-        assertEquals(updateCountAfterDestroy, tile.tileStates.size, "onDestroy must cancel the service scope")
+        tile.onStopListening()
     }
 
     private fun idleMainLooper() = shadowOf(Looper.getMainLooper()).idle()

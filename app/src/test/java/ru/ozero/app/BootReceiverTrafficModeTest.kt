@@ -2,6 +2,9 @@ package ru.ozero.app
 
 import android.app.Application
 import android.content.Intent
+import android.content.IntentFilter
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.test.core.app.ApplicationProvider
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
@@ -19,8 +22,8 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
 import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.enginescore.settings.SettingsKeys
@@ -58,7 +61,7 @@ class BootReceiverTrafficModeTest {
                     settingsDataStore = dataStore
                     coroutineDispatcher = StandardTestDispatcher(testScheduler)
                 }
-                receiver.handleReceive(app, Intent(scenario.action))
+                sendBroadcastTo(receiver, app, Intent(scenario.action))
 
                 if (scenario.action == Intent.ACTION_BOOT_COMPLETED) {
                     assertTrue(shadowOf(receiver).wentAsync(), "${scenario.name}: boot must use goAsync")
@@ -101,7 +104,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.handleReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()
@@ -124,7 +127,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.handleReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()
@@ -142,6 +145,17 @@ class BootReceiverTrafficModeTest {
         val expectedStarted: Boolean,
         val expectedDataReads: Int,
     )
+
+    private fun sendBroadcastTo(receiver: BootReceiver, app: Application, intent: Intent) {
+        val filter = IntentFilter(intent.action)
+        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            app.sendBroadcast(intent)
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            app.unregisterReceiver(receiver)
+        }
+    }
 
     private class FakePreferencesDataStore(rawTrafficMode: String?) : DataStore<Preferences> {
         private val value = MutableStateFlow(

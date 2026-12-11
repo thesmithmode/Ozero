@@ -735,6 +735,62 @@ class FptnEngineTest {
     }
 
     @Test
+    fun `attachTun aborts ownership transfer when tun completion throws`() = runTest {
+        var attachAborted = false
+        val ws = FakeWebSocketClient()
+        engine = FptnEngine(
+            store,
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(
+                onAttachComplete = { error("caller fd transfer failed") },
+                onAttachAbort = { attachAborted = true },
+            ),
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+
+        val failure = assertIs<TunAttachResult.Failure>(engine.attachTun(DETACHED_READ_WRITE_FD))
+
+        assertTrue(failure.reason.contains("ownership transfer failed"))
+        assertTrue(attachAborted)
+        assertEquals(listOf(11L), ws.destroyedHandles)
+        assertEquals(null, engine.getPrivate("_pfd"))
+    }
+
+    @Test
+    fun `websocket socket protection failure fails the engine`() = runTest {
+        val ws = FakeWebSocketClient()
+        val failures = mutableListOf<String>()
+        engine = FptnEngine(
+            store,
+            onEngineFailed = { failures += it },
+            wsClient = ws,
+            httpsClient = FakeHttpsClient(
+                postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
+            ),
+            tunIo = fakeTunIo(),
+        )
+        assertIs<StartResult.Success>(
+            engine.start(EngineConfig.Fptn(token = "fptn:${validTokenB64(host = "127.0.0.1")}"), Upstream.None),
+        )
+        assertIs<TunAttachResult.Success>(engine.attachTun(DETACHED_READ_WRITE_FD))
+        val protector = VpnSocketProtector { false }
+        VpnSocketProtectorHolder.bind(protector)
+        try {
+            ws.onSocketOpened(43)
+        } finally {
+            VpnSocketProtectorHolder.unbind(protector)
+        }
+
+        assertEquals(listOf("fptn-ws-socket-protection-failed"), failures)
+        engine.stop()
+    }
+
+    @Test
     fun `start returns native library load failure before auth`() = runTest {
         val https = FakeHttpsClient(
             postResponses = ArrayDeque(listOf(FptnNativeResponse(200, """{"access_token":"access"}""", ""))),
@@ -809,6 +865,17 @@ class FptnEngineTest {
         store.inject { it.copy(token = "fptn:garbage") }
         val result = engine.probe()
         assertIs<ProbeResult.Failure>(result)
+    }
+
+    @Test
+    fun `probe rejects blank host and out of range port before opening socket`() = runTest {
+        store.inject { it.copy(token = "fptn:${validTokenB64(host = "")}") }
+        val blankHost = assertIs<ProbeResult.Failure>(engine.probe())
+        assertEquals("FPTN server endpoint is invalid", blankHost.reason)
+
+        store.inject { it.copy(token = "fptn:${validTokenB64(host = "proxy.example.com", port = 0)}") }
+        val invalidPort = assertIs<ProbeResult.Failure>(engine.probe())
+        assertEquals("FPTN server endpoint is invalid", invalidPort.reason)
     }
 
     @Test
