@@ -7,6 +7,9 @@
 #include "http/client.h"
 
 namespace fixture {
+inline thread_local int allocations_before_failure = -1;
+inline std::atomic<bool> monitor_polling;
+inline std::atomic<bool> release_monitor;
 inline std::atomic<bool> preparing_routes;
 inline std::atomic<bool> notified;
 }
@@ -33,12 +36,20 @@ struct VpnManager {
         !fixture::scenario.starts_with("early")) {
       config.http_client->config.common.on_connected_callback();
     }
+    // After Start returns, the host allocates the monitor thread's state.
+    if (fixture::scenario == "monitor_failure") fixture::allocations_before_failure = 0;
     return true;
   }
 
   bool IsTerminal() {
     if (starter == std::this_thread::get_id()) {
       return fixture::scenario.starts_with("immediate");
+    }
+    if (fixture::scenario == "late_exit") {
+      fixture::monitor_polling = true;
+      fixture::monitor_polling.notify_one();
+      fixture::release_monitor.wait(false);
+      return true;
     }
     if (fixture::scenario.starts_with("route_exit")) {
       return fixture::preparing_routes.load();
