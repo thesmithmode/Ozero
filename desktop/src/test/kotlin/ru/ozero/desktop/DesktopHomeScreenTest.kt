@@ -47,6 +47,15 @@ class DesktopHomeScreenTest {
     )
 
     @Test
+    fun `compact simple home balances space around the idle controls`() = runComposeUiTest {
+        setContent { home(compact = true) }
+        val state = onNodeWithText("Отключено").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val power = onNodeWithContentDescription("Подключить VPN").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(state.top > state.height)
+        assertTrue(state.bottom <= power.top)
+    }
+
+    @Test
     fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
         setContent {
             homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null))

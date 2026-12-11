@@ -1,13 +1,13 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -21,6 +21,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 
 internal const val DESKTOP_LOG_ENTRY_MESSAGE_TAG = "desktop_log_entry_message"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun DesktopLogEntryRow(
     timestamp: String,
@@ -38,12 +39,12 @@ internal fun DesktopLogEntryRow(
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         if (maxWidth < 480.dp || LocalDensity.current.fontScale > 1f) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     LogMetadata(time, OzeroDesktopPalette.Text3)
-                    LogMetadata(component.take(12), OzeroDesktopPalette.Violet)
+                    LogMetadata(component, OzeroDesktopPalette.Violet)
                     LogMetadata(label, levelColor)
                 }
                 LogMessage(message, Modifier.fillMaxWidth())
@@ -51,7 +52,7 @@ internal fun DesktopLogEntryRow(
         } else {
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 LogMetadata(time, OzeroDesktopPalette.Text3, Modifier.width(140.dp))
-                LogMetadata(component.take(12), OzeroDesktopPalette.Violet, Modifier.width(88.dp))
+                LogMetadata(component, OzeroDesktopPalette.Violet, Modifier.width(88.dp))
                 LogMetadata(label, levelColor, Modifier.width(108.dp))
                 LogMessage(message, Modifier.weight(1f))
             }
@@ -67,7 +68,6 @@ private fun LogMetadata(text: String, color: Color, modifier: Modifier = Modifie
         fontFamily = FontFamily.Monospace,
         style = MaterialTheme.typography.labelSmall,
         color = color,
-        maxLines = 1,
     )
 }
 

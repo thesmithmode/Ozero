@@ -16,6 +16,26 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogEntryRowTest {
     @Test
+    fun `narrow warning keeps full component and level visible before the message`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(296.dp)) {
+                    DesktopLogEntryRow(
+                        "2026-12-06T14:00:00Z", "Linux helper broker", DesktopLogStore.Level.WARN, "retrying",
+                    )
+                }
+            }
+        }
+
+        fun bounds(text: String) = onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val component = bounds("Linux helper broker")
+        val warning = bounds("Предупреждение")
+        val message = bounds("retrying")
+        assertTrue(warning.top >= component.bottom)
+        assertTrue(message.top >= warning.bottom)
+    }
+
+    @Test
     fun `wide log row aligns the message with its metadata`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {

@@ -110,7 +110,7 @@ private fun DesktopServerPreview(selected: DesktopGfVpnServerOption?, selectionS
             Text(
                 text = when {
                     !GfVpnDesktopRuntimeSupport.AVAILABLE ->
-                        "Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно."
+                        "Только просмотр"
                     selected == null -> "Выберите сервер из desktop-каталога."
                     selectionSaved -> "Выбор сохранён в настройках desktop."
                     else -> "Нажмите «Сохранить выбор», чтобы записать этот ID в настройки desktop."
@@ -161,14 +161,12 @@ private fun DesktopServersInfoCard() {
         ) {
             Text("Каталог серверов gfVPN", style = MaterialTheme.typography.labelMedium)
             Text(
-                text = "Встроенный статичный список ID скопирован из Android-каталога. " +
-                    "Он не обновляется и не проверяет доступность серверов.",
+                text = GfVpnDesktopRuntimeSupport.USER_NOTICE,
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text =
-                    "${GfVpnDesktopRuntimeSupport.USER_NOTICE} Парный маршрут Entry/Exit на desktop не поддерживается.",
+                text = "Парный маршрут Entry/Exit на Windows и Linux не поддерживается.",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )

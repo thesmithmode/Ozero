@@ -152,7 +152,11 @@ internal fun HomePage(
                 .heightIn(min = maxHeight)
                 .padding(top = if (compact) 8.dp else 0.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = if (compact) Arrangement.spacedBy(8.dp) else Arrangement.SpaceBetween,
+            verticalArrangement = if (compact) {
+                Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+            } else {
+                Arrangement.SpaceBetween
+            },
         ) {
             if (!compact) {
                 Spacer(Modifier.height(if (expert) 16.dp else OzeroDesktopTokens.MainTopSpacing))
