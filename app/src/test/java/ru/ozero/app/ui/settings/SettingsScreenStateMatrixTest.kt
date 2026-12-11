@@ -10,6 +10,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -38,8 +39,8 @@ class SettingsScreenStateMatrixTest {
             onKillswitchToggle = { changes += "kill:$it" },
         )
 
-        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performClick()
-        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.AUTO_START_SWITCH).performScrollTo().performClick()
+        composeRule.onNodeWithTag(SettingsTestTags.KILLSWITCH_SWITCH).performScrollTo().performClick()
 
         assertEquals(listOf("auto:true", "kill:false"), changes)
     }
@@ -78,8 +79,8 @@ class SettingsScreenStateMatrixTest {
             composeRule.waitForIdle()
             val titleNode = composeRule.onNodeWithText(bannerTitle)
             if (shouldShow) {
-                titleNode.assertIsDisplayed()
-                composeRule.onNodeWithText(configureText).assertIsDisplayed()
+                titleNode.performScrollTo().assertIsDisplayed()
+                composeRule.onNodeWithText(configureText).performScrollTo().assertIsDisplayed()
             } else {
                 composeRule.onAllNodesWithText(bannerTitle).assertCountEquals(0)
             }

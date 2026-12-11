@@ -4,7 +4,6 @@
     alias(libs.plugins.ksp)
 }
 
-val robolectricRuntimeDeps21 by configurations.creating
 val robolectricRuntimeDeps24 by configurations.creating
 val robolectricRuntimeDeps28 by configurations.creating
 val robolectricRuntimeDeps29 by configurations.creating
@@ -12,7 +11,6 @@ val robolectricRuntimeDeps33 by configurations.creating
 val robolectricRuntimeDeps34 by configurations.creating
 
 val prepareRobolectricRuntimeDeps by tasks.registering(org.gradle.api.tasks.Copy::class) {
-    from(robolectricRuntimeDeps21)
     from(robolectricRuntimeDeps24)
     from(robolectricRuntimeDeps28)
     from(robolectricRuntimeDeps29)
@@ -54,7 +52,6 @@ dependencies {
     testImplementation(libs.robolectric)
     testImplementation(libs.junit4)
     testRuntimeOnly(libs.junit.vintage.engine)
-    robolectricRuntimeDeps21("org.robolectric:android-all-instrumented:5.0.2_r3-robolectric-r0-i4")
     robolectricRuntimeDeps24("org.robolectric:android-all-instrumented:7.0.0_r1-robolectric-r1-i6")
     robolectricRuntimeDeps28("org.robolectric:android-all-instrumented:9-robolectric-4913185-2-i6")
     robolectricRuntimeDeps29("org.robolectric:android-all-instrumented:10-robolectric-5803371-i6")
