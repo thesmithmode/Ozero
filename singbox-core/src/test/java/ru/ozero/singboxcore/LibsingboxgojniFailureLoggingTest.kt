@@ -1,5 +1,6 @@
 package ru.ozero.singboxcore
 
+import java.io.File
 import java.lang.reflect.Field
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -10,6 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertNotNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class LibsingboxgojniFailureLoggingTest {
@@ -57,6 +59,93 @@ class LibsingboxgojniFailureLoggingTest {
         assertIs<UnsatisfiedLinkError>(assertNotNull(cause))
         assertFalse(Libsingboxgojni.libraryLoaded)
         assertTrue(field("loadAttempted").getBoolean(Libsingboxgojni))
+    }
+
+    @Test
+    fun successfulNativeLoadUpdatesStateWithAndWithoutLogging() {
+        val directory = if (File.separatorChar == '/') "lib" else "bin"
+        val library = File(System.getProperty("java.home"), "$directory/${System.mapLibraryName("javajpeg")}")
+        val loader = BoxLoader { library.absolutePath }
+        val messages = mutableListOf<String>()
+        PersistentLoggers.instance = recordingLogger(
+            onInfo = { _, message -> messages += message },
+            onError = { _, message, cause -> throw AssertionError(message, cause) },
+        )
+
+        loader.loadTwice()
+        assertTrue(loader.loaded, loader.error)
+        assertEquals(null, loader.error)
+        assertTrue(messages.first().startsWith("loadLibrary begin"))
+        assertTrue(messages.last().startsWith("libbox loaded OK dt="))
+        assertEquals(2, messages.size)
+
+        PersistentLoggers.instance = null
+        loader.resetSuccess()
+        loader.loadTwice()
+        assertTrue(loader.loaded, loader.error)
+        assertEquals(null, loader.error)
+    }
+
+    @Test
+    fun nativeFailuresKeepCauseAndUseTypeWhenMessageIsAbsent() {
+        listOf(
+            UnsatisfiedLinkError() to "libbox load FAILED",
+            SecurityException("blocked") to "libbox load denied",
+            SecurityException() to "libbox load denied",
+            IllegalStateException("unexpected") to "libbox load error",
+            IllegalStateException() to "libbox load error",
+        ).forEach { (failure, prefix) ->
+            val errors = mutableListOf<Pair<String, Throwable?>>()
+            val logger = recordingLogger(
+                onInfo = { _, _ -> },
+                onError = { _, message, cause -> errors += message to cause },
+            )
+            val expected = failure.message ?: failure.javaClass.simpleName
+            for (sink in listOf(null, logger)) {
+                PersistentLoggers.instance = sink
+                val loader = BoxLoader { throw failure }
+                loader.loadTwice()
+                assertFalse(loader.loaded)
+                assertEquals(expected, loader.error)
+                assertEquals(if (sink == null) 0 else 1, errors.size)
+            }
+            val (message, cause) = errors.single()
+            assertTrue(message.startsWith(prefix))
+            assertTrue(message.endsWith(": $expected"))
+            assertSame(failure, cause)
+        }
+    }
+
+    private class BoxLoader(private val resolve: () -> String) :
+        ClassLoader(Libsingboxgojni::class.java.classLoader) {
+        private val requests = mutableListOf<String>()
+        private val type = Libsingboxgojni::class.java.let { original ->
+            val bytes = checkNotNull(original.getResourceAsStream("Libsingboxgojni.class")).use { it.readBytes() }
+            defineClass(original.name, bytes, 0, bytes.size)
+        }
+        private val instance = type.getField("INSTANCE").get(null)
+        val loaded get() = type.getMethod("getLibraryLoaded").invoke(instance) as Boolean
+        val error get() = type.getMethod("getLoadError").invoke(instance) as String?
+
+        override fun findLibrary(libname: String): String {
+            requests += libname
+            return resolve()
+        }
+
+        fun loadTwice() {
+            repeat(2) { type.getMethod("loadOnce").invoke(instance) }
+            assertEquals(listOf("box"), requests)
+        }
+
+        fun resetSuccess() {
+            requests.clear()
+            for (name in listOf("loadAttempted", "libraryLoaded")) {
+                type.getDeclaredField(name).apply {
+                    isAccessible = true
+                    setBoolean(null, false)
+                }
+            }
+        }
     }
 
     private fun recordingLogger(
