@@ -125,6 +125,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
@@ -630,6 +631,7 @@ internal fun OzeroDesktopApp(
     navigationState: DesktopAppNavigationState = remember { DesktopAppNavigationState() },
     backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     initialOnboarding: Boolean = false,
+    warpRuntimeSupport: DesktopWarpRuntimeSupport = remember { DesktopWarpSupport.current() },
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
@@ -732,7 +734,6 @@ internal fun OzeroDesktopApp(
     var preferredWarpProfileId by remember(warpProfileStore) { mutableStateOf(savedWarpProfileId) }
     val selectedWarpProfile = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
     val selectedWarpProfileId = selectedWarpProfile?.id
-    val warpRuntimeSupport = remember { DesktopWarpSupport.current() }
     var warpProfileError by remember {
         mutableStateOf(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
@@ -4103,6 +4104,7 @@ internal fun OzeroDesktopApp(
                             )
                         } else if (settingsDestination == SettingsDestination.Warp) {
                             WarpProfileSettingsScreen(
+                                runtimeSupport = warpRuntimeSupport,
                                 modifier = Modifier.weight(1f),
                                 scrollState = warpSettingsScrollState,
                                 profiles = warpProfiles,

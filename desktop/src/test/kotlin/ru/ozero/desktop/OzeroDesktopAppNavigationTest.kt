@@ -41,7 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -111,6 +111,7 @@ class OzeroDesktopAppNavigationTest {
     private fun withApp(
         splitTunnelScrollState: ScrollState? = null,
         singboxSettingsScrollState: ScrollState? = null,
+        warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
         content: ComposeUiTest.() -> Unit,
     ) {
         DesktopAppTestFixture(home).use { fixture ->
@@ -122,6 +123,7 @@ class OzeroDesktopAppNavigationTest {
                     fixture.Content(
                         singboxSettingsScrollState = singboxScroll,
                         splitTunnelScrollState = splitTunnelScroll,
+                        warpRuntimeSupport = warpRuntimeSupport,
                     )
                 }
                 settle()
@@ -154,26 +156,31 @@ class OzeroDesktopAppNavigationTest {
         mainClock.advanceTimeBy(100)
     }
 
+    @Test
+    fun `available WARP service allows selecting the engine from home`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX"))
+        withApp(warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)) {
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertIsEnabled().performClick()
+            settle()
+            onNodeWithContentDescription("Подключить VPN").assertIsDisplayed()
+            assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
+        }
+    }
+
     private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
         val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
         warpChip.assertIsEnabled()
-        if (DesktopWarpSupport.current().canConnect) {
-            // This is the actual supported selection path on this host.
-            warpChip.performClick()
-            settle()
-        } else {
-            // Capability-unavailable chips remain actionable as information links and
-            // must not enable an unsupported connection attempt.
-            warpChip.performClick()
-            settle()
-            onNodeWithText("Импорт профиля").assertIsDisplayed()
-            onNodeWithText(
-                "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
-                    "Для подключения не выполнены системные требования.",
-            ).assertIsDisplayed()
-            back()
-            onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
-        }
+        // Capability-unavailable chips remain actionable as information links and
+        // must not enable an unsupported connection attempt.
+        warpChip.performClick()
+        settle()
+        onNodeWithText("Импорт профиля").assertIsDisplayed()
+        onNodeWithText(
+            "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
+                "Для подключения не выполнены системные требования.",
+        ).assertIsDisplayed()
+        back()
+        onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
         for ((engineId, explanation) in listOf(
             "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
             "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,

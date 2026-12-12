@@ -60,7 +60,6 @@ import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
@@ -84,6 +83,7 @@ internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
 
 @Composable
 internal fun WarpProfileSettingsScreen(
+    runtimeSupport: DesktopWarpRuntimeSupport,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
     profiles: List<DesktopWarpProfileSlot>,
@@ -106,7 +106,6 @@ internal fun WarpProfileSettingsScreen(
     onEdit: (WarpEditDraft) -> Boolean,
     onDelete: (String) -> Unit,
 ) {
-    val runtimeSupport = remember { DesktopWarpSupport.current() }
     val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
     val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
     val inactive = connectionSnapshot.state in inactiveStates
