@@ -129,7 +129,7 @@ class DesktopTrafficStatsStoreTest {
     }
 
     @Test
-    fun `load rejects missing empty non regular malformed and oversized history files`() {
+    fun `load rejects empty non regular malformed and oversized history files`() {
         val empty = directory.resolve("empty.json")
         Files.createFile(empty)
         assertThrows(IOException::class.java) { DesktopTrafficStatsStore(empty).load() }
@@ -161,10 +161,13 @@ class DesktopTrafficStatsStoreTest {
         val invalidSessions = listOf(
             base().put("engineId", "bad engine"),
             base().put("startedAt", -1L),
+            base().put("startedAt", JSONObject.NULL),
             base().put("endedAt", 99L),
             base().put("durationMs", -1L),
             base().put("rxBytes", -1L).put("txBytes", -1L),
+            base().put("rxBytes", 1L).put("txBytes", -1L),
             base().put("rxBytes", 1L),
+            base().apply { remove("rxBytes") },
             base().put("endedAt", JSONObject.NULL).put("status", "DISCONNECTED"),
             base().put("endedAt", 100L).put("status", "RUNNING"),
             base().put("endedAt", JSONObject.NULL).put("status", "RUNNING").put("durationMs", 1L),
@@ -222,6 +225,37 @@ class DesktopTrafficStatsStoreTest {
         store.clearCompleted()
 
         assertEquals(latest, DesktopTrafficStatsStore(file).load().single().id)
+    }
+
+    @Test
+    fun `trimming preserves first running record and evicts the next completed record`() {
+        val file = directory.resolve("history.json")
+        val runningId = UUID(2L, 1L).toString()
+        val evictedId = UUID(2L, 2L).toString()
+        val sessions = JSONArray()
+        repeat(2_000) { index ->
+            val isRunning = index == 0
+            sessions.put(
+                JSONObject()
+                    .put("id", UUID(2L, index.toLong() + 1L).toString())
+                    .put("engineId", "WARP")
+                    .put("startedAt", index.toLong() + 1L)
+                    .put("endedAt", if (isRunning) JSONObject.NULL else index.toLong() + 1L)
+                    .put("rxBytes", JSONObject.NULL)
+                    .put("txBytes", JSONObject.NULL)
+                    .put("durationMs", 0L)
+                    .put("status", if (isRunning) "RUNNING" else "DISCONNECTED"),
+            )
+        }
+        Files.writeString(file, JSONObject().put("version", 1).put("sessions", sessions).toString())
+
+        DesktopTrafficStatsStore(file).startSession("FPTN", 3_000L)
+
+        val persisted = JSONObject(Files.readString(file)).getJSONArray("sessions")
+        assertEquals(2_000, persisted.length())
+        assertEquals(runningId, persisted.getJSONObject(0).getString("id"))
+        assertEquals("RUNNING", persisted.getJSONObject(0).getString("status"))
+        assertFalse((0 until persisted.length()).any { persisted.getJSONObject(it).getString("id") == evictedId })
     }
 
     @Test
@@ -466,7 +500,10 @@ class DesktopTrafficStatsStoreTest {
             """{"version":1}""",
             """{"version":1,"sessions":{}}""",
             """{"version":1,"sessions":[null]}""",
-            JSONObject().put("version", 1).put("sessions", JSONArray().put(session("not-a-uuid"))).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session("not-a-uuid").put("rxBytes", 1L).put("txBytes", 2L)),
+            ).toString(),
             JSONObject().put("version", 1).put("sessions", JSONArray().put(session()).put(session())).toString(),
             JSONObject().put("version", 1).put("sessions", JSONArray().put(session(startedAt = 2_000L))).toString(),
             JSONObject().put("version", 1).put(
@@ -479,7 +516,7 @@ class DesktopTrafficStatsStoreTest {
             ).toString(),
             JSONObject().put("version", 1).put(
                 "sessions",
-                JSONArray().put(session().put("rxBytes", -1L).put("txBytes", -1L)),
+                JSONArray().put(session().put("rxBytes", 1L).put("txBytes", -1L)),
             ).toString(),
             JSONObject().put("version", 1).put(
                 "sessions",
