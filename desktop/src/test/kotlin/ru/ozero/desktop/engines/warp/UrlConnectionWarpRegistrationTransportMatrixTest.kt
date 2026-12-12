@@ -1,5 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -11,8 +14,45 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class UrlConnectionWarpRegistrationTransportMatrixTest {
+    @Test
+    fun `cancelling registration disconnects a blocked response before the read timeout`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val disconnected = CountDownLatch(1)
+        val connection = object : HttpURLConnection(java.net.URI(BASE).toURL()) {
+            override fun connect() = Unit
+            override fun usingProxy() = false
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun getResponseCode(): Int {
+                entered.countDown()
+                released.await(10, TimeUnit.SECONDS)
+                throw IOException("closed")
+            }
+
+            override fun disconnect() {
+                disconnected.countDown()
+                released.countDown()
+            }
+        }
+        val transport = UrlConnectionWarpRegistrationTransport { connection }
+        val request = launch(start = CoroutineStart.UNDISPATCHED) {
+            transport.postJson(BASE, "{}", "test")
+        }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            request.cancel()
+            assertTrue(disconnected.await(2, TimeUnit.SECONDS))
+        } finally {
+            released.countDown()
+            request.join()
+        }
+        assertTrue(request.isCancelled)
+    }
+
     @Test
     fun `posts JSON and closes response and request streams on success`() = runTest {
         val connection = FakeConnection(URL(BASE), response = "payload".toByteArray())
