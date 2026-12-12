@@ -652,27 +652,45 @@ class OzeroDesktopAppNavigationTest {
         DesktopAppTestFixture(home, logStore = logStore).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
+
+                fun awaitLogText(text: String, present: Boolean = true) {
+                    waitUntil(timeoutMillis = 10_000) {
+                        mainClock.advanceTimeByFrame()
+                        onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() == present
+                    }
+                    if (present) {
+                        onNodeWithText(text).assertIsDisplayed()
+                    } else {
+                        onNodeWithText(text).assertDoesNotExist()
+                    }
+                }
+
+                fun clickLogAction(text: String) {
+                    onNodeWithText(text).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                }
+
                 setContent { fixture.Content() }
                 settle()
                 clickDock("Настройки")
                 clickText("Логи")
-                onNodeWithText("initial diagnostic entry").assertIsDisplayed()
+                awaitLogText("initial diagnostic entry")
 
                 logStore.append(DesktopLogStore.Level.ERROR, "Fixture", "late diagnostic failure")
-                onNodeWithText("Обновить").performClick()
-                settle()
-                onNodeWithText("late diagnostic failure").assertIsDisplayed()
+                clickLogAction("Обновить")
+                awaitLogText("late diagnostic failure")
 
-                onNodeWithText("Очистить").performClick()
-                onNodeWithText("Очистить журнал?").assertIsDisplayed()
-                onNodeWithText("Отмена").performClick()
-                settle()
+                clickLogAction("Очистить")
+                awaitLogText("Очистить журнал?")
+                clickLogAction("Отмена")
+                awaitLogText("Очистить журнал?", present = false)
                 onNodeWithText("late diagnostic failure").assertIsDisplayed()
+                assertTrue(logStore.readRecent().any { "late diagnostic failure" in it })
 
-                onNodeWithText("Очистить").performClick()
-                onNodeWithText("Очистить журнал").performClick()
-                settle()
-                onNodeWithText("Нет событий для выбранных фильтров.").assertIsDisplayed()
+                clickLogAction("Очистить")
+                awaitLogText("Очистить журнал?")
+                clickLogAction("Очистить журнал")
+                awaitLogText("Очистить журнал?", present = false)
+                awaitLogText("Нет событий для выбранных фильтров.")
                 onNodeWithText("0 / 0").assertIsDisplayed()
                 assertTrue(logStore.readRecent().isEmpty())
             }
