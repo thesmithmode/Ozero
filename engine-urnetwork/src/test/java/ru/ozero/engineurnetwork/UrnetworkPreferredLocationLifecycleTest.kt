@@ -47,7 +47,7 @@ class UrnetworkPreferredLocationLifecycleTest {
     }
 
     @Test
-    fun `match wins once and cancels timeout despite duplicate updates and overlapping requests`() = scenario { connector ->
+    fun `match cancels timeout once despite duplicate updates and overlapping requests`() = scenario { connector ->
         connector.connect(selection, device, controller)
         connector.connect(selection, device, controller)
         assertEquals(1, locations.started)

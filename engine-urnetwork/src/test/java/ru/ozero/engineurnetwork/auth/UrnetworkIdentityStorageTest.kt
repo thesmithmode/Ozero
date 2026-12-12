@@ -35,7 +35,7 @@ class UrnetworkIdentityStorageTest {
     }
 
     @Test
-    fun `import replaces encrypted identity and a new instance reloads a private copy`() = withStoredKey { app, _, file ->
+    fun `import replaces encrypted identity and reloads a private copy`() = withStoredKey { app, _, file ->
         val identity = RealUrnetworkDeviceIdentity(app)
         val seed = ByteArray(32) { it.toByte() }
         val original = seed.copyOf()

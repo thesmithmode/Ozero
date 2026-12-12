@@ -61,6 +61,7 @@ class RealUrnetworkSdkBridge(
     private val deviceRef = AtomicReference<DeviceLocal?>(null)
     private val ioLoopRef = AtomicReference<IoLoop?>(null)
     private val connectVcRef = AtomicReference<ConnectViewController?>(null)
+    private val controllerGeneration = AtomicLong(0L)
     private val connectionStatusSubRef = AtomicReference<Sub?>(null)
     private val selectedLocationSubRef = AtomicReference<Sub?>(null)
     private val jwtRefreshSubRef = AtomicReference<Sub?>(null)
@@ -207,6 +208,8 @@ class RealUrnetworkSdkBridge(
             cleanupOnFailure()
             return UrnetworkSdkBridge.StartResult.Failed("ConnectViewController unavailable")
         }
+        // The SDK may reuse a controller and deliver queued events after unsubscribe.
+        controllerGeneration.incrementAndGet()
         connectVcRef.set(cv)
         attachConnectionStatusListener(cv)
         attachSelectedLocationListener(cv)
@@ -278,6 +281,7 @@ class RealUrnetworkSdkBridge(
     }
 
     private suspend fun stopUnderLock() {
+        controllerGeneration.incrementAndGet()
         try {
             runCatching { bridgeScope.coroutineContext.cancelChildren() }
             val jwtRefreshSub = invalidateJwtRefreshListener()
@@ -687,11 +691,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private fun attachConnectionStatusListener(cv: ConnectViewController) {
+        val generation = controllerGeneration.get()
         refreshConnectionStatus(cv)
         runCatching {
             val sub = cv.addConnectionStatusListener {
                 bridgeScope.launch(Dispatchers.Main.immediate) {
-                    refreshConnectionStatus(cv)
+                    if (controllerGeneration.get() == generation) refreshConnectionStatus(cv)
                 }
             }
             connectionStatusSubRef.getAndSet(sub)?.also { stale ->
@@ -713,11 +718,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private fun attachSelectedLocationListener(cv: ConnectViewController) {
+        val generation = controllerGeneration.get()
         refreshSelectedLocation(cv)
         runCatching {
             val sub = cv.addSelectedLocationListener {
                 bridgeScope.launch(Dispatchers.Main.immediate) {
-                    refreshSelectedLocation(cv)
+                    if (controllerGeneration.get() == generation) refreshSelectedLocation(cv)
                 }
             }
             selectedLocationSubRef.getAndSet(sub)?.also { stale ->
