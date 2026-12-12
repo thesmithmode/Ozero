@@ -1,0 +1,349 @@
+package ru.ozero.app.ui.backup
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.viewModelScope
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancel
+import org.junit.After
+import org.junit.Assert.assertArrayEquals
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.corebackup.AppBackupManager
+import ru.ozero.corebackup.AppBackupSerializer
+import ru.ozero.corebackup.BackupCategory
+import java.io.ByteArrayInputStream
+import java.io.File
+import java.io.IOException
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w480dp-h1050dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class BackupDocumentRecoveryComposeTest {
+    @get:Rule val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val manager = mockk<AppBackupManager>(relaxed = true)
+    private lateinit var model: BackupViewModel
+    private var request: Pair<Int, Intent>? = null
+    private val general = BackupCategory.GENERAL_SETTINGS
+    private val dns = BackupCategory.DNS_HOSTS
+    private val split = BackupCategory.SPLIT_TUNNEL
+    private val picker = object : ActivityResultRegistryOwner {
+        override val activityResultRegistry = object : ActivityResultRegistry() {
+            override fun <I, O> onLaunch(
+                requestCode: Int,
+                contract: ActivityResultContract<I, O>,
+                input: I,
+                options: ActivityOptionsCompat?,
+            ) {
+                check(request == null)
+                request = requestCode to contract.createIntent(rule.activity, input)
+            }
+        }
+    }
+
+    @After
+    fun release() {
+        if (::model.isInitialized) model.viewModelScope.cancel()
+    }
+
+    private fun render(importOnly: Boolean = false): StateRestorationTester {
+        model = rule.runOnUiThread { BackupViewModel(manager) }
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme {
+                    BackupScreen(
+                        onBack = {},
+                        viewModel = model,
+                        importOnly = importOnly,
+                        showTopBar = !importOnly,
+                        showWarning = !importOnly,
+                    )
+                }
+            }
+        }
+        return restoration
+    }
+
+    private fun text(id: Int) = rule.onNodeWithText(rule.activity.getString(id))
+    private fun checkBox(category: BackupCategory) =
+        rule.onNodeWithTag(BackupTestTags.CATEGORY_CHECKBOX_PREFIX + category.name)
+    private fun toggle(category: BackupCategory) = checkBox(category).performScrollTo().performClick()
+    private fun confirm() = rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM)
+    private fun cancel() = rule.onNodeWithTag(BackupTestTags.CATEGORY_CANCEL)
+
+    private fun respond(uri: Uri) {
+        rule.runOnIdle {
+            val (code, _) = checkNotNull(request)
+            request = null
+            assertTrue(picker.activityResultRegistry.dispatchResult(code, Activity.RESULT_OK, Intent().setData(uri)))
+        }
+        rule.waitForIdle()
+    }
+
+    private fun open(uri: Uri) {
+        text(R.string.backup_import_button).assertIsEnabled().performClick()
+        val intent = rule.runOnIdle { checkNotNull(request).second }
+        assertEquals(Intent.ACTION_OPEN_DOCUMENT, intent.action)
+        assertArrayEquals(arrayOf("*/*"), intent.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
+        respond(uri)
+    }
+
+    private fun document(name: String, payload: String): Uri {
+        val uri = Uri.parse("content://example.invalid/$name")
+        shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(uri) {
+            ByteArrayInputStream(payload.toByteArray())
+        }
+        return uri
+    }
+
+    private fun awaitDismissal(message: String) {
+        val notice = rule.onNodeWithText(message)
+        notice.assertExists()
+        text(R.string.backup_import_button).assertIsNotEnabled()
+        rule.mainClock.advanceTimeBy(6_000)
+        notice.assertDoesNotExist()
+        text(R.string.backup_import_button).assertIsEnabled()
+        assertEquals(BackupUiState.Idle, model.uiState.value)
+    }
+
+    private fun recoverError(reason: String) {
+        assertEquals(BackupUiState.Error(reason), model.uiState.value)
+        text(R.string.backup_select_import_title).assertDoesNotExist()
+        awaitDismissal(rule.activity.getString(R.string.backup_error, reason))
+    }
+
+    @Test
+    fun emptyArchiveAndCancelledSubsetCannotAuthorizeTheNextImport() {
+        render()
+        open(document("empty", """{"version":1}"""))
+        text(R.string.backup_select_import_title).assertExists()
+        BackupCategory.ALL.forEach { checkBox(it).assertIsOff().assertIsNotEnabled() }
+        confirm().assertIsNotEnabled()
+        cancel().performClick()
+        assertEquals(BackupUiState.Idle, model.uiState.value)
+
+        open(document("first", """{"version":1,"settings":{"autoStart":false,"customDnsServers":"192.0.2.1"}}"""))
+        checkBox(general).assertIsOn()
+        checkBox(dns).assertIsOn()
+        toggle(general)
+        toggle(dns)
+        confirm().assertIsNotEnabled()
+        toggle(dns)
+        confirm().assertIsEnabled()
+        cancel().performClick()
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        val payload = """{"version":1,"settings":{"ipv6Enabled":true,"splitMode":"BLOCKLIST"}}"""
+        open(document("second", payload))
+        checkBox(general).assertIsOn()
+        checkBox(split).assertIsOn()
+        checkBox(dns).assertIsOff().assertIsNotEnabled()
+        toggle(general)
+        confirm().performClick()
+        val expected = AppBackupSerializer.deserialize(payload)
+        coVerify(exactly = 1) { manager.import(expected, setOf(split)) }
+        coVerify(exactly = 1) { manager.import(any(), any()) }
+        awaitDismissal(rule.activity.getString(R.string.backup_import_success))
+    }
+
+    @Test
+    fun importOnlyHostRecoversFromPermissionAndVersionErrorsWithoutOpeningAnExportPath() {
+        render(importOnly = true)
+        val denied = Uri.parse("content://example.invalid/denied")
+        shadowOf(rule.activity.contentResolver).registerInputStreamSupplier(denied) {
+            throw SecurityException("permission revoked")
+        }
+        open(denied)
+        text(R.string.backup_export_button).assertDoesNotExist()
+        recoverError("permission revoked")
+        open(document("unsupported", """{"version":0}"""))
+        val failure = model.uiState.value as BackupUiState.Error
+        assertTrue(failure.message.contains("Unsupported backup version 0"))
+        recoverError(failure.message)
+        coVerify(exactly = 0) { manager.import(any(), any()) }
+
+        val payload = """{"version":1,"settings":{"bydpiUseUiMode":false}}"""
+        open(document("retry", payload))
+        checkBox(BackupCategory.BYEDPI).assertIsOn()
+        checkBox(general).assertIsNotEnabled()
+        confirm().performClick()
+        coVerify(exactly = 1) { manager.import(any(), setOf(BackupCategory.BYEDPI)) }
+        awaitDismissal(rule.activity.getString(R.string.backup_import_success))
+        text(R.string.backup_export_button).assertDoesNotExist()
+        coVerify(exactly = 0) { manager.export(any()) }
+    }
+
+    @Test
+    fun failedPersistenceReleasesThePickerAndRetryUsesTheNewSelectionExactlyOnce() {
+        val firstWrite = CompletableDeferred<Unit>()
+        var attempts = 0
+        coEvery { manager.import(any(), any()) } coAnswers {
+            if (++attempts == 1) firstWrite.await()
+        }
+        render()
+        val uri = document("retry", """{"version":2,"settings":{"autoStart":true,"hostsMode":"BLOCK"}}""")
+        open(uri)
+        toggle(dns)
+        confirm().performClick()
+        text(R.string.backup_select_import_title).assertDoesNotExist()
+        text(R.string.backup_import_button).assertDoesNotExist()
+        text(R.string.backup_export_button).assertDoesNotExist()
+        assertEquals(BackupUiState.InProgress, model.uiState.value)
+        coVerify(exactly = 1) { manager.import(any(), setOf(general)) }
+        rule.runOnIdle { firstWrite.completeExceptionally(IOException("storage busy")) }
+        rule.waitForIdle()
+        text(R.string.backup_export_button).assertIsNotEnabled()
+        recoverError("storage busy")
+        open(uri)
+        checkBox(dns).assertIsOn()
+        toggle(general)
+        confirm().performClick()
+        coVerify(exactly = 1) { manager.import(any(), setOf(dns)) }
+        awaitDismissal(rule.activity.getString(R.string.backup_import_success))
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun exportRejectsEmptySelectionAndRoundTripsOnlyTheConfirmedCategories() {
+        val chosen = setOf(general, dns)
+        val data = AppBackupSerializer.deserialize(
+            """{"version":3,"settings":{"autoStart":false,"customDnsServers":"192.0.2.53"}}""",
+        )
+        coEvery { manager.export(chosen) } returns data
+        val restoration = render()
+        text(R.string.backup_export_button).performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        text(R.string.backup_select_export_title).assertExists()
+        BackupCategory.ALL.forEach { category ->
+            checkBox(category).assertIsOn().assertIsEnabled()
+            toggle(category)
+        }
+        confirm().assertIsNotEnabled()
+        assertNull(request)
+        toggle(dns)
+        toggle(general)
+        confirm().assertIsEnabled().performClick()
+        val intent = rule.runOnIdle { checkNotNull(request).second }
+        assertEquals(Intent.ACTION_CREATE_DOCUMENT, intent.action)
+        assertEquals("application/octet-stream", intent.type)
+        assertEquals(rule.activity.getString(R.string.backup_filename), intent.getStringExtra(Intent.EXTRA_TITLE))
+        coVerify(exactly = 0) { manager.export(any()) }
+        val file = File.createTempFile("settings", ".ozb", rule.activity.cacheDir)
+        try {
+            respond(Uri.fromFile(file))
+            coVerify(exactly = 1) { manager.export(chosen) }
+            text(R.string.backup_import_button).assertIsNotEnabled()
+            text(R.string.backup_export_button).assertIsNotEnabled()
+            val bytes = file.readBytes()
+            assertTrue(bytes.isNotEmpty())
+            assertFalse(bytes.contentEquals(AppBackupSerializer.serialize(data).toByteArray()))
+            assertEquals(data, AppBackupSerializer.deserializeAuto(bytes))
+            awaitDismissal(rule.activity.getString(R.string.backup_export_success))
+
+            open(Uri.fromFile(file))
+            checkBox(general).assertIsOn()
+            checkBox(dns).assertIsOn()
+            (BackupCategory.ALL - chosen).forEach { checkBox(it).assertIsNotEnabled() }
+            toggle(dns)
+            confirm().performClick()
+            coVerify(exactly = 1) { manager.import(data, setOf(general)) }
+            awaitDismissal(rule.activity.getString(R.string.backup_import_success))
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun exportFailureDoesNotWriteTheDestinationOrReuseTheRejectedSelection() {
+        coEvery { manager.export(any()) } throws IOException("export unavailable")
+        render()
+        val file = File.createTempFile("existing", ".ozb", rule.activity.cacheDir)
+        try {
+            file.writeText("unchanged")
+            text(R.string.backup_export_button).performClick()
+            toggle(split)
+            confirm().performClick()
+            respond(Uri.fromFile(file))
+            text(R.string.backup_export_button).assertIsNotEnabled()
+            recoverError("export unavailable")
+            assertEquals("unchanged", file.readText())
+            coVerify(exactly = 1) { manager.export(BackupCategory.ALL - split) }
+            text(R.string.backup_export_button).performClick()
+            checkBox(split).assertIsOn()
+            cancel().performClick()
+            assertNull(request)
+            coVerify(exactly = 1) { manager.export(any()) }
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
+    fun changedAvailabilityRemovesStaleSelectionsBeforeConfirmation() {
+        val available = mutableStateOf(setOf(general, dns))
+        val confirmations = mutableListOf<Set<BackupCategory>>()
+        var dismissals = 0
+        rule.setContent {
+            OzeroTheme {
+                CategoryPickerDialog(
+                    title = "Categories",
+                    available = available.value,
+                    initiallySelected = setOf(general, dns),
+                    onConfirm = { confirmations += it },
+                    onDismiss = { dismissals++ },
+                )
+            }
+        }
+        toggle(general)
+        rule.runOnIdle { available.value = setOf(general, split) }
+        checkBox(dns).assertIsOff().assertIsNotEnabled()
+        checkBox(general).assertIsOff().assertIsEnabled()
+        checkBox(split).assertIsOff().assertIsEnabled()
+        confirm().assertIsNotEnabled()
+        toggle(split)
+        confirm().performClick()
+        rule.runOnIdle { available.value = emptySet() }
+        confirm().assertIsNotEnabled()
+        cancel().performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(setOf(split)), confirmations)
+            assertEquals(1, dismissals)
+        }
+    }
+}
