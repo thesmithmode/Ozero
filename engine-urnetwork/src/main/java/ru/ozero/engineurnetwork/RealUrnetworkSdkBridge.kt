@@ -105,6 +105,7 @@ class RealUrnetworkSdkBridge(
             }
             startJobRef.set(myJob)
             try {
+                if (ioLoopRef.get() != null) closeSessionUnderLock(releaseRuntime = false)
                 withTimeoutOrNull(SDK_INIT_TIMEOUT_MS) {
                     withContext(Dispatchers.Main.immediate) {
                         runStartOnMain(byClientJwt, walletAddress)
@@ -280,7 +281,9 @@ class RealUrnetworkSdkBridge(
         }
     }
 
-    private suspend fun stopUnderLock() {
+    private suspend fun stopUnderLock() = closeSessionUnderLock(releaseRuntime = true)
+
+    private suspend fun closeSessionUnderLock(releaseRuntime: Boolean) {
         controllerGeneration.incrementAndGet()
         try {
             runCatching { bridgeScope.coroutineContext.cancelChildren() }
@@ -318,6 +321,7 @@ class RealUrnetworkSdkBridge(
             if (completed == null) {
                 PersistentLoggers.warn(TAG, "stop timed out after ${STOP_TIMEOUT_MS}ms - refs cleared")
             }
+            if (!releaseRuntime) return
             val releaseOutcome = runCatching {
                 withTimeoutOrNull(RUNTIME_RELEASE_TIMEOUT_MS) { UrnetworkRuntime.release() }
             }
@@ -353,7 +357,6 @@ class RealUrnetworkSdkBridge(
     private fun closeDevice(device: DeviceLocal) {
         runCatching { device.setTunnelStarted(false) }
             .onFailure { PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}") }
-        tunnelStartedRef.set(false)
         runCatching { device.close() }
             .onFailure { PersistentLoggers.warn(TAG, "device.close threw: ${it.message}") }
     }
@@ -461,6 +464,7 @@ class RealUrnetworkSdkBridge(
         if (byClientJwt.isBlank()) return false
         if (deviceRef.get() != null) return true
         return lifecycleMutex.withLock {
+            if (!running.get() && ioLoopRef.get() != null) closeSessionUnderLock(releaseRuntime = false)
             if (deviceRef.get() != null) return@withLock true
             withContext(Dispatchers.Main.immediate) {
                 ensureDeviceOnMain(byClientJwt)
@@ -921,8 +925,11 @@ class RealUrnetworkSdkBridge(
         return withContext(Dispatchers.Main.immediate) {
             try {
                 val capturedDevice = device
+                val ended = AtomicBoolean(false)
                 val callback = IoLoopDoneCallback {
+                    if (!ended.compareAndSet(false, true)) return@IoLoopDoneCallback
                     PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
+                    if (!deviceRef.compareAndSet(capturedDevice, null)) return@IoLoopDoneCallback closeDevice(capturedDevice)
                     val wasRunning = running.compareAndSet(true, false)
                     tunnelStartedRef.set(false)
                     connectIssuedRef.set(false)
@@ -937,9 +944,14 @@ class RealUrnetworkSdkBridge(
                 }
                 val loop = Sdk.newIoLoop(capturedDevice, tunFd, callback)
                 ioLoopRef.set(loop)
+                if (ended.get()) return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
                 runCatching { device.setTunnelStarted(true) }
                     .onSuccess { tunnelStartedRef.set(true) }
                     .onFailure { PersistentLoggers.warn(TAG, "setTunnelStarted(true) threw: ${it.message}") }
+                if (ended.get()) {
+                    tunnelStartedRef.set(false)
+                    return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
+                }
                 val providePausedNow = runCatching { device.providePaused }.getOrNull()
                 Log.i(TAG, "tunnelStarted fd=$tunFd providePaused=$providePausedNow")
                 if (issueConsumerConnect) {
@@ -956,6 +968,10 @@ class RealUrnetworkSdkBridge(
                     }
                 } else {
                     Log.i(TAG, "IoLoop fd=$tunFd tunnelStarted relay attach")
+                }
+                if (ended.get()) {
+                    connectIssuedRef.set(false)
+                    return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
                 }
                 UrnetworkSdkBridge.AttachResult.Success
             } catch (t: Throwable) {
