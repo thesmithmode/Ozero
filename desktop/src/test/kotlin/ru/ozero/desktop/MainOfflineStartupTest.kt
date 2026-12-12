@@ -1,0 +1,149 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainOfflineStartupTest : MainOrchestrationFixture() {
+    private val entered = CountDownLatch(1)
+    private val release = CountDownLatch(1)
+
+    private fun ComposeUiTest.cancelStartup() {
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            awaitState { onAllNodesWithContentDescription("Отменить подключение").fetchSemanticsNodes().size == 1 }
+            click(onNodeWithContentDescription("Отменить подключение"))
+        } finally {
+            release.countDown()
+        }
+        awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
+    }
+
+    @Test
+    fun `home cancels an independent WARP start and disposes its late session exactly once`() {
+        val slot = localWarpSlot("Pending")
+        val closed = AtomicInteger()
+        val warp = DesktopWarpConnection()
+        warp.startupOutcomeProvider = { _, _ ->
+            entered.countDown()
+            check(release.await(20, TimeUnit.SECONDS))
+            DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closed.incrementAndGet() })
+        }
+        app(fixture = DesktopAppTestFixture(home, warpConnection = warp)) {
+            val result = warp.connect(slot.profile, slot.name)
+            cancelStartup()
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Cancelled, result.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopWarpConnection.State.STOPPED, warp.snapshot().state)
+            assertFalse(warp.snapshot().sessionPresent)
+        }
+        assertEquals(1, closed.get())
+    }
+
+    @Test
+    fun `home interrupts standalone URnetwork startup without publishing a failure`() {
+        val ur = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home, "test")) { accepted ->
+            check(accepted)
+            entered.countDown()
+            release.await(20, TimeUnit.SECONDS)
+            throw IOException("offline session")
+        }
+        app(fixture = DesktopAppTestFixture(home, urNetworkConnection = ur)) {
+            val result = CompletableFuture.supplyAsync { ur.connect(true) }
+            cancelStartup()
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, result.get(5, TimeUnit.SECONDS))
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, ur.snapshot().state)
+            assertNull(ur.snapshot().failure)
+            assertFalse(ur.snapshot().cleanupPending)
+        }
+    }
+
+    @Test
+    fun `home cancels FPTN startup before the runner becomes available`() {
+        saveLocalFptnToken()
+        val token = checkNotNull(DesktopFptnTokenStore().load()).token
+        val fptn = FptnDesktopConnection()
+        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+            entered.countDown()
+            release.await(20, TimeUnit.SECONDS)
+            throw IOException("offline runner")
+        }
+        app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) {
+            val result = fptn.connectEgressAsync(token, token.servers.single(), DesktopUserPreferences().fptnSniDomain)
+            cancelStartup()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.CANCELLED, result.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+            assertNull(fptn.snapshot().diagnosticFailure)
+        }
+    }
+
+    @Test
+    fun `failed rule group update blocks startup until a successful retry saves the new match mode`() {
+        saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val rule = DesktopRoutingRule(
+            "offline", 0, true,
+            domains = listOf("node.example"),
+            processNames = listOf("browser.exe"),
+            action = DesktopRoutingAction.BLOCK,
+        )
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, listOf(rule))
+        val store = DesktopRoutingPolicyStore()
+        store.save(policy)
+        val starts = AtomicInteger()
+        val fptn = FptnDesktopConnection()
+        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+            starts.incrementAndGet()
+            throw IOException("offline runner")
+        }
+        app(fixture = DesktopAppTestFixture(home, routingPolicyStore = store, fptnConnection = fptn)) { fixture ->
+            fun navigate(tab: DesktopTab) {
+                runOnIdle { fixture.navigationState.openTab(tab) }
+                settle()
+            }
+            fun connect() {
+                runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Fptn) }
+                settle()
+                click("Подключить FPTN")
+            }
+            navigate(DesktopTab.SplitTunnel)
+            blockWrites(DesktopPaths.current.routingPolicy()) { click("OR") }
+            assertEquals(policy, store.load())
+            connect()
+            awaitMessage("Исправьте ошибки правил маршрутизации перед подключением.")
+            assertEquals(0, starts.get())
+            navigate(DesktopTab.SplitTunnel)
+            click("OR")
+            assertEquals(listOf(rule.copy(matchMode = DesktopRoutingMatchMode.ANY)), store.load().rules)
+            connect()
+            awaitMessage("Не удалось запустить FPTN.")
+            assertEquals(1, starts.get())
+        }
+    }
+}

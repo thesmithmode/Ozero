@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
@@ -42,6 +43,10 @@ class DesktopByeDpiSettingsEditorTest {
         val commandLine = onNode(hasText("Командная строка") and isSelectable())
         val simple = onNode(hasText("Простой") and isSelectable())
         val argsField = onNode(hasSetTextAction() and hasText("Параметры", substring = false))
+        val simpleBounds = onNodeWithTag("byedpi_mode_ui_segment").fetchSemanticsNode().boundsInRoot
+        val commandBounds = onNodeWithTag("byedpi_mode_cmd_segment").fetchSemanticsNode().boundsInRoot
+        assertEquals(simpleBounds.top, commandBounds.top, 0.1f)
+        assertEquals(simpleBounds.width, commandBounds.width, 1f)
         commandLine.assertIsSelected()
         argsField.performSemanticsAction(SemanticsActions.SetText) { action ->
             action(AnnotatedString("-Kt,h -o2"))

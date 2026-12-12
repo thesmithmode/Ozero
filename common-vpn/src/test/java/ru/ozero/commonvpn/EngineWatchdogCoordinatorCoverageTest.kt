@@ -1207,6 +1207,100 @@ class EngineWatchdogCoordinatorCoverageTest {
         }
     }
 
+    @Test
+    fun `broken health source ends only that watcher and replacement still sees degradation`() = runTest {
+        val health = mockk<HealthMonitor>()
+        val controller = connectedController(EngineId.WARP)
+        val watchdog = watchdog(
+            healthMonitor = health,
+            controller = controller,
+            tunFd = mockk(relaxed = true),
+            killswitch = true,
+        )
+        every { health.status } throws IllegalStateException("health unavailable")
+        watchdog.startHealthKillswitchWatcher(EngineId.WARP)
+        runCurrent()
+        val failed = watchdog.currentJob("healthWatchJobRef")
+        assertTrue(failed.isCompleted)
+        assertFalse(failed.isCancelled)
+        assertFalse(controller.killswitchActive.value)
+
+        every { health.status } returns kotlinx.coroutines.flow.MutableStateFlow(HealthMonitor.Status.DEGRADED)
+        watchdog.startHealthKillswitchWatcher(EngineId.WARP)
+        runCurrent()
+        assertTrue(controller.killswitchActive.value)
+        watchdog.cancelWatchers()
+    }
+
+    @Test
+    fun `health observation cancellation propagates without enabling killswitch`() = runTest {
+        val health = HealthMonitor()
+        val controller = connectedController(EngineId.WARP)
+        val watchdog = watchdog(
+            healthMonitor = health,
+            controller = controller,
+            tunFd = mockk(relaxed = true),
+            killswitch = true,
+        )
+        watchdog.startHealthKillswitchWatcher(EngineId.WARP)
+        runCurrent()
+        val observing = watchdog.currentJob("healthWatchJobRef")
+        assertTrue(observing.isActive)
+        watchdog.cancelWatchers()
+        runCurrent()
+        assertTrue(observing.isCancelled)
+        assertFalse(controller.killswitchActive.value)
+        health.shutdown()
+    }
+
+    @Test
+    fun `failed stagnation read permits replacement watcher and never attempts early recovery`() = runTest {
+        val plugin = FakeWatchdogPlugin()
+        val controller = mockk<TunnelController>()
+        every { controller.stagnant } throws IllegalStateException("stats unavailable")
+        val watchdog = watchdog(
+            plugins = setOf(plugin),
+            controller = controller,
+            tunFd = null,
+            killswitch = false,
+        )
+        watchdog.startStagnationWatchdog(plugin.id)
+        runCurrent()
+        val first = watchdog.currentJob("stagnationWatchJobRef")
+        assertTrue(first.isCompleted)
+        assertFalse(first.isCancelled)
+        every { controller.stagnant } returns kotlinx.coroutines.flow.MutableStateFlow(false)
+        watchdog.startStagnationWatchdog(plugin.id)
+        runCurrent()
+        assertTrue(watchdog.currentJob("stagnationWatchJobRef").isActive)
+        assertEquals(0, plugin.recoverCalls)
+        watchdog.cancelWatchers()
+    }
+
+    @Test
+    fun `routed probe failure cannot stop a tunnel if active state became unavailable`() = runTest {
+        val plugin = FakeWatchdogPlugin(id = EngineId.SINGBOX, probeResults = listOf(ProbeResult.Failure("offline")))
+        val controller = mockk<TunnelController>()
+        every { controller.state } throws IllegalStateException("controller unavailable")
+        val stops = AtomicReference(0)
+        val watchdog = watchdog(
+            plugins = setOf(plugin),
+            controller = controller,
+            tunFd = null,
+            killswitch = false,
+            stopCount = stops,
+        )
+        watchdog.startRoutedProbeWatchdog(plugin.id)
+        advanceTimeBy(3 * EngineWatchdogCoordinator.ROUTED_PROBE_WATCHDOG_POLL_MS)
+        runCurrent()
+        val job = watchdog.currentJob("routedProbeWatchJobRef")
+        assertTrue(job.isCompleted)
+        assertFalse(job.isCancelled)
+        assertEquals(3, plugin.probeCalls)
+        assertEquals(0, stops.get())
+        watchdog.cancelWatchers()
+    }
+
     private fun TestScope.watchdog(
         scope: CoroutineScope = backgroundScope,
         healthMonitor: HealthMonitor = HealthMonitor(),

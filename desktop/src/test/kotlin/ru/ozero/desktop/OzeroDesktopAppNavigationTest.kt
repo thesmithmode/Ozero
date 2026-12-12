@@ -6,11 +6,13 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
@@ -31,6 +33,7 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
@@ -38,7 +41,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -108,6 +111,7 @@ class OzeroDesktopAppNavigationTest {
     private fun withApp(
         splitTunnelScrollState: ScrollState? = null,
         singboxSettingsScrollState: ScrollState? = null,
+        warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
         content: ComposeUiTest.() -> Unit,
     ) {
         DesktopAppTestFixture(home).use { fixture ->
@@ -119,6 +123,7 @@ class OzeroDesktopAppNavigationTest {
                     fixture.Content(
                         singboxSettingsScrollState = singboxScroll,
                         splitTunnelScrollState = splitTunnelScroll,
+                        warpRuntimeSupport = warpRuntimeSupport,
                     )
                 }
                 settle()
@@ -151,26 +156,31 @@ class OzeroDesktopAppNavigationTest {
         mainClock.advanceTimeBy(100)
     }
 
+    @Test
+    fun `available WARP service allows selecting the engine from home`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX"))
+        withApp(warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)) {
+            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertIsEnabled().performClick()
+            settle()
+            onNodeWithContentDescription("Подключить VPN").assertIsDisplayed()
+            assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
+        }
+    }
+
     private fun ComposeUiTest.assertEngineChipNavigationBehavior() {
         val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
         warpChip.assertIsEnabled()
-        if (DesktopWarpSupport.current().canConnect) {
-            // This is the actual supported selection path on this host.
-            warpChip.performClick()
-            settle()
-        } else {
-            // Capability-unavailable chips remain actionable as information links and
-            // must not enable an unsupported connection attempt.
-            warpChip.performClick()
-            settle()
-            onNodeWithText("Импорт профиля").assertIsDisplayed()
-            onNodeWithText(
-                "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
-                    "Для подключения не выполнены системные требования.",
-            ).assertIsDisplayed()
-            back()
-            onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
-        }
+        // Capability-unavailable chips remain actionable as information links and
+        // must not enable an unsupported connection attempt.
+        warpChip.performClick()
+        settle()
+        onNodeWithText("Импорт профиля").assertIsDisplayed()
+        onNodeWithText(
+            "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
+                "Для подключения не выполнены системные требования.",
+        ).assertIsDisplayed()
+        back()
+        onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
         for ((engineId, explanation) in listOf(
             "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
             "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
@@ -232,7 +242,7 @@ class OzeroDesktopAppNavigationTest {
                 for (destination in destinations) {
                     println("navigation: $destination at ${System.currentTimeMillis()}")
                     clickDock("Настройки")
-                    clickText(destination)
+                    clickText(if (destination == "Статистика трафика") "История сессий" else destination)
                     onAllNodesWithText(destination).fetchSemanticsNodes().let {
                         assertTrue(it.isNotEmpty(), "$destination page must render its title")
                     }
@@ -529,7 +539,7 @@ class OzeroDesktopAppNavigationTest {
 
             // The first row cannot move up; move the second row both ways to cover the
             // boundary and persistence dispatch without another root composition.
-            onNodeWithContentDescription("Выше").assertIsNotEnabled()
+            onAllNodesWithContentDescription("Выше")[0].assertIsNotEnabled()
             onAllNodesWithContentDescription("Выше")[1].performClick()
             settle()
             assertEquals(
@@ -594,9 +604,7 @@ class OzeroDesktopAppNavigationTest {
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.TGWSS.name to "Telegram WSS",
             DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
-            DesktopEngineOption.GFVPN.name to "gfVPN",
         )
 
         // The Servers dock item is a context-sensitive route: it opens the selected engine's
@@ -610,10 +618,46 @@ class OzeroDesktopAppNavigationTest {
             )
             withApp {
                 clickDock("Параметры")
-                onNodeWithText(destinationTitle).assertIsDisplayed()
+                onNode(hasText(destinationTitle) and hasAnySibling(hasContentDescription("Назад")))
+                    .assertIsDisplayed()
                 back()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
                 assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
+            }
+        }
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `unavailable engines reject manual selection but retain their home information routes`() {
+        val unavailable = listOf(
+            Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
+            Triple(DesktopEngineOption.GFVPN.name, "gfVPN", GfVpnDesktopRuntimeSupport.USER_NOTICE),
+        )
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent { fixture.Content() }
+                settle()
+                for ((engineId, title, notice) in unavailable) {
+                    assertThrows(IllegalArgumentException::class.java) {
+                        DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = engineId)
+                    }
+                    runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
+                    settle()
+                    val titles = onAllNodes(hasText(title) and hasAnySibling(hasContentDescription("Назад")))
+                    titles.assertCountEquals(2)
+                    titles[0].assertIsDisplayed()
+                    titles[1].assertIsDisplayed()
+                    onNodeWithText(notice).assertIsDisplayed()
+                    back()
+                    onNode(hasText("Главная") and hasClickAction()).assertExists()
+                    assertTrue(onAllNodesWithText("Назад").fetchSemanticsNodes().isEmpty())
+                    onNodeWithContentDescription("Назад").assertDoesNotExist()
+                    assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+                    assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
+                }
             }
         }
     }

@@ -3,6 +3,8 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -10,6 +12,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -33,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -41,8 +45,13 @@ import ru.ozero.desktop.OzeroDesktopPalette
 internal const val DESKTOP_TRAFFIC_CARD_TAG = "desktop_traffic_stats"
 
 /** Desktop counterpart of the Android home TrafficStatsCard: speed, uptime, live chart, timeframes, totals. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modifier = Modifier) {
+internal fun DesktopLiveTrafficCard(
+    traffic: DesktopLiveTraffic,
+    modifier: Modifier = Modifier,
+    compact: Boolean = false,
+) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(traffic.sessionStartMs) {
         if (traffic.sessionStartMs <= 0L) return@LaunchedEffect
@@ -66,10 +75,10 @@ internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modif
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             if (traffic.hasTrafficSample) {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
+                    maxItemsInEachRow = if (compact) 1 else 2,
                     horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Text(
                         text = "↓ ${formatTrafficSpeed(traffic.rxBps)}  ↑ ${formatTrafficSpeed(traffic.txBps)}",
@@ -77,26 +86,41 @@ internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modif
                         color = OzeroDesktopPalette.Text,
                     )
                     Text(
+                        modifier = if (compact) Modifier.fillMaxWidth() else Modifier.align(Alignment.CenterVertically),
+                        textAlign = TextAlign.End,
                         text = "Время: ${formatSessionDuration(sessionMs)}",
                         style = MaterialTheme.typography.bodySmall,
                         color = OzeroDesktopPalette.Text3,
                     )
                 }
-                DesktopLiveTrafficChart(history, selectedTf, Modifier.fillMaxWidth().height(96.dp))
-                Row(
+                val chartHeight = if (LocalDensity.current.fontScale > 1f) 120.dp else 96.dp
+                DesktopLiveTrafficChart(
+                    history, selectedTf, compact,
+                    Modifier.fillMaxWidth().height(chartHeight).testTag("desktop_traffic_chart"),
+                )
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
+                    maxItemsInEachRow = if (compact) 1 else 2,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
                 ) {
-                    DesktopChartTimeframe.entries.forEach { timeframe ->
-                        FilterChip(
-                            selected = selectedTf == timeframe,
-                            onClick = { selectedTf = timeframe },
-                            label = { Text(timeframe.label, style = MaterialTheme.typography.labelSmall) },
-                        )
+                    // Only the totals may move below the chart controls.
+                    Row(
+                        modifier = Modifier.testTag("desktop_traffic_periods").horizontalChipScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
+                        DesktopChartTimeframe.entries.forEach { timeframe ->
+                            FilterChip(
+                                selected = selectedTf == timeframe,
+                                onClick = { selectedTf = timeframe },
+                                label = { Text(timeframe.label, style = MaterialTheme.typography.labelSmall) },
+                            )
+                        }
                     }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    Row(
+                        modifier = Modifier.align(Alignment.CenterVertically),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    ) {
                         Text(
                             text = "↓ ${formatTrafficTotal(traffic.rxBytes)}",
                             style = MaterialTheme.typography.bodySmall,
@@ -124,6 +148,7 @@ internal fun DesktopLiveTrafficCard(traffic: DesktopLiveTraffic, modifier: Modif
 private fun DesktopLiveTrafficChart(
     history: List<Pair<Float, Float>>,
     selectedTf: DesktopChartTimeframe,
+    compact: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colorRx = OzeroDesktopPalette.Aqua
@@ -131,7 +156,7 @@ private fun DesktopLiveTrafficChart(
     val gridColor = OzeroDesktopPalette.Text3.copy(alpha = 0.25f)
     val borderColor = OzeroDesktopPalette.Text3.copy(alpha = 0.35f)
     val density = LocalDensity.current
-    val axisWidth = 44.dp
+    val axisWidth = 44.dp * density.fontScale.coerceAtLeast(1f)
     val niceMax = remember(history) {
         chartNiceMax(if (history.isEmpty()) 0f else history.maxOf { maxOf(it.first, it.second) })
     }
@@ -180,13 +205,18 @@ private fun DesktopLiveTrafficChart(
             modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
-            listOf(
-                chartTimeAgo(selectedTf.seconds),
-                chartTimeAgo(selectedTf.seconds * 3 / 4),
-                chartTimeAgo(selectedTf.seconds / 2),
-                chartTimeAgo(selectedTf.seconds / 4),
-                "now",
-            ).forEach { Text(it, style = axisStyle) }
+            val labels = if (compact) {
+                listOf(chartTimeAgo(selectedTf.seconds), chartTimeAgo(selectedTf.seconds / 2), "now")
+            } else {
+                listOf(
+                    chartTimeAgo(selectedTf.seconds),
+                    chartTimeAgo(selectedTf.seconds * 3 / 4),
+                    chartTimeAgo(selectedTf.seconds / 2),
+                    chartTimeAgo(selectedTf.seconds / 4),
+                    "now",
+                )
+            }
+            labels.forEach { Text(it, style = axisStyle) }
         }
     }
 }

@@ -1,0 +1,129 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+@Timeout(10)
+class DesktopLinuxPackageSmokeCancellationContractTest {
+    @TempDir
+    lateinit var directory: Path
+
+    @Test
+    fun `factory failure before a process exists leaves the original failure intact`() {
+        val failure = IOException("factory unavailable")
+        val thrown = assertThrows(IOException::class.java) {
+            DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
+                directory.resolve("pkexec"),
+                directory.resolve("helper"),
+                1000,
+            ) { _, _, _, _, _ -> throw failure }
+        }
+        assertSame(failure, thrown)
+    }
+
+    @Test
+    fun `mismatched and duplicated commands are rejected and the pending process is destroyed`() {
+        for (duplicate in listOf(false, true)) {
+            val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+            try {
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
+                        directory.resolve("pkexec"),
+                        directory.resolve("helper"),
+                        1000,
+                    ) { pkexec, helper, commands, reference, launched ->
+                        client {
+                            val command = listOf(pkexec.toString(), helper.toString(), "session")
+                            if (duplicate) {
+                                commands += command
+                                commands += command
+                            } else {
+                                commands += command.dropLast(1)
+                            }
+                            reference.set(process)
+                            launched.countDown()
+                            process
+                        }
+                    }
+                }
+                assertTrue(failure.message.orEmpty().contains("installed helper session command"))
+                assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+                assertTrue(process.destroyCalls.get() >= 1)
+                assertEquals(0, process.requestCount.get())
+            } finally {
+                process.destroy()
+            }
+        }
+    }
+
+    @Test
+    fun `an unreported process launch times out and releases the pending broker`() {
+        val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
+                    directory.resolve("pkexec"),
+                    directory.resolve("helper"),
+                    1000,
+                ) { _, _, _, reference, _ ->
+                    client {
+                        reference.set(process)
+                        process
+                    }
+                }
+            }
+            assertTrue(failure.message.orEmpty().contains("command was not launched"))
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            assertEquals(0, process.requestCount.get())
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
+    fun `canceling a pending broker does not retry the launch for repeated stops`() {
+        val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+        val launches = AtomicInteger()
+        try {
+            DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
+                directory.resolve("pkexec"),
+                directory.resolve("helper"),
+                1000,
+            ) { pkexec, helper, commands, reference, launched ->
+                client {
+                    launches.incrementAndGet()
+                    commands += listOf(pkexec.toString(), helper.toString(), "session")
+                    reference.set(process)
+                    launched.countDown()
+                    process
+                }
+            }
+            assertEquals(1, launches.get())
+            assertEquals(0, process.requestCount.get())
+            assertFalse(process.isAlive)
+        } finally {
+            process.destroy()
+        }
+    }
+
+    private fun client(launch: () -> Process) = LinuxHelperSessionBrokerClient(
+        launchBroker = launch,
+        expectedUid = { 1000L },
+        authorizationTimeoutMillis = 5_000,
+        startupTimeoutMillis = 2_000,
+        defaultRequestTimeoutMillis = 2_000,
+        shutdownTimeoutMillis = 2_000,
+    )
+}

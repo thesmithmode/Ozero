@@ -129,19 +129,21 @@ class RootNavigationComposeMatrixTest {
         }
 
         composeRule.onNodeWithTag(destinationActionTag(TopScreen.Settings)).performClick()
-        composeRule.onNodeWithTag("settings_toggle_saved_state").performClick()
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        composeRule.onNodeWithTag("settings_toggle_saved_state").performScrollTo().assertIsDisplayed().performClick()
+        assertSavedStateShown()
 
-        composeRule.onNodeWithTag(destinationActionTag(TopScreen.Logs)).performClick()
+        composeRule.onNodeWithTag(destinationActionTag(TopScreen.Logs))
+            .performScrollTo().assertIsDisplayed().performClick()
         assertRoute(TopScreen.Logs)
         pressSystemBack()
         assertRoute(TopScreen.Settings)
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        assertSavedStateShown()
 
-        composeRule.onNodeWithTag(destinationActionTag(TopScreen.About)).performClick()
+        composeRule.onNodeWithTag(destinationActionTag(TopScreen.About))
+            .performScrollTo().assertIsDisplayed().performClick()
         assertRoute(TopScreen.About)
         pressSystemBack()
-        composeRule.onNodeWithTag("settings_saved_state_on").assertIsDisplayed()
+        assertSavedStateShown()
     }
 
     @Test
@@ -169,6 +171,10 @@ class RootNavigationComposeMatrixTest {
 
     private fun assertRoute(screen: TopScreen) {
         composeRule.onNodeWithTag(routeTag(screen)).assertIsDisplayed()
+    }
+
+    private fun assertSavedStateShown() {
+        composeRule.onNodeWithTag("settings_saved_state_on").performScrollTo().assertIsDisplayed()
     }
 
     private fun pressSystemBack() {

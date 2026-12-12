@@ -17,6 +17,12 @@ function Reset-Fixture {
         manifest = @("$hash  Ozero.exe")
         files = @('Ozero.exe','package.sha256')
         pin = $pin
+        signatures = [Collections.Generic.List[string]]::new()
+        moduleStatus = 'Valid'
+        modulePin = $pin
+        imports = 0
+        serviceQueries = 0
+        transitions = [Collections.Generic.List[string]]::new()
         status = 'Stopped'
         image = '"{0}" --windows-network-service' -f $exe
         executable = $exe
@@ -26,6 +32,11 @@ function Reset-Fixture {
     $global:ozFake.principal | Add-Member ScriptMethod IsInRole { $global:ozFake.admin }
 }
 function global:Mock-Get-AuthenticodeSignature($LiteralPath) {
+    $f = $global:ozFake
+    $f.signatures.Add($LiteralPath)
+    if ((Split-Path $LiteralPath -Leaf) -eq 'NetworkServicePackage.psm1') {
+        return @{ Status = $f.moduleStatus; SignerCertificate = @{Thumbprint = $f.modulePin} }
+    }
     @{ Status = 'Valid'; SignerCertificate = @{Thumbprint = $global:ozFake.pin} }
 }
 function global:Mock-Resolve-Path($LiteralPath) { @{Path = $LiteralPath} }
@@ -84,9 +95,11 @@ function global:Mock-icacls.exe {
 }
 function global:Mock-Start-Sleep { $global:ozFake.log.Add("sleep") }
 function global:Mock-Get-Service($Name) {
+    $global:ozFake.serviceQueries++
     if (!$global:ozFake.status) { return }
     $service = [pscustomobject]@{Status = $global:ozFake.status}
     $service | Add-Member ScriptMethod WaitForStatus {
+        $global:ozFake.transitions.Add("$($args[0])/$($args[1].TotalSeconds)")
         if ($global:ozFake.timeout) { throw 'wait failed' }
         $global:ozFake.status = $args[0]
     }

@@ -3,6 +3,7 @@ package ru.ozero.enginewarp
 import android.content.Context
 import android.net.ConnectivityManager
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
@@ -490,6 +491,7 @@ class EngineWarpAdditionalCoverageTest {
             bridge = bridge,
             store = FakeStore(listOf(slot())),
             context = context,
+            scope = backgroundScope,
         )
         engine.start(EngineConfig.Warp, Upstream.None)
         assertIs<TunAttachResult.Success>(engine.attachTun(59))
@@ -497,6 +499,9 @@ class EngineWarpAdditionalCoverageTest {
 
         assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
         assertEquals(1, bridge.detachCalls)
+        verify(exactly = 1) {
+            connectivityManager.unregisterNetworkCallback(any<ConnectivityManager.NetworkCallback>())
+        }
     }
 
     @Test
@@ -530,7 +535,7 @@ class EngineWarpAdditionalCoverageTest {
     @Test
     fun `stop clears proxy mode exit node`() = runTest {
         val bridge = FakeBridge(proxyResult = WarpSdkBridge.ProxyResult.Success)
-        val engine = newEngine(bridge = bridge)
+        val engine = newEngine(bridge = bridge, scope = backgroundScope)
 
         engine.start(EngineConfig.WarpProxy(19091), Upstream.None)
         engine.stop()
@@ -701,6 +706,123 @@ class EngineWarpAdditionalCoverageTest {
         val second = assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
 
         assertTrue(second.reason.contains("reattach failed"))
+    }
+
+    @Test
+    fun `proxy restart requires fresh slot and preserves current port when resolution fails`() = runTest {
+        val store = FakeStore(listOf(slot()))
+        val bridge = FakeBridge(proxyResult = WarpSdkBridge.ProxyResult.Success)
+        val engine = newEngine(bridge = bridge, store = store, scope = backgroundScope)
+
+        assertIs<StartResult.Success>(engine.start(EngineConfig.WarpProxy(1080), Upstream.None))
+        store.clear()
+        assertIs<StartResult.Failure>(engine.start(EngineConfig.WarpProxy(1081), Upstream.None))
+
+        assertEquals(1, bridge.proxyCalls)
+        assertEquals(ExitNodeStrategy.ViaSocks("127.0.0.1", 1080), engine.exitNodeStrategy(1081))
+        engine.stop()
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+    }
+
+    @Test
+    fun `invalid prefixes fall back to host routes and empty ipv6 host disables family`() = runTest {
+        val invalid = config.copy(
+            interfaceAddressV4 = "172.16.0.2/bad",
+            interfaceAddressV6 = "/bad",
+            allowedIps = listOf("invalid", "10.0.0.0/8", "::/0"),
+        )
+        val engine = newEngine(store = FakeStore(listOf(slot(config = invalid))), ipv6 = true)
+
+        val spec = checkNotNull(engine.tunSpec())
+
+        assertEquals(32, spec.ipv4PrefixLength)
+        assertEquals(128, spec.ipv6PrefixLength)
+        assertEquals(listOf("10.0.0.0/8"), spec.routeCidrsV4)
+        assertEquals(null, spec.ipv6Address)
+        assertTrue(!spec.allowFamilyV6)
+        assertTrue(!spec.routeAllV6)
+    }
+
+    @Test
+    fun `statistics retain counters on lost reads and reset connection at exact handshake threshold`() = runTest {
+        var state: WarpUapiState? = WarpUapiState(179, 7L, 9L, 1)
+        val engine = newEngine(scope = backgroundScope, pollMs = 10L, reader = { _, _ -> state })
+        engine.start(EngineConfig.Warp, Upstream.None)
+        engine.attachTun(42)
+        runCurrent()
+        val connected = engine.stats().first()
+        assertTrue(connected.connectedSince > 0L)
+        assertEquals(1, connected.activeConnections)
+
+        advanceTimeBy(50L)
+        runCurrent()
+        assertEquals(connected, engine.stats().first())
+        state = null
+        advanceTimeBy(50L)
+        runCurrent()
+        assertEquals(connected.copy(connectedSince = 0L, activeConnections = 0), engine.stats().first())
+        state = WarpUapiState(180, 11L, 12L, 1)
+        advanceTimeBy(10L)
+        runCurrent()
+        assertEquals(0, engine.stats().first().activeConnections)
+        assertEquals(11L, engine.stats().first().bytesIn)
+        engine.stop()
+        state = WarpUapiState(0, 100L, 200L, 1)
+        advanceTimeBy(50L)
+        runCurrent()
+        assertEquals(0L, engine.stats().first().bytesIn)
+        assertEquals(0, engine.stats().first().activeConnections)
+    }
+
+    @Test
+    fun `cancel recovery during detach delay prevents late attach and stop resets retry counter`() = runTest {
+        val bridge = FakeBridge()
+        val engine = newEngine(bridge = bridge, scope = backgroundScope)
+        engine.start(EngineConfig.Warp, Upstream.None)
+        engine.attachTun(42)
+        assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+
+        val recovery = async { engine.recover() }
+        runCurrent()
+        assertEquals(1, bridge.detachCalls)
+        recovery.cancel()
+        recovery.join()
+        assertTrue(recovery.isCancelled)
+        engine.stop()
+        advanceTimeBy(EngineWarp.RECOVER_REATTACH_DELAY_MS + 1L)
+
+        assertEquals(1, bridge.attachCalls)
+        assertEquals(2, bridge.detachCalls)
+        val passive = assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+        assertTrue(passive.reason.contains("handshake state unreadable"))
+        assertIs<TunAttachResult.Failure>(engine.attachTun(43))
+    }
+
+    @Test
+    fun `reattach timeout tolerates unavailable diagnostic state and fresh handshake resumes passive retries`() = runTest {
+        var state: WarpUapiState? = null
+        val bridge = FakeBridge()
+        val engine = newEngine(
+            bridge = bridge,
+            scope = backgroundScope,
+            reader = { _, _ -> state },
+            checker = { _, _ -> error("unavailable") },
+        )
+        engine.start(EngineConfig.Warp, Upstream.None)
+        engine.attachTun(42)
+        assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+        val pending = assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+        assertTrue(pending.reason.contains("handshake pending"))
+        assertEquals(2, bridge.attachCalls)
+
+        state = WarpUapiState(0, 7L, 9L, 1)
+        assertIs<EnginePlugin.RecoverResult.Success>(engine.recover())
+        state = WarpUapiState(180, 7L, 9L, 1)
+        val timeout = assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+        assertTrue(timeout.reason.contains("lastHsAge=180"))
+        assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+        assertEquals(2, bridge.attachCalls)
+        engine.stop()
     }
 
     private fun newEngine(

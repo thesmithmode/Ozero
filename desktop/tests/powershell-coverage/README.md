@@ -32,9 +32,9 @@ each metric. Coordinates start at one.
   The duplicate thumbprint guard in update currently has an uncovered true
   outcome because the earlier signature check rejects malformed pins.
 
-The first uninstall case characterizes a missing module dependency in a clean
-session with a running service. Subsequent cases explicitly import the module
-to exercise stop and recovery behavior. Revisit the first assertion if the
-uninstaller starts importing the module itself. These fixtures verify decisions
-and operation ordering. Actual Windows command binding, permissions, certificates,
+Uninstall cases run before the test harness imports the module. They verify
+publisher and signature rejection before module execution, stopping a running
+service through the real module function, and retaining recovery files when
+shutdown or recovery checks fail. The runner counts imports in the temporary
+module copy. Actual Windows command binding, permissions, certificates,
 service transitions and package contents still require integration checks.

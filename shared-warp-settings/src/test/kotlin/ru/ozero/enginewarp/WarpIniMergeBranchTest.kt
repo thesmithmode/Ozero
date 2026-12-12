@@ -17,7 +17,8 @@ class WarpIniMergeBranchTest {
         )
         val merged = WarpIniBuilder.build(
             generated,
-            """[Interface]
+            """
+                |[Interface]
                 |PrivateKey = stale-one
                 |PrivateKey = stale-two
                 |VendorOption = keep-me
@@ -25,7 +26,8 @@ class WarpIniMergeBranchTest {
                 |[Peer]
                 |PresharedKey = keep-this-too
                 |Endpoint = stale.example:2408
-                |""".trimMargin(),
+                |
+            """.trimMargin(),
         )
 
         assertEquals(1, Regex("(?m)^PrivateKey = current-private$").findAll(merged).count())
@@ -48,13 +50,15 @@ class WarpIniMergeBranchTest {
         )
         val merged = WarpIniBuilder.build(
             generated,
-            """[Interface]
+            """
+                |[Interface]
                 |VendorOne = first
                 |[interface]
                 |VendorTwo = second
                 |[Peer]
                 |Endpoint = host:2408
-                |""".trimMargin(),
+                |
+            """.trimMargin(),
         )
 
         assertTrue(merged.contains("[Interface]"))

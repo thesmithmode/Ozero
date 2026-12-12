@@ -1,10 +1,11 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -83,6 +85,7 @@ internal fun DesktopTrafficStatsScreen(
         DesktopTrafficStatsModel.build(sessions, timeframe, engineFilter, sessionSort, nowMs)
     }
 
+    val chartHeight = if (LocalDensity.current.fontScale > 1f) 216.dp else 180.dp
     LazyColumn(
         state = listState,
         modifier = modifier.fillMaxSize().padding(horizontal = 16.dp).testTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG),
@@ -156,7 +159,7 @@ internal fun DesktopTrafficStatsScreen(
                 TrafficLineChart(
                     stats = stats,
                     timeframe = timeframe,
-                    modifier = Modifier.fillMaxWidth().height(180.dp),
+                    modifier = Modifier.fillMaxWidth().height(chartHeight),
                 )
             }
             item {
@@ -247,12 +250,30 @@ private fun EngineFilterRow(
 }
 
 @Composable
+private fun AdaptiveTrafficRow(
+    arrangement: Arrangement.Horizontal = Arrangement.SpaceBetween,
+    content: @Composable () -> Unit,
+) {
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (LocalDensity.current.fontScale > 1f || maxWidth < 360.dp) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                content()
+            }
+        } else {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = arrangement,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                content()
+            }
+        }
+    }
+}
+
+@Composable
 private fun SummaryRow(stats: DesktopTrafficStats) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(16.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    AdaptiveTrafficRow(Arrangement.spacedBy(16.dp)) {
         Text(
             "↓ ${formatTrafficBytes(stats.totalRxBytes)}",
             style = MaterialTheme.typography.bodyMedium,
@@ -275,7 +296,7 @@ private fun SummaryRow(stats: DesktopTrafficStats) {
 private fun LiveTrafficRow(receivedBytes: Long, sentBytes: Long) {
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         Text("Текущий WARP-сеанс", style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold))
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        AdaptiveTrafficRow(Arrangement.spacedBy(12.dp)) {
             Text("↓ ${formatTrafficBytes(receivedBytes)}", color = OzeroDesktopPalette.Aqua)
             Text("↑ ${formatTrafficBytes(sentBytes)}", color = OzeroDesktopPalette.Amber)
         }
@@ -293,14 +314,18 @@ private fun TrafficLineChart(
     val chartColorByEngine = stats.chartLines.keys.associateWith { engine -> engineColor(engine) }
     val dataMax = stats.chartLines.values.flatten().maxOrNull()?.toDouble() ?: 0.0
     val niceMax = niceMaximum(dataMax)
-    val axes = 5
+    val largeText = LocalDensity.current.fontScale > 1f
+    val axisWidth = if (largeText) 56.dp else 44.dp
+    val axes = if (largeText) 3 else 5
     val axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) }
-    val labels = chartLabels(stats.chartBuckets, timeframe)
-    Card(colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2)) {
+    val labels = chartLabels(stats.chartBuckets, timeframe).let {
+        if (largeText && it.size > 3) listOf(it.first(), it[it.lastIndex / 2], it.last()) else it
+    }
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(modifier = modifier.padding(8.dp)) {
             Row(modifier = Modifier.weight(1f)) {
                 Column(
-                    modifier = Modifier.width(44.dp).fillMaxHeight(),
+                    modifier = Modifier.width(axisWidth).fillMaxHeight(),
                     verticalArrangement = Arrangement.SpaceBetween,
                     horizontalAlignment = Alignment.End,
                 ) {
@@ -341,7 +366,7 @@ private fun TrafficLineChart(
             }
             if (labels.isNotEmpty()) {
                 Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = 48.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                 ) {
                     labels.forEach { label -> Text(label, fontSize = 8.sp, color = OzeroDesktopPalette.Text3) }
@@ -373,15 +398,11 @@ private fun LegendItem(color: Color, label: String) {
 
 @Composable
 private fun EngineBreakdown(summaries: List<DesktopTrafficEngineSummary>) {
-    Card(colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.Ink2)) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp)) {
             summaries.forEachIndexed { index, summary ->
                 if (index > 0) HorizontalDivider(Modifier.padding(vertical = 6.dp), color = OzeroDesktopPalette.Line)
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                AdaptiveTrafficRow {
                     Row(
                         horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -417,15 +438,12 @@ private fun SessionsHeader(
     onClear: () -> Unit,
 ) {
     var showClearConfirm by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween,
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
+    AdaptiveTrafficRow {
         TextButton(onClick = onToggle, colors = desktopSurfaceTextButtonColors()) {
             Text(
                 "${if (expanded) "⌃" else "⌄"} История сессий" +
                     "${if (sessions.isNotEmpty()) " (${sessions.size})" else ""}",
+                style = MaterialTheme.typography.bodySmall,
             )
         }
         if (expanded) {

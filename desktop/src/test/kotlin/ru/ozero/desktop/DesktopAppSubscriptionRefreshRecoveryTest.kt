@@ -138,6 +138,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
                     onNodeWithText("Cached primary").assertIsDisplayed()
                     onNodeWithText("Сервер подписки вернул ошибку HTTP.").assertIsDisplayed()
                     onNodeWithText("Обновить").performClick()
+                    settle()
                     assertTrue(
                         responseWritten.await(5, TimeUnit.SECONDS),
                         "Manual refresh should finish its loopback response",
@@ -181,13 +182,14 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
 
     private fun ComposeUiTest.awaitText(text: String) {
         waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeByFrame()
             onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty()
         }
     }
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 }

@@ -5,12 +5,16 @@ package ru.ozero.app.ui.components
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -28,7 +32,9 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -49,7 +55,7 @@ fun BottomDock(
     modifier: Modifier = Modifier,
     adaptiveLabels: Boolean = false,
 ) {
-    Row(
+    BoxWithConstraints(
         modifier = modifier
             .testTag(BOTTOM_DOCK_TEST_TAG)
             .clip(RoundedCornerShape(DOCK_RADIUS_DP.dp))
@@ -66,20 +72,50 @@ fun BottomDock(
                 color = OzeroPalette.GlassEdge,
                 shape = RoundedCornerShape(DOCK_RADIUS_DP.dp),
             )
-            .padding(horizontal = DOCK_PADDING_HORIZONTAL_DP.dp, vertical = DOCK_PADDING_VERTICAL_DP.dp),
-        horizontalArrangement = Arrangement.spacedBy(DOCK_GAP_DP.dp),
-        verticalAlignment = Alignment.CenterVertically,
+            .padding(vertical = DOCK_PADDING_VERTICAL_DP.dp),
     ) {
-        tabs.forEach { tab ->
-            DockButton(
-                tab = tab,
-                isActive = tab.id == activeTabId,
-                onClick = { onTabSelected(tab.id) },
-                adaptiveLabel = adaptiveLabels,
-                modifier = Modifier
-                    .weight(1f)
-                    .testTag("$BOTTOM_DOCK_TAB_TEST_TAG_PREFIX${tab.id}"),
-            )
+        val scale = if (adaptiveLabels) 1f else min(1f, 1.3f / LocalDensity.current.fontScale)
+        val labelStyle = MaterialTheme.typography.labelSmall.copy(
+            fontWeight = FontWeight.SemiBold,
+            fontSize = (DOCK_LABEL_SIZE_SP * scale).sp,
+            lineHeight = (DOCK_LABEL_LINE_HEIGHT_SP * scale).sp,
+        )
+        val measurer = rememberTextMeasurer()
+        val gap = DOCK_GAP_DP.dp
+        val widths = tabs.map { tab ->
+            val textWidth = measurer.measure(tab.label, labelStyle, softWrap = false).size.width
+            maxOf(48.dp, with(LocalDensity.current) { textWidth.toDp() } + 5.dp)
+        }
+        val gaps = gap * (tabs.size - 1).coerceAtLeast(0)
+        val required = widths.fold(gaps) { total, width -> total + width }
+        val sideInset = if (required + DOCK_PADDING_HORIZONTAL_DP.dp * 2 <= maxWidth) {
+            DOCK_PADDING_HORIZONTAL_DP.dp
+        } else {
+            4.dp
+        }
+        val available = maxWidth - sideInset * 2
+        val equalWidth = (available - gaps) / tabs.size.coerceAtLeast(1)
+        val equal = widths.all { it <= equalWidth }
+        // Keep the four destinations together and scroll only when their full labels cannot fit.
+        Row(
+            modifier = Modifier.padding(horizontal = sideInset)
+                .horizontalScroll(rememberScrollState())
+                .width(maxOf(available, required)),
+            horizontalArrangement = Arrangement.spacedBy(gap),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            tabs.forEachIndexed { index, tab ->
+                DockButton(
+                    tab = tab,
+                    isActive = tab.id == activeTabId,
+                    onClick = { onTabSelected(tab.id) },
+                    scale = scale,
+                    labelStyle = labelStyle,
+                    modifier = Modifier
+                        .weight(if (equal) 1f else widths[index].value)
+                        .testTag("$BOTTOM_DOCK_TAB_TEST_TAG_PREFIX${tab.id}"),
+                )
+            }
         }
     }
 }
@@ -89,17 +125,14 @@ private fun DockButton(
     tab: DockTab,
     isActive: Boolean,
     onClick: () -> Unit,
-    adaptiveLabel: Boolean,
+    scale: Float,
+    labelStyle: TextStyle,
     modifier: Modifier = Modifier,
 ) {
     val tint = if (isActive) MaterialTheme.colorScheme.onSurface else OzeroPalette.Text2
     val background = if (isActive) Color.White.copy(alpha = 0.10f) else Color.Transparent
-    val density = LocalDensity.current
-    val verticalScale = if (adaptiveLabel) 1f else min(1f, 1.3f / density.fontScale)
-    val iconSize = (DOCK_ICON_SIZE_DP * verticalScale).dp
-    val verticalPadding = (DOCK_BUTTON_VERTICAL_PADDING_DP * verticalScale).dp
-    val labelSize = (DOCK_LABEL_SIZE_SP * verticalScale).sp
-    val labelLineHeight = (DOCK_LABEL_LINE_HEIGHT_SP * verticalScale).sp
+    val iconSize = (DOCK_ICON_SIZE_DP * scale).dp
+    val verticalPadding = (DOCK_BUTTON_VERTICAL_PADDING_DP * scale).dp
     Box(
         modifier = modifier
             .clip(RoundedCornerShape(DOCK_BUTTON_RADIUS_DP.dp))
@@ -109,7 +142,7 @@ private fun DockButton(
                 role = Role.Tab
                 selected = isActive
             }
-            .padding(vertical = verticalPadding, horizontal = 4.dp),
+            .padding(vertical = verticalPadding, horizontal = 2.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -124,13 +157,9 @@ private fun DockButton(
             )
             Text(
                 text = tab.label,
-                style = MaterialTheme.typography.labelSmall.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontSize = labelSize,
-                    lineHeight = labelLineHeight,
-                ),
+                style = labelStyle,
                 color = tint,
-                maxLines = if (adaptiveLabel) 2 else 1,
+                maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
         }

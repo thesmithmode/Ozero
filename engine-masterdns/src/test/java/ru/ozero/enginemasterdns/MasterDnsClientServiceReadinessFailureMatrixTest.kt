@@ -1,10 +1,13 @@
 package ru.ozero.enginemasterdns
 
 import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -26,7 +29,7 @@ class MasterDnsClientServiceReadinessFailureMatrixTest {
             tmp = tmp,
             process = FakeProcess(),
             dispatcher = StandardTestDispatcher(testScheduler),
-            probe = { throw RuntimeException(null as String?) },
+            probe = { throw IllegalStateException() },
         )
 
         service.start(runtime(timeoutMs = 5, pollMs = 1))
@@ -93,6 +96,79 @@ class MasterDnsClientServiceReadinessFailureMatrixTest {
         assertEquals(MasterDnsClientState.Idle, service.state.value)
     }
 
+    @Test
+    fun `watchdog observing stop during liveness check does not overwrite idle`(@TempDir tmp: Path) = runTest {
+        val process = FakeProcess()
+        val service = makeService(tmp, process, StandardTestDispatcher(testScheduler)) {}
+        var stoppedWhileRunning = false
+        process.beforeLivenessCheck = {
+            if (service.state.value is MasterDnsClientState.Running) {
+                stoppedWhileRunning = true
+                service.stop()
+            }
+        }
+        service.start(runtime(timeoutMs = 5, pollMs = 1))
+        advanceUntilIdle()
+        assertTrue(stoppedWhileRunning)
+        assertTrue(process.destroyed)
+        assertEquals(MasterDnsClientState.Idle, service.state.value)
+    }
+
+    @Test
+    fun `hung readiness times out without a previous probe exception`(@TempDir tmp: Path) = runTest {
+        val process = FakeProcess()
+        val service = makeService(tmp, process, StandardTestDispatcher(testScheduler)) { awaitCancellation() }
+        try {
+            service.start(runtime(timeoutMs = 5, pollMs = 1))
+            val error = service.state.first { it is MasterDnsClientState.Error }
+            assertEquals(MasterDnsClientState.Error("masterdns payload probe failed: timeout"), error)
+            assertTrue(process.destroyed)
+        } finally {
+            service.stop()
+        }
+    }
+
+    @Test
+    fun `immediate restart from running observer retires previous reader and watchdog`(@TempDir tmp: Path) = runTest {
+        val first = FakeProcess()
+        val second = FakeProcess()
+        val processes = ArrayDeque(listOf(first, second))
+        val directory = File(tmp.toFile(), "client")
+        val service = MasterDnsClientService(
+            workDirProvider = { directory },
+            wrapperFactory = {
+                object : MasterDnsClientWrapperContract {
+                    override val binary = File("fake-masterdns-client")
+                    override fun startClient(configPath: String, resolversPath: String, logPath: String?) =
+                        processes.removeFirst()
+                }
+            },
+            writer = MasterDnsConfigWriter(directory),
+            startupCheckMs = 1,
+            readinessProbe = {},
+            ioDispatcher = StandardTestDispatcher(testScheduler),
+        )
+        val config = runtime(timeoutMs = 5, pollMs = 1)
+        try {
+            // Simulate an observer changing the endpoint synchronously when the first startup completes.
+            val restart = launch(Dispatchers.Unconfined) {
+                service.state.first { it == MasterDnsClientState.Running(18000) }
+                service.start(config.copy(socksPort = 18001))
+            }
+            service.start(config)
+            restart.join()
+            val terminal = service.state.first {
+                it == MasterDnsClientState.Running(18001) || it is MasterDnsClientState.Error
+            }
+            assertEquals(MasterDnsClientState.Running(18001), terminal)
+            assertTrue(first.destroyed)
+            assertTrue(second.isAlive)
+        } finally {
+            service.stop()
+        }
+        assertTrue(second.destroyed)
+    }
+
     private fun runtime(timeoutMs: Long, pollMs: Long) = MasterDnsRuntimeConfig(
         configToml = "DOMAINS = []",
         resolvers = emptyList(),
@@ -135,6 +211,10 @@ class MasterDnsClientServiceReadinessFailureMatrixTest {
             destroyed = true
             return this
         }
-        override fun isAlive(): Boolean = alive && !destroyed
+        var beforeLivenessCheck: () -> Unit = {}
+        override fun isAlive(): Boolean {
+            beforeLivenessCheck()
+            return alive && !destroyed
+        }
     }
 }

@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.windowsWarpSupport
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
@@ -292,6 +293,7 @@ class DesktopSettingsScreenBranchMatrixTest {
             Box(Modifier.size(900.dp, 900.dp)) {
                 OzeroDesktopTheme {
                     WarpProfileSettingsScreen(
+                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
                         profiles = emptyList(),
                         selectedProfileId = null,
                         importError = "Import fallback",

@@ -2,10 +2,15 @@ package ru.ozero.app
 
 import android.app.Application
 import android.content.Intent
-import androidx.test.core.app.ApplicationProvider
+import android.content.IntentFilter
+import android.net.Uri
+import android.os.Looper
+import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
+import androidx.test.core.app.ApplicationProvider
+import dagger.hilt.internal.GeneratedComponentManager
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -19,8 +24,8 @@ import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
-import org.robolectric.annotation.Config
 import org.robolectric.Shadows.shadowOf
+import org.robolectric.annotation.Config
 import org.robolectric.shadows.ShadowVpnService
 import ru.ozero.commonvpn.OzeroVpnService
 import ru.ozero.enginescore.settings.SettingsKeys
@@ -30,7 +35,7 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class)
+@Config(sdk = [34], application = BootReceiverTestApplication::class)
 class BootReceiverTrafficModeTest {
 
     @After
@@ -58,7 +63,7 @@ class BootReceiverTrafficModeTest {
                     settingsDataStore = dataStore
                     coroutineDispatcher = StandardTestDispatcher(testScheduler)
                 }
-                receiver.onReceive(app, Intent(scenario.action))
+                sendBroadcastTo(receiver, app, Intent(scenario.action))
 
                 if (scenario.action == Intent.ACTION_BOOT_COMPLETED) {
                     assertTrue(shadowOf(receiver).wentAsync(), "${scenario.name}: boot must use goAsync")
@@ -101,7 +106,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()
@@ -124,7 +129,7 @@ class BootReceiverTrafficModeTest {
         BootReceiver.setAutoStart(app, true)
         ShadowVpnService.setPrepareResult(null)
 
-        receiver.onReceive(app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
 
         assertTrue(shadowOf(receiver).wentAsync())
         advanceUntilIdle()
@@ -142,6 +147,19 @@ class BootReceiverTrafficModeTest {
         val expectedStarted: Boolean,
         val expectedDataReads: Int,
     )
+
+    private fun sendBroadcastTo(receiver: BootReceiver, app: Application, intent: Intent) {
+        (app as BootReceiverTestApplication).store = receiver.settingsDataStore
+        val filter = IntentFilter(intent.action).apply { addDataScheme("ozero-test") }
+        intent.data = Uri.parse("ozero-test://boot-receiver")
+        ContextCompat.registerReceiver(app, receiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            app.sendBroadcast(intent)
+            shadowOf(Looper.getMainLooper()).idle()
+        } finally {
+            app.unregisterReceiver(receiver)
+        }
+    }
 
     private class FakePreferencesDataStore(rawTrafficMode: String?) : DataStore<Preferences> {
         private val value = MutableStateFlow(
@@ -223,6 +241,15 @@ class BootReceiverTrafficModeTest {
                 expectedDataReads = 1,
             ),
             Scenario(
+                name = "malformed mode starts when default TUN has permission",
+                action = Intent.ACTION_BOOT_COMPLETED,
+                autoStart = true,
+                rawTrafficMode = "proxy",
+                prepareResult = null,
+                expectedStarted = true,
+                expectedDataReads = 1,
+            ),
+            Scenario(
                 name = "absent mode falls back to default TUN",
                 action = Intent.ACTION_BOOT_COMPLETED,
                 autoStart = true,
@@ -241,5 +268,15 @@ class BootReceiverTrafficModeTest {
                 expectedDataReads = 1,
             ),
         )
+    }
+}
+
+class BootReceiverTestApplication : Application(), GeneratedComponentManager<BootReceiver_GeneratedInjector> {
+    lateinit var store: DataStore<Preferences>
+
+    override fun generatedComponent(): BootReceiver_GeneratedInjector = object : BootReceiver_GeneratedInjector {
+        override fun injectBootReceiver(receiver: BootReceiver) {
+            receiver.settingsDataStore = store
+        }
     }
 }

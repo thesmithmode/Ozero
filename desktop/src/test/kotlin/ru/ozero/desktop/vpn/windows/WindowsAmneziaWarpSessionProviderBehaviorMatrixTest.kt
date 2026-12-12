@@ -52,20 +52,20 @@ class WindowsAmneziaWarpSessionProviderBehaviorMatrixTest {
 
     @Test
     fun `cleanup interruption preserves interrupt status and reports an IO failure`() {
-        val interrupted = assertThrows(IOException::class.java) {
-            WindowsWarpRuntimeFileDeletion.delete(
-                assertTunnelUnregistered = {},
-                inspect = { WindowsWarpRuntimeDeleteTarget(WindowsWarpRuntimeFileRole.EXECUTABLE, false, false) },
-                delete = {
-                    WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION)
-                },
-                retryStartedAtNanos = 0,
-                nowNanos = { 0 },
-                sleepNanos = { throw InterruptedException("cancelled") },
-            )
-        }
-
         try {
+            val interrupted = assertThrows(IOException::class.java) {
+                WindowsWarpRuntimeFileDeletion.delete(
+                    assertTunnelUnregistered = {},
+                    inspect = { WindowsWarpRuntimeDeleteTarget(WindowsWarpRuntimeFileRole.EXECUTABLE, false, false) },
+                    delete = {
+                        Thread.currentThread().interrupt()
+                        WindowsWarpRuntimeDeleteResult(false, WindowsWarpRuntimeFileDeletion.ERROR_SHARING_VIOLATION)
+                    },
+                    retryStartedAtNanos = 0,
+                    nowNanos = { 0 },
+                )
+            }
+            assertEquals(InterruptedException::class.java, interrupted.cause?.javaClass)
             assertEquals("WARP runtime cleanup retry was interrupted.", interrupted.message)
             assertEquals(true, Thread.currentThread().isInterrupted)
         } finally {

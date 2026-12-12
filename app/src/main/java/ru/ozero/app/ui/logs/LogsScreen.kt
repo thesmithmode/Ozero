@@ -18,6 +18,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -94,7 +96,7 @@ private enum class ExportAction { COPY, SHARE }
 
 private val EXPORT_LEVELS = LogLevel.entries.toList()
 
-@OptIn(ExperimentalMaterial3Api::class)
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 internal fun LogsScreenContent(
     state: LogsUiState,
@@ -109,65 +111,75 @@ internal fun LogsScreenContent(
     val ctx = LocalContext.current
     var exportMenuAction by remember { mutableStateOf<ExportAction?>(null) }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.logs_title)) },
-                navigationIcon = {
-                    IconButton(
-                        onClick = onBack,
-                        modifier = Modifier.testTag(LogsScreenTestTags.BACK),
-                    ) {
-                        Icon(
-                            Icons.AutoMirrored.Filled.ArrowBack,
-                            contentDescription = stringResource(R.string.logs_back_cd),
-                        )
-                    }
+    val separateActions = LocalDensity.current.fontScale > 1f
+    val actions: @Composable () -> Unit = {
+        Box {
+            TextButton(
+                onClick = { exportMenuAction = ExportAction.COPY },
+                modifier = Modifier.testTag(LogsScreenTestTags.COPY_MENU),
+            ) {
+                Text(stringResource(R.string.logs_copy))
+            }
+            LogLevelDropdown(
+                expanded = exportMenuAction == ExportAction.COPY,
+                onDismissRequest = { exportMenuAction = null },
+                onPick = { level ->
+                    exportMenuAction = null
+                    val text = if (level == LogLevel.TRACE) onCopyAll() else onCopyFiltered(level)
+                    copyToClipboard(ctx, "ozero.log", text)
                 },
-                actions = {
-                    Box {
-                        TextButton(
-                            onClick = { exportMenuAction = ExportAction.COPY },
-                            modifier = Modifier.testTag(LogsScreenTestTags.COPY_MENU),
-                        ) {
-                            Text(stringResource(R.string.logs_copy))
-                        }
-                        LogLevelDropdown(
-                            expanded = exportMenuAction == ExportAction.COPY,
-                            onDismissRequest = { exportMenuAction = null },
-                            onPick = { level ->
-                                exportMenuAction = null
-                                val text = if (level == LogLevel.TRACE) onCopyAll() else onCopyFiltered(level)
-                                copyToClipboard(ctx, "ozero.log", text)
-                            },
-                        )
-                    }
-                    Box {
-                        IconButton(
-                            onClick = { exportMenuAction = ExportAction.SHARE },
-                            modifier = Modifier.testTag(LogsScreenTestTags.SHARE_MENU),
-                        ) {
-                            Icon(Icons.Default.Share, contentDescription = stringResource(R.string.logs_share_cd))
-                        }
-                        LogLevelDropdown(
-                            expanded = exportMenuAction == ExportAction.SHARE,
-                            onDismissRequest = { exportMenuAction = null },
-                            onPick = { level ->
-                                exportMenuAction = null
-                                onCreateFilteredFile(level) { file ->
-                                    if (file != null) shareFilteredLogFile(ctx, file)
-                                }
-                            },
-                        )
-                    }
-                    IconButton(
-                        onClick = onClear,
-                        modifier = Modifier.testTag(LogsScreenTestTags.CLEAR_TOP),
-                    ) {
-                        Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.logs_clear_cd))
+            )
+        }
+        Box {
+            IconButton(
+                onClick = { exportMenuAction = ExportAction.SHARE },
+                modifier = Modifier.testTag(LogsScreenTestTags.SHARE_MENU),
+            ) {
+                Icon(Icons.Default.Share, contentDescription = stringResource(R.string.logs_share_cd))
+            }
+            LogLevelDropdown(
+                expanded = exportMenuAction == ExportAction.SHARE,
+                onDismissRequest = { exportMenuAction = null },
+                onPick = { level ->
+                    exportMenuAction = null
+                    onCreateFilteredFile(level) { file ->
+                        if (file != null) shareFilteredLogFile(ctx, file)
                     }
                 },
             )
+        }
+        IconButton(
+            onClick = onClear,
+            modifier = Modifier.testTag(LogsScreenTestTags.CLEAR_TOP),
+        ) {
+            Icon(Icons.Default.Delete, contentDescription = stringResource(R.string.logs_clear_cd))
+        }
+    }
+    Scaffold(
+        topBar = {
+            Column {
+                TopAppBar(
+                    title = { Text(stringResource(R.string.logs_title)) },
+                    navigationIcon = {
+                        IconButton(
+                            onClick = onBack,
+                            modifier = Modifier.testTag(LogsScreenTestTags.BACK),
+                        ) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = stringResource(R.string.logs_back_cd),
+                            )
+                        }
+                    },
+                    actions = { if (!separateActions) actions() },
+                )
+                if (separateActions) {
+                    FlowRow(
+                        modifier = Modifier.fillMaxWidth().background(MaterialTheme.colorScheme.surface),
+                        horizontalArrangement = Arrangement.End,
+                    ) { actions() }
+                }
+            }
         },
     ) { padding ->
         LogsBody(
@@ -260,6 +272,7 @@ private fun LogsBody(
         )
         FilterChipRow(
             items = LEVEL_FILTERS,
+            wrap = true,
             selected = state.levelFilter,
             onPick = onLevelFilter,
             modifier = Modifier.padding(bottom = 6.dp),
@@ -308,20 +321,16 @@ private fun LogsBody(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun FilterChipRow(
     items: List<String>,
     selected: String,
     onPick: (String) -> Unit,
     modifier: Modifier = Modifier,
+    wrap: Boolean = false,
 ) {
-    Row(
-        modifier = modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState())
-            .padding(horizontal = 12.dp),
-        horizontalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    val chips: @Composable () -> Unit = {
         items.forEach { item ->
             LogFilterChip(
                 label = item,
@@ -329,6 +338,20 @@ private fun FilterChipRow(
                 onClick = { onPick(item) },
                 tag = LogsScreenTestTags.filterChip(item),
             )
+        }
+    }
+    val spacing = Arrangement.spacedBy(6.dp)
+    val container = modifier.fillMaxWidth().padding(horizontal = 12.dp)
+    if (wrap) {
+        FlowRow(
+            modifier = container,
+            horizontalArrangement = spacing,
+            verticalArrangement = Arrangement.spacedBy(4.dp),
+        ) { chips() }
+    } else {
+        // Tags are unbounded, so keep their row scrollable to preserve space for log entries.
+        Row(container.horizontalScroll(rememberScrollState()), horizontalArrangement = spacing) {
+            chips()
         }
     }
 }
@@ -459,6 +482,7 @@ private fun formatLogTime(timestampMs: Long): String {
 internal fun logEntryLazyKey(index: Int, entry: LogEntry): String =
     "${entry.timestampMs}_${index}_${entry.level.name}_${entry.tag}_${entry.message.take(20)}"
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LogFooter(
     filtered: Int,
@@ -467,16 +491,21 @@ private fun LogFooter(
     onClear: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
+    val separateCount = LocalDensity.current.fontScale > 1f
+    FlowRow(
         modifier = modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.End,
     ) {
         Text(
             text = stringResource(R.string.logs_footer_fmt, filtered, total),
             style = MaterialTheme.typography.labelSmall,
             color = OzeroPalette.Text3,
             fontFamily = FontFamily.Monospace,
-            modifier = Modifier.weight(1f),
+            modifier = if (separateCount) {
+                Modifier.fillMaxWidth()
+            } else {
+                Modifier.weight(1f).align(Alignment.CenterVertically)
+            },
         )
         TextButton(
             onClick = onExport,

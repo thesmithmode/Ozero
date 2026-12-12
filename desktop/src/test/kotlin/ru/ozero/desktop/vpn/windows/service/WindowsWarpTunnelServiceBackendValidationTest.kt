@@ -7,6 +7,26 @@ import org.junit.jupiter.api.Test
 
 class WindowsWarpTunnelServiceBackendValidationTest {
     @Test
+    fun `install checks byte budget before parsing and rejects an invalid identity before runtime setup`() {
+        val backend = WindowsWarpTunnelServiceBackend()
+        val atLimit = "Я".repeat(30 * 1024)
+        val tooLarge = assertThrows(IllegalArgumentException::class.java) {
+            backend.install(atLimit + "x", "ozero123456789")
+        }
+        assertEquals("WARP profile exceeds service limits", tooLarge.message)
+        val invalidProfile = assertThrows(IllegalArgumentException::class.java) {
+            backend.install(atLimit, "ozero123456789")
+        }
+        assertEquals("The WARP profile is invalid", invalidProfile.message)
+        if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            assertThrows(IllegalArgumentException::class.java) { backend.install(profile, "invalid") }
+        } else {
+            val rejected = assertThrows(IllegalStateException::class.java) { backend.install(profile, "invalid") }
+            assertTrue(rejected.message.orEmpty().contains("only on Windows"))
+        }
+    }
+
+    @Test
     fun `WARP plan validation rejects bad tunnel identity invalid profile and oversized UTF8 profile`() {
         val backend = WindowsWarpTunnelServiceBackend()
 

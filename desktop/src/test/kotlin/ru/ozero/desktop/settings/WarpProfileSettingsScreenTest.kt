@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.windowsWarpSupport
 import java.net.URI
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -9,6 +10,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
@@ -25,8 +27,10 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -36,7 +40,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 
@@ -91,6 +94,7 @@ class WarpProfileSettingsScreenTest {
         initial: State,
         calls: Calls,
         canOpenInfoLinks: Boolean = true,
+        serviceAvailable: Boolean = true,
         openInfoLink: ((URI) -> Unit)? = null,
     ): (State) -> Unit {
         var state by mutableStateOf(initial)
@@ -104,6 +108,7 @@ class WarpProfileSettingsScreenTest {
                 ) {
                     OzeroDesktopTheme {
                         WarpProfileSettingsScreen(
+                            runtimeSupport = windowsWarpSupport(serviceAvailable),
                             profiles = state.profiles,
                             selectedProfileId = state.selected,
                             importError = state.importError,
@@ -206,7 +211,7 @@ class WarpProfileSettingsScreenTest {
         waitForIdle()
 
         click("Изменить", index = 1)
-        onNodeWithText("Редактировать WARP-профиль").assertIsDisplayed()
+        onNodeWithText("Редактировать конфиг").assertIsDisplayed()
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
@@ -235,7 +240,7 @@ class WarpProfileSettingsScreenTest {
 
         click("Создать копию")
         click("Сгенерировать")
-        click("Импорт .conf")
+        click("Импорт из файла .conf")
         assertTrue(calls.events.containsAll(listOf("copy", "generate", "import")))
     }
 
@@ -246,6 +251,10 @@ class WarpProfileSettingsScreenTest {
         render(State(listOf(profile), "dns", stopped), calls)
 
         click("Изменить")
+        onNodeWithTag("warp_edit_name").assertIsDisplayed()
+        onNodeWithTag("warp_edit_mtu").assertExists()
+        onNodeWithTag("warp_dns_presets").assertExists()
+        onNodeWithTag("warp_edit_dns").assertExists()
         onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick()
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
@@ -260,6 +269,10 @@ class WarpProfileSettingsScreenTest {
         val update = render(State(emptyList(), null, stopped), calls)
 
         onNodeWithText("Конфиг ещё не добавлен").assertIsDisplayed()
+        val generate = onNodeWithTag("warp_generate_button").fetchSemanticsNode().boundsInRoot
+        val importFile = onNodeWithTag("warp_import_button_empty").fetchSemanticsNode().boundsInRoot
+        assertTrue(importFile.top >= generate.bottom)
+        assertEquals(generate.width, importFile.width, 0.1f)
         onNodeWithText("Подключить").assertIsNotEnabled()
 
         update(
@@ -276,7 +289,9 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithText("Регистрация устройства", substring = true).assertExists()
         onNodeWithText("Создать копию").assertIsNotEnabled()
-        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+        onAllNodesWithTag("warp_import_button").assertCountEquals(0)
+        onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
+        onNodeWithTag("warp_cancel_button").assertIsEnabled()
         onNodeWithText("Переименовать").assertIsNotEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
         onNodeWithText("Удалить").assertIsNotEnabled()
@@ -323,13 +338,21 @@ class WarpProfileSettingsScreenTest {
         )
         update(State(listOf(profile), "only", stopped))
         val connect = onNodeWithText("Подключить")
-        if (DesktopWarpSupport.current().canConnect) {
-            connect.assertIsEnabled()
-            click("Подключить")
-            assertTrue("connect" in calls.events)
-        } else {
-            connect.assertIsNotEnabled()
-        }
+        connect.assertIsEnabled()
+        click("Подключить")
+        assertTrue("connect" in calls.events)
+    }
+
+    @Test
+    fun `missing Windows service blocks connection but keeps profile import available`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = true)
+        render(State(listOf(profile), "only", stopped), calls, serviceAvailable = false)
+        onNodeWithText("Импорт профиля").assertExists()
+        onNodeWithText("• The privileged Windows VPN service is not installed or unavailable").assertExists()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        click("Импорт из файла .conf")
+        assertEquals(listOf("import"), calls.events)
     }
 
     @Test
@@ -350,6 +373,7 @@ class WarpProfileSettingsScreenTest {
                 OzeroDesktopTheme {
                     densityScale = LocalDensity.current.density
                     WarpProfileSettingsScreen(
+                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
                         profiles = listOf(profile),
                         selectedProfileId = profile.id,
                         importError = null,
@@ -510,7 +534,7 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Состояние: остановка").assertIsDisplayed()
         onNodeWithText("Отключение…").assertIsNotEnabled()
         onNodeWithText("Переименовать").assertIsNotEnabled()
-        onNodeWithText("Импорт .conf").assertIsNotEnabled()
+        onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
     }
 
     @Test
@@ -563,4 +587,42 @@ class WarpProfileSettingsScreenTest {
             else -> error("Test profile must parse")
         },
     )
+
+    @Test
+    fun `draft survives a pending operation and preserves individual peer and interface fields`() = runComposeUiTest {
+        val calls = Calls()
+        val initial = State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped)
+        val update = render(initial, calls)
+        click("Переименовать")
+        onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        click("Изменить")
+        val fields = mapOf(
+            "name" to "Mobile", "priv" to "private", "pub" to "public", "addr4" to "192.0.2.1/32",
+            "addr6" to "2001:db8::1/128", "dns" to "192.0.2.53", "endpoint" to "192.0.2.2:443",
+            "peer_pub" to "peer", "keepalive" to "22", "jc" to "3", "jmin" to "10", "jmax" to "50",
+            "s1" to "7", "s2" to "9", "h1" to "11", "h2" to "12", "h3" to "13", "h4" to "14",
+        )
+        fields.forEach { (tag, value) ->
+            onNodeWithTag("warp_edit_$tag").performSemanticsAction(SemanticsActions.SetText) { setText ->
+                assertTrue(setText(AnnotatedString(value)))
+            }
+        }
+        update(initial.copy(snapshot = stopped.copy(operationPending = true)))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        assertTrue(calls.edits.isEmpty())
+        update(initial)
+        calls.acceptEdit = true
+        onNodeWithText("Сохранить").assertIsEnabled().performClick()
+        waitForIdle()
+        with(calls.edits.single()) {
+            assertEquals("a", slotId)
+            assertEquals(fields.values.toList(), listOf(
+                name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
+                jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
+            ))
+        }
+    }
 }

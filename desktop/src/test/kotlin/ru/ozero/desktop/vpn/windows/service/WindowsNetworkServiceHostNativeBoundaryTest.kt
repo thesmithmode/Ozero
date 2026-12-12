@@ -11,6 +11,27 @@ import org.junit.jupiter.api.Test
 
 class WindowsNetworkServiceHostNativeBoundaryTest {
     @Test
+    fun `handshake check distinguishes disconnected broker owner from inaccessible pipe`() {
+        val native = FakeNativeCalls().apply {
+            onKernelInt = { name, args ->
+                assertEquals("PeekNamedPipe", name)
+                assertEquals(pipe, args.first())
+                0
+            }
+        }
+        val host = WindowsNetworkServiceHost.WinApi(native)
+        for (code in listOf(ERROR_BROKEN_PIPE, 232, 233)) {
+            native.errorCode = code
+            assertTrue(host.brokerClientDisconnected(pipe))
+        }
+        native.errorCode = ERROR_ACCESS_DENIED
+        assertFalse(host.brokerClientDisconnected(pipe))
+        native.onKernelInt = { _, _ -> 1 }
+        native.errorCode = ERROR_BROKEN_PIPE
+        assertFalse(host.brokerClientDisconnected(pipe))
+    }
+
+    @Test
     fun `pipe client connection accepts immediate and already connected results`() {
         val immediate = FakeNativeCalls().apply {
             onKernelInt = { name, _ ->

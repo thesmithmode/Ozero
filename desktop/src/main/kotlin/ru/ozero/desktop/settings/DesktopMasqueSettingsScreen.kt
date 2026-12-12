@@ -11,6 +11,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Switch
@@ -21,6 +22,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
@@ -45,8 +47,8 @@ fun DesktopMasqueSettingsScreen(
     var consent by remember { mutableStateOf(false) }
     var clearConfirmation by remember { mutableStateOf(false) }
     Column(
-        modifier = modifier.fillMaxWidth().verticalScroll(scrollState).padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+        modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("WARP 2 (MASQUE)", style = MaterialTheme.typography.titleLarge)
         Text(
@@ -65,6 +67,7 @@ fun DesktopMasqueSettingsScreen(
         ) {
             Text("Удалить профиль")
         }
+        HorizontalDivider()
         Text("Транспорт", style = MaterialTheme.typography.titleMedium)
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             MasqueTransport.entries.forEach { option ->
@@ -74,20 +77,18 @@ fun DesktopMasqueSettingsScreen(
                     enabled = !busy && !active,
                     label = {
                         Text(
-                            if (option ==
-                                MasqueTransport.AUTO
-                            ) {
-                                "Авто"
-                            } else {
-                                "HTTP/${if (option == MasqueTransport.H3) "3" else "2"}"
-                            }
+                            when (option) {
+                                MasqueTransport.AUTO -> "Авто"
+                                MasqueTransport.H3 -> "HTTP/3"
+                                MasqueTransport.H2 -> "HTTP/2"
+                            },
                         )
                     },
                 )
             }
         }
-        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-            Text("Использовать в Auto-режиме")
+        Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Text("Использовать в Auto-режиме", modifier = Modifier.weight(1f))
             Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = !busy && !active)
         }
     }
@@ -96,7 +97,7 @@ fun DesktopMasqueSettingsScreen(
             onDismissRequest = { consent = false },
             title = { Text("Регистрация MASQUE") },
             text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Column {
                     Text("Для создания отдельного профиля WARP необходимо принять условия Cloudflare.")
                     TextButton(onClick = { openCloudflareTerms() }) { Text("Условия Cloudflare") }
                 }

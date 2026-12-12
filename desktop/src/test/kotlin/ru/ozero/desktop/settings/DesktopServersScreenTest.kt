@@ -2,10 +2,12 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.assertCountEquals
@@ -17,14 +19,56 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopServersScreenTest {
+    @Test
+    fun `server actions follow preview and stack for compact widths or enlarged fonts`() = runComposeUiTest {
+        var width by mutableStateOf(600.dp)
+        var fontScale by mutableStateOf(1f)
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, fontScale)) {
+                OzeroDesktopTheme {
+                    DesktopServersScreen(
+                        modifier = Modifier.size(width, 800.dp),
+                        selectedServerId = null,
+                        savedServerId = null,
+                        preferencesError = null,
+                        onServerSelect = {},
+                        onSaveSelection = {},
+                        onClearSelection = {},
+                    )
+                }
+            }
+        }
+
+        fun bounds(text: String) = onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+
+        val save = bounds("Сохранить выбор")
+        val clear = bounds("Очистить выбор")
+        assertTrue(bounds("Выберите сервер").bottom < bounds("Предпросмотр").top)
+        assertTrue(bounds("Предпросмотр").bottom < save.top)
+        assertEquals(save.top, clear.top, 0.1f)
+        assertTrue(save.right < clear.left)
+        assertTrue(clear.bottom < bounds("Каталог серверов gfVPN").top)
+
+        width = 340.dp
+        waitForIdle()
+        assertTrue(bounds("Сохранить выбор").bottom < bounds("Очистить выбор").top)
+
+        width = 600.dp
+        fontScale = 1.3f
+        waitForIdle()
+        assertTrue(bounds("Сохранить выбор").bottom < bounds("Очистить выбор").top)
+    }
+
     @Test
     fun `stale server selection is shown as unavailable and can be cleared`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -45,7 +89,7 @@ class DesktopServersScreenTest {
 
         onNodeWithText("Выберите сервер").assertIsDisplayed()
         onNodeWithText("Сервер не выбран").assertIsDisplayed()
-        onNodeWithText("Каталог доступен только для просмотра; desktop-подключение gfVPN недоступно.")
+        onNodeWithText("Только просмотр")
             .assertIsDisplayed()
         onNodeWithText("Сохранить выбор").assertIsNotEnabled()
         onNodeWithText("Очистить выбор")
@@ -82,10 +126,8 @@ class DesktopServersScreenTest {
         }
 
         onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE, substring = true).assertIsDisplayed()
-        onNodeWithText(
-            "Встроенный статичный список ID скопирован из Android-каталога. " +
-                "Он не обновляется и не проверяет доступность серверов.",
-        ).assertIsDisplayed()
+        onAllNodesWithText("статичный список ID", substring = true).assertCountEquals(1)
+        onNodeWithText("Парный маршрут Entry/Exit", substring = true).assertIsDisplayed()
         onNodeWithText("Выберите сервер").assertIsDisplayed().performClick()
         onNodeWithText(option.label).performClick()
         waitForIdle()

@@ -1,0 +1,190 @@
+package ru.ozero.singboxsubscription
+
+import androidx.room.withTransaction
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.jupiter.api.Test
+import ru.ozero.singboxroom.SingboxDatabase
+import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.SubscriptionGroup
+import java.io.IOException
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class RawUpdaterRefreshRaceTest {
+    private val group = SubscriptionGroup(id = 1, name = "Remote", subscriptionUrl = "https://remote.example/sub")
+    private val groups = FakeSubscriptionGroupDao().apply { groups.add(group) }
+    private val profiles = FakeProxyProfileDao()
+    private val link = "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?type=tcp&security=none#Node"
+
+    private fun response() = Response.Builder()
+        .request(Request.Builder().url(group.subscriptionUrl).build())
+        .protocol(Protocol.HTTP_1_1)
+        .code(200)
+        .message("OK")
+        .body(link.toResponseBody())
+        .build()
+
+    private fun client(onEnqueue: (Call, Callback) -> Unit): OkHttpClient {
+        val call = mockk<Call>(relaxed = true)
+        every { call.enqueue(any()) } answers { onEnqueue(call, firstArg()) }
+        val client = mockk<OkHttpClient>()
+        every { client.newCall(any()) } returns call
+        return client
+    }
+
+    @Test
+    fun `deleted and superseded groups discard both successful and failed downloads`() = runBlocking {
+        for (replacement in listOf(null, group.copy(refreshGeneration = 2, lastRefreshErrorCode = "dns"))) {
+            for (success in listOf(true, false)) {
+                groups.insert(group)
+                val transport = client { call, callback ->
+                    groups.groups.clear()
+                    if (replacement != null) groups.groups.add(replacement)
+                    if (success) callback.onResponse(call, response()) else callback.onFailure(call, IOException())
+                }
+                var reconciliations = 0
+                val updater = RawUpdater(
+                    transport,
+                    groups,
+                    profiles,
+                    reconcileCommittedSelections = { reconciliations++ },
+                )
+
+                val result = updater.refresh(group)
+
+                if (success) assertEquals(0, result.getOrThrow()) else assertTrue(result.isFailure)
+                assertEquals(1, reconciliations)
+                assertTrue(profiles.profiles.isEmpty())
+                assertEquals(replacement, groups.getById(group.id))
+            }
+        }
+    }
+
+    @Test
+    fun `lost generation during profile replacement prevents stale metadata and reconciliation`() = runBlocking {
+        val transport = client { call, callback -> callback.onResponse(call, response()) }
+        val newer = group.copy(refreshGeneration = 2L, lastServerCount = 12)
+        val profileDao = object : ProxyProfileDao by profiles {
+            override suspend fun replaceForGroup(groupId: Long, profiles: List<ProxyProfile>) {
+                assertEquals(group.id, groupId)
+                assertEquals("Node", profiles.single().name)
+                groups.update(newer)
+            }
+        }
+        var reconciliations = 0
+        val updater = RawUpdater(
+            transport,
+            groups,
+            profileDao,
+            reconcileCommittedSelections = { reconciliations++ },
+        )
+        assertEquals(0, updater.refresh(group).getOrThrow())
+        assertEquals(newer, groups.getById(group.id))
+        assertEquals(1, reconciliations)
+    }
+
+    @Test
+    fun `missing group fails before scheduling network work`() = runBlocking {
+        groups.delete(group)
+        val updater = RawUpdater(client { _, _ -> error("unexpected call") }, groups, profiles)
+        val failure = updater.refresh(group).exceptionOrNull()!!
+        assertFalse(isTransientSubscriptionRefreshFailure(failure))
+        assertTrue(failure.message.orEmpty().contains("superseded"))
+    }
+
+    @Test
+    fun `transaction rechecks generation before replacing profiles and publishing selections`() = runBlocking {
+        val database = mockk<SingboxDatabase>()
+        val transport = client { call, callback -> callback.onResponse(call, response()) }
+        mockkStatic("androidx.room.RoomDatabaseKt")
+        try {
+            for (generation in listOf(null, 2L, 1L)) {
+                groups.insert(group)
+                var reconciliations = 0
+                coEvery { database.withTransaction(any<suspend () -> Unit>()) } coAnswers {
+                    if (generation == null) {
+                        groups.delete(group)
+                    } else {
+                        groups.update(group.copy(refreshGeneration = generation))
+                    }
+                    secondArg<suspend () -> Unit>().invoke()
+                }
+                val updater = RawUpdater(
+                    transport,
+                    groups,
+                    profiles,
+                    database = database,
+                    reconcileCommittedSelections = { reconciliations++ },
+                )
+
+                val expected = if (generation == 1L) 1 else 0
+                assertEquals(expected, updater.refresh(group).getOrThrow())
+                assertEquals(expected, profiles.profiles.size)
+                assertEquals(expected, groups.getById(group.id)?.lastServerCount ?: 0)
+                assertEquals(expected + 1, reconciliations)
+            }
+        } finally {
+            unmockkStatic("androidx.room.RoomDatabaseKt")
+        }
+    }
+
+    // A group-specific exception retains its identity during coroutine stack trace recovery.
+    private class DownloadFailure(val groupId: Long) : IOException("offline")
+
+    @Test
+    fun `failure to record status preserves original cause and avoids self suppression`() = runBlocking {
+        val primary = DownloadFailure(group.id)
+        val secondary = IllegalStateException("storage unavailable")
+        for (statusError in listOf(primary, secondary)) {
+            val dao = object : SubscriptionGroupDao by groups {
+                override suspend fun getById(id: Long): SubscriptionGroup? {
+                    val current = groups.getById(id)
+                    if (current?.refreshGeneration == 1L) throw statusError
+                    return current
+                }
+            }
+            groups.insert(group)
+            val updater = RawUpdater(client { call, callback -> callback.onFailure(call, primary) }, dao, profiles)
+            assertSame(primary, updater.refresh(group).exceptionOrNull())
+            assertEquals(if (statusError === primary) emptyList() else listOf(secondary), primary.suppressed.toList())
+        }
+    }
+
+    @Test
+    fun `late callbacks after cancellation release response without saving status or profiles`() = runBlocking {
+        for (success in listOf(true, false)) {
+            val pending = CompletableDeferred<Pair<Call, Callback>>()
+            val transport = client { call, callback -> pending.complete(call to callback) }
+            val updater = RawUpdater(transport, groups, profiles)
+            val job = launch { updater.refresh(group) }
+            val (call, callback) = withTimeout(5_000) { pending.await() }
+            job.cancelAndJoin()
+
+            if (success) callback.onResponse(call, response()) else callback.onFailure(call, IOException())
+            assertTrue(job.isCancelled)
+            assertNull(groups.getById(group.id)?.lastRefreshErrorCode)
+            assertTrue(profiles.profiles.isEmpty())
+        }
+    }
+}

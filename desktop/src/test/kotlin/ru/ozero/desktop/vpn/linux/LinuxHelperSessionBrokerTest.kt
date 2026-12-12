@@ -1118,6 +1118,7 @@ class LinuxHelperSessionBrokerTest {
                     val frame = requestFrames.take()
                     if (frame === requestOutputEnd) break
                     clientInput.write(frame as Int)
+                    if (frame == '\n'.code) clientInput.flush()
                 }
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
@@ -1293,6 +1294,8 @@ class LinuxHelperSessionBrokerTest {
         fun send(frame: JSONObject) {
             if (!serverOutputClosed.get()) serverFrames.offer(frame.toString() + "\n")
         }
+
+        fun signalExitBeforeStdoutEof() = exited.countDown()
 
         fun closeStdout() {
             if (serverOutputClosed.compareAndSet(false, true)) serverFrames.offer(serverOutputEnd)

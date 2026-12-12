@@ -26,7 +26,7 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h900dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class PowerDiscComposeMatrixTest {
     @get:Rule

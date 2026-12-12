@@ -5,11 +5,14 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -20,16 +23,24 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import kotlin.math.min
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.horizontalChipScroll
+
+internal val desktopDockHeight = with(OzeroDesktopTokens) {
+    DockVerticalPadding * 2 + DockButtonVerticalPadding * 2 + DockIconSize + 3.dp + 16.dp
+}
 
 @Composable
 internal fun DesktopDock(
@@ -37,20 +48,68 @@ internal fun DesktopDock(
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
-    val adaptiveLabels = mode == DesktopAppMode.SIMPLE
-    val verticalScale = if (adaptiveLabels) 1f else min(1f, 1.3f / LocalDensity.current.fontScale)
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        val labelWidth = (maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2) / LocalDensity.current.fontScale
+        DesktopDockRow(
+            mode, selectedTab, onSelected,
+            compact = compact,
+            shortLabels = mode == DesktopAppMode.EXPERT && labelWidth < 390.dp,
+            available = maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2 -
+                OzeroDesktopTokens.DockHorizontalPadding * 2,
+        )
+    }
+}
+
+@Composable
+private fun DesktopDockRow(
+    mode: DesktopAppMode,
+    selectedTab: DesktopTab,
+    onSelected: (DesktopTab) -> Unit,
+    compact: Boolean,
+    shortLabels: Boolean,
+    available: Dp,
+) {
     val tabs = when (mode) {
         DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
         DesktopAppMode.EXPERT -> DesktopTab.entries
     }
+    val titles = tabs.map { tab ->
+        when {
+            mode == DesktopAppMode.SIMPLE -> requireNotNull(tab.simpleDockTitle)
+            shortLabels && tab == DesktopTab.Servers -> tab.screenTitle
+            shortLabels && tab == DesktopTab.SplitTunnel -> "Трафик"
+            else -> tab.expertDockTitle
+        }
+    }
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.5.sp,
+        lineHeight = 16.sp,
+    )
+    val measurer = rememberTextMeasurer()
+    val widths = titles.map { title ->
+        val textWidth = measurer.measure(title, labelStyle, softWrap = false).size.width
+        maxOf(48.dp, with(LocalDensity.current) { textWidth.toDp() } + 5.dp)
+    }
+    val gaps = OzeroDesktopTokens.DockGap * (tabs.size - 1)
+    val required = widths.fold(gaps) { total, width -> total + width }
+    val equalWidth = (available - gaps) / tabs.size
+    val equal = widths.all { it <= equalWidth }
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
+            .padding(
+                start = OzeroDesktopTokens.MainHorizontalPadding,
+                end = OzeroDesktopTokens.MainHorizontalPadding,
+                top = if (compact) 4.dp else 0.dp,
+                bottom = if (compact) 4.dp else OzeroDesktopTokens.MainBottomSpacing,
+            )
+            .testTag("bottom_dock")
             .clip(RoundedCornerShape(OzeroDesktopTokens.DockRadius))
             .background(
                 Brush.linearGradient(
-                    colors = listOf(OzeroDesktopPalette.GlassFillStrong, OzeroDesktopPalette.GlassFill),
+                    colors = listOf(Color.White.copy(alpha = 0.06f), Color.White.copy(alpha = 0.03f)),
                 ),
             )
             .border(
@@ -61,26 +120,32 @@ internal fun DesktopDock(
             .padding(
                 horizontal = OzeroDesktopTokens.DockHorizontalPadding,
                 vertical = OzeroDesktopTokens.DockVerticalPadding,
-            ),
+            )
+            .horizontalChipScroll(rememberScrollState())
+            .width(maxOf(required, available)),
         horizontalArrangement = Arrangement.spacedBy(OzeroDesktopTokens.DockGap),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEach { tab ->
+        tabs.forEachIndexed { index, tab ->
             val isSelected = selectedTab == tab
-            val tint = if (isSelected) OzeroDesktopPalette.Text else OzeroDesktopPalette.Text2
+            val tint = if (isSelected) MaterialTheme.colorScheme.onSurface else OzeroDesktopPalette.Text2
+            val title = titles[index]
+            val weight = if (equal) 1f else widths[index].value
             Box(
                 modifier = Modifier
-                    .weight(1f)
+                    .weight(weight)
+                    .testTag("bottom_dock_tab_${tab.dockId}")
                     .clip(RoundedCornerShape(OzeroDesktopTokens.DockButtonRadius))
-                    .background(if (isSelected) OzeroDesktopPalette.GlassFillStrong else Color.Transparent)
+                    .background(if (isSelected) Color.White.copy(alpha = 0.10f) else Color.Transparent)
                     .clickable { onSelected(tab) }
                     .semantics {
                         role = Role.Tab
                         selected = isSelected
+                        if (shortLabels && tab == DesktopTab.SplitTunnel) contentDescription = tab.screenTitle
                     }
                     .padding(
-                        vertical = OzeroDesktopTokens.DockButtonVerticalPadding * verticalScale,
-                        horizontal = if (adaptiveLabels) 4.dp else 0.dp,
+                        vertical = OzeroDesktopTokens.DockButtonVerticalPadding,
+                        horizontal = 2.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -91,25 +156,26 @@ internal fun DesktopDock(
                     OzeroDesktopNavigationIcon(
                         icon = tab.icon,
                         tint = tint,
-                        modifier = Modifier.size(OzeroDesktopTokens.DockIconSize * verticalScale),
+                        modifier = Modifier.size(OzeroDesktopTokens.DockIconSize),
                     )
                     Text(
-                        text = if (mode == DesktopAppMode.SIMPLE) {
-                            requireNotNull(tab.simpleDockTitle)
-                        } else {
-                            tab.expertDockTitle
-                        },
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = (if (adaptiveLabels) 10.5.sp else 10.sp) * verticalScale,
-                            lineHeight = 16.sp * verticalScale,
-                        ),
+                        text = title,
+                        modifier = Modifier.fillMaxWidth(),
+                        style = labelStyle,
+                        maxLines = 1,
                         color = tint,
-                        maxLines = if (adaptiveLabels) 2 else 1,
-                        overflow = TextOverflow.Ellipsis,
+                        textAlign = TextAlign.Center,
                     )
                 }
             }
         }
     }
 }
+
+private val DesktopTab.dockId: String
+    get() = when (this) {
+        DesktopTab.Home -> "home"
+        DesktopTab.Servers -> "servers"
+        DesktopTab.SplitTunnel -> "split_tunnel"
+        DesktopTab.Settings -> "settings"
+    }

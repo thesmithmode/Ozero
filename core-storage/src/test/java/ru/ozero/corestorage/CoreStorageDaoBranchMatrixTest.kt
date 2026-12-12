@@ -167,10 +167,12 @@ class CoreStorageDaoBranchMatrixTest {
                 val started = CountDownLatch(4)
                 val lookups = synchronized(database) {
                     val tasks = List(4) {
-                        executor.submit(Callable {
-                            started.countDown()
-                            getDao()
-                        })
+                        executor.submit(
+                            Callable {
+                                started.countDown()
+                                getDao()
+                            },
+                        )
                     }
                     assertTrue(started.await(5, TimeUnit.SECONDS))
                     tasks

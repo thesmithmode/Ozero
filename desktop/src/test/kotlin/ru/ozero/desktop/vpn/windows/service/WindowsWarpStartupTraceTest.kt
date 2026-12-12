@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.util.UUID
+import java.util.concurrent.CancellationException
 
 class WindowsWarpStartupTraceTest {
     private val caller = WindowsPipeCaller("S-1-5-21-100-200-300-1001", sessionId = 1, processId = 44, local = true)
@@ -17,6 +18,53 @@ class WindowsWarpStartupTraceTest {
         bypassRoutes = listOf("198.51.100.8/32"),
         egressOnly = true,
     )
+
+    @Test
+    fun `handshake verdict records only fixed code and preserves unverified egress lease`() {
+        for (confirmed in listOf(true, false)) {
+            val stages = mutableListOf<WindowsWarpStartupStage>()
+            val lease = UUID.randomUUID()
+            var closed = 0
+            val backend = object : WindowsWarpTunnelBackend by failingInstallBackend() {
+                override fun install(configIni: String, tunnelName: String) = AutoCloseable { closed++ }
+                override fun awaitHandshake(tunnelName: String, installedAt: Long) = confirmed
+            }
+            val service = createService(recordingWarpJournal(stages), backend)
+
+            service.startWarp(caller, lease, "sensitive profile", bypassLan = false, egressOnly = true)
+
+            val verdict = if (confirmed) {
+                WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
+            } else {
+                WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED
+            }
+            assertEquals(verdict, stages[stages.indexOf(WindowsWarpStartupStage.TUNNEL_INSTALLED) + 1])
+            assertEquals(WindowsWarpStartupStage.LEASE_PUBLISHED, stages.last())
+            assertEquals(0, closed)
+            service.stop(caller, lease)
+            assertEquals(1, closed)
+        }
+    }
+
+    @Test
+    fun `cancelling handshake closes installed tunnel before any lease is published`() {
+        val stages = mutableListOf<WindowsWarpStartupStage>()
+        var closed = 0
+        val backend = object : WindowsWarpTunnelBackend by failingInstallBackend() {
+            override fun install(configIni: String, tunnelName: String) = AutoCloseable { closed++ }
+            override fun awaitHandshake(tunnelName: String, installedAt: Long): Boolean =
+                throw CancellationException()
+        }
+        val service = createService(recordingWarpJournal(stages), backend)
+
+        assertThrows(CancellationException::class.java) {
+            service.startWarp(caller, UUID.randomUUID(), "sensitive profile", bypassLan = false, egressOnly = true)
+        }
+
+        assertEquals(1, closed)
+        assertFalse(WindowsWarpStartupStage.LEASE_PUBLISHED in stages)
+        assertEquals(WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE, stages.last())
+    }
 
     @Test
     fun `WARP install failure records only fixed phase codes and cleanup result`() {

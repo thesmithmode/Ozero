@@ -373,6 +373,14 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
         }
     }
 
+    internal fun ownsPipe(tunnel: String, pid: Int): Boolean {
+        require(tunnel.matches(Regex("ozero[a-zA-Z0-9]{9}")))
+        val executable = serviceRuntimeRootPath().resolve(tunnel).resolve("amneziawg.exe")
+        return WindowsAmneziaWarpServiceIdentity.names(tunnel).any { name ->
+            captureOwnedServiceProcess(name, executable, nativeCalls, pid)?.use { !it.awaitExit(0) } == true
+        }
+    }
+
     internal fun captureOwnedServiceProcess(name: String, expectedExecutable: Path): WindowsAmneziaWarpCapturedProcessHandle? {
         return captureOwnedServiceProcess(name, expectedExecutable, nativeCalls)
     }
@@ -381,6 +389,7 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
         name: String,
         expectedExecutable: Path,
         calls: NativeCalls,
+        pipePid: Int? = null,
     ): WindowsAmneziaWarpCapturedProcessHandle? {
         require(WindowsAmneziaWarpServiceIdentity.supports(name)) {
             "Invalid AmneziaWG service identity."
@@ -402,6 +411,7 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
             }
             val initialStatus = calls.queryStatus(service)
             val processId = WindowsAmneziaWarpServiceProcessIdentity.processId(initialStatus) ?: return null
+            if (pipePid != null && processId != pipePid) return null
             process = calls.openProcess(processId)
             if (!validHandle(process)) {
                 val error = calls.lastError()

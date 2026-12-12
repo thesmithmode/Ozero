@@ -1,0 +1,182 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnySibling
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isSelectable
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
+import ru.ozero.desktop.settings.DesktopMasqueSettings
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
+    private data class PriorityCase(
+        val destination: SettingsDestination,
+        val id: String,
+        val error: String,
+        val label: String = "Использовать в Auto-режиме",
+    )
+
+    private val cases = listOf(
+        PriorityCase(SettingsDestination.MasterDns, "MASTERDNS", "Не удалось сохранить Auto-приоритет MasterDNS."),
+        PriorityCase(SettingsDestination.Masque, "MASQUE", "Не удалось сохранить Auto-приоритет MASQUE."),
+        PriorityCase(
+            SettingsDestination.Opera,
+            "OPERA",
+            "Не удалось сохранить Auto-приоритет Opera.",
+            DesktopUiText.operaAutoModeLabel,
+        ),
+    )
+
+    @Test
+    fun `each engine priority switch rolls back failed saves then appends and removes only its own engine`() {
+        val store = DesktopPreferencesStore()
+        val initial = DesktopUserPreferences(
+            appMode = DesktopAppMode.EXPERT,
+            manualEngineId = "SINGBOX",
+            engineAutoPriority = listOf("FPTN", "SINGBOX"),
+        )
+        store.save(initial)
+        app { fixture ->
+            for (case in cases) {
+                runOnIdle { fixture.navigationState.openHomeDestination(case.destination) }
+                settle()
+                val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
+                toggle.assertIsOff()
+                blockWrites(DesktopPaths.current.preferences()) {
+                    click(toggle)
+                    toggle.assertIsOff()
+                    onNodeWithText(case.error).assertExists()
+                }
+                assertEquals(initial, store.load())
+                click(toggle)
+                toggle.assertIsOn()
+                assertEquals(initial.copy(engineAutoPriority = initial.engineAutoPriority + case.id), store.load())
+                click(toggle)
+                toggle.assertIsOff()
+                assertEquals(initial, store.load())
+                click(onNodeWithContentDescription("Назад"))
+                assertEquals(DesktopTab.Home, fixture.navigationState.selectedTabState.value)
+            }
+        }
+    }
+
+    @Test
+    fun `disabling the sole auto engine restores the desktop defaults without clearing manual selection`() {
+        val store = DesktopPreferencesStore()
+        for (case in cases) {
+            val initial = DesktopUserPreferences(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = "WARP",
+                engineAutoPriority = listOf(case.id),
+            )
+            store.save(initial)
+            app(case.destination) {
+                val toggle = onNode(isToggleable() and hasAnySibling(hasText(case.label)))
+                toggle.assertIsOn()
+                click(toggle)
+                assertEquals(initial.copy(engineAutoPriority = DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY), store.load())
+            }
+        }
+    }
+
+    @Test
+    fun `switching interface and manual engine retries after blocked writes and respects the selected dock`() {
+        val store = DesktopPreferencesStore()
+        val initial = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX")
+        store.save(initial)
+        app { fixture ->
+            click(onNode(hasText("Настройки") and isSelectable()))
+            val simple = onNode(hasText("Простой") and isSelectable())
+            val warp = onNodeWithTag("desktop-settings-engine-warp")
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(simple)
+                onNodeWithText("Не удалось сохранить режим интерфейса.").assertExists()
+                onNode(hasText("Экспертный") and isSelectable()).assertIsSelected()
+                click(warp)
+                onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertExists()
+                onNodeWithTag("desktop-settings-engine-singbox").assertIsSelected()
+            }
+            assertEquals(initial, store.load())
+            click(warp)
+            click(simple)
+            assertEquals(initial.copy(appMode = DesktopAppMode.SIMPLE, manualEngineId = "WARP"), store.load())
+            click(onNodeWithContentDescription("Назад"))
+            onNode(hasText("Параметры") and isSelectable()).assertDoesNotExist()
+            click(onNode(hasText("Настройки") and isSelectable()))
+            click(onNode(hasText("Экспертный") and isSelectable()))
+            click(onNodeWithContentDescription("Назад"))
+            click(onNode(hasText("Параметры") and isSelectable()))
+            assertEquals(SettingsDestination.Warp, fixture.navigationState.settingsDestinationState.value)
+            assertEquals(initial.copy(manualEngineId = "WARP"), store.load())
+        }
+    }
+
+    @Test
+    fun `proxy chain preference survives navigation and failed edits leave the switch unchanged`() {
+        val store = DesktopPreferencesStore()
+        store.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, engineAutoPriority = listOf("SINGBOX")))
+        app(SettingsDestination.AutoMode) {
+            val toggle = onNode(isToggleable() and hasAnySibling(hasText("Цепочка ByeDPI → Sing-box")))
+            toggle.assertIsOff()
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(toggle)
+                toggle.assertIsOff()
+            }
+            assertFalse(store.load().desktopProxyChainEnabled)
+            click(toggle)
+            assertTrue(store.load().desktopProxyChainEnabled)
+            click(onNodeWithContentDescription("Назад"))
+            click(onNode(hasText("Параметры") and isSelectable()))
+            toggle.assertIsOn()
+            click(toggle)
+            assertFalse(store.load().desktopProxyChainEnabled)
+        }
+    }
+
+    @Test
+    fun `MASQUE removal cancellation and failed cleanup preserve keys before confirmed retry clears only the profile`() {
+        val store = DesktopMasqueProfileStore()
+        val profile = MasqueProfile.parse(
+            """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
+                """"endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+                """"ipv6":"2001:db8::2","id":"synthetic-account","access_token":"synthetic-access-token"}""",
+        )
+        store.save(DesktopMasqueSettings(profile, MasqueTransport.H2))
+        app(SettingsDestination.Masque) {
+            click("Удалить профиль")
+            click("Отмена")
+            assertEquals(profile.exportJson(), store.load().profile?.exportJson())
+            blockWrites(DesktopPaths.current.masqueProfile()) {
+                click("Удалить профиль")
+                click("Удалить")
+                awaitMessage("Не удалось удалить MASQUE-профиль.")
+                onNodeWithText("Профиль зарегистрирован").assertExists()
+            }
+            assertEquals(profile.exportJson(), store.load().profile?.exportJson())
+            click("Удалить профиль")
+            click("Удалить")
+            awaitMessage("Профиль не зарегистрирован")
+            assertNull(store.load().profile)
+            assertEquals(MasqueTransport.H2, store.load().transport)
+        }
+    }
+}

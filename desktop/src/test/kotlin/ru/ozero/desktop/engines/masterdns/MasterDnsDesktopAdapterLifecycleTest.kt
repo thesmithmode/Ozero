@@ -522,6 +522,162 @@ class MasterDnsDesktopAdapterLifecycleTest {
         assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
 
+    @Test
+    fun `real readiness probe retries rejected and incomplete replies and accepts each SOCKS address family`() {
+        val root = directory.resolve("sessions")
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        val target = "probe.example".toByteArray()
+        val request = byteArrayOf(5, 1, 0, 3, target.size.toByte()) + target + byteArrayOf(1, -69)
+        for (address in listOf(
+            byteArrayOf(1, 127, 0, 0, 1),
+            byteArrayOf(3, 3, 97, 98, 99),
+            byteArrayOf(4) + ByteArray(16),
+        )) {
+            java.net.ServerSocket(0, 8, loopback).use { server ->
+                server.soTimeout = 3_000
+                val child = FakeProcess(true)
+                prepareExecutable()
+                val replies = listOf(
+                    byteArrayOf(5, 2, 0, 1),
+                    byteArrayOf(5, 0, 0, 7),
+                    byteArrayOf(5, 0, 0, 3),
+                    byteArrayOf(5, 0, 0, 1, 127),
+                    byteArrayOf(5, 0, 0) + address + byteArrayOf(0, 80),
+                )
+                val responder = CompletableFuture.runAsync {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 3_000
+                        assertTrue(socket.getInputStream().readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
+                        socket.getOutputStream().write(byteArrayOf(5, -1))
+                    }
+                    replies.forEach { reply ->
+                        server.accept().use { socket ->
+                            socket.soTimeout = 3_000
+                            val input = socket.getInputStream()
+                            assertTrue(input.readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
+                            socket.getOutputStream().write(byteArrayOf(5, 0))
+                            assertTrue(input.readNBytes(request.size).contentEquals(request))
+                            socket.getOutputStream().write(reply)
+                        }
+                    }
+                }
+                var waits = 0
+                MasterDnsDesktopAdapter(
+                    executable = adapterExecutable(),
+                    privateWorkRoot = root,
+                    readinessHost = "probe.example",
+                    processLauncher = { _, _, _, _ -> child },
+                    engineLog = { _, _, _ -> },
+                    waitForStartup = { check(++waits <= replies.size) },
+                ).use { adapter ->
+                    val result = adapter.start(config().copy(socksPort = server.localPort))
+                    responder.get(5, TimeUnit.SECONDS)
+                    assertTrue(result is MasterDnsDesktopState.Running)
+                    assertEquals(replies.size, waits)
+                }
+                assertFalse(child.isAlive)
+                assertEquals(0L, Files.list(root).use { it.count() })
+            }
+        }
+    }
+
+    @Test
+    fun `interruption stops the child and respects a concurrent stop`() {
+        for (superseded in listOf(false, true)) {
+            val root = directory.resolve("sessions")
+            val child = FakeProcess(false)
+            lateinit var adapter: MasterDnsDesktopAdapter
+            adapter = createAdapter(
+                root,
+                processLauncher = { _, _, _, _ -> child },
+                waitForStartup = {
+                    if (superseded) adapter.stop()
+                    throw InterruptedException()
+                },
+            )
+            adapter.use {
+                val state = try {
+                    adapter.start(config())
+                } finally {
+                    val interrupted = Thread.interrupted()
+                    if (superseded) assertTrue(interrupted)
+                }
+                if (superseded) {
+                    assertEquals(MasterDnsDesktopState.Idle, state)
+                } else {
+                    assertEquals(MasterDnsDesktopState.Failed("Interrupted waiting for MasterDNS readiness"), state)
+                }
+                assertEquals(1, child.destroyForciblyCalls)
+                assertEquals(0L, Files.list(root).use { it.count() })
+            }
+        }
+    }
+
+    @Test
+    fun `successful probe after cancellation does not resurrect the stopped process`() {
+        val child = FakeProcess(true)
+        lateinit var adapter: MasterDnsDesktopAdapter
+        adapter = createAdapter(
+            directory.resolve("sessions"),
+            processLauncher = { _, _, _, _ -> child },
+            readinessProbe = { _, _, _, _, _ ->
+                adapter.stop()
+                true
+            },
+        )
+        adapter.use {
+            assertEquals(MasterDnsDesktopState.Idle, it.start(config()))
+            assertEquals(MasterDnsDesktopState.Idle, it.state())
+            assertFalse(child.isAlive)
+        }
+    }
+
+    @Test
+    fun `invalid private work root fails before launching and recovers after repair`() {
+        val root = Files.createFile(directory.resolve("sessions"))
+        val child = FakeProcess(true)
+        var launches = 0
+        createAdapter(
+            root,
+            processLauncher = { _, _, _, _ ->
+                launches++
+                child
+            },
+            readinessProbe = { _, _, _, _, _ -> true },
+        ).use {
+            val result = it.start(config()) as MasterDnsDesktopState.Failed
+            assertTrue(result.reason.startsWith("Cannot create private MasterDNS work directory"))
+            assertEquals(0, launches)
+            Files.delete(root)
+            assertTrue(it.start(config()) is MasterDnsDesktopState.Running)
+            assertEquals(1, launches)
+        }
+        assertFalse(child.isAlive)
+    }
+
+    @Test
+    fun `retry allocation denial or unusable port preserves bind failure without another launch`() {
+        val root = directory.resolve("sessions")
+        val allocators = listOf<() -> Int>({ throw SecurityException() }, { 0 }, { 65_536 }, { 18_000 })
+        for (allocate in allocators) {
+            var launches = 0
+            createAdapter(
+                root,
+                processLauncher = { _, _, _, _ ->
+                    launches++
+                    FakeProcess(true, "listen tcp 127.0.0.1:18000: bind: address already in use")
+                        .also { it.exitUnexpectedly() }
+                },
+                allocateRetryPort = allocate,
+            ).use {
+                val state = it.start(config()) as MasterDnsDesktopState.Failed
+                assertEquals("MasterDNS SOCKS port is already in use", state.reason)
+                assertEquals(1, launches)
+                assertEquals(0L, Files.list(root).use { paths -> paths.count() })
+            }
+        }
+    }
+
     private fun createAdapter(
         workRoot: Path,
         startupTimeoutMillis: Long = 1_000,
@@ -535,20 +691,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         engineLog: (ru.ozero.desktop.settings.DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
         allocateRetryPort: () -> Int = { 18_001 },
     ): MasterDnsDesktopAdapter {
-        val executable = directory.resolve("masterdnsvpn-client")
-        Files.write(executable, byteArrayOf())
-        if ("posix" in executable.fileSystem.supportedFileAttributeViews()) {
-            Files.setPosixFilePermissions(
-                executable,
-                setOf(
-                    PosixFilePermission.OWNER_READ,
-                    PosixFilePermission.OWNER_WRITE,
-                    PosixFilePermission.OWNER_EXECUTE,
-                ),
-            )
-        } else {
-            executable.toFile().setExecutable(true)
-        }
+        val executable = prepareExecutable()
         return MasterDnsDesktopAdapter(
             executable = executable,
             privateWorkRoot = workRoot,
@@ -563,6 +706,24 @@ class MasterDnsDesktopAdapterLifecycleTest {
             engineLog = engineLog,
             allocateRetryPort = allocateRetryPort,
         )
+    }
+
+    private fun prepareExecutable(): Path {
+        val executable = directory.resolve("masterdnsvpn-client")
+        Files.write(executable, byteArrayOf())
+        if ("posix" in executable.fileSystem.supportedFileAttributeViews()) {
+            Files.setPosixFilePermissions(
+                executable,
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
+            )
+        } else {
+            executable.toFile().setExecutable(true)
+        }
+        return executable
     }
 
     private fun config() = MasterDnsDesktopConfig(

@@ -3,8 +3,10 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
+import androidx.compose.ui.test.hasAnyDescendant
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -87,11 +89,8 @@ class DesktopAppWarpProfileEditTest {
                 scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                val initialMtu = onNode(hasSetTextAction() and hasText("1280"))
-                scrollToWarpTarget(warpScroll, initialMtu)
-                initialMtu.performTextReplacement("invalid")
-                scrollToWarpTarget(warpScroll, onNodeWithText("Сохранить"))
-                onNodeWithText("Сохранить").performClick()
+                editMtu("1280", "invalid")
+                onNodeWithText("Сохранить").assertIsDisplayed().performClick()
                 settle()
                 onNodeWithText("Проверьте значения и сохранение профиля.").assertExists()
                 assertEquals(1280, DesktopWarpProfileStore().load().single().profile.config.mtu)
@@ -103,25 +102,35 @@ class DesktopAppWarpProfileEditTest {
                 scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                val retryMtu = onNode(hasSetTextAction() and hasText("1280"))
-                scrollToWarpTarget(warpScroll, retryMtu)
-                retryMtu.performTextReplacement("1360")
-                scrollToWarpTarget(warpScroll, onNodeWithText("Сохранить"))
-                onNodeWithText("Сохранить").performClick()
+                editMtu("1280", "1360")
+                onNodeWithText("Сохранить").assertIsDisplayed().performClick()
                 settle()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
 
                 scrollToWarpTarget(warpScroll, onNodeWithText("Изменить"))
                 onNodeWithText("Изменить").performClick()
                 settle()
-                val cancelMtu = onNode(hasSetTextAction() and hasText("1360"))
-                scrollToWarpTarget(warpScroll, cancelMtu)
-                cancelMtu.performTextReplacement("1400")
+                editMtu("1360", "1400")
                 onNodeWithText("Отмена").performClick()
                 settle()
                 assertEquals(1360, DesktopWarpProfileStore().load().single().profile.config.mtu)
             }
         }
+    }
+
+    private fun ComposeUiTest.editMtu(current: String, replacement: String) {
+        val matcher = hasSetTextAction() and hasText(current)
+        val field = onNode(matcher)
+        val dialogScroll = onNode(
+            SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollBy) and hasAnyDescendant(matcher),
+        )
+        val viewport = dialogScroll.fetchSemanticsNode().boundsInRoot
+        val node = field.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - viewport.center.y
+        dialogScroll.performSemanticsAction(SemanticsActions.ScrollBy) { it(0f, delta) }
+        settle()
+        field.assertIsDisplayed().performTextReplacement(replacement)
+        settle()
     }
 
     private fun ComposeUiTest.openWarpSettings(settingsScroll: ScrollState) {

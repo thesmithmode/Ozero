@@ -9,11 +9,28 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.IOException
 import java.nio.file.Path
+import java.util.concurrent.CancellationException
 
 class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
     private val serviceName = "AmneziaWGTunnel\$ozero123456789"
     private val executable = Path.of("/ProgramData/Ozero/WarpRuntime/ozero123456789/amneziawg.exe")
     private val command = "\"$executable\" /service"
+
+    @Test
+    fun `different pipe owner is rejected before opening service process`() {
+        val calls = Calls().apply {
+            binaryPaths += command
+            statuses += status(4, 321)
+        }
+
+        val handle = WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+            serviceName, executable, calls, pipePid = 322,
+        )
+
+        assertNull(handle)
+        assertEquals(listOf("service", "manager"), calls.closedServiceHandles)
+        assertTrue(calls.closedProcessHandles.isEmpty())
+    }
 
     @Test
     fun `service binary query covers SCM handles config failures and cleanup`() {
@@ -137,6 +154,53 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
         assertEquals(listOf("service", "manager"), statusFailure.closedServiceHandles)
     }
 
+    @Test
+    fun `invalid handles are never released even after a failed process lookup`() {
+        val inspector = WindowsAmneziaWarpServiceProcessInspector
+        val noManager = Calls().apply { managerHandle = Pointer(0) }
+        assertThrows(IOException::class.java) {
+            inspector.captureOwnedServiceProcess(serviceName, executable, noManager)
+        }
+        assertTrue(noManager.closedServiceHandles.isEmpty())
+        val noService = Calls().apply { serviceHandle = Pointer(0); error = 5 }
+        assertThrows(IOException::class.java) {
+            inspector.captureOwnedServiceProcess(serviceName, executable, noService)
+        }
+        assertEquals(listOf("manager"), noService.closedServiceHandles)
+        val noProcess = Calls().apply {
+            binaryPaths += command
+            statuses += status(4, 321)
+            statuses += status(1, 0)
+            processHandle = Pointer(0)
+        }
+        assertNull(inspector.captureOwnedServiceProcess(serviceName, executable, noProcess, 321))
+        assertTrue(noProcess.closedProcessHandles.isEmpty())
+        assertEquals(listOf("service", "manager"), noProcess.closedServiceHandles)
+    }
+
+    @Test
+    fun `capture releases the process exactly once if it stops or ownership transfer is cancelled`() {
+        for (stopped in listOf(true, false)) {
+            val calls = Calls().apply {
+                binaryPaths += command
+                binaryPaths += command
+                statuses += status(4, 321)
+                statuses += if (stopped) status(1, 0) else status(4, 321)
+                cancelTransfer = true
+            }
+            fun capture() = WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+                serviceName, executable, calls, pipePid = 321,
+            )
+            if (stopped) {
+                assertNull(capture())
+            } else {
+                assertThrows(CancellationException::class.java) { capture() }
+            }
+            assertEquals(listOf("process"), calls.closedProcessHandles)
+            assertEquals(listOf("service", "manager"), calls.closedServiceHandles)
+        }
+    }
+
     private fun status(state: Int, processId: Int) = WindowsAmneziaWarpServiceStatus().apply {
         currentState = state
         this.processId = processId
@@ -166,7 +230,11 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
         }
         override fun openProcess(processId: Int): Pointer? = processHandle
         override fun lastError(): Int = error
-        override fun createProcessHandle(handle: Pointer): WindowsAmneziaWarpCapturedProcessHandle = FakeCapturedProcessHandle()
+        var cancelTransfer = false
+        override fun createProcessHandle(handle: Pointer): WindowsAmneziaWarpCapturedProcessHandle {
+            if (cancelTransfer) throw CancellationException("capture cancelled")
+            return FakeCapturedProcessHandle()
+        }
         override fun closeServiceHandle(handle: Pointer) {
             closedServiceHandles += if (Pointer.nativeValue(handle) == 2L) "service" else "manager"
         }

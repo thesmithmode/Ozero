@@ -13,6 +13,7 @@ import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.AnnotatedString
@@ -56,13 +57,14 @@ class DesktopOperaSettingsScreenTest {
         onNodeWithText("Европа").assertIsDisplayed()
         onNodeWithText("Азия").assertIsDisplayed()
         onNodeWithText("Америка").assertIsDisplayed()
+        onNodeWithText("Серверы региона").assertIsDisplayed()
         onNodeWithText("Первый доступный").assertIsDisplayed()
         onNodeWithText("Случайный").assertIsDisplayed()
         onNodeWithText("Самый быстрый").assertIsDisplayed()
 
         onNodeWithText("Азия").performClick()
         onNodeWithText("Случайный").performClick()
-        onNodeWithText("Сохранить").performClick()
+        onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed().performClick()
 
         assertEquals(Triple("AS", "RANDOM", null), saved.value)
     }
@@ -97,7 +99,7 @@ class DesktopOperaSettingsScreenTest {
         onNode(hasSetTextAction() and hasText("443")).performSemanticsAction(SemanticsActions.SetText) { action ->
             action(AnnotatedString("70000"))
         }
-        onNodeWithText("Сохранить").performClick()
+        onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed().performClick()
 
         onNodeWithText("Проверьте сервер, IPv4 и порт (1–65535).")
             .assertExists()
@@ -263,7 +265,7 @@ class DesktopOperaSettingsScreenTest {
         onNodeWithText("Не удалось сохранить настройки Opera Proxy.").assertIsDisplayed()
         onNode(isToggleable()).performClick()
         onNodeWithText("Случайный").performClick()
-        onNodeWithText("Сохранить").performClick()
+        onNodeWithText("Сохранить").performScrollTo().assertIsDisplayed().performClick()
 
         assertEquals(true, autoEnabled)
         assertEquals(Triple("EU", "RANDOM", null), saved.value)

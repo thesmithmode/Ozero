@@ -1,16 +1,20 @@
 package ru.ozero.enginewarp
 
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.enginescore.VpnSocketProtector
+import java.io.File
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
@@ -391,6 +395,116 @@ class RealWarpSdkBridgeTest {
         assertTrue(rt.lastIni!!.contains("I1 = <b 0x"), "I1 blob present")
         assertTrue(rt.lastIni!!.contains("Jc = 5"), "AWG поля present")
         assertTrue(rt.lastIni!!.length > 1000, "длинный I1 содержит >1000 байт")
+    }
+
+    @Test
+    fun `invalid proxy replacement preserves active session and valid replacement stops it once`() = runTest {
+        val runtime = FakeAwgRuntime(returnHandle = 0)
+        val bridge = RealWarpSdkBridge(runtime)
+        suspend fun start(port: Int, ini: String = validIni, path: String = "/x") =
+            bridge.startProxy("warp", ini, path, port, noopProtector)
+
+        assertIs<WarpSdkBridge.ProxyResult.Success>(start(1))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(0))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(65536))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(80, ini = " "))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(80, path = " "))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(80, ini = "[Peer]"))
+        assertIs<WarpSdkBridge.ProxyResult.Failed>(start(80, ini = "[Interface]"))
+        assertTrue(bridge.isRunning())
+        assertEquals(1, runtime.startProxyCalls)
+        assertEquals(0, runtime.stopProxyCalls)
+
+        assertIs<WarpSdkBridge.ProxyResult.Success>(start(65535))
+        assertEquals(65535, runtime.lastProxyPort)
+        assertEquals(1, runtime.resetProxyGlobalsCalls)
+        assertEquals(1, runtime.stopProxyCalls)
+        bridge.detachTun()
+        assertTrue(bridge.isRunning())
+        assertEquals(0, runtime.closeCalls)
+        bridge.stopProxy()
+        assertFalse(bridge.isRunning())
+        assertEquals(1, runtime.closeCalls)
+        bridge.stopProxy()
+        assertEquals(2, runtime.stopProxyCalls)
+        assertEquals(2, runtime.resetProxyGlobalsCalls)
+    }
+
+    @Test
+    fun `proxy startup removes stale socket files while preserving unrelated entries`(@TempDir dir: File) = runTest {
+        val legacy = dir.resolve("warp.sock").apply { createNewFile() }
+        val other = dir.resolve("other.sock").apply { createNewFile() }
+        val sockets = dir.resolve("sockets").apply { mkdir() }
+        val stale = sockets.resolve("tun7.sock").apply { createNewFile() }
+        val keep = sockets.resolve("state").apply { writeText("active") }
+        val bridge = RealWarpSdkBridge(FakeAwgRuntime())
+
+        val result = bridge.startProxy("warp", "# config\n$validIni", dir.path, 1080, noopProtector)
+
+        assertIs<WarpSdkBridge.ProxyResult.Success>(result)
+        assertFalse(legacy.exists())
+        assertFalse(stale.exists())
+        assertTrue(other.exists())
+        assertEquals("active", keep.readText())
+        bridge.forceTerminate()
+        assertFalse(bridge.isRunning())
+    }
+
+    @Test
+    fun `cancelled native starts propagate cancellation and leave lifecycle lock reusable`() = runTest {
+        val runtime = FakeAwgRuntime(
+            throwOnStartProxy = CancellationException("proxy"),
+            throwOnTurnOn = CancellationException("tun"),
+        )
+        val bridge = RealWarpSdkBridge(runtime)
+
+        assertFailsWith<CancellationException> { bridge.startProxy("warp", validIni, "/x", 1080, noopProtector) }
+        assertFailsWith<CancellationException> { bridge.attachTun("warp", 7, validIni, "/x", noopProtector) }
+        assertFalse(bridge.isRunning())
+        runtime.throwOnStartProxy = null
+        assertIs<WarpSdkBridge.ProxyResult.Success>(bridge.startProxy("warp", validIni, "/x", 1080, noopProtector))
+        bridge.forceTerminate()
+        assertFalse(bridge.isRunning())
+    }
+
+    @Test
+    fun `termination during socket protection prevents publishing or rolling back obsolete handles`() = runTest {
+        for (outcome in listOf(true, false, null)) {
+            val runtime = FakeAwgRuntime(socketV4 = 7)
+            val bridge = RealWarpSdkBridge(runtime)
+            val protector = VpnSocketProtector {
+                bridge.forceTerminate()
+                outcome ?: throw IllegalStateException()
+            }
+
+            val result = bridge.attachTun("warp", 8, validIni, "/x", protector)
+
+            assertIs<WarpSdkBridge.AttachResult.Failed>(result)
+            assertFalse(bridge.isRunning())
+            assertEquals(0, runtime.turnOffCalls)
+            assertTrue(runtime.closeCalls > 0)
+        }
+    }
+
+    @Test
+    fun `ipv6 only tunnel requires protected socket and reuses protector after network change`() = runTest {
+        val runtime = FakeAwgRuntime(socketV4 = -1, socketV6 = 6)
+        val bridge = RealWarpSdkBridge(runtime)
+        val seen = mutableListOf<Int>()
+        val protector = VpnSocketProtector { seen.add(it) && it != 6 }
+
+        assertIs<WarpSdkBridge.AttachResult.Failed>(bridge.attachTun("warp", 8, validIni, "/x", protector))
+        assertEquals(1, runtime.turnOffCalls)
+        runtime.socketV6 = 7
+        assertIs<WarpSdkBridge.AttachResult.Success>(bridge.attachTun("warp", 8, validIni, "/x", protector))
+        bridge.stopProxy()
+        assertTrue(bridge.isRunning())
+        assertEquals(1, runtime.closeCalls)
+        runtime.socketV6 = 9
+        bridge.reprotectSockets()
+        bridge.forceTerminate()
+        bridge.reprotectSockets()
+        assertEquals(listOf(6, 7, 9), seen)
     }
 
     private class FakeAwgRuntime(

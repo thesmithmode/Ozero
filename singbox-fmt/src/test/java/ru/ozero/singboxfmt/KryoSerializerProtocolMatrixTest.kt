@@ -12,7 +12,10 @@ class KryoSerializerProtocolMatrixTest {
             VLESSBean().apply { uuid = "vless-id" },
             VMessBean().apply { uuid = "vmess-id" },
             TrojanBean().apply { password = "trojan-password" },
-            ShadowsocksBean().apply { method = "chacha20-ietf-poly1305"; password = "ss-password" },
+            ShadowsocksBean().apply {
+                method = "chacha20-ietf-poly1305"
+                password = "ss-password"
+            },
         )
 
         beans.forEachIndexed { protocol, bean ->

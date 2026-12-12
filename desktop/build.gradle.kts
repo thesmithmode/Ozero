@@ -1,4 +1,5 @@
 import java.math.BigDecimal
+import java.nio.file.Files
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
@@ -100,6 +101,14 @@ dependencies {
 }
 
 tasks.test {
+    if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        systemProperty("java.util.prefs.PreferencesFactory", "ru.ozero.desktop.DesktopTestPreferencesFactory")
+    } else {
+        doFirst {
+            val preferences = Files.createTempDirectory(temporaryDir.toPath(), "preferences-")
+            systemProperty("java.util.prefs.userRoot", preferences.toAbsolutePath().toString())
+        }
+    }
     useJUnitPlatform()
     listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")
         .forEach { environment(it, "") }

@@ -6,14 +6,17 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -23,9 +26,66 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogsScreenTest {
+    @ParameterizedTest
+    @ValueSource(ints = [320, 340, 460])
+    fun `all severity filters remain reachable without scrolling on a narrow window`(width: Int) = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                DesktopLogsScreen(
+                    modifier = Modifier.size(width.dp, 640.dp).testTag("logs-panel"),
+                    entries = listOf(
+                        "2026-12-08T10:00:00Z WARN [Desktop] retrying",
+                        "2026-12-08T10:01:00Z ERROR [Desktop] failed",
+                    ),
+                    error = null,
+                    actionMessage = null,
+                    logLocation = "logs/app.log",
+                    onRefresh = {},
+                    onClear = {},
+                    onCopy = {},
+                    onExport = {},
+                )
+            }
+        }
+
+        // The component filter above the severity row has its own “Все” button.
+        val all = onAllNodes(hasClickAction() and hasText("Все")).assertCountEquals(2)[1]
+        val info = onNode(hasClickAction() and hasText("Информация"))
+        val warning = onNode(hasClickAction() and hasText("Предупреждение"))
+        val error = onNode(hasClickAction() and hasText("Ошибка"))
+        val panel = onNodeWithTag("logs-panel").getUnclippedBoundsInRoot()
+        val bounds = listOf(all, info, warning, error).map { button ->
+            val rect = button.assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(rect.left >= panel.left && rect.right <= panel.right, "$width dp: $rect outside $panel")
+            assertTrue(rect.top >= panel.top && rect.bottom <= panel.bottom, "$width dp: $rect outside $panel")
+            rect
+        }
+        // FlowRow may wrap at different labels depending on the platform font.
+        bounds.zipWithNext().forEach { (previous, next) ->
+            assertTrue(
+                next.top >= previous.bottom || (next.top == previous.top && next.left >= previous.right),
+                "$width dp: filters out of order or overlapping: $bounds",
+            )
+        }
+        for (lowerThreshold in listOf(info, warning, all)) {
+            error.performClick()
+            onNodeWithText("1 / 2").assertIsDisplayed()
+            lowerThreshold.performClick()
+            onNodeWithText("2 / 2").assertIsDisplayed()
+            onNodeWithText("retrying").assertIsDisplayed()
+            onNodeWithText("failed").assertIsDisplayed()
+        }
+        error.performClick()
+        onNodeWithText("1 / 2").assertIsDisplayed()
+        onNodeWithText("failed").assertIsDisplayed()
+        onNodeWithText("retrying").assertDoesNotExist()
+    }
+
     @Test
     fun `component filter resets when refreshed entries no longer contain that component`() = runComposeUiTest {
         var entries by mutableStateOf(

@@ -1,0 +1,110 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnRunnerSession
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
+    @Test
+    fun `a route conflict can be declined then explicitly retried without overlapping starts`() {
+        val attempts = AtomicInteger()
+        val release = CountDownLatch(1)
+        val policy = DesktopRoutingPolicyStore()
+        val events = CopyOnWriteArrayList<String>()
+        val runtime = DesktopPolicyRuntime(policy) {
+            if (attempts.incrementAndGet() <= 2) {
+                throw LinuxHelperBrokerException(
+                    "Конфликт маршрутов",
+                    errorCode = "ROUTE_CONFLICT",
+                    conflictInterface = "tun0",
+                    conflictOwner = "Office",
+                    handoverManager = "network-manager",
+                )
+            }
+            check(release.await(15, TimeUnit.SECONDS))
+            throw IOException("Ошибка повторного запуска.")
+        }
+        val fptn = FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
+        saveLocalFptnToken()
+        fptn.runnerStarterForTests = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            events += "prepare"
+            val process = BridgeProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "routes" },
+                AutoCloseable { events += "tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        }
+        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
+        val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
+        val decline = "Оставить как есть"
+        app(SettingsDestination.Fptn, fixture) {
+            click("Подключить FPTN")
+            awaitMessage(title)
+            click(decline)
+            onNodeWithText(title).assertDoesNotExist()
+            assertEquals(1, attempts.get())
+            assertEquals(listOf("prepare", "routes", "tun"), events.toList())
+            click("Подключить FPTN")
+            awaitMessage(title)
+            try {
+                click("Отключить и продолжить")
+                awaitState { attempts.get() == 3 }
+                onNodeWithText(decline).assertIsNotEnabled()
+                onNodeWithText("Подключение…").assertIsNotEnabled()
+            } finally {
+                release.countDown()
+            }
+            awaitMessage("Ошибка повторного запуска.")
+            click(decline)
+            assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isEmpty())
+            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+            assertFalse(fptn.snapshot().operationPending)
+            assertEquals(3, attempts.get())
+            assertEquals(List(3) { listOf("prepare", "routes", "tun") }.flatten(), events.toList())
+        }
+    }
+
+    private class BridgeProcess : Process() {
+        private val exit = CompletableFuture<Process>()
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = InputStream.nullInputStream()
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+        override fun onExit() = exit
+        override fun isAlive() = !exit.isDone
+        override fun destroy() { exit.complete(this) }
+        override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
+        override fun waitFor(): Int { destroy(); return 0 }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { destroy(); return true }
+    }
+}

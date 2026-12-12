@@ -66,7 +66,7 @@ class JniContractTest {
         val source = File(moduleRoot, "src/main/java/hev/TProxyService.kt").readText()
         assertTrue(
             source.contains("System.loadLibrary(\"hev-ozero-socks5-tunnel\")"),
-            "loadLibrary должен принимать ровно \"hev-ozero-socks5-tunnel\" — release.yml копирует upstream под этим именем.",
+            "native loader должен по умолчанию загружать so из release pipeline по имени hev-ozero-socks5-tunnel.",
         )
     }
 

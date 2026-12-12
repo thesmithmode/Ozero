@@ -96,7 +96,7 @@ class DesktopAppSubscriptionLoadTest {
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 }

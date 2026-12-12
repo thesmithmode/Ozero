@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
     @Test
@@ -185,6 +186,144 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertEquals(1, failedPipe.closeCalls)
     }
 
+    @Test
+    fun `HEV timeout and interruption leave polling active until an exit code arrives`() {
+        val pipe = RecordingTransport()
+        val client = WindowsNetworkBrokerClient { pipe }
+        client.startHevSession(hevRequest()).use { handle ->
+            assertEquals(null, handle.exitCodeOrNull())
+            assertEquals(false, handle.awaitExit(0))
+            assertThrows(IllegalArgumentException::class.java) { handle.awaitExit(-1) }
+            try {
+                Thread.currentThread().interrupt()
+                val failure = assertThrows(IllegalStateException::class.java) { handle.awaitExit(5000) }
+                assertTrue(failure.cause is InterruptedException)
+                assertTrue(Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+            pipe.health = { 17 }
+            assertEquals(false, handle.isAlive())
+            assertTrue(handle.awaitExit(5000))
+            assertEquals(17, handle.exitCodeOrNull())
+            assertEquals(false, handle.isAlive())
+        }
+        assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
+    fun `HEV status failure remains observable after close and permits a fresh lease`() {
+        val cause = IOException("poll failed")
+        val pipe = RecordingTransport().apply { health = { throw cause } }
+        val client = WindowsNetworkBrokerClient { pipe }
+        val handle = client.startHevSession(hevRequest())
+        handle.use {
+            val failure = assertThrows(IllegalStateException::class.java) { it.awaitExit(5000) }
+            assertEquals(cause, failure.cause)
+        }
+        val failure = assertThrows(IllegalStateException::class.java) { handle.exitCodeOrNull() }
+        assertEquals(cause, failure.cause)
+        client.activate(plan()).close()
+        assertEquals(2, pipe.closeCalls)
+    }
+
+    @Test
+    fun `duplicate start cannot replace or close the active connection`() {
+        val pipes = List(3) { RecordingTransport() }
+        val available = ArrayDeque(pipes)
+        val client = WindowsNetworkBrokerClient { available.removeFirst() }
+        client.activate(plan()).use {
+            assertThrows(RouteConfigurationException::class.java) { client.startHevSession(hevRequest()) }
+            assertThrows(RouteConfigurationException::class.java) {
+                client.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
+            }
+            client.healthCheck()
+            assertEquals(listOf(0, 1, 1), pipes.map { it.closeCalls })
+        }
+        assertEquals(listOf("Start", "Health", "Stop"), pipes.first().requests.map { it::class.simpleName })
+        assertEquals(listOf(1, 1, 1), pipes.map { it.closeCalls })
+    }
+
+    @Test
+    fun `broker only emits fixed service result codes and sanitized error bounds`() {
+        val stages = mutableListOf<String>()
+        val inputs = linkedMapOf(
+            "create-pipe-handle-entered" to "broker-pipe-handle-create-started",
+            "create-pipe-handle-returned succeeded=false win32Error=0" to "broker-pipe-handle-create-failed-win32-0",
+            "service-identity-pid succeeded=true pid=9999" to "broker-service-pid-query-succeeded",
+            "service-identity-scm-open succeeded=false win32Error=4294967294" to "broker-scm-open-failed-win32-4294967294",
+            "service-identity-scm-service-open succeeded=false win32Error=4294967295" to
+                "broker-scm-service-open-failed-win32-unknown",
+            "service-identity-scm-config-size bytes=100 win32Error=122" to "broker-scm-config-size-win32-122",
+            "service-identity-scm-config succeeded=false win32Error=5 private" to "broker-scm-config-failed-win32-unknown",
+            "service-identity-scm-config invalid" to "broker-scm-config-result-unavailable",
+            "service-identity-program-files-present=true" to "broker-program-files-present",
+            "service-identity-program-files-present=false" to "broker-program-files-missing",
+            "service-identity-scm-matches=true pipePid=9999" to "broker-service-identity-matched",
+            "service-identity-scm-matches=false servicePid=9999" to "broker-service-identity-rejected",
+            "service-identity-verified" to "broker-service-identity-verified",
+        )
+        val client = WindowsNetworkBrokerClient { report ->
+            inputs.keys.forEach(report)
+            RecordingTransport()
+        }
+        client.healthCheck(UUID.randomUUID(), stages::add)
+        assertEquals(inputs.values.toList(), stages.filter { it.startsWith("broker-") })
+    }
+
+    @Test
+    fun `route publication losing a concurrent start closes only the late pipe`() {
+        val first = RecordingTransport()
+        val second = RecordingTransport()
+        var opening = true
+        lateinit var client: WindowsNetworkBrokerClient
+        lateinit var winner: AutoCloseable
+        client = WindowsNetworkBrokerClient {
+            if (opening) {
+                opening = false
+                winner = client.activate(plan())
+                first
+            } else {
+                second
+            }
+        }
+        val failure = assertThrows(RouteConfigurationException::class.java) { client.activate(plan()) }
+        assertTrue(failure.cause is IllegalStateException)
+        assertEquals(1, first.closeCalls)
+        assertEquals(0, second.closeCalls)
+        assertThrows(IllegalArgumentException::class.java) { client.activate(plan()) }
+        winner.close()
+        assertEquals(1, second.closeCalls)
+        assertEquals(listOf("Start", "Stop"), second.requests.map { it::class.simpleName })
+    }
+
+    @Test
+    fun `closing lease blocks new operations and parent stop invalidates both child handles`() {
+        val pipe = RecordingTransport()
+        val client = WindowsNetworkBrokerClient { pipe }
+        val flow = WindowsEgressGuard.WarpTelegramFlow("ozeroWarp", 12, "10.0.0.1", 50000, "149.154.175.50")
+        assertThrows(IllegalStateException::class.java) { client.permitWarpTelegramFlow(flow) }
+        val session = client.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
+        val policy = plan().copy(warpTelegramRoutes = listOf(WarpTelegramRoute("ozeroWarp", "149.154.175.50/32")))
+        val attachment = client.activate(policy)
+        assertThrows(IllegalStateException::class.java) { client.activate(policy) }
+        val permit = client.permitWarpTelegramFlow(flow)
+        pipe.acceptStop = false
+        assertThrows(RouteConfigurationException::class.java) { session.close() }
+        assertThrows(IllegalStateException::class.java) { client.activate(policy) }
+        assertThrows(IllegalStateException::class.java) { client.permitWarpTelegramFlow(flow) }
+        assertThrows(IllegalStateException::class.java) { client.healthCheck() }
+        pipe.acceptStop = true
+        session.close()
+        attachment.close()
+        permit.close()
+        assertEquals(
+            listOf("StartWarp", "AttachWarpPolicy", "PermitWarpFlow", "Stop", "Stop"),
+            pipe.requests.map { it::class.simpleName },
+        )
+        assertEquals(1, pipe.closeCalls)
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-policy",
         fwmark = null,
@@ -211,6 +350,8 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         private val tunnelInterfaceName: String? = "OzeroWarp1",
         var failure: IOException? = null,
     ) : WindowsNetworkBrokerTransport {
+        @Volatile var health: () -> Int? = { null }
+        var acceptStop = true
         val requests = mutableListOf<WindowsNetworkBrokerProtocol.Request>()
         var closeCalls = 0
             private set
@@ -230,12 +371,13 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
                 requestId = request.requestId,
                 ok = true,
                 tunnelInterfaceName = tunnelInterfaceName,
+                processExitCode = if (request is WindowsNetworkBrokerProtocol.Request.Health) health() else null,
             )
         }
 
         override fun stop(request: WindowsNetworkBrokerProtocol.Request.Stop): Boolean {
             requests += request
-            return true
+            return acceptStop
         }
 
         override fun close() {

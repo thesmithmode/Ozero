@@ -44,7 +44,7 @@ class OperaProxyServerCatalogTest {
             """echo 'country_code,country_name,host,ip_address,port,speed_ms,speed_status'
                 |echo 'EU,"Europe ""West"", Zone",eu1.sec-tunnel.com,192.0.2.1,443,0,ok'
                 |echo 'EU,Europe,eu1.sec-tunnel.com,192.0.2.1,443,-1,negative latency duplicate'
-                |echo 'EU,Europe,eu2.sec-tunnel.com,192.0.2.2,443,invalid,unknown latency'
+                |echo 'EU,Europe,eu2.sec-tunnel.com,192.0.2.2,443,invalid,"unknown latency"'
                 |echo 'EU,too,few,fields'
                 |echo 'EU,Europe,bad-port.sec-tunnel.com,192.0.2.3,nope,15,invalid port'
                 |echo 'EU,Europe,zero-port.sec-tunnel.com,192.0.2.3,0,15,invalid port'
