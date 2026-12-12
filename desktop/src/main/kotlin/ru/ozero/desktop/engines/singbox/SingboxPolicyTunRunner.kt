@@ -355,6 +355,50 @@ internal class SingboxPolicyTunRunner(
             },
         )
 
+        internal fun policyRoutePlan(
+            config: SingboxPolicyTunConfig,
+            hosts: List<String>,
+            linux: Boolean,
+            consentHandover: Boolean,
+        ): RoutePlan {
+            require(
+                hosts.none { route ->
+                    InetAddress.getByName(route.substringBefore('/')).isLoopbackAddress
+                }
+            ) { "Proxy upstream bypass must not point at a loopback interface." }
+            require(!linux || "${config.dnsServerAddress}/32" !in hosts) {
+                "The policy DNS server conflicts with an upstream bypass route."
+            }
+            return RoutePlan(
+                interfaceName = config.interfaceName,
+                addresses = config.addresses,
+                mtu = config.mtu,
+                fwmark = if (linux) RoutePlan.MARKED_PROXY_FWMARK else null,
+                tunnelRoutes = if (config.bypassLan) {
+                    ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(
+                        includeIpv6 = config.ipv6Enabled,
+                    )
+                } else {
+                    buildList {
+                        add("0.0.0.0/1")
+                        add("128.0.0.0/1")
+                        if (config.ipv6Enabled) {
+                            add("::/1")
+                            add("8000::/1")
+                        }
+                    }
+                },
+                bypassRoutes = hosts,
+                dnsServers = if (linux) listOf(config.dnsServerAddress) else emptyList(),
+                bypassLan = config.bypassLan,
+                externalTunnel = linux,
+                permittedEgressInterfaces = config.permittedEgressInterfaces,
+                bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
+                warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
+                consentHandover = consentHandover,
+            )
+        }
+
         /** Injectable boundaries keep platform/runtime construction testable without launching helpers. */
         internal fun extractBundled(
             runtimeExtractor: () -> BundledSingboxRuntime,
@@ -413,38 +457,7 @@ internal class SingboxPolicyTunRunner(
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
                     val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts)
-                    require(
-                        hosts.none { route ->
-                            InetAddress.getByName(route.substringBefore('/')).isLoopbackAddress
-                        }
-                    ) { "Proxy upstream bypass must not point at a loopback interface." }
-                    val plan = RoutePlan(
-                        interfaceName = config.interfaceName,
-                        addresses = config.addresses,
-                        mtu = config.mtu,
-                        fwmark = if (linux) RoutePlan.MARKED_PROXY_FWMARK else null,
-                        tunnelRoutes = if (config.bypassLan) {
-                            ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy.tunnelRoutes(
-                                includeIpv6 = config.ipv6Enabled,
-                            )
-                        } else {
-                            buildList {
-                                add("0.0.0.0/1")
-                                add("128.0.0.0/1")
-                                if (config.ipv6Enabled) {
-                                    add("::/1")
-                                    add("8000::/1")
-                                }
-                            }
-                        },
-                        bypassRoutes = hosts,
-                        bypassLan = config.bypassLan,
-                        externalTunnel = linux,
-                        permittedEgressInterfaces = config.permittedEgressInterfaces,
-                        bridgeRouteTables = if (linux) config.bridgeRouteTables else emptyList(),
-                        warpTelegramRoutes = if (linux) emptyList() else config.warpTelegramRoutes,
-                        consentHandover = consentHandover,
-                    )
+                    val plan = policyRoutePlan(config, hosts, linux, consentHandover)
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }
                 return SingboxPolicyTunRunner(
