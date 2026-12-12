@@ -172,6 +172,30 @@ class GfVpnEngineSessionTest {
     }
 
     @Test
+    fun `rejected stop releases a quiet session once and ignores a duplicate worker reply`() {
+        start().get(1, TimeUnit.SECONDS)
+        rejected = GfVpnProcessService.STOP
+        val stopping = runtime.stop()
+        main.idle()
+        assertEquals("gfVPN: rejected", failure(stopping))
+        assertEquals(1, unbinds)
+        replies.send(
+            Message.obtain(null, GfVpnProcessService.RESULT).apply {
+                data = Bundle().apply {
+                    putInt("requestId", 2)
+                    putBoolean("ok", true)
+                }
+            },
+        )
+        runtime.close()
+        main.idle()
+        assertEquals(1, requests.count { it == GfVpnProcessService.STOP })
+        assertEquals(1, requests.count { it == GfVpnProcessService.ABORT })
+        assertEquals(1, unbinds)
+        assertEquals("gfVPN: rejected", failure(stopping))
+    }
+
+    @Test
     fun `binding failures release before late callbacks can reconnect`() {
         val failures = listOf<Pair<String, (ServiceConnection) -> Unit>>(
             "gfVPN process disconnected" to { conn: ServiceConnection -> conn.onServiceDisconnected(component) },

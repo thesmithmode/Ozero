@@ -199,8 +199,13 @@ internal class DesktopWarpAutoConfig(
     }
 
     private fun validateFullTunnelRoutes(config: WarpConfig) {
-        val hasFullTunnelV4 = config.allowedIps.any { it.trim() == "0.0.0.0/0" }
-        val hasFullTunnelV6 = config.allowedIps.any { it.trim() == "::/0" }
+        try {
+            config.allowedIps.forEach { RouteInputs.network(it) }
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("WARP mirror returned an invalid peer route", failure)
+        }
+        val hasFullTunnelV4 = config.interfaceAddressV4.isNotBlank() && "0.0.0.0/0" in config.allowedIps
+        val hasFullTunnelV6 = config.interfaceAddressV6.isNotBlank() && "::/0" in config.allowedIps
         if (!hasFullTunnelV4 && !hasFullTunnelV6) {
             throw IOException("WARP mirror must include full-tunnel IPv4 or IPv6 routes")
         }
