@@ -76,6 +76,8 @@ internal object WindowsEgressGuard {
     private val conditionRemotePort = Guid.from("c35a604d-d22b-4e1a-91b4-68f674ee674b")
     private val conditionFlags = Guid.from("632ce23b-5167-435c-86d7-e903684aa80c")
 
+    private val publicationLock = Any()
+
     @Volatile
     private var activeGuardLease: GuardLease? = null
 
@@ -223,7 +225,7 @@ internal object WindowsEgressGuard {
             tunnelInterfaceIndex,
             ipv4Underlay,
             warpTelegramEndpoints.associate { it.address to it.interfaceIndex },
-        ).also { activeGuardLease = it }
+        ).also { guard -> synchronized(publicationLock) { activeGuardLease = guard } }
     }
 
     /** Recover an orphaned persistent lease only while no live app instance owns it. */
@@ -1102,7 +1104,6 @@ internal object WindowsEgressGuard {
         private val warpTelegramInterfaces: Map<String, Int>,
     ) : AutoCloseable {
         private var closed = false
-        private var filtersRemoved = false
         private val underlayFlowLeases = WindowsScopedFlowLeaseRegistry<UnderlayFlow, WfpEngine>(
             resourceFactory = { WfpEngine(dynamicSession = true) },
             installResource = { engine, flow ->
@@ -1123,7 +1124,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
-            check(!closed) { "The Windows egress guard is closing" }
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
             return underlayFlowLeases.acquire(
                 flow,
                 validate = {
@@ -1135,7 +1136,7 @@ internal object WindowsEgressGuard {
 
         @Synchronized
         fun permitWarpTelegramFlow(flow: WarpTelegramFlow): AutoCloseable {
-            check(!closed) { "The Windows egress guard is closing" }
+            check(!closed && !lifecycleLease.isFiltersRemoved) { "The Windows egress guard is closing" }
             return warpTelegramFlowLeases.acquire(flow) {
                 validateWarpTelegramFlow(it, warpTelegramInterfaces)
             }
@@ -1149,18 +1150,17 @@ internal object WindowsEgressGuard {
             try {
                 underlayFlowLeases.closePendingResources()
                 warpTelegramFlowLeases.closePendingResources()
-                if (!filtersRemoved) {
-                    lifecycleLease.close()
-                    filtersRemoved = true
-                }
+                lifecycleLease.close()
                 closed = true
-                if (activeGuardLease === this) activeGuardLease = null
             } catch (failure: Throwable) {
                 if (failure is WindowsEgressGuardException) throw failure
                 throw WindowsEgressGuardException("Could not remove the Windows WFP egress guard", failure)
             } finally {
-                filtersRemoved = lifecycleLease.isFiltersRemoved
-                if (filtersRemoved) activeGuardLease = null
+                if (lifecycleLease.isFiltersRemoved) {
+                    synchronized(publicationLock) {
+                        if (activeGuardLease === this) activeGuardLease = null
+                    }
+                }
             }
         }
     }
