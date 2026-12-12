@@ -119,4 +119,36 @@ class ExternalActionChoiceRecoveryTest {
         notice.assertDoesNotExist()
         verify(exactly = 2) { model.onRestoreDefaults() }
     }
+
+    @Test
+    fun telegramDirectPortReplacementClearsLaunchFailureAndChangingTrafficModeHidesTheAddress() {
+        val state = mutableStateOf<TunnelState>(TunnelState.Connected(EngineId.TGWSS, 1080))
+        val mode = mutableStateOf(TrafficMode.PROXY)
+        val context = object : ContextWrapper(rule.activity) {
+            override fun startActivity(intent: Intent) {
+                throw ActivityNotFoundException()
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalContext provides context) {
+                OzeroTheme { TelegramWssSettingsScreen(state.value, mode.value, {}, {}, {}) }
+            }
+        }
+        text(R.string.tgwss_open).performClick()
+        text(R.string.tgwss_open_failed).assertExists()
+        rule.runOnIdle { state.value = TunnelState.Connected(EngineId.TGWSS, 2080) }
+        text(R.string.tgwss_open_failed).assertDoesNotExist()
+        val old = rule.onNodeWithText(rule.activity.getString(R.string.tgwss_address, 1080))
+        val current = rule.onNodeWithText(rule.activity.getString(R.string.tgwss_address, 2080))
+        old.assertDoesNotExist()
+        current.assertExists()
+        rule.runOnIdle { mode.value = TrafficMode.TUN }
+        current.assertDoesNotExist()
+        text(R.string.tgwss_open).assertDoesNotExist()
+        text(R.string.main_status_connected).assertExists()
+        rule.runOnIdle { mode.value = TrafficMode.PROXY }
+        text(R.string.main_status_connected).assertDoesNotExist()
+        current.assertExists()
+        text(R.string.tgwss_open).assertIsEnabled()
+    }
 }

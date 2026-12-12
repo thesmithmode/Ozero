@@ -140,4 +140,30 @@ class GfVpnChoiceRecoveryTest {
         assertEquals(changed.copy(bypassLocalServices = false), options())
         assertEquals(4, repository.gfVpnOptionsUpdates.size)
     }
+
+    @Test
+    fun whitelistLocksAllFourChoicesAndReliabilityRestoresTheSavedTransport() {
+        screen()
+        icon(R.string.gfvpn_advanced_title).performClick()
+        auto()[0].performClick()
+        rule.onNodeWithText("Meek").performClick()
+        auto()[0].performClick()
+        rule.onNodeWithText("4").performClick()
+        val manual = GfVpnOptions(transport = "MK", simultaneousConnections = 4)
+        assertEquals(manual, options())
+        icon(R.string.settings_back).performClick()
+        text(R.string.gfvpn_whitelist).performClick()
+        assertEquals(manual.copy(serverSelection = "whitelist-ru"), options())
+        icon(R.string.gfvpn_advanced_title).performClick()
+        auto().assertCountEquals(4)
+        repeat(4) { auto()[it].assertIsNotEnabled() }
+        rule.onNodeWithText("Meek").assertDoesNotExist()
+        icon(R.string.settings_back).performClick()
+        text(R.string.gfvpn_reliability).performClick()
+        assertEquals(manual.copy(serverSelection = "reliability"), options())
+        icon(R.string.gfvpn_advanced_title).performClick()
+        rule.onNodeWithText("Meek").assertIsEnabled()
+        rule.onNodeWithText("4").assertIsEnabled()
+        text(R.string.gfvpn_managed_options).assertDoesNotExist()
+    }
 }

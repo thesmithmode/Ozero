@@ -275,4 +275,61 @@ class EngineDraftRecoveryComposeTest {
         text(R.string.masterdns_deploy_button).assertIsEnabled()
         verify(exactly = 1) { model.onDeployReset() }
     }
+
+    @Test
+    fun proxyProtocolAndHeaderEditsSurviveDisablingAndRestoringSplitControls() {
+        val initial = ByeDpiUiSettings(desyncMethod = DesyncMethod.SPLIT)
+        val state = mutableStateOf(initial)
+        rule.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    ByeDpiUiModeSection(state.value) { state.value = it }
+                }
+            }
+        }
+        edit("byedpi_ui_max_connections", "1a28")
+        edit("byedpi_ui_buffer_size", "8192")
+        edit("byedpi_ui_default_ttl", "-41")
+        edit("byedpi_ui_udp_fake_count", "3")
+        val numbers = initial.copy(maxConnections = 128, bufferSize = 8192, defaultTtl = 41, udpFakeCount = 3)
+        rule.runOnIdle { assertEquals(numbers, state.value) }
+        click("byedpi_ui_no_domain")
+        click("byedpi_ui_tcp_fast_open")
+        click("byedpi_ui_split_at_host")
+        click("byedpi_ui_drop_sack")
+        click("byedpi_ui_desync_http")
+        click("byedpi_ui_desync_https")
+        click("byedpi_ui_desync_udp")
+        click("byedpi_ui_host_mixed")
+        click("byedpi_ui_domain_mixed")
+        click("byedpi_ui_host_remove_spaces")
+        click("byedpi_ui_method_NONE")
+        tag("byedpi_ui_split_at_host").assertDoesNotExist()
+        tag("byedpi_ui_drop_sack").assertDoesNotExist()
+        val disabled = numbers.copy(
+            noDomain = true,
+            tcpFastOpen = true,
+            splitAtHost = true,
+            dropSack = !initial.dropSack,
+            desyncHttp = false,
+            desyncHttps = false,
+            desyncUdp = true,
+            hostMixedCase = true,
+            domainMixedCase = true,
+            hostRemoveSpaces = true,
+            desyncMethod = DesyncMethod.NONE,
+        )
+        rule.runOnIdle { assertEquals(disabled, state.value) }
+        click("byedpi_ui_method_DISORDER")
+        tag("byedpi_ui_fake_sni").assertDoesNotExist()
+        tag("byedpi_ui_oob_char").assertDoesNotExist()
+        click("byedpi_ui_split_at_host")
+        click("byedpi_ui_drop_sack")
+        val expected = disabled.copy(
+            splitAtHost = false,
+            dropSack = initial.dropSack,
+            desyncMethod = DesyncMethod.DISORDER,
+        )
+        rule.runOnIdle { assertEquals(expected, state.value) }
+    }
 }
