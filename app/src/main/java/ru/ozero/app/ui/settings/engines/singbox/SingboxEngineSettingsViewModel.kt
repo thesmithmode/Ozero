@@ -23,6 +23,8 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.PersistentLoggers
@@ -141,6 +143,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     private val pendingInsecureRefreshLock = Any()
     private val secureRefreshGenerations = mutableMapOf<Long, Long>()
     private val probeGeneration = AtomicLong()
+    private val probeMutex = Mutex()
     private var pingJob: Job? = null
     private var expandedGroupProfilesJob: Job? = null
     private val refreshingGroups = mutableSetOf<Long>()
@@ -339,10 +342,15 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         }
     }
 
-    fun onPing(groupId: Long? = null) {
-        val previousJob = pingJob
+    private fun launchProbe(block: suspend () -> Unit) {
+        pingJob?.cancel()
         pingJob = viewModelScope.launch {
-            previousJob?.cancelAndJoin()
+            probeMutex.withLock { block() }
+        }
+    }
+
+    fun onPing(groupId: Long? = null) {
+        launchProbe {
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
             _uiState.update {
@@ -381,7 +389,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
                     updateManualSelection = false,
                 )
             } finally {
-                if (generation != probeGeneration.get()) return@launch
+                if (generation != probeGeneration.get()) return@launchProbe
                 val refreshed = groupIds.associateWith { id ->
                     profileDao.getByGroupIdLimited(id, MAX_VISIBLE_PROFILES)
                 }
@@ -400,9 +408,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
     }
 
     fun onAutoSelectBest() {
-        val previousJob = pingJob
-        pingJob = viewModelScope.launch {
-            previousJob?.cancelAndJoin()
+        launchProbe {
             val generation = probeGeneration.incrementAndGet()
             testingProfileCounts.clear()
             _uiState.update {
@@ -474,7 +480,7 @@ class SingboxEngineSettingsViewModel @Inject constructor(
         try {
             val result = rawUpdater.refresh(group, allowInsecureRetry)
             val code = result.exceptionOrNull()?.let { failure ->
-                groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message
+                groupDao.getById(groupId)?.lastRefreshErrorCode ?: failure.message ?: "refresh failed"
             }
             if (secureRefreshGeneration != null) {
                 updateInsecureRefreshEligibility(group, code, secureRefreshGeneration)

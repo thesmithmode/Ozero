@@ -318,8 +318,7 @@ class SingboxProbeService internal constructor(
                 },
                 onTargetCompleted = { profileId, outcome ->
                     val candidate = candidatesById[profileId]
-                    if (candidate != null) {
-                        observedOutcomes[profileId] = outcome
+                    if (candidate != null && observedOutcomes.putIfAbsent(profileId, outcome) == null) {
                         if (persistProbeOutcome(candidate, outcome, results)) {
                             pending.remove(profileId)
                             if (persistedProfiles.add(profileId)) {
@@ -330,7 +329,7 @@ class SingboxProbeService internal constructor(
                     }
                 },
             )
-            ProbeBatchResults(outcomes, persistedProfiles)
+            ProbeBatchResults(outcomes + observedOutcomes, persistedProfiles)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
