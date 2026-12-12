@@ -12,6 +12,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceJournal
 import ru.ozero.desktop.vpn.windows.service.WindowsWarpTunnelBackend
@@ -76,6 +79,91 @@ class WindowsWarpServiceRecoverySequenceTest {
             },
         )
         WindowsAmneziaWarpSessionProvider().recoverRuntime(tunnel, root, operations)
+    }
+
+    @ParameterizedTest(name = "registered={0}, process={1}, failure={2}")
+    @MethodSource("recoveryCases")
+    fun `alias recovery releases all captured handles even if close fails and retries only outstanding work`(
+        registeredCount: Int,
+        running: Boolean,
+        failure: String,
+    ) {
+        install()
+        if (registeredCount == 1) registered.remove(names.first())
+        val original = registered.keys.toList()
+        val problem = IOException("dependency")
+        val captured = mutableListOf<String>()
+        val closed = mutableListOf<String>()
+        var failOnce = true
+        fun checkpoint(stage: String) {
+            events += stage
+            if (failOnce && failure == stage) {
+                failOnce = false
+                throw problem
+            }
+        }
+        val operations = WindowsWarpRecoveryOperations(
+            query = registered::get,
+            prepareDirectory = { checkpoint("prepare") },
+            capture = { name, _ ->
+                if (!running) null else object : WindowsAmneziaWarpCapturedProcessHandle {
+                    init {
+                        captured += name
+                    }
+
+                    override fun awaitExit(timeoutMillis: Int): Boolean {
+                        checkpoint("wait")
+                        return true
+                    }
+
+                    override fun close() {
+                        closed += name
+                        throw IOException("handle cleanup")
+                    }
+                }
+            },
+            uninstall = { _, _ ->
+                checkpoint("uninstall")
+                registered.clear()
+            },
+            deleteRuntime = {
+                assertTrue(registered.isEmpty())
+                checkpoint("delete")
+            },
+        )
+        val provider = WindowsAmneziaWarpSessionProvider()
+
+        val error = assertThrows(IOException::class.java) { provider.recoverRuntime(tunnel, root, operations) }
+
+        assertSame(problem, error.cause)
+        assertTrue(error.message.orEmpty().contains("registeredServices=$registeredCount"))
+        val status = when {
+            failure == "wait" -> "timeout"
+            failure == "delete" && running -> "confirmed"
+            else -> "not-observed"
+        }
+        assertTrue(error.message.orEmpty().contains("processExit=$status"))
+        assertEquals(if (failure == "prepare" || !running) emptyList() else original, captured)
+        assertEquals(captured, closed)
+        assertEquals(failure, events.last())
+        val beforeRetry = events.size
+
+        provider.recoverRuntime(tunnel, root, operations)
+
+        assertEquals(captured, closed)
+        assertEquals("delete", events.last())
+        if (failure == "delete" || failure == "wait") assertEquals(listOf("delete"), events.drop(beforeRetry))
+        assertEquals(if (failure == "uninstall") 2 else 1, events.count { it == "uninstall" })
+    }
+
+    companion object {
+        @JvmStatic
+        fun recoveryCases() = listOf(1, 2).flatMap { count ->
+            listOf(false, true).flatMap { running ->
+                listOf("prepare", "uninstall", "wait", "delete").filter { running || it != "wait" }
+                    .map { Arguments.of(count, running, it) }
+            }
+        }
     }
 
     @Test
