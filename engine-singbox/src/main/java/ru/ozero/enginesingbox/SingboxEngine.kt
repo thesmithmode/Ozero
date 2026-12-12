@@ -398,6 +398,7 @@ class SingboxEngine @Inject constructor(
         config: EngineConfig.Singbox,
         upstream: ConfigBuilder.Upstream?,
     ): StartResult {
+        val generation = lifecycleGeneration.get()
         activeSocksPort = 0
         activeAutoSelect = false
         activeTunAutoSelect = false
@@ -530,8 +531,19 @@ class SingboxEngine @Inject constructor(
                 stopRuntimeAfterFailedReadiness(p, attemptedOwnerId)
                 return StartResult.Failure("sing-box proxy runtime failed to start")
             }
-            activeSocksPort = port
-            activeAutoSelect = proxyAutoSelect
+            val published = synchronized(bindLock) {
+                if (!isCurrentLifecycle(generation) || proxy !== p || runtimeOwnerId != attemptedOwnerId) {
+                    false
+                } else {
+                    activeAutoSelect = proxyAutoSelect
+                    activeSocksPort = port
+                    true
+                }
+            }
+            if (!published) {
+                stopRuntimeAfterFailedReadiness(p, attemptedOwnerId)
+                return StartResult.Failure("stale sing-box proxy start")
+            }
             PersistentLoggers.info(TAG, "startProxyMode sent over AIDL port=$port")
             StartResult.Success(socksPort = port)
         }.getOrElse {

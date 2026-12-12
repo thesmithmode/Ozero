@@ -80,6 +80,38 @@ class SingboxSessionRecoveryTest {
     }
 
     @Test
+    fun `binder loss during proxy health check cannot publish a stale port or stop a replacement`() = runTest {
+        val owners = mutableListOf<Long>()
+        val stops = mutableListOf<Long>()
+        every { process.startProxyMode(capture(owners), any(), any()) } returns Unit
+        every { process.stopAndWait(capture(stops), any()) } returns true
+        every { process.runtimeRunning() } answers {
+            deaths.single().binderDied()
+            true
+        }
+        val selected = config(proxy = true)
+        assertEquals(StartResult.Failure("stale sing-box proxy start"), engine.start(selected, Upstream.None))
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        assertEquals(owners.single(), stops.single())
+
+        val replacement = mockk<ISingboxEngineProcess>(relaxed = true)
+        every { binder.queryLocalInterface(any()) } returns replacement
+        every { replacement.startProxyMode(capture(owners), any(), any()) } returns Unit
+        every { replacement.runtimeRunning() } returns true
+        every { replacement.stopAndWait(capture(stops), any()) } returns true
+        val retry = assertIs<StartResult.Success>(engine.start(selected, Upstream.None))
+        assertTrue(retry.socksPort > 0)
+        assertEquals(2, owners.distinct().size)
+        deaths.first().binderDied()
+        assertEquals(ExitNodeStrategy.ViaSocks("127.0.0.1", retry.socksPort), engine.exitNodeStrategy(0))
+        verify(exactly = 0) { replacement.stopAndWait(any(), any()) }
+        engine.stop()
+        assertEquals(owners, stops)
+        verify(exactly = 1) { process.stopAndWait(owners.first(), any()) }
+        verify(exactly = 1) { replacement.stopAndWait(owners.last(), any()) }
+    }
+
+    @Test
     fun `proxy startup failures stop only the attempted owner before a clean retry`() = runTest {
         val owners = mutableListOf<Long>()
         val stops = mutableListOf<Long>()
