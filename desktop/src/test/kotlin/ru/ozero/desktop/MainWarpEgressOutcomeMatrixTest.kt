@@ -1,0 +1,188 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runComposeUiTest
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
+    private val events = CopyOnWriteArrayList<String>()
+    private val connection = DesktopWarpConnection()
+    private val policy by lazy { DesktopRoutingPolicyStore() }
+    private val runtime by lazy {
+        DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
+    }
+    private val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
+
+    private fun started() = DesktopWarpConnection.StartupOutcome.Started(
+        session = AutoCloseable { events += "warp:close" },
+        interfaceName = "ozero-test",
+        upstreamHosts = listOf("198.51.100.11"),
+        peerHandshakeConfirmed = true,
+    )
+
+    private fun conflict() = LinuxHelperBrokerException(
+        "Конфликт маршрутов",
+        errorCode = "ROUTE_CONFLICT",
+        conflictInterface = "tun0",
+        conflictOwner = "Office",
+        handoverManager = "network-manager",
+    )
+
+    private fun withWarp(
+        settings: Boolean = true,
+        probe: DesktopPolicyProbe = DesktopPolicyProbe { LinuxPolicyProbeResult.Unavailable("Проверка недоступна.") },
+        scenario: ComposeUiTest.(DesktopAppTestFixture) -> Unit,
+    ) {
+        val slot = localWarpSlot("Offline")
+        DesktopWarpProfileStore().save(listOf(slot))
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                selectedServerId = "warp-profile-${slot.id}",
+                lastEngineId = "warp",
+                manualEngineId = "WARP",
+                engineAutoPriority = listOf("WARP"),
+            ),
+        )
+        DesktopAppTestFixture(home, policy, warpConnection = connection, policyRuntime = runtime).use { fixture ->
+            if (settings) fixture.navigationState.openHomeDestination(SettingsDestination.Warp)
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    fixture.Content(policyProbe = probe, warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true))
+                }
+                settle()
+                scenario(fixture)
+            }
+        }
+        assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)
+    }
+
+    @Test
+    fun `successful consent retry verifies the new WARP bridge and releases it after policy routes`() {
+        connection.egressStartupOutcomeProvider = { _, consent ->
+            events += "request:$consent"
+            if (consent) started() else DesktopWarpConnection.StartupOutcome.Failed(conflict())
+        }
+        withWarp {
+            click("Подключить")
+            awaitMessage(title)
+            assertEquals(listOf("request:false"), events.toList())
+            click("Отключить и продолжить")
+            awaitState { connection.snapshot().state == DesktopWarpConnection.State.VERIFIED }
+            awaitState { runtime.snapshot().state == DesktopVpnController.State.VERIFIED }
+            settle()
+            onNodeWithText(title).assertDoesNotExist()
+            assertEquals("warp", runtime.currentPolicySession?.engineId)
+            assertEquals(listOf("request:false", "request:true"), events.filter { it.startsWith("request:") })
+            assertTrue(connection.snapshot().peerHandshakeConfirmed)
+            click("Отключить")
+            awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().sessionPresent)
+        }
+        assertEquals(1, events.count { it == "warp:close" })
+        assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+    }
+
+    @Test
+    fun `unreleased WARP startup resource prevents handover until the user cleans up`() {
+        connection.egressStartupOutcomeProvider = { _, consent ->
+            events += "request:$consent"
+            DesktopWarpConnection.StartupOutcome.Failed(conflict(), AutoCloseable { events += "cleanup" })
+        }
+        withWarp {
+            click("Подключить")
+            awaitMessage("Состояние: требуется очистка")
+            onNodeWithText(title).assertDoesNotExist()
+            onNodeWithText("Подключить").assertIsNotEnabled()
+            assertTrue(connection.snapshot().sessionPresent)
+            click("Отключить")
+            awaitMessage("Состояние: отключён")
+            assertFalse(connection.snapshot().sessionPresent)
+            assertNull(runtime.currentPolicySession)
+        }
+        assertEquals(listOf("request:false", "cleanup"), events.toList())
+    }
+
+    @Test
+    fun `cancelling an in-flight WARP startup closes a late egress without starting the classifier`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        connection.egressStartupOutcomeProvider = { _, _ ->
+            entered.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+            started()
+        }
+        withWarp(settings = false) {
+            click(onNodeWithContentDescription("Подключить VPN"))
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                awaitState { onAllNodesWithContentDescription("Отменить подключение").fetchSemanticsNodes().size == 1 }
+                click(onNodeWithContentDescription("Отменить подключение"))
+            } finally {
+                release.countDown()
+            }
+            awaitState { onAllNodesWithContentDescription("Подключить VPN").fetchSemanticsNodes().size == 1 }
+            assertNull(runtime.currentPolicySession)
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertNull(connection.snapshot().errorMessage)
+        }
+        assertEquals(listOf("warp:close"), events.toList())
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `verification failure and cancellation release only the WARP attempt being checked`(cancel: Boolean) {
+        val result = CompletableDeferred<LinuxPolicyProbeResult>()
+        connection.egressStartupOutcomeProvider = { _, _ -> started() }
+        val probe = DesktopPolicyProbe { session ->
+            events += "probe:${session.engineId}"
+            result.await()
+        }
+        withWarp(settings = false, probe = probe) { fixture ->
+            click(onNodeWithContentDescription("Подключить VPN"))
+            awaitState { "probe:warp" in events }
+            assertEquals(DesktopWarpConnection.State.ACTIVE_UNVERIFIED, connection.snapshot().state)
+            if (cancel) {
+                click(onNodeWithContentDescription("Отменить подключение"))
+            } else {
+                result.complete(LinuxPolicyProbeResult.Failed("Сбой проверки WARP"))
+                awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться: Сбой проверки WARP" in it } }
+            }
+            awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
+            awaitState { connection.snapshot().state == DesktopWarpConnection.State.STOPPED }
+            result.complete(LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null)))
+            settle()
+            assertNull(runtime.currentPolicySession)
+            onNodeWithText("192.0.2.7").assertDoesNotExist()
+        }
+        assertEquals(1, events.count { it == "warp:close" })
+        assertEquals(1, events.count { it == "routes:close" })
+    }
+}
