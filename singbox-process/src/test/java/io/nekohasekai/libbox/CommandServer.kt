@@ -8,6 +8,7 @@ class CommandServer(
 ) {
     companion object {
         val calls = mutableListOf<String>()
+        var onCloseService: (() -> Unit)? = null
         var onLoad: ((PlatformInterface) -> Unit)? = null
         val failures = mutableMapOf<String, Exception>()
 
@@ -31,7 +32,10 @@ class CommandServer(
         onLoad?.invoke(platform)
     }
 
-    fun closeService() = record("closeService")
+    fun closeService() {
+        record("closeService")
+        onCloseService?.invoke()
+    }
 
     fun close() = record("close")
 }

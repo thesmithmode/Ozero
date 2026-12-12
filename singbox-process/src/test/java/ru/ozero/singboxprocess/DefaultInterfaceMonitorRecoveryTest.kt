@@ -57,6 +57,27 @@ class DefaultInterfaceMonitorRecoveryTest {
     }
 
     @Test
+    fun `temporary Java interface lookup failure retries an unvalidated but eligible network`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        val capabilities = mockk<NetworkCapabilities>()
+        every { capabilities.hasTransport(any()) } returns false
+        every { capabilities.hasCapability(any()) } returns true
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } returns false
+        every { connectivity.getNetworkCapabilities(network) } returns capabilities
+        every { props.interfaceName } returns physical.name
+        io.mockk.mockkStatic(java.net.NetworkInterface::class) {
+            every { java.net.NetworkInterface.getByName(physical.name) } throws
+                java.net.SocketException("interface not ready") andThen physical
+            monitor.start(listener)
+            verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+            tasks.single().run()
+            verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+            monitor.close(listener)
+        }
+    }
+
+    @Test
     fun `a failed second registration and an unrelated loss preserve the active listener`() {
         val monitor = DefaultInterfaceMonitor(connectivity)
         val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
