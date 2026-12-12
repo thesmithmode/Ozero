@@ -1344,6 +1344,9 @@ jobs:
       - name: Verify installed Debian helper rollback in an isolated network namespace
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
+      - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
+        timeout-minutes: 6
+        run: sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp.py --owner-uid "$(id -u)"
       - name: Render installed ByeDPI settings in a constrained viewport
         timeout-minutes: 2
         shell: bash
