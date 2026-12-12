@@ -1,5 +1,6 @@
 package ru.ozero.app.workers
 
+import android.app.Application
 import android.content.Context
 import androidx.work.BackoffPolicy
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -18,7 +19,10 @@ import io.mockk.mockk
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Test
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 import org.robolectric.RuntimeEnvironment
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.SubscriptionGroup
@@ -31,6 +35,8 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class)
 class SubscriptionUpdateWorkerTest {
 
     @Test
@@ -76,8 +82,10 @@ class SubscriptionUpdateWorkerTest {
         )
 
         assertFalse(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(59)))
-        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(60)))
-        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(61)))
+        // Timestamps are milliseconds and lastUpdated is 1, so at exactly 60 minutes
+        // the interval has not quite elapsed.
+        assertFalse(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(60)))
+        assertTrue(group.shouldRunSingboxSubscriptionUpdate(now = TimeUnit.MINUTES.toMillis(60) + 1))
     }
 
     @Test

@@ -41,20 +41,7 @@ fun DesktopEngineChipsRow(
     Column(modifier) {
         Row(
             modifier = Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
-                .pointerInput(scroll) {
-                    awaitPointerEventScope {
-                        while (true) {
-                            val event = awaitPointerEvent(PointerEventPass.Initial)
-                            if (event.type != PointerEventType.Scroll) continue
-                            val change = event.changes.firstOrNull() ?: continue
-                            val delta = change.scrollDelta
-                            if (delta.x == 0f && scroll.dispatchRawDelta(delta.y * 40.dp.toPx()) != 0f) {
-                                event.changes.forEach { it.consume() }
-                            }
-                        }
-                    }
-                }
-                .horizontalScroll(scroll)
+                .horizontalChipScroll(scroll)
                 .padding(horizontal = 16.dp),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
         ) {
@@ -85,3 +72,20 @@ fun DesktopEngineChipsRow(
         )
     }
 }
+
+/** Let a vertical wheel reach offscreen chips, releasing it to the page at either end. */
+internal fun Modifier.horizontalChipScroll(scroll: ScrollState): Modifier = this
+    .pointerInput(scroll) {
+        awaitPointerEventScope {
+            while (true) {
+                val event = awaitPointerEvent(PointerEventPass.Initial)
+                if (event.type != PointerEventType.Scroll) continue
+                val change = event.changes.firstOrNull() ?: continue
+                val delta = change.scrollDelta
+                if (delta.x == 0f && scroll.dispatchRawDelta(delta.y * 40.dp.toPx()) != 0f) {
+                    event.changes.forEach { it.consume() }
+                }
+            }
+        }
+    }
+    .horizontalScroll(scroll)

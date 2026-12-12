@@ -8,8 +8,46 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 class DesktopAutoConnectCoordinatorTest {
+    @Test
+    fun `wrapped WARP handshake failure advances to an eligible engine only after cleanup`() {
+        val failure = LinuxHelperBrokerException(
+            "The network helper could not complete the request",
+            IllegalStateException("The WARP peer did not complete a handshake"),
+        )
+        val coordinator = DesktopAutoConnectCoordinator()
+        try {
+            for (cleaned in listOf(false, true)) {
+                val attempted = mutableListOf<String>()
+                val outcome = warpStartupFailureOutcome(cleaned, "Handshake failed", failure)
+                val result = coordinator.connect(
+                    priority = listOf("WARP", "URNETWORK", "SINGBOX"),
+                    eligible = { it != "URNETWORK" },
+                    allowFallback = true,
+                    start = { engine ->
+                        attempted += engine
+                        CompletableFuture.completedFuture(
+                            if (engine == "WARP") outcome else DesktopEngineStartOutcome.Started,
+                        )
+                    },
+                ).get(2, TimeUnit.SECONDS)
+
+                if (cleaned) {
+                    assertEquals(listOf("WARP", "SINGBOX"), attempted)
+                    assertEquals(DesktopAutoConnectCoordinator.Result.Connected("SINGBOX"), result)
+                } else {
+                    assertEquals(listOf("WARP"), attempted)
+                    assertEquals(DesktopAutoConnectCoordinator.Result.Blocked("WARP", outcome.message), result)
+                }
+            }
+        } finally {
+            coordinator.close()
+        }
+    }
+
     @Test
     fun `auto advances in persisted order after cleaned up failure`() {
         val coordinator = DesktopAutoConnectCoordinator()

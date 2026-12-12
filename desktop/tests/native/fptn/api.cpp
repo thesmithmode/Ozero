@@ -1,8 +1,22 @@
 #include <cassert>
+#include <cstdlib>
+#include <new>
 #include <future>
 #include <thread>
 #include "fptn_host_api.h"
 #include "vpn/vpn_manager.h"
+
+// Fail exactly one allocation in the starting thread, leaving cleanup and
+// concurrent monitor threads unaffected. This override only links into api.
+void* operator new(std::size_t size) {
+  auto& countdown = fixture::allocations_before_failure;
+  if (countdown >= 0 && countdown-- == 0) throw std::bad_alloc();
+  if (auto* ptr = std::malloc(size ? size : 1)) return ptr;
+  throw std::bad_alloc();
+}
+
+void operator delete(void* ptr) noexcept { std::free(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
 
 namespace {
 using fixture::scenario;
@@ -82,6 +96,89 @@ void Lifecycle() {
   assert(fptn_host_session_destroy(session, &error));
 }
 
+void InitializationAllocationFailures() {
+  // Keep inputs short so CopyInput uses inline storage. Walk the allocations
+  // inside session initialization until one complete create succeeds.
+  scenario = {};
+  auto config = Config();
+  for (int index = 0; index < 100; ++index) {
+    fixture::allocations_before_failure = index;
+    auto* session = fptn_host_session_create(&config, &error);
+    fixture::allocations_before_failure = -1;
+    if (session) {
+      assert(index > 0 && !error.code);
+      assert(fptn_host_session_destroy(session, &error));
+      return;
+    }
+    assert(error.code == FPTN_HOST_ERROR_INTERNAL);
+    assert(std::string(error.message) == "FPTN host session initialization failed");
+  }
+  assert(false && "session creation never recovered");
+}
+
+void MonitorCreationFailure() {
+  scenario = "monitor_failure";
+  auto* session = Create();
+  assert(!fptn_host_session_start(session, 3000, &plan, &error));
+  assert(error.code == FPTN_HOST_ERROR_INTERNAL);
+  assert(std::string(error.message) == "FPTN runtime monitor could not start");
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_FAILED);
+  assert(!fptn_host_session_is_alive(session));
+  assert(!fptn_host_session_start(session, 3000, &plan, nullptr));
+  assert(fptn_host_session_destroy(session, nullptr));
+}
+
+void PrepareMonitorExit() {
+  scenario = "late_exit";
+  fixture::monitor_polling = false;
+  fixture::release_monitor = false;
+}
+
+void MonitorExitDuringStop() {
+  PrepareMonitorExit();
+  auto* session = Create();
+  bool notified = false;
+  assert(fptn_host_session_set_exit_callback(session, [](void* data, auto) {
+    *static_cast<bool*>(data) = true;
+  }, &notified));
+  assert(fptn_host_session_start(session, 3000, &plan, &error));
+  fixture::monitor_polling.wait(false);
+  auto stop = std::async(std::launch::async, [session] {
+    return fptn_host_session_stop(session, &error);
+  });
+  while (fptn_host_session_state(session) != FPTN_HOST_STATE_STOPPING) {
+    std::this_thread::yield();
+  }
+  fixture::release_monitor = true;
+  fixture::release_monitor.notify_one();
+  assert(stop.get() && !error.code && !notified);
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+  assert(fptn_host_session_destroy(session, &error));
+}
+
+void LateRegistration() {
+  PrepareMonitorExit();
+  auto* session = Create();
+  std::promise<fptn_host_state> notification;
+  auto result = notification.get_future();
+  assert(fptn_host_session_set_exit_callback(session, [](void* data, auto state) {
+    static_cast<std::promise<fptn_host_state>*>(data)->set_value(state);
+  }, &notification));
+  assert(fptn_host_session_start(session, 3000, &plan, &error));
+  fixture::release_monitor = true;
+  fixture::release_monitor.notify_one();
+  assert(result.get() == FPTN_HOST_STATE_TERMINAL);
+  assert(!fptn_host_session_is_alive(session));
+  assert(fptn_host_session_set_exit_callback(session, nullptr, nullptr));
+  int calls = 0;
+  assert(fptn_host_session_set_exit_callback(session, [](void* data, auto state) {
+    assert(state == FPTN_HOST_STATE_TERMINAL);
+    ++*static_cast<int*>(data);
+  }, &calls));
+  assert(calls == 1);
+  assert(fptn_host_session_destroy(session, &error) && calls == 1);
+}
+
 void CancelStart() {
   scenario = "timeout";
   auto* session = Create();
@@ -120,6 +217,10 @@ int main() {
   scenario = {};
   InvalidArguments();
   Lifecycle();
+  InitializationAllocationFailures();
+  MonitorCreationFailure();
+  MonitorExitDuringStop();
+  LateRegistration();
   CancelStart();
   StartFailure("timeout", FPTN_HOST_ERROR_TIMEOUT);
   StartFailure("early", FPTN_HOST_ERROR_TERMINATED);

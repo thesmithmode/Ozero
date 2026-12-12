@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
@@ -159,35 +161,55 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `builder parser and DNS preserve default action and IPv6 capability matrix`() {
         val target = socks("singbox", supportsIpv6 = true)
         val cases = listOf(
-            Triple(DesktopRoutingAction.ENGINE, true, "engine"),
-            Triple(DesktopRoutingAction.DIRECT, false, "direct"),
-            Triple(DesktopRoutingAction.BLOCK, true, "block"),
+            DesktopRoutingAction.ENGINE to "engine",
+            DesktopRoutingAction.DIRECT to "direct",
+            DesktopRoutingAction.BLOCK to "block",
         )
+        val previous = System.getProperty("os.name")
+        try {
+            for ((action, expectedFinal) in cases) {
+                val policy = DesktopRoutingPolicy(action, emptyList())
+                for (ipv6 in listOf(false, true)) {
+                    fun buildConfig() = SingboxPolicyTunConfig.build(
+                        policy = policy,
+                        activeTarget = target,
+                        ipv6Enabled = ipv6,
+                        dnsServerAddress = "9.9.9.9",
+                    )
 
-        cases.forEach { (action, ipv6, expectedFinal) ->
-            val policy = DesktopRoutingPolicy(action, emptyList())
-            val json = SingboxPolicyTunConfig.build(
-                policy = policy,
-                activeTarget = target,
-                ipv6Enabled = ipv6,
-                dnsServerAddress = "9.9.9.9",
-            )
-            val config = SingboxPolicyTunConfig.parse(
-                sourceJson = json,
-                target = target,
-                ipv6Enabled = ipv6,
-            )
+                    fun checkConfig(json: String) {
+                        val config = SingboxPolicyTunConfig.parse(json, target, ipv6Enabled = ipv6)
+                        assertEquals(expectedFinal, JSONObject(json).getJSONObject("route").getString("final"))
+                        assertEquals(ipv6, config.ipv6Enabled)
+                        assertEquals("9.9.9.9", config.dnsServerAddress)
+                        assertEquals(
+                            if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
+                            config.upstreamHosts,
+                        )
+                    }
 
-            assertEquals(expectedFinal, JSONObject(json).getJSONObject("route").getString("final"))
-            assertEquals(ipv6, config.ipv6Enabled)
-            assertEquals("9.9.9.9", config.dnsServerAddress)
-            assertEquals(
-                if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
-                config.upstreamHosts,
-            )
+                    System.setProperty("os.name", "Linux")
+                    val linuxJson = buildConfig()
+                    checkConfig(linuxJson)
+                    System.setProperty("os.name", "Windows 11")
+                    if (action == DesktopRoutingAction.DIRECT) {
+                        val rejectedBuild = assertThrows(IllegalArgumentException::class.java) { buildConfig() }
+                        val rejectedParse = assertThrows(IllegalArgumentException::class.java) {
+                            SingboxPolicyTunConfig.parse(linuxJson, target, ipv6Enabled = ipv6)
+                        }
+                        assertTrue(rejectedBuild.message.orEmpty().contains("Direct routing is unavailable on Windows"))
+                        assertEquals(rejectedBuild.message, rejectedParse.message)
+                    } else {
+                        checkConfig(buildConfig())
+                    }
+                }
+            }
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }
     }
 

@@ -131,7 +131,7 @@ class LinuxHelperSessionBrokerEventProtocolTest {
         val client = newClient(process)
         try {
             val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
-            process.destroy()
+            process.signalExitBeforeStdoutEof()
 
             val failure = assertThrows(ExecutionException::class.java) {
                 lease.exitSignal.get(2, TimeUnit.SECONDS)
@@ -139,6 +139,7 @@ class LinuxHelperSessionBrokerEventProtocolTest {
             assertTrue(failure.cause is LinuxHelperBrokerException)
             assertTrue(failure.cause?.message.orEmpty().contains("exited with status 23"))
         } finally {
+            process.destroy()
             runCatching(client::close)
         }
     }

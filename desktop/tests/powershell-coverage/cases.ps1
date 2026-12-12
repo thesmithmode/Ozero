@@ -9,9 +9,48 @@ function Check-Log($pattern) {
     $log = $global:ozFake.log -join ','
     if ($log -notmatch $pattern) { throw "Expected $pattern in <$log>" }
 }
+# Run before any test imports the package module into the parent scope.
+foreach ($mode in 'invalid','publisher','unsigned') {
+    Reset-Fixture
+    $f = $global:ozFake
+    $f.status = 'Running'
+    switch ($mode) {
+        invalid { $f.moduleStatus = 'HashMismatch' }
+        publisher { $f.modulePin = 'C' * 40 }
+        unsigned { $f.moduleStatus = 'NotSigned'; $f.modulePin = $null }
+    }
+    Expect-Error 'signature.*NetworkServicePackage\.psm1' { & $remove $pin }
+    if ($f.signatures.Count -ne 2 -or $f.signatures[0] -ne $remove -or $f.signatures[1] -ne $module) {
+        throw 'Uninstall must check itself and its sibling module in order'
+    }
+    if ($f.imports -or $f.serviceQueries) { throw 'Untrusted module reached import or service lookup' }
+    Check-Log '^$'
+}
 Reset-Fixture
-$global:ozFake.status = 'Running'
-Expect-Error 'Stop-OzeroService' { & $remove $pin }
+$f = $global:ozFake
+$f.status = 'Running'
+$f.paths.Ozero = $f.paths.NetworkService = $true
+& $remove $pin.ToLowerInvariant()
+if ($f.imports -ne 1 -or $f.status -ne 'Stopped' -or ($f.transitions -join ',') -ne 'Stopped/60') {
+    throw 'Uninstall must load the module and wait for the broker to stop'
+}
+Check-Log '^stop,delete,remove Ozero,remove NetworkService$'
+
+foreach ($mode in 'stop','timeout','journal') {
+    Reset-Fixture
+    $f = $global:ozFake
+    $f.status = 'Running'
+    $f.paths.Ozero = $f.paths.NetworkService = $true
+    $pattern = switch ($mode) {
+        stop { $f.stopError = $true; 'Stop request failed.*stop failed' }
+        timeout { $f.timeout = $true; 'Running -> Stopped timed out after 60 seconds' }
+        journal { $f.paths['network-lease.bin'] = $true; 'unrecovered network state' }
+    }
+    Expect-Error $pattern { & $remove $pin }
+    Check-Log '^stop$'
+    if (!$f.paths.Ozero -or !$f.paths.NetworkService) { throw 'Uninstall removed recovery files prematurely' }
+}
+Reset-Fixture
 Import-Module $module -Force
 Test-OzeroPackage $sandbox $hash $pin
 function Verify-Package { Test-OzeroPackage $sandbox $hash $pin }

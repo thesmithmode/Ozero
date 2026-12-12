@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -18,6 +19,21 @@ import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopDnsSettingsScreenTest {
+    @Test
+    fun `preset picker stays reachable when a save error fills a short window`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(320.dp, 120.dp)) {
+                DesktopDnsSettingsScreen(
+                    settings = DesktopDnsSettings(selectedPresetId = "google", onPresetSelected = {}),
+                    preferencesError = "Не удалось сохранить DNS-сервер. ".repeat(10),
+                )
+            }
+        }
+
+        onNodeWithText("DNS-сервер").performScrollTo().assertIsDisplayed().performClick()
+        onNodeWithTag("desktop-dns-preset-google").assertIsSelected()
+    }
+
     @Test
     fun `closing the preset picker leaves the current selection unchanged`() = runComposeUiTest {
         val selectedPresets = mutableListOf<String>()

@@ -1,16 +1,12 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.ScrollState
@@ -18,15 +14,11 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,13 +31,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.painter.BitmapPainter
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DefaultWindowExceptionHandlerFactory
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
@@ -137,6 +125,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
@@ -469,6 +458,7 @@ private val windowsHealthcheckStageLock = Any()
 
 @OptIn(ExperimentalComposeUiApi::class)
 private fun runDesktopApplication() = application {
+    val initialOnboarding = remember { shouldShowDesktopOnboarding() }
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
     val proxyConnection = remember { DesktopProxyConnection() }
@@ -575,6 +565,7 @@ private fun runDesktopApplication() = application {
                     policyRuntime,
                     routingPolicyStore,
                     desktopLogStore,
+                    initialOnboarding = initialOnboarding,
                 )
                 when (shutdownState) {
                     DesktopShutdownUiState.IDLE -> Unit
@@ -639,6 +630,8 @@ internal fun OzeroDesktopApp(
     trafficStatsListState: LazyListState = rememberLazyListState(),
     navigationState: DesktopAppNavigationState = remember { DesktopAppNavigationState() },
     backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    initialOnboarding: Boolean = false,
+    warpRuntimeSupport: DesktopWarpRuntimeSupport = remember { DesktopWarpSupport.current() },
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
@@ -666,11 +659,13 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (loadedRoutingPolicy.isFailure) "Не удалось загрузить правила маршрутизации." else null)
     }
     var routingPolicyValid by remember(routingPolicyStore) { mutableStateOf(loadedRoutingPolicy.isSuccess) }
+    var onboarding by remember { mutableStateOf(initialOnboarding) }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
         mutableStateOf(
-            runCatching { preferencesStore.loadMigratingLegacyAppMode() }
-                .getOrDefault(DesktopUserPreferences()),
+            runCatching {
+                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacyAppMode()
+            }.getOrDefault(DesktopUserPreferences()),
         )
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
@@ -702,7 +697,7 @@ internal fun OzeroDesktopApp(
     val policyDnsServerAddress = remember(userPreferences.dnsPresetId) {
         DnsPresets.ALL.first { it.id == userPreferences.dnsPresetId }.servers.first { '.' in it }
     }
-    val autoConnectAtLaunch = remember { userPreferences.autoConnect }
+    val autoConnectAtLaunch = remember { !initialOnboarding && userPreferences.autoConnect }
     var autoConnectStartupHandled by remember { mutableStateOf(false) }
     var splitTunnelError by remember { mutableStateOf<String?>(null) }
     val warpProfileStore = remember { DesktopWarpProfileStore() }
@@ -739,7 +734,6 @@ internal fun OzeroDesktopApp(
     var preferredWarpProfileId by remember(warpProfileStore) { mutableStateOf(savedWarpProfileId) }
     val selectedWarpProfile = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
     val selectedWarpProfileId = selectedWarpProfile?.id
-    val warpRuntimeSupport = remember { DesktopWarpSupport.current() }
     var warpProfileError by remember {
         mutableStateOf(
             if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
@@ -1654,6 +1648,7 @@ internal fun OzeroDesktopApp(
                     val originalMasterDnsConfig = masterDnsConfig
                     val originalSubscriptionGroups = subscriptionGroups
                     val originalUserPreferences = userPreferences
+                    val onboardingImport = onboarding
                     val originalByeDpiSettings = byeDpiSettings
                     desktopBackupBusy = true
                     desktopBackupMessage = null
@@ -1684,7 +1679,11 @@ internal fun OzeroDesktopApp(
                                         it.startsWith(WARP_PROFILE_ID_PREFIX)
                                 }
                                 ?.removePrefix(WARP_PROFILE_ID_PREFIX)
-                            var preferences = backup.preferences
+                            var preferences = if (onboardingImport) {
+                                backup.preferences.copy(autoConnect = false, urNetworkTermsAccepted = false)
+                            } else {
+                                backup.preferences
+                            }
                             val restoredFptnSelection = FptnDesktopServerSelection.resolve(
                                 userPreferences.fptnServerId,
                                 restoredFptnToken?.servers.orEmpty(),
@@ -1718,7 +1717,7 @@ internal fun OzeroDesktopApp(
                                     fptnTokenStore.save(backup.fptnToken)
                                 }
                                 masterDnsConfigStore.save(restoredMasterDnsConfig)
-                                preferencesStore.save(preferences)
+                                preferencesStore.save(preferences, onboardingPending = onboardingImport)
                                 byeDpiSettingsStore.save(backup.byeDpiSettings)
                             } catch (failure: Exception) {
                                 val rollbackFailures = mutableListOf<Throwable>()
@@ -1736,7 +1735,9 @@ internal fun OzeroDesktopApp(
                                     }
                                 }
                                 rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
-                                rollback { preferencesStore.save(originalUserPreferences) }
+                                rollback {
+                                    preferencesStore.save(originalUserPreferences, onboardingPending = onboardingImport)
+                                }
                                 rollback { byeDpiSettingsStore.save(originalByeDpiSettings) }
                                 if (rollbackFailures.isNotEmpty()) {
                                     rollbackFailures.forEach(failure::addSuppressed)
@@ -3554,6 +3555,24 @@ internal fun OzeroDesktopApp(
             modifier = Modifier.fillMaxSize(),
             color = OzeroDesktopPalette.Bg0,
         ) {
+            if (onboarding) {
+                DesktopOnboardingScreen(
+                    initialMode = appMode,
+                    importBusy = desktopBackupBusy,
+                    importMessage = desktopBackupMessage,
+                    onImport = importDesktopBackup,
+                    onComplete = { mode ->
+                        val updated = userPreferences.copy(appMode = mode)
+                        runCatching { preferencesStore.save(updated) }
+                            .onSuccess {
+                                userPreferences = updated
+                                appMode = mode
+                                onboarding = false
+                            }.isSuccess
+                    },
+                )
+                return@Surface
+            }
             Box(modifier = Modifier.fillMaxSize()) {
                 if (selectedTab == DesktopTab.Home) {
                     OzeroDesktopBackground(
@@ -3565,25 +3584,11 @@ internal fun OzeroDesktopApp(
                         ),
                         content = {},
                     )
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .background(
-                                Brush.verticalGradient(
-                                    colors = listOf(OzeroDesktopPalette.Bg1, OzeroDesktopPalette.Bg0),
-                                ),
-                            ),
-                    )
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab != DesktopTab.Home) {
                         DesktopHeader(
-                            title = settingsDestination?.title ?: if (selectedTab == DesktopTab.Servers) {
-                                SettingsDestination.Singbox.title
-                            } else {
-                                selectedTab.screenTitle
-                            },
+                            title = settingsDestination?.title ?: selectedTab.screenTitle,
                             onBack = navigationState::back,
                         )
                     }
@@ -4099,6 +4104,7 @@ internal fun OzeroDesktopApp(
                             )
                         } else if (settingsDestination == SettingsDestination.Warp) {
                             WarpProfileSettingsScreen(
+                                runtimeSupport = warpRuntimeSupport,
                                 modifier = Modifier.weight(1f),
                                 scrollState = warpSettingsScrollState,
                                 profiles = warpProfiles,
@@ -4150,6 +4156,31 @@ internal fun OzeroDesktopApp(
                                 modifier = Modifier.weight(1f),
                                 priority = userPreferences.engineAutoPriority,
                                 manualEngineId = userPreferences.manualEngineId,
+                                urNetworkTermsAccepted = userPreferences.urNetworkTermsAccepted,
+                                onEnableUrNetworkAuto = if (
+                                    desktopEngineSupported(DesktopEngineOption.URNETWORK.name) &&
+                                    !autoConnectPending && activeEngineId == null
+                                ) {
+                                    {
+                                        val priority = userPreferences.engineAutoPriority
+                                        val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+                                        val fallback = DesktopEngineOption.URNETWORK.name
+                                        val updated = userPreferences.copy(
+                                            manualEngineId = null,
+                                            urNetworkTermsAccepted = true,
+                                            engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
+                                                priority.toMutableList().apply { add(warpIndex + 1, fallback) }
+                                            } else {
+                                                priority
+                                            },
+                                        )
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess { userPreferences = updated }
+                                            .isSuccess
+                                    }
+                                } else {
+                                    null
+                                },
                                 proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
                                 onProxyChainEnabledChange = { enabled ->
                                     val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
@@ -4343,7 +4374,6 @@ internal fun OzeroDesktopApp(
                             selectedTab = selectedTab,
                             onSelected = { navigationState.selectDockTab(it, userPreferences.manualEngineId) },
                         )
-                        Spacer(modifier = Modifier.height(OzeroDesktopTokens.MainBottomSpacing))
                     }
                 }
                 handoverPrompt?.let { prompt ->
@@ -4402,29 +4432,6 @@ internal fun OzeroDesktopApp(
                 }
             }
         }
-    }
-}
-
-@Composable
-private fun DesktopHeader(title: String, onBack: () -> Unit) {
-    // Android TopAppBar: a back arrow and a single title.
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 4.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        IconButton(
-            onClick = onBack,
-            modifier = Modifier.semantics { contentDescription = "Назад" },
-        ) {
-            Icon(imageVector = Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-        }
-        Text(
-            text = title,
-            modifier = Modifier.padding(start = 12.dp),
-            style = MaterialTheme.typography.titleLarge,
-        )
     }
 }
 

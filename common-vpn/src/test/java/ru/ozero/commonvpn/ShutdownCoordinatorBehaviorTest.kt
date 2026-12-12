@@ -9,6 +9,12 @@ import io.mockk.verify
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
@@ -163,6 +169,70 @@ class ShutdownCoordinatorBehaviorTest {
         assertFalse(fixture.state.stopSignal.get())
         assertEquals(null, fixture.state.tunIfaceNameRef.get())
         assertIs<TunnelState.Idle>(fixture.tunnelController.state.value)
+    }
+
+    @Test
+    fun `hung start cleanup and chain stop each consume one budget before state is released`() = runTest {
+        val fixture = shutdownFixture(this)
+        val budget = ShutdownCoordinator.PARALLEL_STOP_TIMEOUT_MS
+        val start = launch {
+            try {
+                awaitCancellation()
+            } finally {
+                withContext(NonCancellable) { delay(3 * budget) }
+            }
+        }
+        runCurrent()
+        fixture.state.startJobRef.set(start)
+        fixture.state.stopping.set(true)
+        var cancelled = false
+        coEvery { fixture.chainOrchestrator.stop() } coAnswers {
+            try {
+                awaitCancellation()
+            } finally {
+                cancelled = true
+            }
+        }
+
+        fixture.coordinator.performShutdown(stopRequestStartId = 57)
+        runCurrent()
+
+        assertEquals(2 * budget, testScheduler.currentTime)
+        assertTrue(start.isCancelled)
+        assertFalse(start.isCompleted)
+        assertTrue(cancelled)
+        assertFalse(fixture.state.stopping.get())
+        assertEquals(null, fixture.state.startJobRef.get())
+        verify(exactly = 1) { fixture.tunnelGateway.stop() }
+        verify(exactly = 1) { fixture.stopSelfRequest.invoke(57) }
+        advanceUntilIdle()
+        assertTrue(start.isCompleted)
+    }
+
+    @Test
+    fun `stop failures and rejected descriptor closes cannot suppress final service cleanup`() = runTest {
+        val fixture = shutdownFixture(this)
+        val lockdown = mockk<ParcelFileDescriptor>()
+        val tun = mockk<ParcelFileDescriptor>()
+        every { lockdown.close() } throws java.io.IOException("lockdown closed")
+        every { tun.close() } throws java.io.IOException("tunnel closed")
+        fixture.state.lockdownStartupFdRef.set(lockdown)
+        fixture.state.tunFdRef.set(tun)
+        fixture.state.stopSignal.set(true)
+        fixture.state.tunIfaceNameRef.set("tun7")
+        coEvery { fixture.chainOrchestrator.stop() } throws IllegalStateException("engine stop")
+        every { fixture.tunnelGateway.stop() } throws IllegalStateException("native stop")
+
+        fixture.coordinator.performShutdown()
+
+        verify(exactly = 1) { lockdown.close() }
+        verify(exactly = 1) { tun.close() }
+        assertEquals(null, fixture.state.lockdownStartupFdRef.get())
+        assertEquals(null, fixture.state.tunFdRef.get())
+        assertEquals(null, fixture.state.tunIfaceNameRef.get())
+        assertFalse(fixture.state.stopSignal.get())
+        verify(exactly = 1) { fixture.stopForegroundRequest.invoke() }
+        verify(exactly = 1) { fixture.stopSelfRequest.invoke(42) }
     }
 
     private fun shutdownFixture(

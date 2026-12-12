@@ -4,8 +4,34 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 
 class WindowsEgressGuardPlatformBoundaryTest {
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `invalid bridge identities fail before global semaphore or native guard acquisition`() {
+        val original = System.getProperty("os.name")
+        val invalid = listOf((1..17).toList(), listOf(1, 1), listOf(2, 0), listOf(-1), listOf(2, 7))
+        try {
+            System.setProperty("os.name", "Windows 11")
+            for (interfaces in invalid) {
+                val failure = assertThrows(IllegalArgumentException::class.java) {
+                    WindowsEgressGuard.acquire(
+                        tunnelInterfaceIndex = 7,
+                        bypassEndpoints = listOf(WindowsEgressGuard.BypassEndpoint("8.8.8.8", 2, true)),
+                        ownedRoutes = emptyList(),
+                        permittedEgressInterfaceIndices = interfaces,
+                        recoverRoute = { error("No recovery should run") },
+                    )
+                }
+                assertEquals("Windows bridge egress interface list is invalid", failure.message)
+            }
+        } finally {
+            if (original == null) System.clearProperty("os.name") else System.setProperty("os.name", original)
+        }
+    }
+
     @Test
     fun `native guard entry points reject unsupported operating systems before loading WFP`() {
         assumeFalse(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))

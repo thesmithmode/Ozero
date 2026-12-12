@@ -6,6 +6,7 @@ import io.mockk.justRun
 import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.unmockkConstructor
+import kotlinx.coroutines.CancellationException
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -14,6 +15,8 @@ import java.io.File
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.lang.ProcessBuilder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -137,6 +140,43 @@ class LogcatReaderTest {
 
         val entries = buffer.entries.value
         assertTrue(entries.any { it.level == LogLevel.ERROR && it.message.startsWith("logcat spawn failed:") })
+    }
+
+    @Test
+    fun readErrorBeforeFirstLineWarnsAndDestroysChild() {
+        val entries = readFailure(IOException("stream closed"))
+        assertTrue(entries.any { it.level == LogLevel.WARN && it.message == "logcat read error: stream closed" })
+    }
+
+    @Test
+    fun cancellationDestroysChildWithoutReportingReadFailure() {
+        val entries = readFailure(CancellationException())
+        assertEquals(1, entries.size)
+        assertTrue(entries.single().message.startsWith("LogcatReader started pid="))
+    }
+
+    @Test
+    fun outOfMemoryClearsPreviousEntriesAndDisablesReader() {
+        val entries = readFailure(OutOfMemoryError())
+        assertTrue(entries.isEmpty())
+    }
+
+    private fun readFailure(failure: Throwable): List<LogEntry> {
+        val destroyed = CountDownLatch(1)
+        val child = mockk<java.lang.Process>()
+        every { child.inputStream } throws failure
+        every { child.destroy() } answers { destroyed.countDown() }
+        mockkConstructor(ProcessBuilder::class)
+        every { anyConstructed<ProcessBuilder>().start() } returns child
+        val buffer = LogBuffer()
+        val reader = LogcatReader(buffer)
+        try {
+            reader.start()
+            assertTrue(destroyed.await(5, TimeUnit.SECONDS), "logcat child was not released")
+            return buffer.entries.value
+        } finally {
+            reader.shutdown()
+        }
     }
 
     @AfterEach

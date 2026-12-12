@@ -14,7 +14,12 @@ $module = Join-Path $sandbox 'NetworkServicePackage.psm1'
 try {
     foreach ($file in $install,$update,$remove,$module) {
         $path = Join-Path "$PSScriptRoot/../../windows" (Split-Path $file -Leaf)
-        [IO.File]::WriteAllText($file, (Convert-TestSource $path))
+        $source = Convert-TestSource $path
+        if ($file -eq $module) {
+            # Count actual module executions, including imports that leave no commands in caller scope.
+            $source = '$global:ozFake.imports++' + "`n" + $source
+        }
+        [IO.File]::WriteAllText($file, $source)
     }
     . "$PSScriptRoot/cases.ps1"
     $files = foreach ($name in $global:ozCoverage.Keys | Sort-Object) {

@@ -65,3 +65,30 @@ check(request, events=[ready, {"event": "STOPPED"}])
 custom = dict(request, mtu=9000, sni="example.invalid", md5Fingerprint="00",
               interfaceName="ozero-fptn")
 check(json.dumps(custom) + "\nx", events=[dict(ready, mtu=9000), {"event": "STOPPED"}])
+
+# Check field types at each conversion, including missing keys in an otherwise
+# valid-sized request and embedded NULs after JSON decoding.
+for field in ("serverHost", "serverPort", "username", "password"):
+    missing = dict(request, mtu=576)
+    del missing[field]
+    check(missing, code=1)
+for field in custom:
+    check(dict(custom, **{field: []}), code=1)
+for field, limit in (("sni", 253), ("md5Fingerprint", 128),
+                     ("username", 16384), ("password", 16384)):
+    check(dict(request, **{field: "a" * (limit + 1)}), code=1)
+    check(dict(request, **{field: "a\0b"}), code=1)
+    if field in ("username", "password"):
+        check(dict(request, **{field: ""}), code=1)
+        check(dict(request, **{field: "a" * limit}), code=3)
+
+check(dict(custom, extra=True), code=1)
+check(dict(request, mtu=575), code=1)
+check(dict(request, mtu=9001), code=1)
+boundary = dict(custom, mtu=576, serverPort=65535, sni="a" * 253, md5Fingerprint="f" * 128)
+check(json.dumps(boundary).ljust(65536) + "\n", events=[dict(ready, mtu=576), {"event": "STOPPED"}])
+check(json.dumps(boundary).ljust(65537) + "\n", code=1)
+check(request, "oversize", 9)
+check(request, "oversize_stop_fail", 8)
+check(request, "stop_throw", 8, [ready])
+check(request, "retained", 8, [ready])

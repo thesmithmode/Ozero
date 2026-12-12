@@ -1,0 +1,154 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnRunnerSession
+import ru.ozero.desktop.engines.masque.MasqueProfile
+import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
+import ru.ozero.desktop.settings.DesktopMasqueSettings
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+internal fun saveLocalMasqueProfile(): MasqueProfile {
+    val profile = MasqueProfile.parse(
+        """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +
+            """"endpoint_v4":"192.0.2.1","ipv4":"172.16.0.2",""" +
+            """"ipv6":"2001:db8::2","id":"synthetic-account","access_token":"synthetic-access-token"}""",
+    )
+    DesktopMasqueProfileStore().save(DesktopMasqueSettings(profile, MasqueTransport.H2))
+    return profile
+}
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
+    private val events = CopyOnWriteArrayList<String>()
+    private val policy by lazy { DesktopRoutingPolicyStore() }
+    private val runtime by lazy {
+        DesktopPolicyRuntime(policy) {
+            events += "classifier"
+            throw IOException("Ошибка запуска классификатора.")
+        }
+    }
+    private val fptn by lazy {
+        FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
+    }
+
+    @Test
+    fun `missing rule target closes the bridge before classifier startup`() {
+        savePolicy("warp")
+        verifyFailure(
+            "Routing policy references unavailable live targets: warp. " +
+                "Only configured SOCKS engines can be started alongside the selected Bridge target.",
+        )
+    }
+
+    @Test
+    fun `conflicting profiles sharing a local port release FPTN before opening either proxy`() {
+        savePolicy("singbox", "byedpi-singbox")
+        verifyFailure(
+            "The standalone Sing-box profile and ByeDPI → Sing-box chain share a fixed local SOCKS port " +
+                "and cannot run together.",
+        )
+    }
+
+    @Test
+    fun `configured secondary engines are planned before a closed classifier rejects the transfer`() {
+        val group = cachedSource("Primary")
+        DesktopSubscriptionStore().save(listOf(group))
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(
+                lastEngineId = "singbox",
+                selectedServerId = "sb-${group.profiles.first().id}",
+                operaServerAddress = "old.example,192.0.2.7:443",
+            ),
+        )
+        DesktopMasterDnsConfigStore().save(DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53")))
+        saveLocalMasqueProfile()
+        savePolicy("masterdns", "masque", "opera", "singbox")
+        // Reject ownership before any of the secondary target factories can run.
+        assertTrue(runtime.stopAndClose())
+        verifyFailure("Другое переключение уже выполняется.")
+    }
+
+    @Test
+    fun `classifier failure after transfer releases FPTN and reports the startup error`() {
+        verifyFailure("Ошибка запуска классификатора.", classifierStarted = true)
+    }
+
+    private fun savePolicy(default: String, vararg engines: String) {
+        val rules = engines.mapIndexed { index, engine ->
+            DesktopRoutingRule(
+                "rule$index", index, true,
+                domains = listOf("host$index.example"),
+                action = DesktopRoutingAction.ENGINE,
+                engineId = engine,
+            )
+        }
+        policy.save(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, rules, default))
+    }
+
+    private fun verifyFailure(message: String, classifierStarted: Boolean = false) {
+        saveLocalFptnToken()
+        fptn.runnerStarterForTests = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            events += "prepare"
+            val process = BridgeProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "routes" },
+                AutoCloseable { events += "tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        }
+        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
+        app(SettingsDestination.Fptn, fixture) {
+            click("Подключить FPTN")
+            awaitMessage(message)
+            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+            assertFalse(fptn.snapshot().operationPending)
+        }
+        val started = if (classifierStarted) listOf("prepare", "classifier") else listOf("prepare")
+        assertEquals(started + listOf("routes", "tun"), events.toList())
+    }
+
+    private class BridgeProcess : Process() {
+        private val exit = CompletableFuture<Process>()
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream(): InputStream = InputStream.nullInputStream()
+        override fun getErrorStream(): InputStream = InputStream.nullInputStream()
+        override fun onExit() = exit
+        override fun isAlive() = !exit.isDone
+        override fun destroy() { exit.complete(this) }
+        override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
+        override fun waitFor(): Int { destroy(); return 0 }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { destroy(); return true }
+    }
+}

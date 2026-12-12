@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
@@ -21,6 +22,9 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -38,10 +42,18 @@ internal fun ComposeUiTest.scrollToTarget(
     viewportTag: String,
     target: SemanticsNodeInteraction,
 ) {
-    // Compose scroll semantics account for nested and lazy containers more reliably than
-    // estimating a raw delta from one ScrollState's maxValue.
-    target.performScrollTo()
-    mainClock.advanceTimeBy(500)
+    if (mainClock.autoAdvance) {
+        target.performScrollTo()
+    } else {
+        // performScrollTo retries before the paused app clock can lay out the next frame.
+        mainClock.advanceTimeByFrame()
+        val viewport = onNodeWithTag(viewportTag).fetchSemanticsNode().boundsInRoot
+        val node = target.fetchSemanticsNode()
+        val delta = node.positionInRoot.y + node.size.height / 2f - viewport.center.y
+        runOnIdle { scrollState.dispatchRawDelta(delta) }
+        mainClock.advanceTimeBy(500)
+    }
+    target.assertIsDisplayed()
 }
 
 internal class DesktopAppTestFixture(
@@ -50,15 +62,15 @@ internal class DesktopAppTestFixture(
     val logStore: DesktopLogStore = DesktopLogStore(),
     private val trafficStatsStore: DesktopTrafficStatsStore = DesktopTrafficStatsStore(),
     private val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    private val warpConnection: DesktopWarpConnection = DesktopWarpConnection(),
+    private val fptnConnection: FptnDesktopConnection = FptnDesktopConnection(),
+    private val policyRuntime: DesktopPolicyRuntime = DesktopPolicyRuntime(routingPolicyStore),
+    private val urNetworkConnection: UrnetworkDesktopConnection = UrnetworkDesktopConnection(
+        UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
+    ),
 ) : AutoCloseable {
     val connection = SingboxDesktopConnection()
-    private val warpConnection = DesktopWarpConnection()
-    private val policyRuntime = DesktopPolicyRuntime(routingPolicyStore)
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
-    private val fptnConnection = FptnDesktopConnection()
-    private val urNetworkConnection = UrnetworkDesktopConnection(
-        UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
-    )
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
 
@@ -73,6 +85,8 @@ internal class DesktopAppTestFixture(
         operaSettingsScrollState: ScrollState? = null,
         warpSettingsScrollState: ScrollState? = null,
         masqueSettingsScrollState: ScrollState? = null,
+        initialOnboarding: Boolean = false,
+        warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
     ) {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopApp(
@@ -93,6 +107,8 @@ internal class DesktopAppTestFixture(
                 trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
                 navigationState = navigationState,
                 backupDialogLauncher = backupDialogLauncher,
+                initialOnboarding = initialOnboarding,
+                warpRuntimeSupport = warpRuntimeSupport,
                 splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
                 operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
                 warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
@@ -110,4 +126,14 @@ internal class DesktopAppTestFixture(
         fptnConnection.stopAndClose()
         urNetworkConnection.stopAndClose()
     }
+}
+
+internal fun windowsWarpSupport(serviceAvailable: Boolean): DesktopWarpRuntimeSupport {
+    val missing = if (serviceAvailable) emptyList() else listOf("The privileged Windows VPN service is not installed or unavailable")
+    return DesktopWarpRuntimeSupport(
+        state = if (serviceAvailable) DesktopWarpRuntimeState.CONNECT_READY else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+        platform = DesktopWarpPlatform.WINDOWS_X64,
+        missingRequirements = missing,
+        connectionUnavailableReason = missing.joinToString("; "),
+    )
 }

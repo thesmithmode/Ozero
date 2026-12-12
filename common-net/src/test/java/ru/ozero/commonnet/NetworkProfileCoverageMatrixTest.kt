@@ -36,7 +36,8 @@ class NetworkProfileCoverageMatrixTest {
             setOf(NetworkCapabilities.TRANSPORT_VPN) to NetworkProfile.Transport.VPN,
             setOf(NetworkCapabilities.TRANSPORT_CELLULAR) to NetworkProfile.Transport.MOBILE,
             setOf(NetworkCapabilities.TRANSPORT_ETHERNET) to NetworkProfile.Transport.ETHERNET,
-            setOf(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI) to NetworkProfile.Transport.VPN,
+            setOf(NetworkCapabilities.TRANSPORT_VPN, NetworkCapabilities.TRANSPORT_WIFI) to
+                NetworkProfile.Transport.VPN,
         )
 
         cases.forEach { (transports, expected) ->

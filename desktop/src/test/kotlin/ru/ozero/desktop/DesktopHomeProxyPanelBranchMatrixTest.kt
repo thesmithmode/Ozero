@@ -32,19 +32,25 @@ class DesktopHomeProxyPanelBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Прокси-сервер").assertDoesNotExist()
+        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
         endpoint = SocksEndpoint("127.0.0.1", 1080)
         waitForIdle()
-        onNodeWithText("Прокси-сервер").assertExists()
-        onNodeWithText("SOCKS5 · 127.0.0.1:1080").assertExists()
+        onNodeWithText("Локальный SOCKS5 запущен").assertExists()
+        onNodeWithText("Тип: SOCKS5").assertExists()
+        onNodeWithText("Хост: 127.0.0.1").assertExists()
+        onNodeWithText("Порт: 1080").assertExists()
+        onNodeWithText("Копировать адрес").assertExists()
 
         width = 340.dp
         waitForIdle()
-        onNodeWithText("SOCKS5 · 127.0.0.1:1080").assertExists()
+        onNodeWithText("Тип: SOCKS5").assertExists()
+        onNodeWithText("Хост: 127.0.0.1").assertExists()
+        onNodeWithText("Порт: 1080").assertExists()
+        onNodeWithText("Копировать адрес").assertExists()
 
         endpoint = null
         waitForIdle()
-        onNodeWithText("Прокси-сервер").assertDoesNotExist()
+        onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
     }
 
     private fun model(endpoint: SocksEndpoint?) = DesktopHomePageModel(

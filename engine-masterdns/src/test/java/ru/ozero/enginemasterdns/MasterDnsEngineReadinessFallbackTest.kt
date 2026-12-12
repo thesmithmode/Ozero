@@ -49,6 +49,29 @@ class MasterDnsEngineReadinessFallbackTest {
         )
     }
 
+    @Test
+    fun `valid boundary ports survive parsing and invalid numeric overrides are ignored`() = runTest {
+        for (port in listOf(0, 1, 65535, 65536)) {
+            val service = CapturingService()
+            val engine = MasterDnsEngine(
+                serviceFactory = { service },
+                portAllocator = object : MasterDnsPortAllocator() {
+                    override fun allocate(desired: Int) = desired
+                },
+            )
+            val config = EngineConfig.MasterDns(
+                configToml = "OZERO_READINESS_PORT = $port\nOZERO_READINESS_TIMEOUT_MS = invalid",
+                resolvers = listOf("192.0.2.1"),
+                socksPort = 18000,
+            )
+            assertEquals(StartResult.Success(18000), engine.start(config, Upstream.None))
+            val expected = if (port == 1 || port == 65535) port else MasterDnsRuntimeConfig.DEFAULT_READINESS_PORT
+            assertEquals(expected, service.runtime?.readinessPort)
+            assertEquals(MasterDnsRuntimeConfig.DEFAULT_READINESS_TIMEOUT_MS, service.runtime?.readinessTimeoutMs)
+            engine.stop()
+        }
+    }
+
     private class CapturingService : MasterDnsClientServiceContract {
         private val mutableState = MutableStateFlow<MasterDnsClientState>(MasterDnsClientState.Idle)
         override val state: StateFlow<MasterDnsClientState> = mutableState

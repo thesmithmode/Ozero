@@ -3,13 +3,12 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasText
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
@@ -63,7 +62,7 @@ class DesktopHomeParametersNavigationMatrixTest {
 
                 onNode(hasText("Параметры") and hasClickAction()).performClick()
                 settle()
-                onAllNodesWithText("WARP")[0].performScrollTo().assertIsDisplayed()
+                onNode(hasText("WARP") and hasAnySibling(hasContentDescription("Назад"))).assertIsDisplayed()
                 onNodeWithContentDescription("Назад").performClick()
                 settle()
                 onNode(hasText("Главная") and hasClickAction()).assertExists()

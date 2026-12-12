@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -1026,17 +1027,7 @@ private fun TrafficStatsFooter(
 ) {
     if (compact) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TimeframeOption.entries.chunked(2).forEach { row ->
-                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                    row.forEach { timeframe ->
-                        TimeframeChip(
-                            timeframe = timeframe,
-                            selected = selectedTf == timeframe,
-                            onClick = { onTimeframeSelected(timeframe) },
-                        )
-                    }
-                }
-            }
+            TimeframeRow(selectedTf, onTimeframeSelected)
             TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
         }
     } else {
@@ -1045,15 +1036,28 @@ private fun TrafficStatsFooter(
             horizontalArrangement = Arrangement.spacedBy(4.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TimeframeOption.entries.forEach { timeframe ->
-                TimeframeChip(
-                    timeframe = timeframe,
-                    selected = selectedTf == timeframe,
-                    onClick = { onTimeframeSelected(timeframe) },
-                )
-            }
-            Spacer(modifier = Modifier.weight(1f))
+            TimeframeRow(selectedTf, onTimeframeSelected, Modifier.weight(1f))
             TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
+        }
+    }
+}
+
+@Composable
+private fun TimeframeRow(
+    selectedTf: TimeframeOption,
+    onTimeframeSelected: (TimeframeOption) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier.horizontalScroll(rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        TimeframeOption.entries.forEach { timeframe ->
+            TimeframeChip(
+                timeframe = timeframe,
+                selected = selectedTf == timeframe,
+                onClick = { onTimeframeSelected(timeframe) },
+            )
         }
     }
 }

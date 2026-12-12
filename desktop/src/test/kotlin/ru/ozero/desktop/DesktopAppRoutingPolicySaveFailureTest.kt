@@ -51,9 +51,10 @@ class DesktopAppRoutingPolicySaveFailureTest {
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `routing policy save failure is visible and a later successful edit clears it`() {
         DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
-        val policyFile = home.resolve(".config/ozero/desktop/routing-policy.json")
+        val policyFile = home.resolve("policy-store").resolve("routing-policy.json")
         val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
         val initialPolicy = routingPolicyStore.load()
+        routingPolicyStore.save(initialPolicy)
         val policyDirectory = policyFile.parent
         val displacedDirectory = policyDirectory.resolveSibling("${policyDirectory.fileName}.saved")
 
@@ -88,6 +89,7 @@ class DesktopAppRoutingPolicySaveFailureTest {
                         DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList()),
                         routingPolicyStore.load(),
                     )
+                    saveError.assertDoesNotExist()
                     assertEquals(
                         0,
                         onAllNodesWithText("Routing policy parent path is not a directory")
@@ -112,7 +114,7 @@ class DesktopAppRoutingPolicySaveFailureTest {
 
     private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
         mainClock.advanceTimeBy(100)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
+        runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
 

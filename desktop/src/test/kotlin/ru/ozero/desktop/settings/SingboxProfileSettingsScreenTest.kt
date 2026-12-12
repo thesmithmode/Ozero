@@ -12,6 +12,8 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isToggleable
@@ -72,10 +74,14 @@ class SingboxProfileSettingsScreenTest {
         val sortByName: Boolean = false,
     )
 
-    private fun ComposeUiTest.render(initial: Model, events: MutableList<String>): (Model) -> Unit {
+    private fun ComposeUiTest.render(
+        initial: Model,
+        events: MutableList<String>,
+        width: Int = 900,
+    ): (Model) -> Unit {
         var model by mutableStateOf(initial)
         setContent {
-            Box(Modifier.size(900.dp, 1600.dp)) {
+            Box(Modifier.size(width.dp, 1600.dp)) {
                 OzeroDesktopTheme {
                     SingboxProfileSettingsScreen(
                         profile = model.profile,
@@ -148,6 +154,24 @@ class SingboxProfileSettingsScreenTest {
         userOrder = order,
         profiles = profiles,
     )
+
+    @Test
+    fun `compact subscriptions wrap actions and allow selection by profile name`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val node = DesktopSubscriptionProfile("node", "Alpha node", profileJson("a.example"))
+        render(
+            Model(snapshot = stopped, subscriptions = listOf(group("a", "Source", 0, profiles = listOf(node)))),
+            events,
+            width = 320,
+        )
+
+        onNodeWithText("Удалить").performScrollTo().assertIsDisplayed()
+        val edit = onNodeWithText("Изменить").fetchSemanticsNode().boundsInRoot
+        val remove = onNodeWithText("Удалить").fetchSemanticsNode().boundsInRoot
+        assertTrue(remove.top > edit.top)
+        click("Alpha node")
+        assertEquals(listOf("select:node"), events)
+    }
 
     @Test
     fun `subscription cards show the latest refresh outcome`() = runComposeUiTest {
@@ -343,6 +367,8 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("осталось 9 МБ", substring = true).assertExists()
         onNodeWithText("использовано 5 МБ", substring = true).assertExists()
         onNodeWithText("Узел 1").assertExists()
+        onNodeWithText("Zulu node").assertIsSelected().assertIsNotEnabled()
+        onNodeWithText("Alpha node").assertIsNotSelected().assertIsEnabled()
 
         click("Выбрать другой JSON-профиль")
         click("Обновить все")

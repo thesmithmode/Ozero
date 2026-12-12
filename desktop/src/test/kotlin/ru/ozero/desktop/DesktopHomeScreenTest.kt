@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,6 +23,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -46,11 +48,29 @@ class DesktopHomeScreenTest {
     )
 
     @Test
+    fun `compact expert home keeps power and engine controls visible from the top`() = runComposeUiTest {
+        setContent { home(compact = true, appMode = DesktopAppMode.EXPERT) }
+        onNodeWithText("Отключено").assertTopPositionInRootIsEqualTo(8.dp)
+        onNodeWithTag("power_disc").assertTopPositionInRootIsEqualTo(48.dp)
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun `compact simple home balances space around the idle controls`() = runComposeUiTest {
+        setContent { home(compact = true) }
+        val state = onNodeWithText("Отключено").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val power = onNodeWithContentDescription("Подключить VPN").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(state.top > state.height)
+        assertTrue(state.bottom <= power.top)
+    }
+
+    @Test
     fun `IP metadata failure is shown without a claim about tunnel traffic`() = runComposeUiTest {
         setContent {
             homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null))
         }
 
+        onNodeWithText("SINGBOX").assertIsDisplayed()
         onNodeWithText("IP не определён").assertExists()
         onNodeWithText("IP-адрес").assertExists()
     }
@@ -71,6 +91,9 @@ class DesktopHomeScreenTest {
             )
         }
 
+        val power = onNodeWithTag("power_disc").fetchSemanticsNode().boundsInRoot
+        val ipTitle = onNodeWithText("IP-адрес").fetchSemanticsNode().boundsInRoot
+        assertTrue(ipTitle.top >= power.bottom)
         onNodeWithText("203.0.113.8").assertIsDisplayed()
         onNodeWithText("🇺🇸").assertIsDisplayed()
         onNodeWithText("Example City, Example Country").assertIsDisplayed()
@@ -277,7 +300,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Проверка подключения…").assertIsDisplayed()
-        onNodeWithText("sing-box · проверка подключения…").assertIsDisplayed()
+        onNodeWithText("SINGBOX · проверка подключения…").assertIsDisplayed()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, disconnectCount)
@@ -357,7 +380,6 @@ class DesktopHomeScreenTest {
                 )
             }
 
-            // The wide layout has its own power-disc dispatch path for an idle primary session.
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
             assertEquals(listOf("disconnect-other"), actions)
 
@@ -569,6 +591,10 @@ class DesktopHomeScreenTest {
             home(appMode = DesktopAppMode.EXPERT, engineAutoPriority = engineIds)
         }
 
+        val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).fetchSemanticsNode().boundsInRoot
+        val firstChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}AUTO").fetchSemanticsNode().boundsInRoot
+        assertEquals(0f, row.left, 0.1f)
+        assertEquals(row.width * 16f / 460f, firstChip.left, 1f)
         onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertIsDisplayed()
         onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).performMouseInput {
             moveTo(center)

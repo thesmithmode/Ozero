@@ -1607,6 +1607,54 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
+    fun `auto TUN killswitch keeps failed candidate tunnel until replacement is established`() = runTest {
+        val first = FakeTunEnginePlugin(
+            id = EngineId.WARP,
+            attachResult = TunAttachResult.Failure("attach refused"),
+        )
+        val second = FakeTunEnginePlugin(
+            id = EngineId.FPTN,
+            attachResult = TunAttachResult.Success,
+        )
+        val fixture = startFixture(
+            first,
+            second,
+            settings = SettingsModel(
+                trafficMode = TrafficMode.TUN,
+                manualEngine = null,
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
+                killswitchEnabled = true,
+                ipv6Enabled = false,
+            ),
+        )
+        val startupLockdownFd = mockk<ParcelFileDescriptor>(relaxed = true)
+        val firstFd = mockTunFd(rawFd = 157, dupFd = 1570)
+        val secondFd = mockTunFd(rawFd = 158, dupFd = 1580)
+        every {
+            fixture.tunBuilderHelper.buildTunBuilder(any(), false, emptyList(), false)
+        } returns mockTunBuilder(startupLockdownFd)
+        val secondBuilder = mockk<VpnService.Builder>(relaxed = true) {
+            every { establish() } answers {
+                verify(exactly = 0) { firstFd.close() }
+                secondFd
+            }
+        }
+        every { fixture.tunBuilderHelper.applyEngineTunSpec(any(), false) } returnsMany listOf(
+            mockTunBuilder(firstFd),
+            secondBuilder,
+        )
+
+        fixture.coordinator.run()
+
+        assertEquals(listOf(true), fixture.killswitchValues)
+        assertEquals(listOf(1570), first.attachedFds)
+        assertEquals(listOf(1580), second.attachedFds)
+        verify(exactly = 1) { firstFd.close() }
+        assertEquals(secondFd, fixture.state.tunFdRef.get())
+        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+    }
+
+    @Test
     fun `custom tun success records session and starts peer watchdog only`() = runTest {
         val engine = FakeTunEnginePlugin(
             id = EngineId.WARP,

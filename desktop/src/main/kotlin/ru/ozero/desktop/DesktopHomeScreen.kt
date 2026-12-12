@@ -1,6 +1,11 @@
 package ru.ozero.desktop
 
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
@@ -10,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -57,6 +64,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -65,6 +73,7 @@ import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -130,127 +139,89 @@ internal fun HomePage(
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
     val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
-        val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
+        val largeText = LocalDensity.current.fontScale > 1f
+        val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
         val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
         val powerDiscState = if (!otherSessionActive) {
             connectionSnapshot.powerDiscState()
         } else {
             otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
         }
-        if (compact) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .verticalScroll(homeScrollState)
-                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding, vertical = 8.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
+        val expert = appMode == DesktopAppMode.EXPERT
+        val inset = OzeroDesktopTokens.MainHorizontalPadding
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(homeScrollState)
+                .heightIn(min = maxHeight)
+                .padding(
+                    top = if (compact) 8.dp else 0.dp,
+                    // The engine scrollbar already provides the lower inset above the dock.
+                    bottom = if (expert && !compact) 0.dp else 8.dp,
+                ),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = if (compact) {
+                // Keep the expert controls stable as traffic and error cards appear.
+                Arrangement.spacedBy(8.dp, if (expert || largeText) Alignment.Top else Alignment.CenterVertically)
+            } else {
+                Arrangement.SpaceBetween
+            },
+        ) {
+            if (!compact) {
+                Spacer(Modifier.height(if (expert) 16.dp else OzeroDesktopTokens.MainTopSpacing))
+            }
+            Box(Modifier.padding(horizontal = inset)) {
                 HomeDesktopConnectionStatus(
                     connectionSnapshot,
                     otherSessionLabel,
                     otherSessionState,
                     otherSessionOperationPending,
                     warpSnapshot,
-                )
-                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
-                DesktopPowerDisc(
-                    state = powerDiscState,
-                    enabled = powerDiscEnabled,
-                    willDisconnect = !idle || otherSessionActive,
-                    willCancel = showCancelConnect,
-                    onClick = {
-                        if (showCancelConnect) {
-                            onCancelConnect()
-                        } else if (otherSessionActive && idle) {
-                            onDisconnectOther()
-                        } else if (idle) {
-                            onConnect()
-                        } else {
-                            onDisconnect()
-                        }
-                    },
-                    diameter = 204.dp,
-                )
-                if (appMode == DesktopAppMode.EXPERT) DesktopLiveTrafficCard(liveTraffic)
-                if (activeProxyEndpoint != null) {
-                    DesktopProxyEndpointCard(activeProxyEndpoint)
-                }
-                HomeConnectionControls(
-                    profileError = profileError,
-                    connectionError = connectionSnapshot.errorMessage,
-                    warpSnapshot = warpSnapshot,
-                    appMode = appMode,
-                    manualEngineId = manualEngineId,
-                    engineAutoPriority = engineAutoPriority,
-                    supportedEngineIds = supportedEngineIds,
-                    engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
-                    errorDetailsListState = errorDetailsListState,
-                    onManualEngineSelect = onManualEngineSelect,
-                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
-                    onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 )
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
-                horizontalAlignment = Alignment.CenterHorizontally,
+            DesktopPowerDisc(
+                state = powerDiscState,
+                enabled = powerDiscEnabled,
+                willDisconnect = !idle || otherSessionActive,
+                willCancel = showCancelConnect,
+                onClick = {
+                    when {
+                        showCancelConnect -> onCancelConnect()
+                        otherSessionActive && idle -> onDisconnectOther()
+                        idle -> onConnect()
+                        else -> onDisconnect()
+                    }
+                },
+                diameter = if (compact) 204.dp else OzeroDesktopTokens.PowerDiscDiameter,
+            )
+            HomeConnectionControls(
+                profileError = profileError,
+                connectionError = connectionSnapshot.errorMessage,
+                warpSnapshot = warpSnapshot,
+                appMode = appMode,
+                manualEngineId = manualEngineId,
+                engineAutoPriority = engineAutoPriority,
+                supportedEngineIds = supportedEngineIds,
+                engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
+                errorDetailsListState = errorDetailsListState,
+                onManualEngineSelect = onManualEngineSelect,
+                onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
+                onSwitchEngine = onConnect.takeIf { showSwitchEngine },
+                reserveErrorSpace = !compact && expert && idle && !otherSessionActive,
             ) {
-                Spacer(Modifier.height(OzeroDesktopTokens.MainTopSpacing))
-                HomeDesktopConnectionStatus(
-                    connectionSnapshot,
-                    otherSessionLabel,
-                    otherSessionState,
-                    otherSessionOperationPending,
-                    warpSnapshot,
-                )
-                if (connectionIpMetadata != null) DesktopIpInfoCard(connectionIpMetadata.info)
-                Box(
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    DesktopPowerDisc(
-                        state = powerDiscState,
-                        enabled = powerDiscEnabled,
-                        willDisconnect = !idle || otherSessionActive,
-                        willCancel = showCancelConnect,
-                        onClick = {
-                            if (showCancelConnect) {
-                                onCancelConnect()
-                            } else if (otherSessionActive && idle) {
-                                onDisconnectOther()
-                            } else if (idle) {
-                                onConnect()
-                            } else {
-                                onDisconnect()
-                            }
-                        },
-                        diameter = OzeroDesktopTokens.PowerDiscDiameter,
-                    )
-                }
-                if (appMode == DesktopAppMode.EXPERT) {
-                    DesktopLiveTrafficCard(liveTraffic)
-                    Spacer(Modifier.height(8.dp))
+                if (connectionIpMetadata != null) {
+                    DesktopIpInfoCard(connectionIpMetadata.info, Modifier.padding(horizontal = inset))
                 }
                 if (activeProxyEndpoint != null) {
-                    DesktopProxyEndpointCard(activeProxyEndpoint, Modifier.fillMaxWidth())
+                    DesktopProxyEndpointCard(
+                        activeProxyEndpoint,
+                        Modifier.padding(horizontal = if (expert) inset else inset * 2),
+                    )
                 }
-                HomeConnectionControls(
-                    profileError = profileError,
-                    connectionError = connectionSnapshot.errorMessage,
-                    warpSnapshot = warpSnapshot,
-                    appMode = appMode,
-                    manualEngineId = manualEngineId,
-                    engineAutoPriority = engineAutoPriority,
-                    supportedEngineIds = supportedEngineIds,
-                    engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
-                    errorDetailsListState = errorDetailsListState,
-                    onManualEngineSelect = onManualEngineSelect,
-                    onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
-                    onSwitchEngine = onConnect.takeIf { showSwitchEngine },
-                )
+                if (expert) {
+                    DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset), compact = compact)
+                }
             }
         }
     }
@@ -307,16 +278,16 @@ internal class DesktopHomePageActions(
 )
 
 @Composable
-private fun DesktopIpInfoCard(info: DesktopIpInfo?) {
+private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        shape = RoundedCornerShape(16.dp),
+        shape = RoundedCornerShape(20.dp),
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             Text("IP-адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
             if (info == null) {
@@ -365,24 +336,34 @@ private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier
     val address = endpoint.displayAddress()
     Card(
         modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFillStrong),
-        shape = RoundedCornerShape(16.dp),
+        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
+        shape = RoundedCornerShape(20.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text(
-                    text = "Прокси-сервер",
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = OzeroDesktopPalette.Text,
-                )
-                Text(text = "SOCKS5 · $address", style = MaterialTheme.typography.bodyMedium)
+            Text(
+                text = "Локальный SOCKS5 запущен",
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                color = OzeroDesktopPalette.Text,
+            )
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text("Тип: SOCKS5", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
+                    Text("Хост: ${endpoint.host}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
+                    Text("Порт: ${endpoint.port}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
+                }
+                TextButton(onClick = { clipboardManager.setText(AnnotatedString(address)) }) {
+                    Text("Копировать адрес")
+                }
             }
-            TextButton(onClick = { clipboardManager.setText(AnnotatedString(address)) }) {
-                Text("Копировать")
-            }
+            Text(
+                text = "Укажи эти данные в настройках прокси нужного приложения. " +
+                    "Адрес доступен только на этом устройстве, пока Ozero подключён.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
         }
     }
 }
@@ -395,32 +376,44 @@ private fun HomeDesktopConnectionStatus(
     otherSessionOperationPending: Boolean,
     warpSnapshot: DesktopWarpConnection.Snapshot,
 ) {
-    if (otherSessionLabel == null) {
-        DesktopConnectionStatus(snapshot)
-        return
+    val status = when {
+        otherSessionLabel == null -> connectionStatusText(snapshot)
+        otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
+        otherSessionOperationPending -> "Подключение…"
+        otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+        otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
+        otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
+        else -> "Подключение…"
+    }
+    val singboxLabel = DesktopEngineOption.SINGBOX.name
+    val engine = otherSessionLabel ?: when {
+        snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "$singboxLabel · проверка подключения…"
+        snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending -> singboxLabel
+        else -> null
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = when {
-                otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
-                otherSessionOperationPending -> "Подключение…"
-                otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-                otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
-                otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка соединения"
-                else -> "Подключение…"
-            },
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (otherSessionState == DesktopVpnController.State.FAILED) {
-                OzeroDesktopPalette.StateDanger
-            } else {
-                OzeroDesktopPalette.Text
-            },
-        )
-        Text(
-            text = otherSessionLabel,
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text3,
-        )
+        AnimatedContent(
+            targetState = status to engine,
+            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+            label = "desktop-home-status",
+        ) { (title, subtitle) ->
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                Text(
+                    text = title,
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
+                    color = OzeroDesktopPalette.Text,
+                )
+                if (subtitle != null) {
+                    Text(
+                        text = subtitle,
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = OzeroDesktopPalette.Text3,
+                    )
+                }
+            }
+        }
         if (otherSessionLabel == "WARP" &&
             otherSessionState in setOf(
                 DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -460,32 +453,6 @@ private fun desktopHumanReadableBytes(bytes: Long): String {
         "$bytes ${units[unit]}"
     } else {
         java.lang.String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
-    }
-}
-
-@Composable
-private fun DesktopConnectionStatus(snapshot: SingboxDesktopConnection.Snapshot) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = connectionStatusText(snapshot),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = if (snapshot.state == DesktopVpnController.State.FAILED) {
-                OzeroDesktopPalette.StateDanger
-            } else {
-                OzeroDesktopPalette.Text
-            },
-        )
-        if (snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending) {
-            Text(
-                text = if (snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                    "sing-box · проверка подключения…"
-                } else {
-                    "sing-box"
-                },
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text3,
-            )
-        }
     }
 }
 
@@ -535,7 +502,7 @@ private fun DesktopPowerDisc(
     }
 
     Box(
-        modifier = Modifier.size(diameter),
+        modifier = Modifier.size(diameter).testTag("power_disc"),
         contentAlignment = Alignment.Center,
     ) {
         if (state != DesktopPowerDiscState.Off) {
@@ -600,6 +567,8 @@ private fun HomeConnectionControls(
     onManualEngineSelect: (String?) -> Boolean,
     onOpenManualEngineSettings: (String) -> Unit,
     onSwitchEngine: (() -> Unit)?,
+    reserveErrorSpace: Boolean,
+    statusCards: @Composable () -> Unit,
 ) {
     var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
     val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
@@ -624,6 +593,25 @@ private fun HomeConnectionControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
+        if (reserveErrorSpace || visibleErrors.isNotEmpty()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
+                    .heightIn(min = 104.dp)
+                    .testTag(HOME_ERROR_SLOT_TEST_TAG),
+            ) {
+                visibleErrors.firstOrNull()?.let { error ->
+                    HomeErrorCard(
+                        message = error,
+                        errorCount = visibleErrors.size,
+                        onShowDetails = { errorDetails = visibleErrors },
+                        onDismiss = { dismissedErrors = dismissedErrors + error },
+                    )
+                }
+            }
+        }
+        statusCards()
         if (appMode == DesktopAppMode.EXPERT) {
             DesktopEngineChipsRow(
                 selectedEngineId = manualEngineId,
@@ -645,23 +633,11 @@ private fun HomeConnectionControls(
             )
         }
         if (onSwitchEngine != null) {
-            OutlinedButton(onClick = onSwitchEngine, modifier = Modifier.fillMaxWidth()) {
+            OutlinedButton(
+                onClick = onSwitchEngine,
+                modifier = Modifier.fillMaxWidth().padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
+            ) {
                 Text("Переключить движок")
-            }
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(104.dp)
-                .testTag(HOME_ERROR_SLOT_TEST_TAG),
-        ) {
-            visibleErrors.firstOrNull()?.let { error ->
-                HomeErrorCard(
-                    message = error,
-                    errorCount = visibleErrors.size,
-                    onShowDetails = { errorDetails = visibleErrors },
-                    onDismiss = { dismissedErrors = dismissedErrors + error },
-                )
             }
         }
         if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
@@ -706,6 +682,7 @@ private fun HomeConnectionControls(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeErrorCard(
     message: String,
@@ -714,28 +691,27 @@ private fun HomeErrorCard(
     onDismiss: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(104.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = onShowDetails,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
                     Text(if (errorCount > 1) "Подробнее ($errorCount)" else "Подробнее")
                 }
                 TextButton(
                     onClick = onDismiss,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
                     Text("Скрыть")
                 }

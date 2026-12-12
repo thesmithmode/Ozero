@@ -1,5 +1,7 @@
 package ru.ozero.enginewarp
 
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import java.io.IOException
@@ -639,6 +641,152 @@ class WarpAutoConfigTest {
             !body.contains("\"key\""),
             "Поле \"key\" клиентского pubkey запрещено — proxy-зеркала генерируют ключ сервером",
         )
+    }
+
+    @Test
+    fun `registration retries timeouts and thrown errors then cools down only after success`() = runTest {
+        val ranker = RecordingRanker()
+        val progress = mutableListOf<String>()
+        val auto = ProxyWarpAutoConfig(
+            httpClient = MirrorClient { url ->
+                when (url) {
+                    "slow" -> awaitCancellation()
+                    "down" -> throw IOException("offline")
+                    else -> sampleConf
+                }
+            },
+            mirrors = listOf("slow", "down", "available"),
+            concurrency = 1,
+            ranker = ranker,
+        )
+
+        assertEquals(sampleConf, auto.register { progress.add(it) }.getOrThrow().rawIni)
+        assertEquals(ProxyWarpAutoConfig.PER_MIRROR_TIMEOUT_MS, testScheduler.currentTime)
+        assertEquals(listOf("1/3", "2/3", "3/3"), progress)
+        assertTrue(auto.remainingCooldownMs() > 0)
+        assertTrue(auto.register().isFailure)
+        assertEquals(listOf("slow", "down"), ranker.failures)
+        assertEquals(listOf("available"), ranker.successes)
+    }
+
+    @Test
+    fun `first successful mirror cancels outstanding request without penalizing it`() = runTest {
+        val ranker = RecordingRanker()
+        val closed = mutableListOf<String>()
+        val auto = ProxyWarpAutoConfig(
+            httpClient = MirrorClient { url ->
+                try {
+                    if (url == "busy") awaitCancellation()
+                    sampleConf
+                } finally {
+                    closed.add(url)
+                }
+            },
+            mirrors = listOf("busy", "ready", "unused"),
+            concurrency = 2,
+            ranker = ranker,
+        )
+
+        assertEquals(sampleConf, auto.register().getOrThrow().rawIni)
+        assertEquals(listOf("ready", "busy"), closed)
+        assertEquals(listOf("ready"), ranker.successes)
+        assertTrue(ranker.failures.isEmpty())
+    }
+
+    @Test
+    fun `total timeout and caller cancellation release all mirrors and allow retry`() = runTest {
+        val ranker = RecordingRanker()
+        var open = 0
+        var online = false
+        val auto = ProxyWarpAutoConfig(
+            httpClient = MirrorClient {
+                if (!online) {
+                    open++
+                    try {
+                        awaitCancellation()
+                    } finally {
+                        open--
+                    }
+                }
+                sampleConf
+            },
+            mirrors = listOf("one", "two"),
+            totalBudgetMs = 50L,
+            ranker = ranker,
+        )
+
+        assertTrue(auto.register().exceptionOrNull()?.message.orEmpty().contains("50ms"))
+        assertEquals(0, open)
+        val pending = async { auto.register() }
+        testScheduler.runCurrent()
+        assertEquals(2, open)
+        pending.cancel()
+        pending.join()
+        assertTrue(pending.isCancelled)
+        assertEquals(0, open)
+        assertTrue(ranker.failures.isEmpty())
+        assertEquals(0L, auto.remainingCooldownMs())
+        online = true
+        assertEquals(sampleConf, auto.register().getOrThrow().rawIni)
+    }
+
+    @Test
+    fun `registration rejects malformed octets and both boundaries outside permitted peer ranges`() = runTest {
+        val invalid = listOf(
+            "162.159.191.255", "162.159.196.0", "162.158.192.1",
+            "188.114.95.255", "188.114.100.0", "188.115.96.1",
+            "162.159.192.", "162.159.192.x", "162.159.192.256", "162.159.192.999999999999",
+        )
+        for (host in invalid) {
+            val ini = sampleConf.replace(ProxyWarpAutoConfig.CLOUDFLARE_WARP_PEER_HOST, host)
+            val result = singleMirrorConfig(FakeHttpClient(Result.success(ini))).register()
+            assertTrue(result.isFailure, host)
+        }
+    }
+
+    @Test
+    fun `unusable content falls back to wireguard or nested config but invalid base64 fails`() = runTest {
+        val ini = escape(sampleConf)
+        val accepted = listOf(
+            """{"content":{"amQuick":"invalid","wgQuick":$ini}}""",
+            """{"content":{"wgQuick":"invalid"},"wireguard":$ini}""",
+            """{"configs":{"":$ini,"empty":"invalid","valid":$ini}}""",
+            "{invalid header\n$sampleConf",
+        )
+        for (body in accepted) {
+            val result = singleMirrorConfig(FakeHttpClient(Result.success(body))).register()
+            assertEquals(sampleConf, result.getOrThrow().rawIni)
+        }
+        val invalid = listOf(
+            """{"configs":{"empty":"invalid"}}""",
+            """{"configs":{}}""",
+            """{"content":{"configBase64":"!"}}""",
+            """{"content":{"configBase64":"YWJj"}}""",
+            "{broken",
+        )
+        for (body in invalid) {
+            assertTrue(singleMirrorConfig(FakeHttpClient(Result.success(body))).register().isFailure, body)
+        }
+    }
+
+    private class RecordingRanker : MirrorRanker {
+        val successes = mutableListOf<String>()
+        val failures = mutableListOf<String>()
+
+        override fun order(mirrors: List<String>) = mirrors
+
+        override fun recordSuccess(mirror: String) {
+            successes.add(mirror)
+        }
+
+        override fun recordFailure(mirror: String) {
+            failures.add(mirror)
+        }
+    }
+
+    private class MirrorClient(private val response: suspend (String) -> String) : HttpClient {
+        override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
+            Result.success(response(url))
     }
 
     private fun singleMirrorConfig(http: HttpClient): ProxyWarpAutoConfig =

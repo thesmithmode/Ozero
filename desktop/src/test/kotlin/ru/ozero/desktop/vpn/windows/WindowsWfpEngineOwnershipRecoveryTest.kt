@@ -135,6 +135,110 @@ class WindowsWfpEngineOwnershipRecoveryTest {
         }
     }
 
+    @Test
+    fun `missing marker only allows recovery when no provider filters remain`() {
+        for (count in listOf(null, 0, 1)) {
+            val api = FakeApi().apply {
+                if (count != null) providerRecord = provider()
+                filtersFound = count ?: 0
+            }
+            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+                fun recover() = invokePrivate("recoverPreviousLease", engine) { _: WindowsEgressGuard.OwnedRoute ->
+                    error("No route should be recovered")
+                }
+                if (count == 1) {
+                    val failure = assertThrows(WindowsEgressGuardException::class.java) { recover() }
+                    assertTrue(failure.message.orEmpty().contains("without a recovery marker"))
+                } else {
+                    recover()
+                }
+            }
+            assertEquals(count != null, "FwpmFilterDestroyEnumHandle0" in api.calls)
+            assertFalse("FwpmFilterDeleteByKey0" in api.calls)
+        }
+    }
+
+    @Test
+    fun `incompatible persistent objects free the record before refusing ownership`() {
+        val foreign = WindowsEgressGuard.Guid.from(OTHER_PROVIDER)
+        retainedNativeMemory += foreign
+        val changes = listOf<WindowsEgressGuard.WfpSublayer.() -> Unit>(
+            { subLayerKey = foreign },
+            { providerKey = null },
+            { providerKey = foreign.pointer },
+            { flags = 0 },
+        )
+        for (change in changes) {
+            val api = FakeApi().apply { sublayerRecord = sublayer().apply(change).apply { write() } }
+            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+                assertThrows(WindowsEgressGuardException::class.java) { engine.sublayerExists() }
+            }
+            assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
+        }
+        val api = FakeApi().apply { providerRecord = provider().apply { providerKey = foreign; write() } }
+        WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+            assertThrows(WindowsEgressGuardException::class.java) { engine.providerExists() }
+        }
+        assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
+    }
+
+    @Test
+    fun `filter mutations cannot trigger partial deletion or leave borrowed records allocated`() {
+        val keys = listOf(FILTER_KEY_MARKER, FILTER_KEY)
+        val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), keys, emptyList())
+        val changes = listOf<WindowsEgressGuard.WfpFilter.() -> Unit>(
+            { filterKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+            { providerKey = null },
+            { subLayerKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+            { flags = 0 },
+        )
+        for (change in changes) {
+            val api = FakeApi().apply {
+                markerRecord = filter(FILTER_KEY_MARKER, record)
+                ownedFilter = filter(FILTER_KEY, record).apply(change).apply { write() }
+            }
+            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+                assertThrows(WindowsEgressGuardException::class.java) {
+                    engine.deleteFilters(keys.map { WindowsEgressGuard.Guid.from(it) })
+                }
+            }
+            assertEquals(2, api.calls.count { it == "FwpmFreeMemory0" })
+            assertFalse("FwpmTransactionBegin0" in api.calls)
+            assertFalse("FwpmFilterDeleteByKey0" in api.calls)
+        }
+    }
+
+    @Test
+    fun `missing marker fields and foreign sublayer fail before recovery`() {
+        val record = WindowsEgressGuard.RecoveryRecord(UUID.randomUUID(), listOf(FILTER_KEY_MARKER), emptyList())
+        val changes = listOf<WindowsEgressGuard.WfpFilter.() -> Unit>(
+            { providerKey = null },
+            { subLayerKey = WindowsEgressGuard.Guid.from(OTHER_PROVIDER) },
+            { displayData.description = null },
+        )
+        for (change in changes) {
+            val api = FakeApi().apply { markerRecord = filter(FILTER_KEY_MARKER, record).apply(change).apply { write() } }
+            WindowsEgressGuard.WfpEngine(api = api).use { engine ->
+                assertThrows(WindowsEgressGuardException::class.java) { engine.readMarker() }
+            }
+            assertEquals(1, api.calls.count { it == "FwpmFreeMemory0" })
+        }
+    }
+
+    @Test
+    fun `deletion checks the input count before deduplication and deletes each key once`() {
+        val key = WindowsEgressGuard.Guid.from(FILTER_KEY)
+        val api = FakeApi().apply { statuses["FwpmFilterDeleteByKey0"] = 0 }
+        WindowsEgressGuard.WfpEngine(dynamicSession = true, api = api).use { engine ->
+            assertThrows(IllegalArgumentException::class.java) { engine.deleteFilters(emptyList()) }
+            assertThrows(IllegalArgumentException::class.java) { engine.deleteFilters(List(1025) { key }) }
+            engine.deleteFilters(List(1024) { key })
+        }
+        assertEquals(1, api.calls.count { it == "FwpmFilterGetByKey0" })
+        assertEquals(1, api.calls.count { it == "FwpmFilterDeleteByKey0" })
+        assertEquals(1, api.calls.count { it == "FwpmTransactionCommit0" })
+    }
+
     private fun invokePrivate(name: String, engine: WindowsEgressGuard.WfpEngine, callback: Any? = null) {
         val params = if (callback == null) arrayOf(WindowsEgressGuard.WfpEngine::class.java)
         else arrayOf(WindowsEgressGuard.WfpEngine::class.java, Function1::class.java)
@@ -157,6 +261,7 @@ class WindowsWfpEngineOwnershipRecoveryTest {
     private class FakeApi : WindowsEgressGuard.WfpNativeApi {
         val calls = mutableListOf<String>()
         val statuses = mutableMapOf<String, Int>()
+        var filtersFound = 0
         var providerRecord: WindowsEgressGuard.WfpProvider? = null
         var sublayerRecord: WindowsEgressGuard.WfpSublayer? = null
         var markerRecord: WindowsEgressGuard.WfpFilter? = null
@@ -170,6 +275,8 @@ class WindowsWfpEngineOwnershipRecoveryTest {
             if (name == "FwpmProviderAdd0") addedProvider = args[1] as Pointer
             if (name == "FwpmSubLayerAdd0") addedSublayer = args[1] as Pointer
             when (name) {
+                "FwpmFilterCreateEnumHandle0" -> (args.last() as Memory).setPointer(0, Pointer.createConstant(0x5678))
+                "FwpmFilterEnum0" -> (args.last() as Memory).setInt(0, filtersFound)
                 "FwpmProviderGetByKey0" -> output(args.last(), providerRecord, FWP_PROVIDER_NOT_FOUND)
                 "FwpmSubLayerGetByKey0" -> output(args.last(), sublayerRecord, FWP_SUBLAYER_NOT_FOUND)
                 "FwpmFilterGetByKey0" -> {

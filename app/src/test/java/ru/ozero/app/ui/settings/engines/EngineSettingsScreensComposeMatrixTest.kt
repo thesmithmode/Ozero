@@ -69,7 +69,7 @@ class EngineSettingsScreensComposeMatrixTest {
         composeRule.onAllNodesWithTag("warp_generate_button").assertCountEquals(0)
         composeRule.onAllNodesWithTag("warp_import_button_empty").assertCountEquals(0)
         composeRule.onNodeWithTag("warp_cancel_button").assertIsDisplayed()
-        composeRule.onNodeWithText("2/4").assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "2/4")).assertIsDisplayed()
 
         val config = WarpConfig(
             privateKey = "private",
@@ -120,8 +120,8 @@ class EngineSettingsScreensComposeMatrixTest {
         refresh.assertIsNotEnabled()
         composeRule.runOnIdle { state.value = state.value.copy(isRefreshing = emptySet()) }
         composeRule.waitForIdle()
-        ping.performClick()
-        refresh.performClick()
+        ping.performScrollTo().performClick()
+        refresh.performScrollTo().performClick()
         verify { viewModel.onPing() }
         verify { viewModel.onRefresh() }
 

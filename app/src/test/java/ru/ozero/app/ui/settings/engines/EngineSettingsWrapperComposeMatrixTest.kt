@@ -5,15 +5,15 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.test.core.app.ApplicationProvider
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,7 +31,7 @@ import ru.ozero.engineurnetwork.UrnetworkWindowType
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w420dp-h1100dp")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class EngineSettingsWrapperComposeMatrixTest {
     @get:Rule
@@ -73,8 +73,8 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.runOnIdle { locationState.value = UrnetworkSettingsUiState.NotConnected }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(connectFirst).assertIsDisplayed()
-        composeRule.onNodeWithText(sharedTraffic).performScrollTo().performClick()
-        assert(sharedTrafficCalls.size == 1)
+        composeRule.onNodeWithText(sharedTraffic).performClick()
+        assertEquals(1, sharedTrafficCalls.size)
 
         composeRule.runOnIdle {
             locationState.value = UrnetworkSettingsUiState.Ready(
@@ -89,8 +89,8 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText(app.getString(R.string.urnetwork_location_best_available)).assertIsDisplayed()
         composeRule.onAllNodesWithText(connectFirst).assertCountEquals(0)
-        composeRule.onNodeWithText(sharedTraffic).performScrollTo().performClick()
-        assert(sharedTrafficCalls.size == 2)
+        composeRule.onNodeWithText(sharedTraffic).performClick()
+        assertEquals(2, sharedTrafficCalls.size)
 
         composeRule.runOnIdle { insufficientBalance.value = true }
         composeRule.waitForIdle()
@@ -98,15 +98,19 @@ class EngineSettingsWrapperComposeMatrixTest {
     }
 
     @Test
+    @Config(qualifiers = "w720dp-h1100dp")
     fun `singbox wrapper transitions through empty grouped error and add dialog states`() {
         val viewModel = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
         val state = MutableStateFlow(SingboxSettingsUiState())
         every { viewModel.state } returns state
+        val dialogRequests = mutableListOf<Boolean>()
         every { viewModel.onShowAddMenu(any()) } answers {
             state.value = state.value.copy(showAddMenu = firstArg())
         }
         every { viewModel.onAddGroupDialog(any()) } answers {
-            state.value = state.value.copy(showAddGroupDialog = firstArg())
+            val show = firstArg<Boolean>()
+            dialogRequests += show
+            if (!show) state.value = state.value.copy(showAddGroupDialog = false, addGroupError = null)
         }
         var advancedCalls = 0
         composeRule.setContent {
@@ -121,33 +125,36 @@ class EngineSettingsWrapperComposeMatrixTest {
         val app = ApplicationProvider.getApplicationContext<Application>()
         val addButton = composeRule.onNodeWithTag("singbox_add_button")
         composeRule.onNodeWithTag("singbox_ping_all_button").assertIsNotEnabled()
-        addButton.performClick()
+        addButton.assertIsDisplayed().performClick()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).performClick()
+        composeRule.onNodeWithText(app.getString(R.string.singbox_add_menu_subscription)).assertDoesNotExist()
+        composeRule.runOnIdle {
+            assertEquals(listOf(true), dialogRequests)
+            state.value = state.value.copy(showAddGroupDialog = dialogRequests.single())
+        }
         composeRule.onNodeWithTag("singbox_add_group_name").assertIsDisplayed()
 
         composeRule.runOnIdle {
-            state.value = state.value.copy(
-                showAddGroupDialog = true,
-                addGroupError = "invalid_url",
-            )
+            state.value = state.value.copy(addGroupError = "invalid_url")
         }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error_invalid_url)).assertIsDisplayed()
+        val invalidUrl = app.getString(R.string.singbox_refresh_error_invalid_url)
+        composeRule.onNodeWithText(invalidUrl).assertIsDisplayed()
         composeRule.onNodeWithText(app.getString(R.string.singbox_cancel)).performClick()
+        composeRule.onNodeWithTag("singbox_add_group_name").assertDoesNotExist()
+        assertEquals(listOf(true, false), dialogRequests)
         composeRule.runOnIdle {
             state.value = state.value.copy(
-                showAddGroupDialog = false,
                 addGroupError = null,
                 groups = listOf(SubscriptionGroup(id = 9, name = "Matrix group", lastRefreshErrorCode = "invalid_url")),
                 expandedGroupId = 9,
                 groupRefreshErrors = mapOf(9L to "invalid_url"),
             )
         }
-        composeRule.waitForIdle()
         composeRule.onNodeWithText("Matrix group").assertIsDisplayed()
-        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error_invalid_url)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.singbox_group_status_error, invalidUrl)).assertIsDisplayed()
+        composeRule.onNodeWithText(app.getString(R.string.singbox_refresh_error, invalidUrl)).assertIsDisplayed()
         composeRule.onNodeWithTag("singbox_advanced_settings_button").performClick()
-        assert(advancedCalls == 1)
+        assertEquals(1, advancedCalls)
     }
 }

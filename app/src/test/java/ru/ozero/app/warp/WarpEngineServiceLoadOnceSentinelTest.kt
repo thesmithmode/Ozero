@@ -71,7 +71,8 @@ class WarpEngineServiceLoadOnceSentinelTest {
             "Stop WARP foreground не должен удалять основной VPN notification с traffic stats.",
         )
         assertTrue(
-            lifecycleSource.contains("if (!runCatching(startSession).getOrDefault(false)) stopSelf(null)"),
+            lifecycleSource.contains("val started = try") &&
+                lifecycleSource.contains("if (!started) stopSelf(null)"),
             "Если startForeground rejected, service обязан self-stop, иначе Android O+ убьёт его по FGS timeout.",
         )
     }

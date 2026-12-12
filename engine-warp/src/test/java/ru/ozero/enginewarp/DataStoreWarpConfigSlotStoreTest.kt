@@ -2,6 +2,7 @@ package ru.ozero.enginewarp
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.emptyPreferences
 import androidx.datastore.preferences.core.stringPreferencesKey
@@ -515,6 +516,132 @@ class DataStoreWarpConfigSlotStoreTest {
         val store = DataStoreWarpConfigSlotStore(ds, DataStoreWarpConfigStore(FakePreferencesDataStore()))
 
         assertEquals(AwgParams.VANILLA, store.slots().first().single().config.awgParams)
+    }
+
+    @Test
+    fun `replaceAll restores encrypted extended profiles and preserves every payload during activation`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigSlotStore(ds, DataStoreWarpConfigStore(FakePreferencesDataStore()))
+        val extended = sample.copy(
+            privateKey = "private-material",
+            doHProvider = DoHProvider.GOOGLE_8844,
+            awgParams = AwgParams(
+                payloadHexI1 = "<b 0x01>",
+                payloadHexI2 = "<b 0x02>",
+                payloadHexI3 = "<b 0x03>",
+                payloadHexI4 = "<b 0x04>",
+                payloadHexI5 = "<b 0x05>",
+            ),
+        )
+        val profiles = listOf(
+            WarpConfigSlot("a", "Default", sample, true),
+            WarpConfigSlot("b", "Custom", extended, false, "raw-material", listOf("192.0.2.1:500")),
+        )
+
+        store.replaceAll(profiles)
+        assertEquals(profiles, store.slots().first())
+        store.setActive("b")
+        assertEquals(extended, store.activeConfig().first())
+        assertEquals(profiles.last().copy(isActive = true), store.activeSlot().first())
+        val serialized = assertNotNull(ds.data.first()[stringPreferencesKey("warp_slots_json")])
+        assertFalse(serialized.contains("private-material"))
+        assertFalse(serialized.contains("raw-material"))
+        store.replaceAll(emptyList())
+        assertNull(store.activeConfig().first())
+        assertNull(store.activeSlot().first())
+    }
+
+    @Test
+    fun `migration keeps custom injected parameters differing by any individual field`() = runTest {
+        val legacy = AwgParams(
+            underloadPacketJunkSize = 19,
+            payloadPacketJunkSize = 20,
+            payloadPacketSizeCount1 = 28,
+            payloadPacketSizeCount2 = 29,
+            payloadPacketSizeCount3 = 10,
+        )
+        val variants = listOf(
+            legacy.copy(underloadPacketJunkSize = 18),
+            legacy.copy(payloadPacketJunkSize = 21),
+            legacy.copy(payloadPacketSizeCount1 = 27),
+            legacy.copy(payloadHexI1 = "<b 0x01>"),
+            legacy.copy(payloadPacketSizeCount2 = 30),
+            legacy.copy(payloadHexI2 = "<b 0x02>"),
+            legacy.copy(payloadPacketSizeCount3 = 11),
+            legacy.copy(payloadHexI5 = "<b 0x05>"),
+        )
+        val store = newStore()
+        val slots = variants.mapIndexed { index, params ->
+            WarpConfigSlot("slot-$index", "Profile", sample.copy(awgParams = params), index == 0)
+        }
+
+        store.replaceAll(slots)
+        assertEquals(slots, store.slots().first())
+        store.delete("slot-0")
+        assertEquals(listOf("slot-1"), store.slots().first().filter { it.isActive }.map { it.id })
+        assertEquals(variants.drop(1), store.slots().first().map { it.config.awgParams })
+    }
+
+    @Test
+    fun `blank and unknown providers fall back without overwriting explicit vanilla parameters`() = runTest {
+        val ds = FakePreferencesDataStore()
+        val store = DataStoreWarpConfigSlotStore(ds, DataStoreWarpConfigStore(FakePreferencesDataStore()))
+        val providers = listOf(" ", "unknown", "SYSTEM", "GOOGLE_8888")
+        val params = listOf(" Jmin = 0", "JMAX=0", "jc = 0", "DNS = 192.0.2.2")
+        val slots = JSONArray()
+        providers.forEachIndexed { index, provider ->
+            slots.put(JSONObject(buildValidSlotJson("slot-$index", "Profile", provider)).put("rawIni", params[index]))
+        }
+        ds.edit { it[stringPreferencesKey("warp_slots_json")] = slots.toString() }
+
+        val restored = store.slots().first()
+        assertEquals(
+            listOf(WarpConfig.DEFAULT_DOH_PROVIDER, WarpConfig.DEFAULT_DOH_PROVIDER, DoHProvider.SYSTEM, DoHProvider.GOOGLE_8888),
+            restored.map { it.config.doHProvider },
+        )
+        assertEquals(listOf(AwgParams.VANILLA, AwgParams.VANILLA, AwgParams.VANILLA, AwgParams()), restored.map { it.config.awgParams })
+        assertEquals(params, restored.map { it.rawIniOverride })
+    }
+
+    @Test
+    fun `mutations without stored slots do not manufacture a profile and last deletion permits fresh activation`() = runTest {
+        for (mutate in listOf<suspend (DataStoreWarpConfigSlotStore) -> Unit>(
+            { it.rename("absent", "Renamed") },
+            { it.updateSlot("absent", "Updated", sample) },
+            { it.setActive("absent") },
+            { it.delete("absent") },
+        )) {
+            val store = newStore()
+            mutate(store)
+            assertTrue(store.slots().first().isEmpty())
+            val first = store.addSlot("First", sample, rawIni = "")
+            assertNull(store.activeSlot().first()?.rawIniOverride)
+            store.delete(first)
+            assertNull(store.activeSlot().first())
+            val second = store.addSlot("Second", sample)
+            assertEquals(second, store.activeSlot().first()?.id)
+        }
+    }
+
+    @Test
+    fun `migration respects completion by a second writer during legacy lookup`() = runTest {
+        val destination = FakePreferencesDataStore()
+        val source = buildLegacyDataStore(sample)
+        val marker = booleanPreferencesKey("warp_slots_migration_done")
+        val racingSource = object : DataStore<Preferences> by source {
+            override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences {
+                destination.edit { it[marker] = true }
+                return source.updateData(transform)
+            }
+        }
+        val store = DataStoreWarpConfigSlotStore(destination, DataStoreWarpConfigStore(racingSource))
+
+        store.migrateIfNeeded()
+
+        assertTrue(store.slots().first().isEmpty())
+        assertEquals(true, destination.data.first()[marker])
+        store.clear()
+        assertNull(destination.data.first()[marker])
     }
 
     private fun buildValidSlotJson(

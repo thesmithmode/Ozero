@@ -32,4 +32,7 @@ dependencies {
     testImplementation(libs.datastore.preferences.core)
     testImplementation(libs.json)
     testImplementation(libs.okhttp.mockwebserver)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.junit4)
+    testRuntimeOnly(libs.junit.vintage.engine)
 }

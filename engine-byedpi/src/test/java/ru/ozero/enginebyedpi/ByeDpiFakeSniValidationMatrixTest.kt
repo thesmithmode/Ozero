@@ -15,6 +15,7 @@ class ByeDpiFakeSniValidationMatrixTest {
         assertEquals(253, longest.length)
         assertIncludesFakeSni(longest)
         assertIncludesFakeSni(longestLabel)
+        assertIncludesFakeSni("A0-z9.Example")
     }
 
     @Test

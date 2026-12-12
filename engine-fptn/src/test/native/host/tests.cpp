@@ -240,6 +240,67 @@ void testSockets() {
   }
 }
 
+void testUnavailableCallbacks() {
+  const auto opens = env.opens;
+  const auto fd = env.socket_fd;
+  for (std::string fault : {"vm", "class", "onOpenImpl"}) {
+    auto handle = socketHandle("");
+    assert(transport::started.try_acquire_for(3s));
+    auto& config = transport::config.common;
+    env.fail = fault;
+    if (fault == "vm") vm.status = -1;
+    config.on_connected_callback();
+    vm.status = JNI_OK;
+    env.fail = "onSocketOpenedImpl";
+    config.on_socket_opened_callback(77);
+    env.fail.clear();
+    config.on_connected_callback();
+    assert(env.opens == opens && env.socket_fd == fd);
+    assert(!env.locals && !env.pending);
+    WS(Destroy)(&env, nullptr, handle);
+    assert(!env.weak);
+  }
+}
+
+void testRestartAndPendingSend() {
+  auto handle = socketHandle("");
+  assert(transport::started.try_acquire_for(3s));
+  Object packet;
+  packet.bytes.resize(20);
+  packet.bytes.front() = 0x45;
+  packet.bytes[3] = 20;
+  transport::sent.clear();
+  transport::ready = false;
+  assert(!WS(IsStarted)(&env, nullptr, handle));
+  assert(!WS(Send)(&env, nullptr, handle, &packet, 20));
+  assert(transport::sent.empty());
+  assert(WS(Stop)(&env, nullptr, handle));
+  transport::ready = true;
+  assert(WS(Run)(&env, nullptr, handle));
+  assert(transport::started.try_acquire_for(3s));
+  assert(WS(IsStarted)(&env, nullptr, handle));
+  assert(WS(Send)(&env, nullptr, handle, &packet, 20));
+  assert(transport::sent.size() == 20);
+  const auto opens = env.opens;
+  transport::config.common.on_connected_callback();
+  assert(env.opens == opens + 1 && !env.pending);
+  WS(Destroy)(&env, nullptr, handle);
+}
+
+void testFactoryFailures() {
+  transport::fail_factory = true;
+  for (auto strategy : {"default", "dual-rolling-tunnel", "triple-rolling-tunnel",
+                        "browser-mimicry"}) {
+    const auto attempts = transport::attempts;
+    auto handle = socketHandle(strategy);
+    assert(env.failed.try_acquire_for(3s));
+    assert(!WS(IsStarted)(&env, nullptr, handle));
+    WS(Destroy)(&env, nullptr, handle);
+    assert(transport::attempts == attempts && !env.weak && !env.locals);
+  }
+  transport::fail_factory = false;
+}
+
 void testFailures() {
   Object invalid{"invalid"};
   auto handle = socketHandle("", &invalid);
@@ -265,6 +326,9 @@ int main() {
   testHttp();
   testSni();
   testSockets();
+  testUnavailableCallbacks();
+  testRestartAndPendingSend();
+  testFactoryFailures();
   testFailures();
   assert(fptn::logger::initializations == 1);
   assert(!env.locals && !env.globals && !env.weak && !env.borrowed && !env.pending);

@@ -67,6 +67,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                 openUrnetworkSettings(settingsScroll)
                 onNodeWithText("Условия ещё не подтверждены.").assertIsDisplayed()
                 onNodeWithText("Просмотреть и принять").performSemanticsAction(SemanticsActions.OnClick)
+                settle()
                 onNodeWithText("Условия URnetwork").assertIsDisplayed()
 
                 Files.move(settingsFile, displacedSettingsFile)
@@ -74,6 +75,7 @@ class DesktopAppUrnetworkTermsPersistenceTest {
                     Files.createDirectory(settingsFile)
                     Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
                     onNodeWithTag("urnetwork_accept_terms").performSemanticsAction(SemanticsActions.OnClick)
+                    settle()
                     onNodeWithText("Не удалось сохранить подтверждение условий.").assertIsDisplayed()
                     onNodeWithText("Условия URnetwork").assertIsDisplayed()
                     assertFalse(DesktopPreferencesStore(displacedSettingsFile).load().urNetworkTermsAccepted)

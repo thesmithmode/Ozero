@@ -123,7 +123,8 @@ enum class ConnectionStrategy { kSingleRollingTunnel, kDualRollingTunnel,
 inline ConnectionStrategy selected;
 inline https::ConnectionConfig config;
 inline std::binary_semaphore started{0};
-inline bool retry = false;
+inline bool retry = false, ready = true;
+inline bool fail_factory = false;
 inline int attempts = 0, send_error = 0;
 inline common::network::IPPacketData sent;
 struct Connection {
@@ -141,7 +142,7 @@ struct Connection {
     stopped = true;
     stopped.notify_all();
   }
-  bool IsStarted() const { return !stopped; }
+  bool IsStarted() const { return ready && !stopped; }
   void Send(std::shared_ptr<common::network::IPPacket> packet) {
     if (send_error == 1) throw std::runtime_error("send");
     if (send_error == 2) throw 2;
@@ -153,6 +154,7 @@ template<ConnectionStrategy strategy>
 struct Factory {
   static StrategyConnectionPtr Create(std::string credential, https::ConnectionConfig input) {
     assert(credential == "fixture");
+    if (fail_factory) throw std::runtime_error("factory");
     selected = strategy;
     config = std::move(input);
     return std::make_shared<Connection>();

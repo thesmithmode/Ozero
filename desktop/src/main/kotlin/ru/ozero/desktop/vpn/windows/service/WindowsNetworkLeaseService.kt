@@ -72,6 +72,8 @@ internal enum class WindowsWarpStartupStage(val code: String, val responseCode: 
     ROUTE_ACTIVATION_JOURNALED("WARP_START_ROUTE_ACTIVATION_JOURNALED"),
     WARP_ACTIVATION_JOURNAL_STARTED("WARP_START_WARP_ACTIVATION_JOURNAL_STARTED"),
     WARP_ACTIVATION_JOURNALED("WARP_START_WARP_ACTIVATION_JOURNALED"),
+    HANDSHAKE_CONFIRMED("WARP_START_HANDSHAKE_CONFIRMED"),
+    HANDSHAKE_UNVERIFIED("WARP_START_HANDSHAKE_UNVERIFIED"),
     LEASE_PUBLISH_STARTED("WARP_START_LEASE_PUBLISH_STARTED"),
     LEASE_PUBLISHED("WARP_START_LEASE_PUBLISHED"),
     FAILED_PLAN_VALIDATION("WARP_START_FAILED_PLAN_VALIDATION", 10),
@@ -102,6 +104,7 @@ internal enum class WindowsWarpStartupStage(val code: String, val responseCode: 
 internal interface WindowsWarpTunnelBackend {
     fun validateAndBuildPlan(configIni: String, tunnelName: String, bypassLan: Boolean, egressOnly: Boolean): RoutePlan
     fun install(configIni: String, tunnelName: String): AutoCloseable
+    fun awaitHandshake(tunnelName: String, installedAt: Long): Boolean? = null
 
     /** Idempotently removes only the tunnel whose name and runtime directory are service generated. */
     fun recover(tunnelName: String)
@@ -287,6 +290,7 @@ internal class WindowsNetworkLeaseService(
 
             failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
             report(WindowsWarpStartupStage.TUNNEL_INSTALL_STARTED)
+            val installedAt = System.currentTimeMillis() / 1000
             attempt.tunnel = backend.install(configIni, tunnelName)
             report(WindowsWarpStartupStage.TUNNEL_INSTALLED)
             if (!egressOnly) {
@@ -307,6 +311,13 @@ internal class WindowsNetworkLeaseService(
                 report(WindowsWarpStartupStage.ROUTE_ACTIVATION_JOURNALED)
             }
 
+            failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
+            backend.awaitHandshake(tunnelName, installedAt)?.let { confirmed ->
+                report(
+                    if (confirmed) WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
+                    else WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED,
+                )
+            }
             failureStage = WindowsWarpStartupStage.FAILED_WARP_ACTIVATION_JOURNAL
             report(WindowsWarpStartupStage.WARP_ACTIVATION_JOURNAL_STARTED)
             tunnelJournal.markWarpActive(leaseId)

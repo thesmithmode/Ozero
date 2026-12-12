@@ -16,6 +16,43 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopLogEntryRowTest {
     @Test
+    fun `narrow warning keeps bounded component and full level visible before the message`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(296.dp)) {
+                    DesktopLogEntryRow(
+                        "2026-12-06T14:00:00Z", "Linux helper broker", DesktopLogStore.Level.WARN, "retrying",
+                    )
+                }
+            }
+        }
+
+        fun bounds(text: String) = onNodeWithText(text).assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val component = bounds("Linux helper")
+        onNodeWithText("Linux helper broker").assertDoesNotExist()
+        val warning = bounds("Предупреждение")
+        val message = bounds("retrying")
+        assertTrue(warning.top >= component.bottom)
+        assertTrue(message.top >= warning.bottom)
+    }
+
+    @Test
+    fun `wide log row aligns the message with its metadata`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(640.dp)) {
+                    DesktopLogEntryRow("2026-12-06T14:00:00Z", "Desktop", DesktopLogStore.Level.INFO, "connected")
+                }
+            }
+        }
+
+        val component = onNodeWithText("Desktop").fetchSemanticsNode().boundsInRoot
+        val message = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG).fetchSemanticsNode().boundsInRoot
+        assertTrue(message.left > component.right)
+        assertTrue(message.top == component.top)
+    }
+
+    @Test
     fun `log message wraps below metadata at narrow window width`() = runComposeUiTest {
         val message = (1..24).joinToString(" ") { "diagnostic-message-$it" }
         setContent {

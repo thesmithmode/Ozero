@@ -11,12 +11,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
@@ -30,11 +35,12 @@ fun DesktopAutoModeSettingsScreen(
     proxyChainEnabled: Boolean,
     onProxyChainEnabledChange: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
+    urNetworkTermsAccepted: Boolean = false,
+    onEnableUrNetworkAuto: (() -> Boolean)? = null,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         if (manualEngineId != null) {
             item {
@@ -47,19 +53,25 @@ fun DesktopAutoModeSettingsScreen(
                 )
             }
         }
+        val urIndex = priority.indexOf(DesktopEngineOption.URNETWORK.name)
+        val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+        if (warpIndex >= 0 && onEnableUrNetworkAuto != null) {
+            item {
+                UrnetworkAutoFallback(
+                    inPriority = urIndex >= 0,
+                    afterWarp = urIndex > warpIndex,
+                    autoSelected = manualEngineId == null,
+                    termsAccepted = urNetworkTermsAccepted,
+                    enableAuto = onEnableUrNetworkAuto,
+                )
+            }
+        }
         item {
             Column(
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalArrangement = Arrangement.spacedBy(4.dp),
             ) {
                 Text(
-                    text = "Порядок Auto-режима",
-                    style = MaterialTheme.typography.titleMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-                )
-                Text(
-                    text = "В Auto-режиме используются доступные движки в этом порядке.",
+                    text = "Ozero пробует движки в этом порядке. Первый рабочий — активен.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
@@ -103,6 +115,57 @@ fun DesktopAutoModeSettingsScreen(
                         "локальный SOCKS ByeDPI.",
                     style = MaterialTheme.typography.bodySmall,
                 )
+            }
+        }
+    }
+}
+
+@Composable
+private fun UrnetworkAutoFallback(
+    inPriority: Boolean,
+    afterWarp: Boolean,
+    autoSelected: Boolean,
+    termsAccepted: Boolean,
+    enableAuto: () -> Boolean,
+) {
+    var showTerms by remember { mutableStateOf(false) }
+    var saveFailed by remember { mutableStateOf(false) }
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        Text("URnetwork как резерв для WARP", style = MaterialTheme.typography.titleMedium)
+        Text(
+            when {
+                !inPriority -> "При добавлении URnetwork включится режим Авто " +
+                    "для следующего подключения. Порядок остальных движков сохранится."
+                !afterWarp -> "Чтобы сначала пробовать WARP, переместите его выше URnetwork в списке."
+                !termsAccepted -> "Без согласия с условиями Auto пропускает URnetwork. " +
+                    "После принятия условий для следующего подключения будет выбран режим Авто. " +
+                    "Доступность зависит от сети."
+                !autoSelected -> "Условия приняты. Выберите Авто для следующего подключения."
+                else -> "Если WARP не запустится и завершит очистку, Авто сможет попробовать URnetwork " +
+                    "в порядке списка. Доступность зависит от сети."
+            },
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (!inPriority || (afterWarp && (!termsAccepted || !autoSelected))) {
+            Button(
+                onClick = {
+                    if (termsAccepted) saveFailed = !enableAuto() else showTerms = true
+                },
+            ) {
+                Text(
+                    when {
+                        !inPriority -> "Добавить URnetwork после WARP"
+                        termsAccepted -> "Выбрать Авто"
+                        else -> "Условия URnetwork и выбор Авто"
+                    },
+                )
+            }
+            if (saveFailed) Text("Не удалось сохранить режим Авто.", color = MaterialTheme.colorScheme.error)
+            if (showTerms && !termsAccepted) {
+                UrnetworkTermsDialog(enableAuto, onDismiss = { showTerms = false })
             }
         }
     }

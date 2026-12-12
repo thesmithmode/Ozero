@@ -1009,6 +1009,117 @@ class WarpRoutedSocksServerTest {
         }
     }
 
+    @Test
+    fun `UDP refuses an unrelated client address or hostname before allocating a relay`() {
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { error("unexpected lookup") },
+        ).use { server ->
+            val endpoint = server.start()
+            for (request in listOf(
+                connectDomainRequest("peer.example", 1234),
+                connectRequest(InetAddress.getByName("192.0.2.1"), 1234),
+                byteArrayOf(5, 1, 0, 4) + InetAddress.getByName("2001:db8::1").address + byteArrayOf(1, 2),
+            )) {
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 3_000
+                    val input = DataInputStream(client.getInputStream())
+                    handshake(input, client.getOutputStream(), endpoint)
+                    client.getOutputStream().write(request.apply { this[1] = 3 })
+                    assertArrayEquals(byteArrayOf(5, 8, 0, 1) + ByteArray(6), input.readNBytes(10))
+                    assertEquals(-1, input.read())
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `UDP preserves original domain framing and releases relay when control sends data`() {
+        val loopback = InetAddress.getByName("127.0.0.1")
+        val resolved = AtomicReference<String>()
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { host ->
+                resolved.set(host)
+                arrayOf(InetAddress.getByName("::1"), loopback)
+            },
+            destinationAllowed = { it.isLoopbackAddress },
+        ).use { server ->
+            val endpoint = server.start()
+            DatagramSocket(0, loopback).use { upstream ->
+                upstream.soTimeout = 3_000
+                DatagramSocket(0, loopback).use { source ->
+                    source.soTimeout = 3_000
+                    Socket(endpoint.host, endpoint.port).use { client ->
+                        client.soTimeout = 3_000
+                        val input = DataInputStream(client.getInputStream())
+                        val output = client.getOutputStream()
+                        handshake(input, output, endpoint)
+                        output.write(connectRequest(source.localPort).apply { this[1] = 3 })
+                        assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1), input.readNBytes(8))
+                        val relay = InetSocketAddress(loopback, input.readUnsignedShort())
+                        val header = connectDomainRequest("Relay.Example", upstream.localPort).apply {
+                            this[0] = 0
+                            this[1] = 0
+                        }
+                        val frame = header + byteArrayOf(12, 34)
+                        source.send(DatagramPacket(frame, frame.size, relay))
+                        val request = DatagramPacket(ByteArray(128), 128)
+                        upstream.receive(request)
+                        assertArrayEquals(byteArrayOf(12, 34), request.data.copyOf(request.length))
+                        assertEquals("relay.example", resolved.get())
+                        upstream.send(DatagramPacket(byteArrayOf(56), 1, request.socketAddress))
+                        val response = DatagramPacket(ByteArray(128), 128)
+                        source.receive(response)
+                        assertArrayEquals(header + byteArrayOf(56), response.data.copyOf(response.length))
+                        output.write(1)
+                        assertEquals(-1, input.read())
+                        DatagramSocket(relay).use { assertEquals(relay.port, it.localPort) }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `idle TCP relay resumes traffic then fails closed on a route probe exception`() {
+        val active = AtomicBoolean(true)
+        val loopback = InetAddress.getByName("127.0.0.1")
+        WarpRoutedSocksServer(
+            routeActive = {
+                check(active.get())
+                true
+            },
+            destinationAllowed = { it.isLoopbackAddress },
+        ).use { server ->
+            val endpoint = server.start()
+            ServerSocket(0, 1, loopback).use { target ->
+                target.soTimeout = 3_000
+                Socket(endpoint.host, endpoint.port).use { client ->
+                    client.soTimeout = 3_000
+                    val input = DataInputStream(client.getInputStream())
+                    val output = client.getOutputStream()
+                    handshake(input, output, endpoint)
+                    output.write(connectRequest(target.localPort))
+                    assertEquals(0, input.readNBytes(10)[1].toInt())
+                    target.accept().use { upstream ->
+                        upstream.soTimeout = 3_000
+                        client.soTimeout = 700
+                        assertThrows(java.net.SocketTimeoutException::class.java) { input.read() }
+                        client.soTimeout = 3_000
+                        output.write(11)
+                        assertEquals(11, upstream.getInputStream().read())
+                        upstream.getOutputStream().write(22)
+                        assertEquals(22, input.read())
+                        active.set(false)
+                        assertEquals(-1, input.read())
+                        assertEquals(-1, upstream.getInputStream().read())
+                    }
+                }
+            }
+        }
+    }
+
     private fun handshake(input: DataInputStream, output: java.io.OutputStream, endpoint: WarpRoutedSocksEndpoint) {
         output.write(byteArrayOf(5, 1, 2))
         output.flush()

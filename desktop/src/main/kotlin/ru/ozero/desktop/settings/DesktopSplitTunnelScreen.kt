@@ -17,6 +17,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
@@ -77,26 +78,17 @@ internal fun DesktopSplitTunnelScreen(
     Column(
         modifier = modifier.fillMaxSize()
             .verticalScroll(scrollState)
-            .testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG)
-            .padding(horizontal = 20.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
+            .testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
     ) {
-        Text(
-            text = "Режимы разделения трафика",
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = OzeroDesktopPalette.Text,
-        )
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Text(
-            text = DesktopSplitTunnelSupport.modes
-                .firstOrNull { it.preference == selectedMode }?.option?.description.orEmpty(),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 12.dp)
-                .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
-            style = MaterialTheme.typography.bodyLarge,
-            color = OzeroDesktopPalette.Text.copy(alpha = 0.75f),
-        )
+        error?.let {
+            Text(
+                text = it,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                color = MaterialTheme.colorScheme.error,
+            )
+        }
         SplitTunnelContent(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp, max = 72.dp),
+            modifier = Modifier.fillMaxWidth(),
             options = DesktopSplitTunnelSupport.modes.map { it.option },
             selectedModeId = DesktopSplitTunnelSupport.modes
                 .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
@@ -123,104 +115,118 @@ internal fun DesktopSplitTunnelScreen(
             modePresentation = RoutingModePresentation.Segmented,
             showSelectedModeDescription = false,
         )
-        routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         Text(
-            "Группы идут по приоритету: первое совпадение выполняет отдельное действие группы. Итоговое действие применяется последним.",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
+            text = DesktopSplitTunnelSupport.modes
+                .firstOrNull { it.preference == selectedMode }?.option?.description.orEmpty(),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
+                .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
+            style = MaterialTheme.typography.bodyLarge,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+            textAlign = TextAlign.Center,
         )
-        Text(
-            "Условия внутри AND-группы должны выполниться все; OR-группа срабатывает по любому указанному типу условия. Значения одного типа объединяются через OR.",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
-        routingPolicy.rules.forEach { rule ->
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text(
-                    text = "${rule.id}:",
-                    modifier = Modifier.weight(1f).padding(top = 12.dp),
-                    style = MaterialTheme.typography.bodySmall,
-                )
-                TextButton(onClick = {
-                    onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ALL))
-                }) {
+        Column(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+            Text(
+                "Группы идут по приоритету: первое совпадение выполняет отдельное действие группы. Итоговое действие применяется последним.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            Text(
+                "Условия внутри AND-группы должны выполниться все; OR-группа срабатывает по любому указанному типу условия. Значения одного типа объединяются через OR.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            routingPolicy.rules.forEach { rule ->
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(
-                        "AND",
-                        fontWeight = if (routingMatchModes[rule.id] != DesktopRoutingMatchMode.ANY) {
-                            FontWeight.Bold
-                        } else {
-                            FontWeight.Normal
-                        },
+                        text = "${rule.id}:",
+                        modifier = Modifier.weight(1f).padding(top = 12.dp),
+                        style = MaterialTheme.typography.bodySmall,
                     )
-                }
-                TextButton(onClick = {
-                    onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ANY))
-                }) {
-                    Text(
-                        "OR",
-                        fontWeight = if (routingMatchModes[rule.id] == DesktopRoutingMatchMode.ANY) {
-                            FontWeight.Bold
-                        } else {
-                            FontWeight.Normal
-                        },
-                    )
+                    TextButton(onClick = {
+                        onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ALL))
+                    }) {
+                        Text(
+                            "AND",
+                            fontWeight = if (routingMatchModes[rule.id] != DesktopRoutingMatchMode.ANY) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                        )
+                    }
+                    TextButton(onClick = {
+                        onRoutingMatchModesChange(routingMatchModes + (rule.id to DesktopRoutingMatchMode.ANY))
+                    }) {
+                        Text(
+                            "OR",
+                            fontWeight = if (routingMatchModes[rule.id] == DesktopRoutingMatchMode.ANY) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                        )
+                    }
                 }
             }
+            Text(
+                "Linux: маршрутизация выполняется sing-box policy router. Если движок не предоставляет поддерживаемый SOCKS/Bridge target или правило нельзя собрать, подключение завершится ошибкой; прямой fallback не используется.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            RoutingPolicyEditorContent(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 420.dp),
+                policy = routingPolicy,
+                engineOptions = availableEngineIds.distinct().map { id ->
+                    RoutingEngineOption(
+                        id,
+                        when (id) {
+                            "singbox" -> "Sing-box"
+                            "opera" -> "Opera"
+                            "masque" -> "MASQUE"
+                            "masterdns" -> "MasterDNS"
+                            "warp" -> "WARP"
+                            "fptn" -> "FPTN"
+                            "urnetwork" -> "URnetwork"
+                            "byedpi-singbox" -> "ByeDPI → Sing-box"
+                            else -> id
+                        }
+                    )
+                },
+                labels = RoutingPolicyEditorLabels(
+                    title = "Группы маршрутизации",
+                    defaultAction = "Итоговое действие (final)",
+                    priority = "Приоритет",
+                    enabled = "Включено",
+                    processNames = "Имена процессов, по одному в строке",
+                    processPaths = "Пути процессов, по одному в строке",
+                    domains = "Домены, по одному в строке",
+                    domainSuffixes = "Суффиксы доменов, по одному в строке",
+                    ipCidrs = "IP-адреса или CIDR, по одному в строке",
+                    engine = "Движок",
+                    direct = "Напрямую",
+                    block = "Блокировать",
+                    activeEngine = "Активный движок",
+                    addRule = "Добавить правило",
+                    removeRule = "Удалить",
+                    noRules = "Правил маршрутизации пока нет",
+                    import = "Импортировать",
+                    export = "Экспортировать",
+                    importJsonHint = "Вставьте JSON политики маршрутизации",
+                    applyImport = "Применить импорт",
+                ),
+                onPolicyChange = onRoutingPolicyChange,
+                onImportJson = onImportRoutingPolicy,
+                onExport = onExportRoutingPolicy,
+            )
+            Text(
+                "Сохранённые изменения правил применятся при следующем подключении.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
-        Text(
-            "Linux: маршрутизация выполняется sing-box policy router. Если движок не предоставляет поддерживаемый SOCKS/Bridge target или правило нельзя собрать, подключение завершится ошибкой; прямой fallback не используется.",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
-        RoutingPolicyEditorContent(
-            modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 420.dp),
-            policy = routingPolicy,
-            engineOptions = availableEngineIds.distinct().map { id ->
-                RoutingEngineOption(
-                    id,
-                    when (id) {
-                        "singbox" -> "Sing-box"
-                        "opera" -> "Opera"
-                        "masque" -> "MASQUE"
-                        "masterdns" -> "MasterDNS"
-                        "warp" -> "WARP"
-                        "fptn" -> "FPTN"
-                        "urnetwork" -> "URnetwork"
-                        "byedpi-singbox" -> "ByeDPI → Sing-box"
-                        else -> id
-                    }
-                )
-            },
-            labels = RoutingPolicyEditorLabels(
-                title = "Группы маршрутизации",
-                defaultAction = "Итоговое действие (final)",
-                priority = "Приоритет",
-                enabled = "Включено",
-                processNames = "Имена процессов, по одному в строке",
-                processPaths = "Пути процессов, по одному в строке",
-                domains = "Домены, по одному в строке",
-                domainSuffixes = "Суффиксы доменов, по одному в строке",
-                ipCidrs = "IP-адреса или CIDR, по одному в строке",
-                engine = "Движок",
-                direct = "Напрямую",
-                block = "Блокировать",
-                activeEngine = "Активный движок",
-                addRule = "Добавить правило",
-                removeRule = "Удалить",
-                noRules = "Правил маршрутизации пока нет",
-                import = "Импортировать",
-                export = "Экспортировать",
-                importJsonHint = "Вставьте JSON политики маршрутизации",
-                applyImport = "Применить импорт",
-            ),
-            onPolicyChange = onRoutingPolicyChange,
-            onImportJson = onImportRoutingPolicy,
-            onExport = onExportRoutingPolicy,
-        )
-        Text(
-            "Сохранённые изменения правил применятся при следующем подключении.",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text2,
-        )
     }
 }
