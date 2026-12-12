@@ -5,12 +5,18 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.nio.file.Files
+import java.nio.file.Path
+import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol.Request
 import java.util.UUID
 
 private typealias WarpStartHandler =
@@ -137,6 +143,124 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(), pipeIoOverride = io)
             .serveOnePipe(OperationsFake(), journal)
         assertEquals(listOf("discover"), events)
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["invalid", "denied", "unexpected"])
+    fun `specific WARP journal checkpoints survive cleanup and never leak to the next request`(
+        failure: String,
+        @TempDir root: Path,
+    ) {
+        val stages = WindowsWarpStartupStage.entries.filter { it.responseCode != 0 }
+        val lease = UUID.randomUUID()
+        val requests = stages.map { Request.StartWarp(UUID.randomUUID(), lease, it.name, false, true) } +
+            Request.StartWarp(UUID.randomUUID(), lease, "unstaged", false, true)
+        val operations = OperationsFake().apply {
+            onStartWarp = { _, _, config, _, _, report ->
+                report(WindowsWarpStartupStage.PLAN_VALIDATION_STARTED)
+                if (config != "unstaged") {
+                    val stage = WindowsWarpStartupStage.valueOf(config)
+                    report(stage)
+                    if (stage.responseCode >= 15) report(WindowsWarpStartupStage.FAILED_PENDING_JOURNAL)
+                    report(WindowsWarpStartupStage.FAILURE_CLEANUP_COMPLETE)
+                }
+                when (failure) {
+                    "invalid" -> throw IllegalArgumentException()
+                    "denied" -> throw SecurityException()
+                    else -> error("startup")
+                }
+            }
+        }
+
+        val responses = serve(root, operations, requests)
+
+        assertEquals(requests.map { it.requestId }, responses.map { it.requestId })
+        assertTrue(responses.none { it.ok })
+        val genericCode = if (failure == "unexpected") 1 else 2
+        assertEquals(stages.map { it.responseCode } + genericCode, responses.map { it.errorCode })
+        assertEquals(List(requests.size) { "startWarp" }, operations.calls)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `successful service dispatch isolates interface process and policy response fields`(
+        ipv6: Boolean,
+        @TempDir root: Path,
+    ) {
+        val lease = UUID.randomUUID()
+        val attachment = UUID.randomUUID()
+        val flow = UUID.randomUUID()
+        val plan = RoutePlan(
+            interfaceName = "ozero",
+            fwmark = null,
+            tunnelRoutes = listOf("0.0.0.0/0"),
+            bypassRoutes = listOf("198.51.100.1/32"),
+        )
+        val hev = Request.StartHev(
+            requestId = UUID.randomUUID(),
+            leaseId = UUID.randomUUID(),
+            proxyHost = "127.0.0.1",
+            proxyPort = 1080,
+            interfaceName = plan.interfaceName,
+            mtu = plan.mtu,
+            ipv4Address = "198.18.0.1",
+            ipv6Address = if (ipv6) "fc00::1" else null,
+            udpMode = ipv6,
+            wintunRingCapacityBytes = 4_194_304L,
+            startupGraceMillis = 250,
+            routePlan = plan,
+        )
+        val policy = plan.copy(
+            interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+            warpTelegramRoutes = listOf(WarpTelegramRoute("ozero123456789", "149.154.175.50/32")),
+        )
+        val requests = listOf(
+            Request.StartWarp(UUID.randomUUID(), lease, "[Interface]", false, true),
+            Request.AttachWarpPolicy(UUID.randomUUID(), lease, attachment, policy),
+            Request.PermitWarpFlow(UUID.randomUUID(), lease, flow, "ozeroWarp", 7, "10.0.0.1", 42000, "149.154.175.50"),
+            Request.ReleaseWarpFlow(UUID.randomUUID(), lease, flow),
+            Request.DetachWarpPolicy(UUID.randomUUID(), lease, attachment),
+            Request.Stop(UUID.randomUUID(), lease),
+            hev,
+            Request.Health(UUID.randomUUID(), hev.leaseId),
+            Request.Stop(UUID.randomUUID(), hev.leaseId),
+        )
+        val operations = OperationsFake().apply { onStartWarp = { _, _, _, _, _, _ -> "ozero123456789" } }
+
+        val responses = serve(root, operations, requests)
+
+        assertEquals(
+            listOf("startWarp", "attach", "permit", "release", "detach", "stop", "startHev", "health", "stop"),
+            operations.calls,
+        )
+        assertEquals(requests.map { it.requestId }, responses.map { it.requestId })
+        assertTrue(responses.all { it.ok && it.errorCode == 0 })
+        assertEquals("ozero123456789", responses.first().tunnelInterfaceName)
+        assertTrue(responses.drop(1).all { it.tunnelInterfaceName == null })
+        assertEquals(requests.map { if (it is Request.Health) 17 else null }, responses.map { it.processExitCode })
+    }
+
+    private fun serve(
+        root: Path,
+        operations: OperationsFake,
+        requests: List<Request>,
+    ): List<WindowsNetworkBrokerProtocol.Response> {
+        val caller = WindowsPipeCaller("S-1-5-21-1", 7, 42, true)
+        val input = ByteArrayOutputStream()
+        DataOutputStream(input).use { stream ->
+            requests.forEach {
+                WindowsNetworkBrokerProtocol.writeFrame(stream, WindowsNetworkBrokerProtocol.encode(it))
+            }
+        }
+        val output = ByteArrayOutputStream()
+        val events = mutableListOf<String>()
+        val io = PipeIoFake(caller, Pointer(0x2222), input.toByteArray(), output, events)
+        WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(), pipeIoOverride = io)
+            .serveOnePipe(operations, WindowsNetworkServiceJournal(root))
+        assertEquals(caller, operations.disconnectedCaller)
+        assertEquals(requests.size, events.count { it == "flush" })
+        assertEquals(listOf("disconnect", "close", "clear"), events.takeLast(3))
+        return readResponses(output.toByteArray())
     }
 
     private fun readResponses(bytes: ByteArray): List<WindowsNetworkBrokerProtocol.Response> {

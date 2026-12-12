@@ -7,6 +7,9 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import java.util.UUID
 
 class WindowsWfpEngineNativeBoundaryTest {
@@ -185,6 +188,46 @@ class WindowsWfpEngineNativeBoundaryTest {
         assertEquals(2, api.calls.count { it == "FwpmEngineClose0" })
     }
 
+    @ParameterizedTest(name = "dynamic={0}, scoped provider={1}, failure={2}")
+    @MethodSource("transactionCases")
+    fun `filter batch publication and teardown isolate failed native transactions`(
+        dynamic: Boolean,
+        scoped: Boolean,
+        failure: String,
+    ) {
+        val api = FakeApi()
+        val engine = WindowsEgressGuard.WfpEngine(dynamicSession = dynamic, api = api)
+        val spec = filterSpec()
+        val layer = WindowsEgressGuard.Guid.from(KEY)
+        val owner = WindowsEgressGuard.TestFlowFilterLease(engine, spec.key.toString())
+        fun install() {
+            if (scoped) engine.addFilters(listOf(spec), provider = null, subLayer = layer)
+            else engine.addFilters(listOf(spec))
+        }
+
+        try {
+            if (failure != "none") {
+                api.statuses[failure] = 5
+                val error = assertThrows(WindowsEgressGuardException::class.java) { install() }
+                assertTrue(error.message.orEmpty().contains(failure))
+                assertEquals(failure != "FwpmTransactionBegin0", "FwpmTransactionAbort0" in api.calls)
+                assertFalse("FwpmEngineClose0" in api.calls)
+                api.statuses.clear()
+            }
+            install()
+            val filter = requireNotNull(api.addedFilter)
+            assertEquals(spec.key.toString(), owner.filterKey)
+            assertEquals(scoped, filter.providerKey == null)
+            assertEquals(scoped, filter.subLayerKey.toString() == layer.toString())
+            assertEquals("FwpmTransactionCommit0", api.calls.last())
+            assertEquals(dynamic, api.dynamicSession)
+        } finally {
+            owner.close()
+        }
+        owner.close()
+        assertEquals(1, api.calls.count { it == "FwpmEngineClose0" })
+    }
+
     private class FakeApi : WindowsEgressGuard.WfpNativeApi {
         val calls = mutableListOf<String>()
         val statuses = mutableMapOf<String, Int>()
@@ -192,11 +235,13 @@ class WindowsWfpEngineNativeBoundaryTest {
         var addedFilter: WindowsEgressGuard.WfpFilter? = null
         var failFilterAddAt: Int? = null
         var enumCount = 0
+        var dynamicSession = false
         private val enumFilters = Memory(1)
 
         override fun fwpm(name: String, vararg args: Any?): Int {
             calls += name
             if (name == "FwpmEngineOpen0" && statuses[name] == null) {
+                dynamicSession = args[3] != null
                 (args.last() as Memory).setPointer(0, Pointer.createConstant(0x1234))
             }
             when (name) {
@@ -231,6 +276,15 @@ class WindowsWfpEngineNativeBoundaryTest {
     }
 
     private companion object {
+        @JvmStatic
+        fun transactionCases() = listOf(false, true).flatMap { dynamic ->
+            listOf(false, true).flatMap { scoped ->
+                listOf("none", "FwpmTransactionBegin0", "FwpmFilterAdd0", "FwpmTransactionCommit0").map {
+                    Arguments.of(dynamic, scoped, it)
+                }
+            }
+        }
+
         const val KEY = "c5099349-905b-49ce-a765-58b77f2b48a1"
 
         fun filterSpec() = WindowsEgressGuard.FilterSpec(
