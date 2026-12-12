@@ -1350,6 +1350,14 @@ jobs:
       - name: Verify installed WARP handshake, traffic and reconnect with an isolated local peer
         timeout-minutes: 6
         run: sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp.py --owner-uid "$(id -u)"
+      - name: Verify GitHub HTTPS over installed WARP before and after reconnect
+        if: >-
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
+        timeout-minutes: 6
+        run: |
+          /usr/bin/python3 -I -B -c 'import runpy; runpy.run_path("desktop/tests/smoke_linux_deb_warp_https.py")'
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_https.py --owner-uid "$(id -u)"
       - name: Render installed ByeDPI settings in a constrained viewport
         timeout-minutes: 2
         shell: bash

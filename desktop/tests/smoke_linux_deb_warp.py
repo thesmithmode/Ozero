@@ -241,7 +241,7 @@ def exercise(uid, helper):
         print("WARP reconnect, tunnel DNS, TCP and broker EOF cleanup passed", flush=True)
 
 
-def isolated(uid, descriptors):
+def isolated(uid, descriptors, scenario=exercise):
     require(os.getpid() == 1 and len(descriptors) == len(NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino,
@@ -265,15 +265,19 @@ def isolated(uid, descriptors):
     helper.validate_installation(require_warp=True)
     helper.validate_warp_runtime()
     helper.ensure_awg_uapi_directory()
-    exercise(uid, helper)
+    scenario(uid, helper)
 
 
-def main():
+def owner_uid():
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, "Requires root with a non-root caller UID")
     require(Path("/dev/net/tun").is_char_device(), "Linux TUN is unavailable")
+    return args.owner_uid
+
+
+def launch_isolated(uid, script, channels=()):
     with ExitStack() as stack:
         descriptors = []
         for kind in NS_TYPES:
@@ -287,10 +291,10 @@ def main():
             "--mount-proc", "--propagation", "private", "--",
             sys.executable, "-I", "-B", "-c",
             'import runpy, sys; runpy.run_path(sys.argv[1])["isolated"](int(sys.argv[2]), list(map(int, sys.argv[3:])))',
-            str(Path(__file__).resolve()), str(args.owner_uid), *map(str, descriptors),
-        ], check=True, pass_fds=descriptors, timeout=300,
+            str(Path(script).resolve()), str(uid), *map(str, descriptors + list(channels)),
+        ], check=True, pass_fds=descriptors + list(channels), timeout=300,
            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/"})
 
 
 if __name__ == "__main__":
-    main()
+    launch_isolated(owner_uid(), __file__)
