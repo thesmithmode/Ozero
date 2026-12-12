@@ -194,6 +194,26 @@ void LateRegistration() {
   assert(fptn_host_session_destroy(session, &error) && calls == 1);
 }
 
+void TerminalDuringReadinessCheck() {
+  scenario = "simultaneous_exit";
+  fixture::checking_terminal = false;
+  fixture::notified = false;
+  auto* session = Create();
+  std::atomic<int> calls{0};
+  assert(fptn_host_session_set_exit_callback(session, [](void* data, auto state) {
+    assert(state == FPTN_HOST_STATE_TERMINAL);
+    ++*static_cast<std::atomic<int>*>(data);
+    fixture::notified = true;
+    fixture::notified.notify_one();
+  }, &calls));
+  assert(!fptn_host_session_start(session, 3000, &plan, &error));
+  assert(error.code == FPTN_HOST_ERROR_TERMINATED);
+  assert(calls == 1 && !fptn_host_session_is_alive(session));
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+  assert(fptn_host_session_destroy(session, &error) && calls == 1);
+  scenario = {};
+}
+
 void CancelStart() {
   scenario = "timeout";
   auto* session = Create();
@@ -293,6 +313,7 @@ int main() {
   MonitorCreationFailure();
   MonitorExitDuringStop();
   LateRegistration();
+  TerminalDuringReadinessCheck();
   CancelStart();
   StopDuringRoutePreparation();
   IndependentSessionsAndCleanupRetry();

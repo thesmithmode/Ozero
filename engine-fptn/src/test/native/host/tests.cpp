@@ -224,7 +224,7 @@ void testCallbacks() {
   env.fail.clear();
   receive({nullptr, std::make_shared<Packet>()});
   assert(env.globals == 1 && env.messages == 0);
-  for (auto fault : {"array", "bytes", "second_bytes"}) {
+  for (auto fault : {"array", "bytes", "second_bytes", "last_element"}) {
     env.fail = fault;
     env.byte_requests = 0;
     auto clears = env.clears;
@@ -444,6 +444,27 @@ void testSendDuringStartupAndStop() {
   assert(client.Stop());
 }
 
+void testCancelDuringAddressValidation() {
+  fptn::wrapper::WrapperWebsocketClient client(&env.receiver, host.text, 443,
+      "192.0.2.2", "2001:db8::1", name.text, "fixture", fingerprint.text, "1",
+      Mode::kSni, Strategy::kSingleRollingTunnel);
+  std::promise<void> exited;
+  auto done = exited.get_future();
+  const auto attempts = transport::attempts;
+  fixture::before_validation = [&] {
+    assert(client.Stop());
+    exited.set_value_at_thread_exit();
+  };
+  assert(client.Start());
+  assert(done.wait_for(3s) == std::future_status::ready);
+  fixture::before_validation = {};
+  assert(!client.IsStarted() && transport::attempts == attempts);
+  assert(!env.failed.try_acquire() && !transport::started.try_acquire());
+  assert(client.Start() && transport::started.try_acquire_for(3s));
+  assert(client.IsStarted() && transport::attempts == attempts + 1);
+  assert(client.Stop());
+}
+
 void testStopFromFailureCallback() {
   // The failure callback executes on the reconnect worker. Do not destroy
   // its Java owner or start a replacement until the detached worker exits.
@@ -506,6 +527,7 @@ int main() {
   testReconnectWindow();
   testFailureDeliveryUnavailable();
   testSendDuringStartupAndStop();
+  testCancelDuringAddressValidation();
   testStopFromFailureCallback();
   testFailures();
   assert(fptn::logger::initializations == 1);

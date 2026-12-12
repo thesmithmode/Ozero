@@ -10,6 +10,7 @@ namespace fixture {
 inline thread_local int allocations_before_failure = -1;
 inline std::atomic<bool> monitor_polling;
 inline std::atomic<bool> release_monitor;
+inline std::atomic<bool> checking_terminal;
 inline std::atomic<bool> preparing_routes;
 inline std::atomic<bool> notified;
 }
@@ -44,6 +45,13 @@ struct VpnManager {
   }
 
   bool IsTerminal() {
+    if (fixture::scenario == "simultaneous_exit") {
+      if (starter == std::this_thread::get_id()) {
+        fixture::checking_terminal = true;
+        fixture::notified.wait(false);
+      }
+      return fixture::checking_terminal.load();
+    }
     if (starter == std::this_thread::get_id()) {
       if (fixture::scenario == "status_throw") throw std::runtime_error("status");
       return fixture::scenario.starts_with("immediate");
