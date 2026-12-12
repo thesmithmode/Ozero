@@ -19,25 +19,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-class RealWarpSdkBridgeTest {
-
-    private val noopProtector = VpnSocketProtector { true }
-
-    private val validIni = """
-        [Interface]
-        PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
-        Address = 10.0.0.2/32
-
-        [Peer]
-        PublicKey = xTIBA9rboUyYM73OZE9hQNwY9DYBJ7cT/AKO1S6jPBI=
-        AllowedIPs = 0.0.0.0/0
-        Endpoint = 1.2.3.4:51820
-    """.trimIndent()
-
-    private fun bridgeWith(
-        runtime: AwgRuntime = FakeAwgRuntime(),
-    ): Pair<RealWarpSdkBridge, AwgRuntime> = RealWarpSdkBridge(runtime) to runtime
-
+internal class RealWarpSdkBridgeTest : WarpNativeBridgeFixture() {
     @Test
     fun `attachTun валидный fd → Success и сохраняет handle`() = runTest {
         val rt = FakeAwgRuntime(returnHandle = 7, socketV4 = 100)
@@ -199,6 +181,74 @@ class RealWarpSdkBridgeTest {
     }
 
     @Test
+    fun `attachTun success — getConfig НЕ вызывается (нет watchdog poll)`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 7, socketV4 = 100)
+        val (b, _) = bridgeWith(rt)
+        b.attachTun("n", 5, validIni, "/x", noopProtector)
+        assertEquals(
+            0,
+            rt.getConfigCalls,
+            "PORTAL_WG не делает poll awgGetConfig — наш bridge тоже не должен (потенциальный SIGSEGV)",
+        )
+    }
+
+    @Test
+    fun `isRunning false до attachTun`() {
+        val (b, _) = bridgeWith()
+        assertFalse(b.isRunning())
+    }
+
+    @Test
+    fun `attachTun — version() читается до turnOn для логирования checkpoint`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 1, socketV4 = 100, version = "amneziawg-go-v0.0.20240124")
+        val (b, _) = bridgeWith(rt)
+        b.attachTun("n", 5, validIni, "/x", noopProtector)
+        assertTrue(rt.versionCalls >= 1, "version() должен запрашиваться для pre-JNI checkpoint лога")
+    }
+
+    @Test
+    fun `attachTun — version() throws не должен ломать turnOn`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 1, socketV4 = 100, throwOnVersion = RuntimeException("ver-fail"))
+        val (b, _) = bridgeWith(rt)
+        val r = b.attachTun("n", 5, validIni, "/x", noopProtector)
+        assertEquals(WarpSdkBridge.AttachResult.Success, r)
+        assertEquals(1, rt.turnOnCalls)
+    }
+
+    @Test
+    fun `attachTun — реалистичный INI с длинным I1 hex blob идёт passthrough без потерь`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 42, socketV4 = 100)
+        val (b, _) = bridgeWith(rt)
+        val i1Blob = "<b 0xc70000000108ce1bf31eec7d93360000449e227e" +
+            "de8c39f4f93b6a0d8c2f1e6b".repeat(50) + ">"
+        val realisticIni = buildString {
+            append("[Interface]\n")
+            append("PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=\n")
+            append("Address = 172.16.0.2/32\n")
+            append("Address = 2606:4700:110:8a36:df92:102a:9602:fa18/128\n")
+            append("DNS = 1.1.1.1, 8.8.8.8\n")
+            append("MTU = 1280\n")
+            append("Jc = 5\nJmin = 100\nJmax = 200\nS1 = 0\nS2 = 0\n")
+            append("H1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\n")
+            append("I1 = ").append(i1Blob).append('\n')
+            append('\n')
+            append("[Peer]\n")
+            append("PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\n")
+            append("AllowedIPs = 0.0.0.0/0, ::/0\n")
+            append("Endpoint = 162.159.195.1:500\n")
+            append("PersistentKeepalive = 25\n")
+        }
+        val r = b.attachTun("ozero-warp", 7, realisticIni, "/data/uapi", noopProtector)
+        assertEquals(WarpSdkBridge.AttachResult.Success, r)
+        assertEquals(realisticIni, rt.lastIni, "реалистичный INI с длинным I1 blob — passthrough байт-в-байт")
+        assertTrue(rt.lastIni!!.contains("I1 = <b 0x"), "I1 blob present")
+        assertTrue(rt.lastIni!!.contains("Jc = 5"), "AWG поля present")
+        assertTrue(rt.lastIni!!.length > 1000, "длинный I1 содержит >1000 байт")
+    }
+}
+
+internal class WarpNativeSocketProtectionTest : WarpNativeBridgeFixture() {
+    @Test
     fun `attachTun success — protect зовётся для v4 и v6 sockets`() = runTest {
         val rt = FakeAwgRuntime(returnHandle = 1, socketV4 = 100, socketV6 = 200)
         val (b, _) = bridgeWith(rt)
@@ -256,6 +306,88 @@ class RealWarpSdkBridgeTest {
     }
 
     @Test
+    fun `termination during socket protection prevents publishing or rolling back obsolete handles`() = runTest {
+        for (outcome in listOf(true, false, null)) {
+            val runtime = FakeAwgRuntime(socketV4 = 7)
+            val bridge = RealWarpSdkBridge(runtime)
+            val protector = VpnSocketProtector {
+                bridge.forceTerminate()
+                outcome ?: throw IllegalStateException()
+            }
+
+            val result = bridge.attachTun("warp", 8, validIni, "/x", protector)
+
+            assertIs<WarpSdkBridge.AttachResult.Failed>(result)
+            assertFalse(bridge.isRunning())
+            assertEquals(0, runtime.turnOffCalls)
+            assertTrue(runtime.closeCalls > 0)
+        }
+    }
+
+    @Test
+    fun `ipv6 only tunnel requires protected socket and reuses protector after network change`() = runTest {
+        val runtime = FakeAwgRuntime(socketV4 = -1, socketV6 = 6)
+        val bridge = RealWarpSdkBridge(runtime)
+        val seen = mutableListOf<Int>()
+        val protector = VpnSocketProtector { seen.add(it) && it != 6 }
+
+        assertIs<WarpSdkBridge.AttachResult.Failed>(bridge.attachTun("warp", 8, validIni, "/x", protector))
+        assertEquals(1, runtime.turnOffCalls)
+        runtime.socketV6 = 7
+        assertIs<WarpSdkBridge.AttachResult.Success>(bridge.attachTun("warp", 8, validIni, "/x", protector))
+        bridge.stopProxy()
+        assertTrue(bridge.isRunning())
+        assertEquals(1, runtime.closeCalls)
+        runtime.socketV6 = 9
+        bridge.reprotectSockets()
+        bridge.forceTerminate()
+        bridge.reprotectSockets()
+        assertEquals(listOf(6, 7, 9), seen)
+    }
+
+    @Test
+    fun `attachTun использует turnOnAndGetSockets — один объединённый вызов вместо trio (H1 anti-race)`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 9, socketV4 = 100, socketV6 = 200, overrideCombined = true)
+        val (b, _) = bridgeWith(rt)
+        val r = b.attachTun("ozero-warp", 5, validIni, "/x", noopProtector)
+        assertEquals(WarpSdkBridge.AttachResult.Success, r)
+        assertEquals(1, rt.combinedCalls, "должен вызываться объединённый turnOnAndGetSockets, не trio")
+        assertEquals(0, rt.turnOnCalls, "отдельный turnOn НЕ должен вызываться при override combined")
+    }
+
+    @Test
+    fun `attachTun — combined handle отрицательный → Failed без protect`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = -3, socketV4 = 0, socketV6 = 0, overrideCombined = true)
+        val (b, _) = bridgeWith(rt)
+        val protectedFds = mutableListOf<Int>()
+        val protector = VpnSocketProtector { fd ->
+            protectedFds.add(fd)
+            true
+        }
+        val r = b.attachTun("n", 5, validIni, "/x", protector)
+        val f = assertIs<WarpSdkBridge.AttachResult.Failed>(r)
+        assertTrue(f.reason.contains("handle=-3"))
+        assertTrue(protectedFds.isEmpty(), "protect НЕ вызывается при отрицательном handle")
+    }
+
+    @Test
+    fun `attachTun combined success — protect для v4 и v6 sockets из одного AIDL вызова`() = runTest {
+        val rt = FakeAwgRuntime(returnHandle = 7, socketV4 = 111, socketV6 = 222, overrideCombined = true)
+        val (b, _) = bridgeWith(rt)
+        val protectedFds = mutableListOf<Int>()
+        val protector = VpnSocketProtector { fd ->
+            protectedFds.add(fd)
+            true
+        }
+        val r = b.attachTun("n", 5, validIni, "/x", protector)
+        assertEquals(WarpSdkBridge.AttachResult.Success, r)
+        assertTrue(protectedFds.contains(111), "v4 сокет защищён")
+        assertTrue(protectedFds.contains(222), "v6 сокет защищён")
+    }
+}
+
+internal class WarpNativeSessionReplacementTest : WarpNativeBridgeFixture() {
+    @Test
     fun `detachTun без attach — no-op`() = runTest {
         val rt = FakeAwgRuntime()
         val (b, _) = bridgeWith(rt)
@@ -281,41 +413,6 @@ class RealWarpSdkBridgeTest {
         b.attachTun("n", 5, validIni, "/x", noopProtector)
         b.detachTun()
         assertFalse(b.isRunning())
-    }
-
-    @Test
-    fun `attachTun success — getConfig НЕ вызывается (нет watchdog poll)`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 7, socketV4 = 100)
-        val (b, _) = bridgeWith(rt)
-        b.attachTun("n", 5, validIni, "/x", noopProtector)
-        assertEquals(
-            0,
-            rt.getConfigCalls,
-            "PORTAL_WG не делает poll awgGetConfig — наш bridge тоже не должен (потенциальный SIGSEGV)",
-        )
-    }
-
-    @Test
-    fun `isRunning false до attachTun`() {
-        val (b, _) = bridgeWith()
-        assertFalse(b.isRunning())
-    }
-
-    @Test
-    fun `attachTun — version() читается до turnOn для логирования checkpoint`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 1, socketV4 = 100, version = "amneziawg-go-v0.0.20240124")
-        val (b, _) = bridgeWith(rt)
-        b.attachTun("n", 5, validIni, "/x", noopProtector)
-        assertTrue(rt.versionCalls >= 1, "version() должен запрашиваться для pre-JNI checkpoint лога")
-    }
-
-    @Test
-    fun `attachTun — version() throws не должен ломать turnOn`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 1, socketV4 = 100, throwOnVersion = RuntimeException("ver-fail"))
-        val (b, _) = bridgeWith(rt)
-        val r = b.attachTun("n", 5, validIni, "/x", noopProtector)
-        assertEquals(WarpSdkBridge.AttachResult.Success, r)
-        assertEquals(1, rt.turnOnCalls)
     }
 
     @Test
@@ -364,37 +461,6 @@ class RealWarpSdkBridgeTest {
             "каждый повторный attach закрывает предыдущий handle — нет накопления handles в Go runtime",
         )
         assertTrue(b.isRunning())
-    }
-
-    @Test
-    fun `attachTun — реалистичный INI с длинным I1 hex blob идёт passthrough без потерь`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 42, socketV4 = 100)
-        val (b, _) = bridgeWith(rt)
-        val i1Blob = "<b 0xc70000000108ce1bf31eec7d93360000449e227e" +
-            "de8c39f4f93b6a0d8c2f1e6b".repeat(50) + ">"
-        val realisticIni = buildString {
-            append("[Interface]\n")
-            append("PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=\n")
-            append("Address = 172.16.0.2/32\n")
-            append("Address = 2606:4700:110:8a36:df92:102a:9602:fa18/128\n")
-            append("DNS = 1.1.1.1, 8.8.8.8\n")
-            append("MTU = 1280\n")
-            append("Jc = 5\nJmin = 100\nJmax = 200\nS1 = 0\nS2 = 0\n")
-            append("H1 = 1\nH2 = 2\nH3 = 3\nH4 = 4\n")
-            append("I1 = ").append(i1Blob).append('\n')
-            append('\n')
-            append("[Peer]\n")
-            append("PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=\n")
-            append("AllowedIPs = 0.0.0.0/0, ::/0\n")
-            append("Endpoint = 162.159.195.1:500\n")
-            append("PersistentKeepalive = 25\n")
-        }
-        val r = b.attachTun("ozero-warp", 7, realisticIni, "/data/uapi", noopProtector)
-        assertEquals(WarpSdkBridge.AttachResult.Success, r)
-        assertEquals(realisticIni, rt.lastIni, "реалистичный INI с длинным I1 blob — passthrough байт-в-байт")
-        assertTrue(rt.lastIni!!.contains("I1 = <b 0x"), "I1 blob present")
-        assertTrue(rt.lastIni!!.contains("Jc = 5"), "AWG поля present")
-        assertTrue(rt.lastIni!!.length > 1000, "длинный I1 содержит >1000 байт")
     }
 
     @Test
@@ -468,148 +534,6 @@ class RealWarpSdkBridgeTest {
     }
 
     @Test
-    fun `termination during socket protection prevents publishing or rolling back obsolete handles`() = runTest {
-        for (outcome in listOf(true, false, null)) {
-            val runtime = FakeAwgRuntime(socketV4 = 7)
-            val bridge = RealWarpSdkBridge(runtime)
-            val protector = VpnSocketProtector {
-                bridge.forceTerminate()
-                outcome ?: throw IllegalStateException()
-            }
-
-            val result = bridge.attachTun("warp", 8, validIni, "/x", protector)
-
-            assertIs<WarpSdkBridge.AttachResult.Failed>(result)
-            assertFalse(bridge.isRunning())
-            assertEquals(0, runtime.turnOffCalls)
-            assertTrue(runtime.closeCalls > 0)
-        }
-    }
-
-    @Test
-    fun `ipv6 only tunnel requires protected socket and reuses protector after network change`() = runTest {
-        val runtime = FakeAwgRuntime(socketV4 = -1, socketV6 = 6)
-        val bridge = RealWarpSdkBridge(runtime)
-        val seen = mutableListOf<Int>()
-        val protector = VpnSocketProtector { seen.add(it) && it != 6 }
-
-        assertIs<WarpSdkBridge.AttachResult.Failed>(bridge.attachTun("warp", 8, validIni, "/x", protector))
-        assertEquals(1, runtime.turnOffCalls)
-        runtime.socketV6 = 7
-        assertIs<WarpSdkBridge.AttachResult.Success>(bridge.attachTun("warp", 8, validIni, "/x", protector))
-        bridge.stopProxy()
-        assertTrue(bridge.isRunning())
-        assertEquals(1, runtime.closeCalls)
-        runtime.socketV6 = 9
-        bridge.reprotectSockets()
-        bridge.forceTerminate()
-        bridge.reprotectSockets()
-        assertEquals(listOf(6, 7, 9), seen)
-    }
-
-    private class FakeAwgRuntime(
-        var returnHandle: Int = 1,
-        var throwOnTurnOn: Throwable? = null,
-        var throwOnStartProxy: Throwable? = null,
-        var throwOnTurnOff: Throwable? = null,
-        var throwOnVersion: Throwable? = null,
-        var socketV4: Int = 0,
-        var socketV6: Int = 0,
-        var version: String = "fake-runtime",
-        var overrideCombined: Boolean = false,
-    ) : AwgRuntime {
-        var turnOnCalls: Int = 0
-        var turnOffCalls: Int = 0
-        var getConfigCalls: Int = 0
-        var versionCalls: Int = 0
-        var combinedCalls: Int = 0
-        var startProxyCalls: Int = 0
-        var stopProxyCalls: Int = 0
-        var resetProxyGlobalsCalls: Int = 0
-        var closeCalls: Int = 0
-        var lastName: String? = null
-        var lastFd: Int = -1
-        var lastIni: String? = null
-        var lastUapi: String? = null
-        var lastProxyPort: Int = -1
-        var lastTurnOffHandle: Int = -1
-
-        override fun turnOn(name: String, tunFd: Int, ini: String, uapiPath: String): Int {
-            turnOnCalls++
-            lastName = name
-            lastFd = tunFd
-            lastIni = ini
-            lastUapi = uapiPath
-            throwOnTurnOn?.let { throw it }
-            return returnHandle
-        }
-
-        override fun turnOff(handle: Int) {
-            turnOffCalls++
-            lastTurnOffHandle = handle
-            throwOnTurnOff?.let { throw it }
-        }
-
-        override fun getSocketV4(handle: Int): Int = socketV4
-        override fun getSocketV6(handle: Int): Int = socketV6
-        override fun version(): String {
-            versionCalls++
-            throwOnVersion?.let { throw it }
-            return version
-        }
-        override fun getConfig(handle: Int): String? {
-            getConfigCalls++
-            return null
-        }
-
-        override fun turnOnAndGetSockets(
-            name: String,
-            tunFd: Int,
-            ini: String,
-            uapiPath: String,
-        ): AwgTurnOnResult {
-            combinedCalls++
-            if (!overrideCombined) {
-                return super.turnOnAndGetSockets(name, tunFd, ini, uapiPath)
-            }
-            lastName = name
-            lastFd = tunFd
-            lastIni = ini
-            lastUapi = uapiPath
-            throwOnTurnOn?.let { throw it }
-            return AwgTurnOnResult(returnHandle, socketV4, socketV6)
-        }
-
-        override fun startProxy(
-            name: String,
-            ini: String,
-            uapiPath: String,
-            port: Int,
-            protector: VpnSocketProtector,
-        ): Int {
-            startProxyCalls++
-            lastName = name
-            lastIni = ini
-            lastUapi = uapiPath
-            lastProxyPort = port
-            throwOnStartProxy?.let { throw it }
-            return returnHandle
-        }
-
-        override fun stopProxy() {
-            stopProxyCalls++
-        }
-
-        override fun resetProxyGlobals() {
-            resetProxyGlobalsCalls++
-        }
-
-        override fun close() {
-            closeCalls++
-        }
-    }
-
-    @Test
     fun `startProxy negative handle closes foreground runtime session`() = runTest {
         val rt = FakeAwgRuntime(returnHandle = -7)
         val (b, _) = bridgeWith(rt)
@@ -640,47 +564,9 @@ class RealWarpSdkBridgeTest {
         assertEquals(1, rt.stopProxyCalls)
         assertEquals(1, rt.closeCalls)
     }
+}
 
-    @Test
-    fun `attachTun использует turnOnAndGetSockets — один объединённый вызов вместо trio (H1 anti-race)`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 9, socketV4 = 100, socketV6 = 200, overrideCombined = true)
-        val (b, _) = bridgeWith(rt)
-        val r = b.attachTun("ozero-warp", 5, validIni, "/x", noopProtector)
-        assertEquals(WarpSdkBridge.AttachResult.Success, r)
-        assertEquals(1, rt.combinedCalls, "должен вызываться объединённый turnOnAndGetSockets, не trio")
-        assertEquals(0, rt.turnOnCalls, "отдельный turnOn НЕ должен вызываться при override combined")
-    }
-
-    @Test
-    fun `attachTun — combined handle отрицательный → Failed без protect`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = -3, socketV4 = 0, socketV6 = 0, overrideCombined = true)
-        val (b, _) = bridgeWith(rt)
-        val protectedFds = mutableListOf<Int>()
-        val protector = VpnSocketProtector { fd ->
-            protectedFds.add(fd)
-            true
-        }
-        val r = b.attachTun("n", 5, validIni, "/x", protector)
-        val f = assertIs<WarpSdkBridge.AttachResult.Failed>(r)
-        assertTrue(f.reason.contains("handle=-3"))
-        assertTrue(protectedFds.isEmpty(), "protect НЕ вызывается при отрицательном handle")
-    }
-
-    @Test
-    fun `attachTun combined success — protect для v4 и v6 sockets из одного AIDL вызова`() = runTest {
-        val rt = FakeAwgRuntime(returnHandle = 7, socketV4 = 111, socketV6 = 222, overrideCombined = true)
-        val (b, _) = bridgeWith(rt)
-        val protectedFds = mutableListOf<Int>()
-        val protector = VpnSocketProtector { fd ->
-            protectedFds.add(fd)
-            true
-        }
-        val r = b.attachTun("n", 5, validIni, "/x", protector)
-        assertEquals(WarpSdkBridge.AttachResult.Success, r)
-        assertTrue(protectedFds.contains(111), "v4 сокет защищён")
-        assertTrue(protectedFds.contains(222), "v6 сокет защищён")
-    }
-
+internal class WarpNativeTerminationConcurrencyTest : WarpNativeBridgeFixture() {
     @Test
     fun `sentinel AWG_TEARDOWN_COOLDOWN_MS — cooldown после turnOff для Go goroutine cleanup`() {
         val f = java.io.File(
@@ -821,5 +707,126 @@ class RealWarpSdkBridgeTest {
             "Параллельный detach должен вызвать awgTurnOff ровно один раз — AtomicInteger.getAndSet",
         )
         assertFalse(bridge.isRunning())
+    }
+}
+
+internal abstract class WarpNativeBridgeFixture {
+    protected val noopProtector = VpnSocketProtector { true }
+
+    protected val validIni = """
+        [Interface]
+        PrivateKey = BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=
+        Address = 10.0.0.2/32
+
+        [Peer]
+        PublicKey = xTIBA9rboUyYM73OZE9hQNwY9DYBJ7cT/AKO1S6jPBI=
+        AllowedIPs = 0.0.0.0/0
+        Endpoint = 1.2.3.4:51820
+    """.trimIndent()
+
+    protected fun bridgeWith(
+        runtime: AwgRuntime = FakeAwgRuntime(),
+    ): Pair<RealWarpSdkBridge, AwgRuntime> = RealWarpSdkBridge(runtime) to runtime
+
+    protected class FakeAwgRuntime(
+        var returnHandle: Int = 1,
+        var throwOnTurnOn: Throwable? = null,
+        var throwOnStartProxy: Throwable? = null,
+        var throwOnTurnOff: Throwable? = null,
+        var throwOnVersion: Throwable? = null,
+        var socketV4: Int = 0,
+        var socketV6: Int = 0,
+        var version: String = "fake-runtime",
+        var overrideCombined: Boolean = false,
+    ) : AwgRuntime {
+        var turnOnCalls: Int = 0
+        var turnOffCalls: Int = 0
+        var getConfigCalls: Int = 0
+        var versionCalls: Int = 0
+        var combinedCalls: Int = 0
+        var startProxyCalls: Int = 0
+        var stopProxyCalls: Int = 0
+        var resetProxyGlobalsCalls: Int = 0
+        var closeCalls: Int = 0
+        var lastName: String? = null
+        var lastFd: Int = -1
+        var lastIni: String? = null
+        var lastUapi: String? = null
+        var lastProxyPort: Int = -1
+        var lastTurnOffHandle: Int = -1
+
+        override fun turnOn(name: String, tunFd: Int, ini: String, uapiPath: String): Int {
+            turnOnCalls++
+            lastName = name
+            lastFd = tunFd
+            lastIni = ini
+            lastUapi = uapiPath
+            throwOnTurnOn?.let { throw it }
+            return returnHandle
+        }
+
+        override fun turnOff(handle: Int) {
+            turnOffCalls++
+            lastTurnOffHandle = handle
+            throwOnTurnOff?.let { throw it }
+        }
+
+        override fun getSocketV4(handle: Int): Int = socketV4
+        override fun getSocketV6(handle: Int): Int = socketV6
+        override fun version(): String {
+            versionCalls++
+            throwOnVersion?.let { throw it }
+            return version
+        }
+        override fun getConfig(handle: Int): String? {
+            getConfigCalls++
+            return null
+        }
+
+        override fun turnOnAndGetSockets(
+            name: String,
+            tunFd: Int,
+            ini: String,
+            uapiPath: String,
+        ): AwgTurnOnResult {
+            combinedCalls++
+            if (!overrideCombined) {
+                return super.turnOnAndGetSockets(name, tunFd, ini, uapiPath)
+            }
+            lastName = name
+            lastFd = tunFd
+            lastIni = ini
+            lastUapi = uapiPath
+            throwOnTurnOn?.let { throw it }
+            return AwgTurnOnResult(returnHandle, socketV4, socketV6)
+        }
+
+        override fun startProxy(
+            name: String,
+            ini: String,
+            uapiPath: String,
+            port: Int,
+            protector: VpnSocketProtector,
+        ): Int {
+            startProxyCalls++
+            lastName = name
+            lastIni = ini
+            lastUapi = uapiPath
+            lastProxyPort = port
+            throwOnStartProxy?.let { throw it }
+            return returnHandle
+        }
+
+        override fun stopProxy() {
+            stopProxyCalls++
+        }
+
+        override fun resetProxyGlobals() {
+            resetProxyGlobalsCalls++
+        }
+
+        override fun close() {
+            closeCalls++
+        }
     }
 }

@@ -11,22 +11,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-class WarpAutoConfigTest {
-
-    private val sampleConf = """
-        [Interface]
-        PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
-        Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
-        DNS = 1.1.1.1, 2606:4700:4700::1111
-        MTU = 1280
-
-        [Peer]
-        PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
-        AllowedIPs = 0.0.0.0/0, ::/0
-        Endpoint = engage.cloudflareclient.com:4500
-        PersistentKeepalive = 25
-    """.trimIndent()
-
+internal class WarpAutoConfigTest : WarpMirrorFixture() {
     @Test
     fun `register parses raw WireGuard conf body to WarpConfig`() = runTest {
         val http = FakeHttpClient(Result.success(sampleConf))
@@ -230,7 +215,9 @@ class WarpAutoConfigTest {
         assertEquals("bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=", cfg.peerPublicKey)
         assertEquals("engage.cloudflareclient.com:4500", cfg.peerEndpoint)
     }
+}
 
+internal class WarpMirrorProfileParsingTest : WarpMirrorFixture() {
     @Test
     fun `register парсит AWG параметры когда присутствуют в conf`() = runTest {
         val awgConf = """
@@ -344,6 +331,153 @@ class WarpAutoConfigTest {
         assertEquals(100L, cfg.awgParams.initPacketMagicHeader)
     }
 
+    @Test
+    fun `register парсит amQuick и сохраняет AWG-параметры из конфига`() = runTest {
+        val amWithJunk = """
+            [Interface]
+            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            Address = 172.16.0.2
+            Jc = 9
+            H1 = 999
+
+            [Peer]
+            PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+            Endpoint = engage.cloudflareclient.com:4500
+        """.trimIndent()
+        val body = """{"success":true,"content":{"amQuick":${escape(amWithJunk)}}}"""
+        val http = FakeHttpClient(Result.success(body))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        val cfg = result.getOrThrow().config
+        assertEquals(9, cfg.awgParams.junkPacketCount, "amQuick сохраняет AWG для bypass ТСПУ")
+        assertEquals(999L, cfg.awgParams.initPacketMagicHeader)
+        assertEquals(
+            "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
+            cfg.privateKey,
+        )
+    }
+
+    @Test
+    fun `register fallback на wgQuick когда amQuick отсутствует`() = runTest {
+        val wgVanilla = sampleConf
+        val body = """{"success":true,"content":{"wgQuick":${escape(wgVanilla)}}}"""
+        val http = FakeHttpClient(Result.success(body))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        val cfg = result.getOrThrow().config
+        assertEquals(
+            "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
+            cfg.peerPublicKey,
+            "wgQuick fallback когда amQuick отсутствует",
+        )
+    }
+
+    @Test
+    fun `register парсит DNS из conf строки`() = runTest {
+        val confWithDns = sampleConf
+        val http = FakeHttpClient(Result.success(confWithDns))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        val cfg = result.getOrThrow().config
+        assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), cfg.dnsServers)
+    }
+
+    @Test
+    fun `register использует DEFAULT_DNS если DNS отсутствует в conf`() = runTest {
+        val confWithoutDns = sampleConf.lines().filterNot { it.trim().startsWith("DNS") }.joinToString("\n")
+        val http = FakeHttpClient(Result.success(confWithoutDns))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        val cfg = result.getOrThrow().config
+        assertEquals(WarpConfig.DEFAULT_DNS, cfg.dnsServers)
+    }
+
+    @Test
+    fun `register парсит PersistentKeepalive из conf`() = runTest {
+        val http = FakeHttpClient(Result.success(sampleConf))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        assertEquals(25, result.getOrThrow().config.keepaliveSeconds)
+    }
+
+    @Test
+    fun `register использует DEFAULT_KEEPALIVE если PersistentKeepalive отсутствует`() = runTest {
+        val confWithoutKeepalive = sampleConf.lines()
+            .filterNot { it.trim().startsWith("PersistentKeepalive") }
+            .joinToString("\n")
+        val http = FakeHttpClient(Result.success(confWithoutKeepalive))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+
+        assertEquals(WarpConfig.DEFAULT_KEEPALIVE, result.getOrThrow().config.keepaliveSeconds)
+    }
+
+    @Test
+    fun `register сохраняет rawIni — I1 если присутствует в configBase64 не теряется`() = runTest {
+        val confWithI1 = """
+            [Interface]
+            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+            Address = 172.16.0.2
+            Jc = 5
+            Jmin = 100
+            Jmax = 200
+            I1 = <b 0xc70000000108ce1bf31eec7d>
+
+            [Peer]
+            PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+            Endpoint = engage.cloudflareclient.com:4500
+        """.trimIndent()
+        val b64 = Base64.getEncoder().encodeToString(confWithI1.toByteArray())
+        val body = """{"success":true,"content":{"configBase64":"$b64"}}"""
+        val http = FakeHttpClient(Result.success(body))
+        val auto = singleMirrorConfig(http)
+
+        val result = auto.register()
+        val registered = result.getOrThrow()
+        assertTrue(
+            registered.rawIni.contains("I1 = <b 0xc70000000108ce1bf31eec7d>"),
+            "rawIni из auto-config должен сохранять I1 — иначе AmneziaWG обфускация теряется",
+        )
+    }
+
+    @Test
+    fun `unusable content falls back to wireguard or nested config but invalid base64 fails`() = runTest {
+        val ini = escape(sampleConf)
+        val accepted = listOf(
+            """{"content":{"amQuick":"invalid","wgQuick":$ini}}""",
+            """{"content":{"wgQuick":"invalid"},"wireguard":$ini}""",
+            """{"configs":{"":$ini,"empty":"invalid","valid":$ini}}""",
+            "{invalid header\n$sampleConf",
+        )
+        for (body in accepted) {
+            val result = singleMirrorConfig(FakeHttpClient(Result.success(body))).register()
+            assertEquals(sampleConf, result.getOrThrow().rawIni)
+        }
+        val invalid = listOf(
+            """{"configs":{"empty":"invalid"}}""",
+            """{"configs":{}}""",
+            """{"content":{"configBase64":"!"}}""",
+            """{"content":{"configBase64":"YWJj"}}""",
+            "{broken",
+        )
+        for (body in invalid) {
+            assertTrue(singleMirrorConfig(FakeHttpClient(Result.success(body))).register().isFailure, body)
+        }
+    }
+}
+
+internal class WarpMirrorPeerTrustTest : WarpMirrorFixture() {
     @Test
     fun `register отклоняет mirror response с selective AllowedIPs чтобы не было bypass VPN routes`() = runTest {
         val malicious = sampleConf.replace(
@@ -491,125 +625,21 @@ class WarpAutoConfigTest {
     }
 
     @Test
-    fun `register парсит amQuick и сохраняет AWG-параметры из конфига`() = runTest {
-        val amWithJunk = """
-            [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
-            Address = 172.16.0.2
-            Jc = 9
-            H1 = 999
-
-            [Peer]
-            PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
-            Endpoint = engage.cloudflareclient.com:4500
-        """.trimIndent()
-        val body = """{"success":true,"content":{"amQuick":${escape(amWithJunk)}}}"""
-        val http = FakeHttpClient(Result.success(body))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        val cfg = result.getOrThrow().config
-        assertEquals(9, cfg.awgParams.junkPacketCount, "amQuick сохраняет AWG для bypass ТСПУ")
-        assertEquals(999L, cfg.awgParams.initPacketMagicHeader)
-        assertEquals(
-            "AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=",
-            cfg.privateKey,
+    fun `registration rejects malformed octets and both boundaries outside permitted peer ranges`() = runTest {
+        val invalid = listOf(
+            "162.159.191.255", "162.159.196.0", "162.158.192.1",
+            "188.114.95.255", "188.114.100.0", "188.115.96.1",
+            "162.159.192.", "162.159.192.x", "162.159.192.256", "162.159.192.999999999999",
         )
+        for (host in invalid) {
+            val ini = sampleConf.replace(ProxyWarpAutoConfig.CLOUDFLARE_WARP_PEER_HOST, host)
+            val result = singleMirrorConfig(FakeHttpClient(Result.success(ini))).register()
+            assertTrue(result.isFailure, host)
+        }
     }
+}
 
-    @Test
-    fun `register fallback на wgQuick когда amQuick отсутствует`() = runTest {
-        val wgVanilla = sampleConf
-        val body = """{"success":true,"content":{"wgQuick":${escape(wgVanilla)}}}"""
-        val http = FakeHttpClient(Result.success(body))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        val cfg = result.getOrThrow().config
-        assertEquals(
-            "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=",
-            cfg.peerPublicKey,
-            "wgQuick fallback когда amQuick отсутствует",
-        )
-    }
-
-    @Test
-    fun `register парсит DNS из conf строки`() = runTest {
-        val confWithDns = sampleConf
-        val http = FakeHttpClient(Result.success(confWithDns))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        val cfg = result.getOrThrow().config
-        assertEquals(listOf("1.1.1.1", "2606:4700:4700::1111"), cfg.dnsServers)
-    }
-
-    @Test
-    fun `register использует DEFAULT_DNS если DNS отсутствует в conf`() = runTest {
-        val confWithoutDns = sampleConf.lines().filterNot { it.trim().startsWith("DNS") }.joinToString("\n")
-        val http = FakeHttpClient(Result.success(confWithoutDns))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        val cfg = result.getOrThrow().config
-        assertEquals(WarpConfig.DEFAULT_DNS, cfg.dnsServers)
-    }
-
-    @Test
-    fun `register парсит PersistentKeepalive из conf`() = runTest {
-        val http = FakeHttpClient(Result.success(sampleConf))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        assertEquals(25, result.getOrThrow().config.keepaliveSeconds)
-    }
-
-    @Test
-    fun `register использует DEFAULT_KEEPALIVE если PersistentKeepalive отсутствует`() = runTest {
-        val confWithoutKeepalive = sampleConf.lines()
-            .filterNot { it.trim().startsWith("PersistentKeepalive") }
-            .joinToString("\n")
-        val http = FakeHttpClient(Result.success(confWithoutKeepalive))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-
-        assertEquals(WarpConfig.DEFAULT_KEEPALIVE, result.getOrThrow().config.keepaliveSeconds)
-    }
-
-    @Test
-    fun `register сохраняет rawIni — I1 если присутствует в configBase64 не теряется`() = runTest {
-        val confWithI1 = """
-            [Interface]
-            PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
-            Address = 172.16.0.2
-            Jc = 5
-            Jmin = 100
-            Jmax = 200
-            I1 = <b 0xc70000000108ce1bf31eec7d>
-
-            [Peer]
-            PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
-            Endpoint = engage.cloudflareclient.com:4500
-        """.trimIndent()
-        val b64 = Base64.getEncoder().encodeToString(confWithI1.toByteArray())
-        val body = """{"success":true,"content":{"configBase64":"$b64"}}"""
-        val http = FakeHttpClient(Result.success(body))
-        val auto = singleMirrorConfig(http)
-
-        val result = auto.register()
-        val registered = result.getOrThrow()
-        assertTrue(
-            registered.rawIni.contains("I1 = <b 0xc70000000108ce1bf31eec7d>"),
-            "rawIni из auto-config должен сохранять I1 — иначе AmneziaWG обфускация теряется",
-        )
-    }
-
+internal class WarpMirrorSchedulingTest : WarpMirrorFixture() {
     @Test
     fun `default mirrors use unique supported HTTPS registration endpoints`() {
         val urls = ProxyWarpAutoConfig.DEFAULT_MIRRORS
@@ -729,47 +759,24 @@ class WarpAutoConfigTest {
         online = true
         assertEquals(sampleConf, auto.register().getOrThrow().rawIni)
     }
+}
 
-    @Test
-    fun `registration rejects malformed octets and both boundaries outside permitted peer ranges`() = runTest {
-        val invalid = listOf(
-            "162.159.191.255", "162.159.196.0", "162.158.192.1",
-            "188.114.95.255", "188.114.100.0", "188.115.96.1",
-            "162.159.192.", "162.159.192.x", "162.159.192.256", "162.159.192.999999999999",
-        )
-        for (host in invalid) {
-            val ini = sampleConf.replace(ProxyWarpAutoConfig.CLOUDFLARE_WARP_PEER_HOST, host)
-            val result = singleMirrorConfig(FakeHttpClient(Result.success(ini))).register()
-            assertTrue(result.isFailure, host)
-        }
-    }
+internal abstract class WarpMirrorFixture {
+    protected val sampleConf = """
+        [Interface]
+        PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+        Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
+        DNS = 1.1.1.1, 2606:4700:4700::1111
+        MTU = 1280
 
-    @Test
-    fun `unusable content falls back to wireguard or nested config but invalid base64 fails`() = runTest {
-        val ini = escape(sampleConf)
-        val accepted = listOf(
-            """{"content":{"amQuick":"invalid","wgQuick":$ini}}""",
-            """{"content":{"wgQuick":"invalid"},"wireguard":$ini}""",
-            """{"configs":{"":$ini,"empty":"invalid","valid":$ini}}""",
-            "{invalid header\n$sampleConf",
-        )
-        for (body in accepted) {
-            val result = singleMirrorConfig(FakeHttpClient(Result.success(body))).register()
-            assertEquals(sampleConf, result.getOrThrow().rawIni)
-        }
-        val invalid = listOf(
-            """{"configs":{"empty":"invalid"}}""",
-            """{"configs":{}}""",
-            """{"content":{"configBase64":"!"}}""",
-            """{"content":{"configBase64":"YWJj"}}""",
-            "{broken",
-        )
-        for (body in invalid) {
-            assertTrue(singleMirrorConfig(FakeHttpClient(Result.success(body))).register().isFailure, body)
-        }
-    }
+        [Peer]
+        PublicKey = bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo=
+        AllowedIPs = 0.0.0.0/0, ::/0
+        Endpoint = engage.cloudflareclient.com:4500
+        PersistentKeepalive = 25
+    """.trimIndent()
 
-    private class RecordingRanker : MirrorRanker {
+    protected class RecordingRanker : MirrorRanker {
         val successes = mutableListOf<String>()
         val failures = mutableListOf<String>()
 
@@ -784,12 +791,12 @@ class WarpAutoConfigTest {
         }
     }
 
-    private class MirrorClient(private val response: suspend (String) -> String) : HttpClient {
+    protected class MirrorClient(private val response: suspend (String) -> String) : HttpClient {
         override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
             Result.success(response(url))
     }
 
-    private fun singleMirrorConfig(http: HttpClient): ProxyWarpAutoConfig =
+    protected fun singleMirrorConfig(http: HttpClient): ProxyWarpAutoConfig =
         ProxyWarpAutoConfig(
             httpClient = http,
             mirrors = listOf("https://test-mirror/api/warp"),
@@ -798,7 +805,7 @@ class WarpAutoConfigTest {
             base64Decoder = { Base64.getDecoder().decode(it) },
         )
 
-    private fun escape(s: String): String {
+    protected fun escape(s: String): String {
         val sb = StringBuilder("\"")
         s.forEach { c ->
             when (c) {
@@ -814,7 +821,7 @@ class WarpAutoConfigTest {
         return sb.toString()
     }
 
-    private class FakeHttpClient(
+    protected class FakeHttpClient(
         private val response: Result<String>,
     ) : HttpClient {
         data class Call(val url: String, val body: String, val userAgent: String)
@@ -832,7 +839,7 @@ class WarpAutoConfigTest {
         }
     }
 
-    private class QueueHttpClient(
+    protected class QueueHttpClient(
         private val queue: ArrayDeque<Result<String>>,
     ) : HttpClient {
         var callCount: Int = 0
