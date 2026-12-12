@@ -97,6 +97,28 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         }
     }
 
+    @Test
+    fun `a late verification during replacement cannot hide subsequent provider loss`() {
+        val session = Session()
+        session.runtime.use { runtime ->
+            runtime.connect("fptn", "{}")
+            var accepted = false
+            runtime.afterControllerConnect = { accepted = runtime.markVerified() }
+            val published = runtime.connect("fptn", "{}")
+
+            assertFalse(accepted)
+            assertEquals(State.ACTIVE_UNVERIFIED, published)
+            assertTrue(runtime.markVerified())
+            val failure = IllegalStateException("provider lost")
+            session.tunnelExit.completeExceptionally(failure)
+            assertEquals(State.FAILED, runtime.state)
+            assertSame(failure, runtime.failure)
+            assertFalse(runtime.markVerified())
+            assertEquals(State.STOPPED, runtime.stop())
+            assertTrue(runtime.startupCleanupComplete)
+        }
+    }
+
     private class Session {
         init {
             assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
@@ -109,6 +131,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         var engineFailure: Throwable? = null
         var engineStops = 0
         var tunnelStops = 0
+        lateinit var tunnelExit: CompletableFuture<Int>
         val runtime = LinuxDesktopVpnRuntime(
             controller = DesktopVpnController(
                 routeConfigurator = object : RouteConfigurator {
@@ -123,7 +146,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
             ),
             privilegedProvider = HevPrivilegedProvider {
                 object : HevProcessHandle {
-                    override val onExit = CompletableFuture<Int>()
+                    override val onExit = CompletableFuture<Int>().also { tunnelExit = it }
                     override fun isAlive() = !onExit.isDone
                     override fun awaitExit(timeoutMillis: Long) = onExit.isDone
                     override fun exitCodeOrNull(): Int? = if (onExit.isDone) 0 else null

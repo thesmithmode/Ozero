@@ -102,7 +102,9 @@ class LinuxDesktopVpnRuntime(
     val startupCleanupComplete: Boolean
         get() = activeEngine == null && controller.state == DesktopVpnController.State.STOPPED
 
-    fun markVerified(): Boolean = controller.markVerified()
+    fun markVerified(): Boolean = synchronized(startupLock) {
+        localState == DesktopVpnController.State.ACTIVE_UNVERIFIED && activeEngine != null && controller.markVerified()
+    }
 
     fun availableEngines(): List<LinuxDesktopEngineAvailability> = LinuxDesktopEngineRegistry.availableEngines()
 
@@ -305,6 +307,7 @@ class LinuxDesktopVpnRuntime(
     }
 
     private fun stopLocked(): DesktopVpnController.State {
+        synchronized(startupLock) { localState = DesktopVpnController.State.STOPPING }
         val controllerState = controller.stop()
         if (controllerState != DesktopVpnController.State.STOPPED) {
             localState = DesktopVpnController.State.FAILED
