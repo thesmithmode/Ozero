@@ -1,0 +1,203 @@
+package ru.ozero.app.ui.settings.engines
+
+import androidx.lifecycle.viewModelScope
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import ru.ozero.enginewarp.ImportedWarpConfig
+import ru.ozero.enginewarp.RegisteredWarpConfig
+import ru.ozero.enginewarp.WarpAutoConfig
+import ru.ozero.enginewarp.WarpConfig
+import ru.ozero.enginewarp.WarpConfigSlot
+import ru.ozero.enginewarp.WarpConfigSlotStore
+import ru.ozero.enginewarp.WarpFileImporter
+import java.io.IOException
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class WarpSettingsWriteRecoveryTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val config = WarpConfig(
+        privateKey = "private",
+        publicKey = "public",
+        peerPublicKey = "peer",
+        peerEndpoint = "192.0.2.1:443",
+        interfaceAddressV4 = "192.0.2.4",
+        interfaceAddressV6 = "2001:db8::4/128",
+        accountLicense = "old license",
+    )
+    private val existing = WarpConfigSlot(
+        id = "initial",
+        name = "first",
+        config = config,
+        isActive = true,
+        endpointList = listOf(config.peerEndpoint, "192.0.2.2:443"),
+    )
+    private val slots = MutableStateFlow(listOf(existing))
+    private val store = mockk<WarpConfigSlotStore>(relaxUnitFun = true)
+    private val registration = mockk<WarpAutoConfig>()
+    private val importer = mockk<WarpFileImporter>()
+    private lateinit var model: WarpEngineSettingsViewModel
+    private val state get() = model.uiState.value
+
+    @BeforeEach
+    fun setup() {
+        Dispatchers.setMain(dispatcher)
+        every { store.slots() } returns slots
+        coEvery { store.migrateIfNeeded() } throws IOException()
+        model = WarpEngineSettingsViewModel(store, registration, importer)
+    }
+
+    @AfterEach
+    fun cleanup() {
+        model.viewModelScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun missingSlotDuringSavePreservesDraftAndRetryUsesRestoredMetadata() = runTest(dispatcher) {
+        advanceUntilIdle()
+        assertEquals("migration failed", state.errorMessage)
+        model.onSaveEdit()
+        coVerify(exactly = 0) { store.updateSlot(any(), any(), any(), any(), any()) }
+        model.onStartEdit(existing.id)
+        val draft = assertNotNull(state.editDraft)
+        slots.value = emptyList()
+        advanceUntilIdle()
+        assertNull(state.activeSlotId)
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } throws IOException()
+        model.onSaveEdit()
+        advanceUntilIdle()
+        assertEquals("save failed", state.errorMessage)
+        assertEquals(draft, state.editDraft)
+        coVerify {
+            store.updateSlot(
+                existing.id,
+                existing.name,
+                match { it.accountLicense.isEmpty() && it.allowedIps == WarpConfig.DEFAULT_ALLOWED_IPS },
+                null,
+                listOf(config.peerEndpoint),
+            )
+        }
+        slots.value = listOf(existing)
+        advanceUntilIdle()
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } returns Unit
+        model.onSaveEdit()
+        advanceUntilIdle()
+        assertNull(state.editDraft)
+        assertNull(state.errorMessage)
+        coVerify {
+            store.updateSlot(
+                existing.id,
+                existing.name,
+                match { it.accountLicense == config.accountLicense },
+                null,
+                existing.endpointList,
+            )
+        }
+    }
+
+    @Test
+    fun malformedProgressAndWriteFailureLeaveGenerationAvailableForRetry() = runTest(dispatcher) {
+        val gate = CompletableDeferred<Unit>()
+        var attempts = 0
+        coEvery { registration.register(any()) } coAnswers {
+            val callback = firstArg<(String) -> Unit>()
+            callback(if (++attempts == 1) "waiting" else "2/unknown")
+            gate.await()
+            Result.success(RegisteredWarpConfig(config, "generated"))
+        }
+        coEvery { store.addSlot(any(), config, "generated", any()) } throws IOException("disk full")
+        model.onCancelGenerate()
+        model.onGenerate()
+        advanceUntilIdle()
+        assertTrue(state.isRegistering)
+        assertEquals("waiting", state.progressMirror)
+        assertEquals(0, state.progressCurrent)
+        assertEquals(0, state.progressTotal)
+        gate.complete(Unit)
+        advanceUntilIdle()
+        assertFalse(state.isRegistering)
+        assertEquals(listOf(existing), state.slots)
+        coEvery { store.addSlot(any(), config, "generated", any()) } returns "new"
+        model.onGenerate()
+        advanceUntilIdle()
+        assertEquals(2, attempts)
+        assertEquals(2, state.progressCurrent)
+        assertEquals(0, state.progressTotal)
+        assertFalse(state.isRegistering)
+        coVerify(exactly = 2) { store.addSlot(any(), config, "generated", any()) }
+    }
+
+    @Test
+    fun importWriteErrorsNeverActivateAnUncommittedSlotAndRetryClearsFailure() = runTest(dispatcher) {
+        model.onImportOpenFailed(IOException())
+        assertEquals("import failed", state.errorMessage)
+        model.onImportOpenFailed(IOException("unreadable"))
+        assertEquals("unreadable", state.errorMessage)
+        every { importer.import(any()) } returns Result.success(ImportedWarpConfig(config, "ini"))
+        coEvery { store.addSlot("local", config, "ini", any()) } throws IOException()
+        model.onImportFile("copy".byteInputStream(), "local")
+        val failed = model.uiState.first { it.errorMessage == "import failed" }
+        assertEquals(0, failed.importSuccessCount)
+        coVerify(exactly = 0) { store.setActive(any()) }
+        coEvery { store.addSlot("local", config, "ini", any()) } throws IOException("full")
+        model.onImportFile("copy".byteInputStream(), "local")
+        assertEquals(0, model.uiState.first { it.errorMessage == "full" }.importSuccessCount)
+        coEvery { store.addSlot("local", config, "ini", any()) } returns "saved"
+        model.onImportFile("copy".byteInputStream(), "local")
+        assertNull(model.uiState.first { it.importSuccessCount == 1 }.errorMessage)
+        coVerify(exactly = 1) { store.setActive("saved") }
+    }
+
+    @Test
+    fun cooldownTracksSubscribersAndRejectedImportCanBeClearedBySuccessfulSave() = runTest(dispatcher) {
+        every { registration.remainingCooldownMs() } returnsMany listOf(2_000L, 1_000L, 0L)
+        val collector = backgroundScope.launch { model.cooldownRemainingMs.collect() }
+        runCurrent()
+        assertEquals(2_000L, model.cooldownRemainingMs.value)
+        advanceTimeBy(1_000)
+        runCurrent()
+        assertEquals(1_000L, model.cooldownRemainingMs.value)
+        collector.cancel()
+        advanceTimeBy(5_000)
+        runCurrent()
+        assertEquals(1_000L, model.cooldownRemainingMs.value)
+        model.onClashYamlRejected()
+        assertEquals("Формат Clash не поддерживается", state.errorMessage)
+        model.onStartEdit(existing.id)
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } throws IOException("locked")
+        model.onSaveEdit()
+        runCurrent()
+        assertEquals("locked", state.errorMessage)
+        assertNotNull(state.editDraft)
+        coEvery { store.updateSlot(any(), any(), any(), any(), any()) } returns Unit
+        model.onSaveEdit()
+        runCurrent()
+        assertNull(state.editDraft)
+        assertNull(state.errorMessage)
+    }
+}
