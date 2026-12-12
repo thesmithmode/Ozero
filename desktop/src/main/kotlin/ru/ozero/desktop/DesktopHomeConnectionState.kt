@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -78,6 +79,15 @@ private fun DesktopVpnController.State.isConnectingState(): Boolean =
 
 private fun DesktopVpnController.State.isUnverifiedState(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED
+
+internal fun UrnetworkDesktopConnection.State.toVpnControllerState(): DesktopVpnController.State = when (this) {
+    UrnetworkDesktopConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
+    UrnetworkDesktopConnection.State.STARTING -> DesktopVpnController.State.STARTING
+    UrnetworkDesktopConnection.State.CONNECTED -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+    UrnetworkDesktopConnection.State.VERIFIED -> DesktopVpnController.State.VERIFIED
+    UrnetworkDesktopConnection.State.STOPPING -> DesktopVpnController.State.STOPPING
+    UrnetworkDesktopConnection.State.FAILED -> DesktopVpnController.State.FAILED
+}
 
 internal fun DesktopWarpConnection.State.toVpnControllerState(): DesktopVpnController.State = when (this) {
     DesktopWarpConnection.State.STOPPED -> DesktopVpnController.State.STOPPED

@@ -8,10 +8,8 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -124,7 +122,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
@@ -549,7 +546,11 @@ private fun runDesktopApplication() = application {
         exitApplication()
     }
 
-    CompositionLocalProvider(LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory) {
+    val uiOverrides = remember(initialOnboarding) { DesktopAppUiOverrides(initialOnboarding = initialOnboarding) }
+    CompositionLocalProvider(
+        LocalWindowExceptionHandlerFactory provides windowExceptionHandlerFactory,
+        LocalDesktopAppUiOverrides provides uiOverrides,
+    ) {
         Window(
             icon = windowIcon,
             onCloseRequest = ::requestShutdown,
@@ -568,7 +569,6 @@ private fun runDesktopApplication() = application {
                     policyRuntime,
                     routingPolicyStore,
                     desktopLogStore,
-                    initialOnboarding = initialOnboarding,
                 )
                 when (shutdownState) {
                     DesktopShutdownUiState.IDLE -> Unit
@@ -622,20 +622,21 @@ internal fun OzeroDesktopApp(
     policyRuntime: DesktopPolicyRuntime,
     routingPolicyStore: DesktopRoutingPolicyStore,
     desktopLogStore: DesktopLogStore,
-    settingsScrollState: ScrollState = rememberScrollState(),
-    singboxSettingsScrollState: ScrollState = rememberScrollState(),
-    fptnSettingsScrollState: ScrollState = rememberScrollState(),
-    masterDnsSettingsScrollState: ScrollState = rememberScrollState(),
-    warpSettingsScrollState: ScrollState = rememberScrollState(),
-    masqueSettingsScrollState: ScrollState = rememberScrollState(),
-    splitTunnelScrollState: ScrollState = rememberScrollState(),
-    operaSettingsScrollState: ScrollState = rememberScrollState(),
-    trafficStatsListState: LazyListState = rememberLazyListState(),
-    navigationState: DesktopAppNavigationState = remember { DesktopAppNavigationState() },
-    backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
-    initialOnboarding: Boolean = false,
-    warpRuntimeSupport: DesktopWarpRuntimeSupport = rememberDesktopWarpRuntimeSupport(),
 ) {
+    val ui = LocalDesktopAppUiOverrides.current
+    val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
+    val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberScrollState()
+    val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
+    val masterDnsSettingsScrollState = ui.masterDnsSettingsScrollState ?: rememberScrollState()
+    val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
+    val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
+    val splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()
+    val operaSettingsScrollState = ui.operaSettingsScrollState ?: rememberScrollState()
+    val trafficStatsListState = ui.trafficStatsListState ?: rememberLazyListState()
+    val navigationState = ui.navigationState ?: remember { DesktopAppNavigationState() }
+    val backupDialogLauncher = ui.backupDialogLauncher
+    val initialOnboarding = ui.initialOnboarding
+    val warpRuntimeSupport = ui.warpRuntimeSupport ?: rememberDesktopWarpRuntimeSupport()
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
     var selectedTab by navigationState.selectedTabState
@@ -1201,12 +1202,7 @@ internal fun OzeroDesktopApp(
                     val latestPreferences = withContext(Dispatchers.IO) {
                         runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
                     }
-                    val selectedId = latestPreferences.selectedServerId
-                        ?.takeIf {
-                            latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                                it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
-                        }
-                        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+                    val selectedId = latestPreferences.selectedSingboxSubscriptionId()
                     if (selectedId != null &&
                         group.profiles.any { it.id == selectedId } &&
                         updatedGroup.profiles.none { it.id == selectedId }
@@ -1256,12 +1252,7 @@ internal fun OzeroDesktopApp(
                     val latestPreferences = withContext(Dispatchers.IO) {
                         runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
                     }
-                    val selectedId = latestPreferences.selectedServerId
-                        ?.takeIf {
-                            latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                                it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
-                        }
-                        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+                    val selectedId = latestPreferences.selectedSingboxSubscriptionId()
                     val selectedWasRefreshed = selectedId != null &&
                         groupsToRefresh.any { old ->
                             old.profiles.any { it.id == selectedId }
@@ -3675,24 +3666,10 @@ internal fun OzeroDesktopApp(
                                         },
                                         state = if (autoConnectPending) {
                                             DesktopVpnController.State.STARTING
-                                        } else if (urNetworkSnapshot.state ==
-                                            UrnetworkDesktopConnection.State.STARTING
+                                        } else if (urNetworkSnapshot.state !=
+                                            UrnetworkDesktopConnection.State.STOPPED
                                         ) {
-                                            DesktopVpnController.State.STARTING
-                                        } else if (urNetworkSnapshot.state ==
-                                            UrnetworkDesktopConnection.State.STOPPING
-                                        ) {
-                                            DesktopVpnController.State.STOPPING
-                                        } else if (urNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED) {
-                                            DesktopVpnController.State.FAILED
-                                        } else if (urNetworkSnapshot.state ==
-                                            UrnetworkDesktopConnection.State.VERIFIED
-                                        ) {
-                                            DesktopVpnController.State.VERIFIED
-                                        } else if (urNetworkSnapshot.state ==
-                                            UrnetworkDesktopConnection.State.CONNECTED
-                                        ) {
-                                            DesktopVpnController.State.ACTIVE_UNVERIFIED
+                                            urNetworkSnapshot.state.toVpnControllerState()
                                         } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
                                             fptnSnapshot.operationPending
                                         ) {
@@ -4692,6 +4669,10 @@ private const val GFVPN_ENGINE_ID = "gfvpn"
 private const val WARP_ENGINE_ID = "warp"
 private const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
 private const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
+
+private fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = selectedServerId
+    ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
+    ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
 
 private fun masterDnsResolverHost(value: String): String =
     if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {

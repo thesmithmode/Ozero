@@ -3,12 +3,26 @@ package ru.ozero.desktop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
+    @Test
+    fun `URnetwork transport alone remains unverified on the home screen`() {
+        val expected = mapOf(
+            UrnetworkDesktopConnection.State.STOPPED to DesktopVpnController.State.STOPPED,
+            UrnetworkDesktopConnection.State.STARTING to DesktopVpnController.State.STARTING,
+            UrnetworkDesktopConnection.State.CONNECTED to DesktopVpnController.State.ACTIVE_UNVERIFIED,
+            UrnetworkDesktopConnection.State.VERIFIED to DesktopVpnController.State.VERIFIED,
+            UrnetworkDesktopConnection.State.STOPPING to DesktopVpnController.State.STOPPING,
+            UrnetworkDesktopConnection.State.FAILED to DesktopVpnController.State.FAILED,
+        )
+        assertEquals(expected, UrnetworkDesktopConnection.State.entries.associateWith { it.toVpnControllerState() })
+    }
+
     @Test
     fun `backdrop stays connecting until any engine is verified`() {
         val singbox = singbox(DesktopVpnController.State.STARTING)
