@@ -1,5 +1,6 @@
 #include <cassert>
 #include <cstdlib>
+#include <cstring>
 #include <new>
 #include <future>
 #include <thread>
@@ -164,6 +165,69 @@ void InputAllocationFailures() {
       assert(std::string(error.message) == "FPTN host session initialization failed");
     }
   }
+}
+
+void AddressFailures() {
+  const auto config = Config();
+  for (auto fault : {"reject_endpoint", "reject_address:192.0.2.2", "reject_address:2001:db8::2",
+                     "reject_address:192.0.2.53", "reject_address:2001:db8::53"}) {
+    scenario = fault;
+    assert(!fptn_host_session_create(&config, &error));
+    assert(error.code == FPTN_HOST_ERROR_INTERNAL);
+    assert(std::string_view(error.message) == "FPTN host session initialization failed");
+  }
+  for (auto fault : {"reject_address:192.0.2.2", "reject_address:2001:db8::2"}) {
+    scenario = {};
+    auto* session = Create();
+    scenario = fault;
+    fptn_host_route_plan_v1 route{sizeof(route)};
+    assert(!fptn_host_session_start(session, 3000, &route, &error));
+    assert(error.code == FPTN_HOST_ERROR_INTERNAL && route.version == 0);
+    assert(std::string_view(error.message) == "FPTN route metadata could not be created");
+    assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+    assert(!fptn_host_session_is_alive(session));
+    assert(fptn_host_session_destroy(session, &error) && !error.code);
+  }
+  scenario = {};
+}
+
+void RouteAllocationFailures() {
+  scenario = "expanded_dns";
+  auto config = Config();
+  config.server_host = "198.51.100.200";
+  config.server_host_size = std::strlen(config.server_host);
+  const std::string name(127, 'a');
+  config.interface_name = name.data();
+  config.interface_name_size = name.size();
+  for (int position = 0; position < 64; ++position) {
+    auto* session = fptn_host_session_create(&config, &error);
+    assert(session && !error.code);
+    fptn_host_route_plan_v1 route{sizeof(route)};
+    fixture::allocations_before_failure = position;
+    const bool ready = fptn_host_session_start(session, 3000, &route, &error);
+    const bool injected = fixture::allocations_before_failure < 0;
+    fixture::allocations_before_failure = -1;
+    if (ready) {
+      assert(!injected && !error.code);
+      assert(name == route.interface_name);
+      assert(std::string_view(route.endpoint_bypass_ipv4) == "198.51.100.200/32");
+      assert(std::string_view(route.dns_ipv6) == "2001:0db8:0000:0000:0000:0000:0000:0053");
+      assert(fptn_host_session_destroy(session, &error));
+      scenario = {};
+      return;
+    }
+    assert(injected && error.code == FPTN_HOST_ERROR_INTERNAL);
+    const auto state = fptn_host_session_state(session);
+    if (state == FPTN_HOST_STATE_FAILED) {
+      assert(std::string_view(error.message) == "FPTN runtime monitor could not start");
+    } else {
+      assert(state == FPTN_HOST_STATE_STOPPED);
+      assert(std::string_view(error.message) == "FPTN route metadata could not be created");
+    }
+    assert(!fptn_host_session_is_alive(session));
+    assert(fptn_host_session_destroy(session, &error) && !error.code);
+  }
+  assert(false && "route preparation did not recover");
 }
 
 void MonitorCreationFailure() {
@@ -346,6 +410,8 @@ int main() {
   StopBeforeStart();
   InitializationAllocationFailures();
   InputAllocationFailures();
+  AddressFailures();
+  RouteAllocationFailures();
   MonitorCreationFailure();
   MonitorExitDuringStop();
   LateRegistration();

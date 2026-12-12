@@ -16,13 +16,17 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 @EnabledOnOs(OS.LINUX)
 class FptnPrePublicationCleanupTest {
-    private val broker = FakeBrokerProcess()
+    private val broker by lazy { FakeBrokerProcess(stopFailureCount = stopFailures) }
+    private var stopFailures = 0
     private lateinit var workspace: Path
 
     @Test
@@ -62,6 +66,65 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
+    @ParameterizedTest
+    @CsvSource("2,0,0", "3,1,0", "5,0,1", "9,1,1", "3,2,2")
+    fun `native error retains a retryable process and tunnel until both acknowledge shutdown`(
+        code: Int,
+        processFailures: Int,
+        helperFailures: Int,
+    ) {
+        stopFailures = helperFailures
+        val child = ExitingHost(code, processFailures)
+        exercise(launch = { child }) { connection, result ->
+            val retained = processFailures + helperFailures > 0
+            val expected = if (retained) {
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED
+            } else {
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP
+            }
+            assertEquals(expected, result)
+            assertEquals(retained, Files.exists(workspace))
+            val diagnostic = requireNotNull(connection.snapshot().diagnosticFailure)
+            val nativeFailure = if (retained) requireNotNull(diagnostic.cause) else diagnostic
+            assertEquals(if (retained) 1 else 0, nativeFailure.suppressed.size)
+            val message = when (code) {
+                2 -> "FPTN server could not be reached"
+                3 -> "FPTN authentication failed"
+                5 -> "FPTN tunnel could not start"
+                else -> "FPTN connection failed"
+            }
+            assertEquals(message, nativeFailure.message)
+            repeat((processFailures + helperFailures - 1).coerceAtLeast(0)) {
+                assertFalse(connection.stopAndClose())
+                assertTrue(Files.exists(workspace))
+            }
+            assertTrue(connection.stopAndClose())
+            assertFalse(Files.exists(workspace))
+            assertEquals(processFailures + 1, child.waits)
+            assertEquals(listOf("start") + List(helperFailures + 1) { "stop" }, operations())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `full tunnel releases the negotiated routes before returning the helper owned interface`(bypass: Boolean) {
+        val child = ExitingHost()
+        exercise(launch = { child }, fullTunnel = bypass) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+            assertTrue(connection.markVerified())
+            assertEquals(null, connection.activeEgressTarget())
+            assertTrue(connection.stopAndClose())
+            val frames = broker.requestBytes.toString(Charsets.UTF_8).lineSequence()
+                .filter(String::isNotBlank).map(::JSONObject).toList()
+            assertEquals(listOf("start", "start", "stop", "stop"), frames.map { it.getString("operation") })
+            val ids = frames.map { it.getString("leaseId") }
+            assertEquals(2, ids.distinct().size)
+            assertEquals(ids.take(2).reversed(), ids.takeLast(2))
+            assertEquals(1, child.waits)
+            assertFalse(Files.exists(workspace))
+        }
+    }
+
     private fun operations(): List<String> {
         val requests = broker.requestBytes.toString(Charsets.UTF_8).lineSequence()
             .filter(String::isNotBlank).map(::JSONObject).toList()
@@ -73,6 +136,7 @@ class FptnPrePublicationCleanupTest {
     private fun exercise(
         launch: () -> Process,
         interfaceExists: () -> Boolean = { true },
+        fullTunnel: Boolean? = null,
         verify: (FptnDesktopConnection, FptnDesktopConnection.StartAttemptResult) -> Unit,
     ) {
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
@@ -84,11 +148,13 @@ class FptnPrePublicationCleanupTest {
                         Files.writeString(directory.resolve("fixture"), "partial")
                         launch()
                     }
-                    val result = it.connectEgressAsync(
-                        FptnDesktopToken(1, "user", "password", emptyList()),
-                        FptnDesktopServer("test", "example.test", 443, "fingerprint", null),
-                        "example.test",
-                    ).get(5, TimeUnit.SECONDS)
+                    val token = FptnDesktopToken(1, "user", "password", emptyList())
+                    val server = FptnDesktopServer("test", "example.test", 443, "fingerprint", null)
+                    val result = if (fullTunnel == null) {
+                        it.connectEgressAsync(token, server, "example.test")
+                    } else {
+                        it.connectAsync(token, server, "example.test", bypassLan = fullTunnel)
+                    }.get(5, TimeUnit.SECONDS)
                     verify(it, result)
                 }
             }
@@ -101,11 +167,17 @@ class FptnPrePublicationCleanupTest {
         }
     }
 
-    private class ExitingHost : Process() {
+    private class ExitingHost(
+        errorCode: Int? = null,
+        private val waitFailures: Int = 0,
+    ) : Process() {
+        var waits = 0
         var alive = true
         private val control = ByteArrayOutputStream()
         private val exit = CompletableFuture<Process>()
-        private val events = """
+        private val events = if (errorCode != null) {
+            """{"event":"ERROR","code":$errorCode}""".byteInputStream()
+        } else """
             {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
         """.trimIndent().byteInputStream()
         override fun isAlive() = alive
@@ -114,6 +186,12 @@ class FptnPrePublicationCleanupTest {
         override fun getErrorStream(): InputStream = InputStream.nullInputStream()
         override fun onExit() = exit
         override fun waitFor() = 1
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            assertEquals(10L, unit.toSeconds(timeout))
+            if (++waits <= waitFailures) return false
+            alive = false
+            return true
+        }
         override fun exitValue() = 1
         override fun destroy() {
             alive = false

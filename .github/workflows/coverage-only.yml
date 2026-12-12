@@ -3,7 +3,7 @@ name: Coverage only
 on:
   push:
     branches:
-      - pc/measure-repo-95
+      - PC
 
 permissions:
   contents: read

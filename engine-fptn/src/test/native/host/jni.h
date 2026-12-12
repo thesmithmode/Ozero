@@ -120,6 +120,7 @@ struct JNIEnv {
   }
   jobjectArray NewObjectArray(jsize count, jclass type, jobject initial) {
     assert(type->text == "[B" && !initial);
+    if (fail == "array_without_exception") return nullptr;
     if (fail == "array") {
       pending = true;
       return nullptr;

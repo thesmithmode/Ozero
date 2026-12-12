@@ -339,6 +339,10 @@ void testCallbacks() {
   env.fail.clear();
   receive({nullptr, std::make_shared<Packet>()});
   assert(env.globals == 1 && env.messages == 0);
+  env.fail = "array_without_exception";
+  const auto before = env.clears;
+  receive(packets);
+  assert(!env.messages && !env.pending && !env.locals && env.clears == before);
   for (auto fault : {"array", "bytes", "second_bytes", "last_element"}) {
     env.fail = fault;
     env.byte_requests = 0;
@@ -483,6 +487,67 @@ void testConfigAllocationRecovery() {
     }
   }
   assert(false && "config never completed without an allocation fault");
+}
+
+void testWorkerStartupRecovery() {
+  Object ipv4{"192.0.2.2"}, ipv6{"2001:db8::1"}, credential{"fixture"}, version{"1"};
+  auto handle = WS(CreateV2)(&env, &env.receiver, &host, 443, &ipv4, &ipv6, &name,
+                             &credential, &fingerprint, &version, &mode, nullptr);
+  assert(handle && env.weak == 1 && !env.borrowed);
+  fixture::allocations_left = 0;
+  try {
+    WS(Run)(&env, nullptr, handle);
+    assert(false && "worker started without thread storage");
+  } catch (const std::bad_alloc&) {
+    assert(!WS(IsStarted)(&env, nullptr, handle));
+    assert(WS(Stop)(&env, nullptr, handle));
+  }
+  int validations = 0;
+  fixture::before_validation = [&] {
+    if (++validations == 1) throw std::runtime_error("validation unavailable");
+  };
+  assert(WS(Run)(&env, nullptr, handle));
+  assert(transport::started.try_acquire_for(3s));
+  assert(validations == 2 && WS(IsStarted)(&env, nullptr, handle));
+  fixture::before_validation = {};
+  Object frame;
+  frame.bytes.resize(20);
+  frame.bytes[0] = 0x45;
+  frame.bytes[3] = 20;
+  transport::sent.clear();
+  const auto releases = env.releases;
+  fixture::before_parse = [] { throw std::runtime_error("parse failed"); };
+  assert(!WS(Send)(&env, nullptr, handle, &frame, 20));
+  assert(transport::sent.empty() && env.releases == releases + 1);
+  fixture::before_parse = {};
+  assert(WS(Send)(&env, nullptr, handle, &frame, 20));
+  assert(transport::sent == api::net::IPPacketData(frame.bytes.begin(), frame.bytes.end()));
+  assert(env.releases == releases + 2);
+  WS(Destroy)(&env, nullptr, handle);
+  assert(!env.weak && !env.failed.try_acquire());
+}
+
+void testExpandedConfigRecovery() {
+  const std::string ipv6 = "2001:0db8:0000:0000:0000:0000:0000:0001";
+  const std::string version = "1.0.0-android-development";
+  for (auto strategy : {Strategy::kDualRollingTunnel, Strategy::kTripleRollingTunnel,
+                        Strategy::kBrowserMimicry}) {
+    fptn::wrapper::WrapperWebsocketClient client(&env.receiver, host.text, 443,
+        "192.0.2.2", ipv6, name.text, "fixture", fingerprint.text, version, Mode::kSni, strategy);
+    for (int position = 0; ; ++position) {
+      assert(position < 32);
+      fixture::fail_config_allocation = position;
+      fixture::allocation_failed = false;
+      transport::attempts = 0;
+      assert(client.Start() && transport::started.try_acquire_for(3s));
+      assert(client.IsStarted() && transport::attempts == 1);
+      assert(transport::selected == strategy);
+      assert(transport::config.common.client_version == version);
+      assert(transport::config.common.tun_interface_address_ipv6.text == ipv6);
+      assert(client.Stop() && !client.IsStarted() && !env.failed.try_acquire());
+      if (!fixture::allocation_failed) break;
+    }
+  }
 }
 
 void testReconnectWindow() {
@@ -643,6 +708,8 @@ int main() {
   testRestartAndPendingSend();
   testFactoryFailures();
   testConfigAllocationRecovery();
+  testWorkerStartupRecovery();
+  testExpandedConfigRecovery();
   testReconnectWindow();
   testFailureDeliveryUnavailable();
   testSendDuringStartupAndStop();
