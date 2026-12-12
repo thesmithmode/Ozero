@@ -187,8 +187,11 @@ class SingboxEngineServiceSessionTest {
             every { ParcelFileDescriptor.adoptFd(fd) } returns owner
             CommandServer.onLoad = { platform -> assertEquals(fd, platform.openTun(options)) }
 
-            if (fromFile) api.startWithConfigFile(3, input, file.path, protector)
-            else api.startWithConfig(3, input, "inline", protector)
+            if (fromFile) {
+                api.startWithConfigFile(3, input, file.path, protector)
+            } else {
+                api.startWithConfig(3, input, "inline", protector)
+            }
 
             assertTrue(api.runtimeRunning())
             verify(exactly = 1) { input.detachFd() }
@@ -228,8 +231,11 @@ class SingboxEngineServiceSessionTest {
             val file = File(temp, "unused.json").apply { writeText("{}") }
 
             assertFailsWith<IllegalStateException> {
-                if (fromFile) api.startWithConfigFile(4, input, file.path, protector)
-                else api.startWithConfig(4, input, "{}", protector)
+                if (fromFile) {
+                    api.startWithConfigFile(4, input, file.path, protector)
+                } else {
+                    api.startWithConfig(4, input, "{}", protector)
+                }
             }
 
             verify(exactly = 1) { owner.close() }
