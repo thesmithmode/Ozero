@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -759,38 +760,50 @@ class DesktopHomeScreenTest {
     @Test
     fun `auto connect ignores cancelled launch and uses the latest callback when availability changes`() = runComposeUiTest {
         mainClock.autoAdvance = false
-        val launch = mutableStateOf(true)
-        val available = mutableStateOf(false)
-        val generation = mutableStateOf(1)
+        data class Launch(val requested: Boolean, val available: Boolean, val generation: Int)
+
+        val state = mutableStateOf(Launch(requested = false, available = false, generation = 1))
+        var rendered: Launch? = null
         val events = mutableListOf<String>()
         setContent {
-            val current = generation.value
+            val current = state.value
             home(
-                selectedEngineAvailable = available.value,
-                autoConnectAtLaunch = launch.value,
+                selectedEngineAvailable = current.available,
+                autoConnectAtLaunch = current.requested,
                 onAutoConnectHandled = { events += "handled" },
                 onAutoConnectUnavailable = { events += "unavailable" },
-                onConnect = { events += "connect-$current" },
+                onConnect = { events += "connect-${current.generation}" },
             )
+            SideEffect { rendered = current }
         }
 
+        fun render(next: Launch) {
+            runOnIdle { state.value = next }
+            waitUntil(timeoutMillis = 2_000) {
+                mainClock.advanceTimeByFrame()
+                runOnIdle { rendered == next }
+            }
+        }
+
+        val pending = Launch(requested = true, available = false, generation = 1)
+        render(pending)
         mainClock.advanceTimeBy(1_000)
-        launch.value = false
+        render(pending.copy(requested = false))
         mainClock.advanceTimeBy(10_500)
         waitForIdle()
-        assertTrue(events.isEmpty())
+        assertEquals(emptyList<String>(), events)
 
-        launch.value = true
+        render(pending)
         mainClock.advanceTimeBy(1_000)
-        generation.value = 2
-        available.value = true
+        val ready = pending.copy(available = true, generation = 2)
+        render(ready)
         mainClock.advanceTimeBy(500)
         waitForIdle()
         assertEquals(listOf("handled", "connect-2"), events)
 
-        available.value = false
+        render(ready.copy(available = false))
         mainClock.advanceTimeBy(500)
-        available.value = true
+        render(ready)
         mainClock.advanceTimeBy(10_500)
         waitForIdle()
         assertEquals(listOf("handled", "connect-2"), events)
