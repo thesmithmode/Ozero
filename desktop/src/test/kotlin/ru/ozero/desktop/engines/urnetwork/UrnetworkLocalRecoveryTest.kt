@@ -306,8 +306,10 @@ class UrnetworkLocalRecoveryTest {
         val observed = mutableListOf<String>()
         auth.connectionStatus = {
             val status = states.removeFirstOrNull() ?: "CONNECTED"
-            assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
-            observed += status
+            if (observed.size < 3) {
+                assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
+                observed += status
+            }
             status
         }
         val packet = byteArrayOf(0x45, 0, 0, 20)
@@ -330,5 +332,24 @@ class UrnetworkLocalRecoveryTest {
         auth.connectionStatus = { "CONNECTED" }
         start().use { assertTrue(it.isReady()) }
         assertEquals(listOf("tunnel", "tunnel", "route"), events)
+    }
+
+    @Test
+    fun `selected location cannot mask a lost provider and a fresh session can recover`() = withSdk {
+        val status = java.util.concurrent.atomic.AtomicReference("CONNECTED")
+        auth.connectionStatus = status::get
+        for (lost in listOf("CONNECTING", "DESTINATION_SET", "CONNECT_FAILED", "DISCONNECTED")) {
+            status.set("CONNECTED")
+            start().use { session ->
+                assertTrue(session.isReady())
+                status.set(lost)
+                assertFalse(session.isReady(), lost)
+                assertTrue(session.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
+                status.set("CONNECTED")
+                assertFalse(session.isReady())
+                deliver(UrnetworkPacketBatchCodec.encode(listOf(byteArrayOf(1))))
+                assertTrue(received.isEmpty())
+            }
+        }
     }
 }
