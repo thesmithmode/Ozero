@@ -179,15 +179,23 @@ class AggregateTest(unittest.TestCase):
             {"path": path, "lines": {"6": True}, "branches": {"6:5:true": True, "6:5:false": False}}
             for path in coverage.GO_TARGETS
         ]
-        report.write_text(json.dumps({"files": files[:1]}))
+        report.write_text(json.dumps({"complete": True, "files": files[:1]}))
         with self.assertRaisesRegex(ValueError, "missing Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
-        report.write_text(json.dumps({"files": files}))
+        report.write_text(json.dumps({"complete": True, "files": files}))
         coverage.add_go_lines(report, self.lines, self.branches)
         self.assertEqual(len(self.lines), 2)
         self.assertEqual(self.branches[coverage.GO_TARGETS[0], 6], [(1, 2)])
+        for metadata in ({"complete": False}, {}):
+            with self.subTest(metadata=metadata):
+                report.write_text(json.dumps({**metadata, "files": files}))
+                before_lines, before_branches = dict(self.lines), dict(self.branches)
+                with self.assertRaisesRegex(ValueError, "incomplete Go"):
+                    coverage.add_go_lines(report, self.lines, self.branches)
+                self.assertEqual(self.lines, before_lines)
+                self.assertEqual(self.branches, before_branches)
         del files[0]["branches"]["6:5:false"]
-        report.write_text(json.dumps({"files": files}))
+        report.write_text(json.dumps({"complete": True, "files": files}))
         with self.assertRaisesRegex(ValueError, "incomplete Go"):
             coverage.add_go_lines(report, self.lines, self.branches)
 
