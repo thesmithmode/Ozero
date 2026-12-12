@@ -821,7 +821,7 @@ internal class LinuxHelperSessionBrokerClient(
         synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
 
         try {
-            checkAvailable()
+            // The readiness future also reports a transport failure between authorized and ready.
             val readiness = if (leaseState == null) {
                 ready
             } else {
@@ -945,6 +945,7 @@ internal class LinuxHelperSessionBrokerClient(
                 authorizationReady.complete(Unit)
             }
             "ready" -> synchronized(stateLock) {
+                checkAvailable()
                 validateIdentityEvent(frame, "ready", "readiness")
                 if (!authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
@@ -1122,10 +1123,24 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
-        if (!failure.compareAndSet(null, failureCause)) return
-        completeBrokerFailure(failureCause, recordDiagnostic)
+        // Authorization alone cannot create a lease. Classify EOF and process exit identically
+        // before publishing the failure, even if a buffered ready frame arrives afterwards.
+        val terminal = synchronized(stateLock) {
+            val cause = if (!readyReceived && (failureCause as? LinuxHelperBrokerException)?.helperDidNotRun != true) {
+                LinuxHelperBrokerException(
+                    "${failureCause.message ?: "Linux helper failed before readiness"}; no lease was created",
+                    failureCause,
+                    helperDidNotRun = true,
+                )
+            } else {
+                failureCause
+            }
+            if (!failure.compareAndSet(null, cause)) return
+            cause
+        }
+        completeBrokerFailure(terminal, recordDiagnostic)
         runCatching {
-            onBrokerFailure?.invoke((authorizationReceived || readyReceived) && !cleanupCompleted)
+            onBrokerFailure?.invoke(readyReceived && !cleanupCompleted)
         }
     }
 
