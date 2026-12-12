@@ -25,6 +25,7 @@ CLIENT = "ozero-lab"
 PEER = "lab-peer"
 CLIENT_IP = "10.64.0.2"
 PEER_IP = "10.64.0.1"
+SERVICE_IP = "198.51.100.50"
 ENDPOINT = "192.0.2.2"
 NS_TYPES = ("mnt", "net", "pid")
 
@@ -103,6 +104,7 @@ def start_peer(stack, peer, helper, private, client_public):
               f"[Peer]\nPublicKey = {client_public}\nAllowedIPs = {CLIENT_IP}/32\n")
     command(*netns(peer), helper.AWG_PATH, "setconf", PEER, "/dev/stdin", data=config)
     deb.run_ip(peer, "address", "add", PEER_IP + "/32", "dev", PEER)
+    deb.run_ip(peer, "address", "add", SERVICE_IP + "/32", "dev", "lo")
     deb.run_ip(peer, "link", "set", PEER, "mtu", "1280", "up")
     deb.run_ip(peer, "route", "add", CLIENT_IP + "/32", "dev", PEER)
 
@@ -113,55 +115,88 @@ def handshake(namespace, awg, interface, expected_key):
     return int(fields[1])
 
 
-# Only accept a challenge from the assigned tunnel address. A physical fallback
-# cannot reach this endpoint: the lab veth has no default route in either netns.
-ECHO = """
-import socket, sys
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-    sock.settimeout(10)
-    sock.bind((sys.argv[1], 30432))
-    print("ready", flush=True)
-    data, address = sock.recvfrom(128)
-    if address[0] != sys.argv[2] or len(data) != 32:
-        sys.exit(1)
-    sock.sendto(data[::-1], address)
-"""
-CHALLENGE = """
-import os, socket, sys
-with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-    sock.settimeout(5)
-    sock.connect((sys.argv[1], 30432))
-    data = os.urandom(32)
-    sock.send(data)
-    if sock.recv(128) != data[::-1]:
-        sys.exit(1)
-"""
+def active_dns(calls, state):
+    mutations = [call for call in calls if call and call[0] in {"dns", "domain", "default-route", "revert"}]
+    require(mutations == [["dns", CLIENT, PEER_IP], ["domain", CLIENT, "~."], ["default-route", CLIENT, "yes"]]
+            and state == [CLIENT, PEER_IP], "Missing or unexpected WARP DNS configuration")
+    return state[1]
 
 
-def verify_traffic(client, peer):
-    route = json.loads(deb.run_ip(client, "-j", "route", "get", PEER_IP))
-    require(route[0]["dev"] == CLIENT, "Local peer is not reached through the WARP interface")
-    server = subprocess.Popen([*netns(peer), sys.executable, "-I", "-c", ECHO, PEER_IP, CLIENT_IP],
+def dns_answer(query, name):
+    labels = [label.encode("ascii") for label in name.split(".")]
+    question = b"".join(bytes([len(label)]) + label for label in labels) + bytes.fromhex("0000010001")
+    require(query[2:12] == bytes.fromhex("01000001000000000000") and query[12:] == question,
+            "Unexpected DNS query through WARP")
+    return (query[:2] + bytes.fromhex("81800001000100000000") + question +
+            bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(SERVICE_IP))
+
+
+def serve_probe(name):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as dns, socket.socket() as listener:
+        dns.settimeout(10)
+        dns.bind((PEER_IP, 53))
+        listener.settimeout(10)
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        listener.bind((SERVICE_IP, 30432))
+        listener.listen(1)
+        print("ready", flush=True)
+        query, source = dns.recvfrom(4096)
+        require(source[0] == CLIENT_IP, "DNS bypassed the tunnel")
+        dns.sendto(dns_answer(query, name), source)
+        connection, source = listener.accept()
+        with connection:
+            connection.settimeout(5)
+            require(source[0] == CLIENT_IP, "TCP bypassed the tunnel")
+            data = connection.recv(32, socket.MSG_WAITALL)
+            require(len(data) == 32, "Incomplete TCP challenge")
+            connection.sendall(data[::-1])
+
+
+def send_probe(name):
+    addresses = socket.getaddrinfo(name + ".", 30432, socket.AF_INET, socket.SOCK_STREAM)
+    require([entry[4] for entry in addresses] == [(SERVICE_IP, 30432)], "Unexpected tunnel DNS answer")
+    with socket.create_connection(addresses[0][4], timeout=5) as connection:
+        data = os.urandom(32)
+        connection.sendall(data)
+        with connection.makefile("rb") as reader:
+            require(reader.read(32) == data[::-1], "Invalid TCP challenge response")
+
+
+def verify_traffic(client, peer, directory, dns_server):
+    for destination, device in ((dns_server, CLIENT), (SERVICE_IP, CLIENT), (ENDPOINT, "lab0")):
+        route = json.loads(deb.run_ip(client, "-j", "route", "get", destination))
+        require(route[0]["dev"] == device, "Unexpected WARP traffic route")
+    name = uuid.uuid4().hex + ".test"
+    resolver = directory / "probe-resolv.conf"
+    resolver.write_text(f"nameserver {dns_server}\noptions timeout:2 attempts:1\n", encoding="ascii")
+    probe = [sys.executable, "-I", "-B", "-c",
+             'import runpy, sys; runpy.run_path(sys.argv[1])[sys.argv[2]](sys.argv[3])', str(Path(__file__).resolve())]
+    server = subprocess.Popen([*netns(peer), *probe, "serve_probe", name],
                               stdin=subprocess.DEVNULL, stdout=subprocess.PIPE)
     try:
         require(select.select([server.stdout], [], [], 5)[0] and server.stdout.readline() == b"ready\n",
-                "Local UDP peer did not become ready")
-        command(*netns(client), sys.executable, "-I", "-c", CHALLENGE, PEER_IP)
-        require(server.wait(timeout=5) == 0, "UDP peer rejected tunnel traffic")
+                "Local DNS and TCP peer did not become ready")
+        command(*netns(client), "/usr/bin/unshare", "--mount", "--propagation", "private", "--",
+                "/bin/sh", "-eu", "-c",
+                'test -f /etc/resolv.conf; mount -n --bind "$1" /etc/resolv.conf; shift; exec "$@"',
+                "warp-probe", str(resolver), *probe, "send_probe", name)
+        require(server.wait(timeout=5) == 0, "Peer rejected tunnel traffic")
     finally:
         stop_process(server)
         server.stdout.close()
 
 
-def assert_clean(client, lease, helper):
+def assert_clean(client, lease, helper, baseline):
     deb.assert_interface_absent(client, CLIENT)
     deb.assert_network_state(client, clean=True)
     deb.assert_state_absent(lease)
+    require(deb.network_policy_state(client) == baseline, "Routing policy changed after WARP cleanup")
     require(not Path(helper.AWG_SOCKET_DIRECTORY, CLIENT + ".sock").exists(), "Client UAPI socket survived cleanup")
 
 
 def exercise(uid, helper):
     client, peer = create_pair()
+    baseline = deb.network_policy_state(client)
     private, public = keypair(helper.AWG_PATH)
     peer_private, peer_public = keypair(helper.AWG_PATH)
     _, wrong_public = keypair(helper.AWG_PATH)
@@ -185,26 +220,28 @@ def exercise(uid, helper):
                     "Incorrect peer key did not reach handshake timeout")
             require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
-            assert_clean(client, lease, helper)
+            assert_clean(client, lease, helper, baseline)
             print("WARP wrong-key timeout and rollback passed", flush=True)
             for attempt in range(2):
                 lease = str(uuid.uuid4())
+                offset = len(deb.read_dns_calls(calls))
                 active = broker.request("start", lease, request(helper, private, peer_public), timeout=100)
                 require(active.get("ok") is True and active.get("result") == {"ready": "READY"},
                         "WARP broker did not confirm the local peer")
                 deb.assert_network_state(client, clean=False)
                 require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "No client handshake")
-                verify_traffic(client, peer)
+                dns = active_dns(deb.read_dns_calls(calls)[offset:], json.loads(dns_state.read_text()))
+                verify_traffic(client, peer, directory, dns)
                 require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No peer handshake")
                 if attempt == 0:
                     deb.stop_lease_twice(broker, lease)
-                    assert_clean(client, lease, helper)
-                    print("WARP bidirectional tunnel and repeated Stop passed", flush=True)
-        assert_clean(client, lease, helper)
-        print("WARP reconnect, bidirectional tunnel and broker EOF cleanup passed", flush=True)
+                    assert_clean(client, lease, helper, baseline)
+                    print("WARP tunnel DNS, TCP and repeated Stop passed", flush=True)
+        assert_clean(client, lease, helper, baseline)
+        print("WARP reconnect, tunnel DNS, TCP and broker EOF cleanup passed", flush=True)
 
 
-def isolated(uid, descriptors):
+def isolated(uid, descriptors, scenario=exercise):
     require(os.getpid() == 1 and len(descriptors) == len(NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(NS_TYPES, descriptors):
         require(os.fstat(fd).st_ino != os.stat("/proc/self/ns/" + kind).st_ino,
@@ -218,19 +255,29 @@ def isolated(uid, descriptors):
     # Namespace handles, resolver shim, UAPI sockets and journals die with PID 1.
     command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     require(not any(Path("/run").iterdir()), "Private runtime directory is not empty")
+    # Ubuntu links /etc/resolv.conf into /run. Create the bind targets only
+    # inside this verified, empty tmpfs, never by following the host's symlink.
+    resolver_dir = Path("/run/systemd/resolve")
+    resolver_dir.mkdir(parents=True)
+    for name in ("stub-resolv.conf", "resolv.conf"):
+        (resolver_dir / name).touch(exist_ok=False)
     helper = SimpleNamespace(**runpy.run_path(deb.HELPER))
     helper.validate_installation(require_warp=True)
     helper.validate_warp_runtime()
     helper.ensure_awg_uapi_directory()
-    exercise(uid, helper)
+    scenario(uid, helper)
 
 
-def main():
+def owner_uid():
     parser = argparse.ArgumentParser()
     parser.add_argument("--owner-uid", type=int, required=True)
     args = parser.parse_args()
     require(os.geteuid() == 0 and args.owner_uid > 0, "Requires root with a non-root caller UID")
     require(Path("/dev/net/tun").is_char_device(), "Linux TUN is unavailable")
+    return args.owner_uid
+
+
+def launch_isolated(uid, script, channels=()):
     with ExitStack() as stack:
         descriptors = []
         for kind in NS_TYPES:
@@ -244,10 +291,10 @@ def main():
             "--mount-proc", "--propagation", "private", "--",
             sys.executable, "-I", "-B", "-c",
             'import runpy, sys; runpy.run_path(sys.argv[1])["isolated"](int(sys.argv[2]), list(map(int, sys.argv[3:])))',
-            str(Path(__file__).resolve()), str(args.owner_uid), *map(str, descriptors),
-        ], check=True, pass_fds=descriptors, timeout=300,
+            str(Path(script).resolve()), str(uid), *map(str, descriptors + list(channels)),
+        ], check=True, pass_fds=descriptors + list(channels), timeout=300,
            env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "HOME": "/"})
 
 
 if __name__ == "__main__":
-    main()
+    launch_isolated(owner_uid(), __file__)

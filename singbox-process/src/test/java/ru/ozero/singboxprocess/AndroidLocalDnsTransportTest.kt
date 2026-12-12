@@ -24,6 +24,26 @@ import kotlin.test.assertTrue
 
 class AndroidLocalDnsTransportTest {
     @Test
+    fun `cancellation without an Android signal ignores a late DNS answer`() = runBlocking {
+        lateinit var cancel: () -> Unit
+        val delivered = mutableListOf<Int>()
+        val failure = assertFailsWith<CancellationException> {
+            awaitDnsCallback<Int>(
+                start = { callback ->
+                    cancel()
+                    callback.onAnswer(10, 0)
+                    cancel()
+                },
+                onAnswer = { answer, _ -> delivered.add(answer) },
+                onErrno = { delivered.add(it) },
+                registerCancellation = { cancel = it },
+            )
+        }
+        assertEquals("DNS query cancelled", failure.message)
+        assertTrue(delivered.isEmpty())
+    }
+
+    @Test
     fun `DNS exchange waits for delayed callback and applies success before returning`() {
         val callbackReady = CountDownLatch(1)
         val releaseCallback = CountDownLatch(1)

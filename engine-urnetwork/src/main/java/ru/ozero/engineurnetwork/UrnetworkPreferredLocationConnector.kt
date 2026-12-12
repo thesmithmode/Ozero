@@ -6,6 +6,7 @@ import com.bringyour.sdk.ConnectLocationList
 import com.bringyour.sdk.ConnectViewController
 import com.bringyour.sdk.DeviceLocal
 import com.bringyour.sdk.FilteredLocations
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -35,14 +36,19 @@ internal class UrnetworkPreferredLocationConnector(
         }
         val attached = AtomicBoolean(false)
         fun finish() {
+            runCatching { locVc.stop() }
+            runCatching { locVc.close() }
             resolving.set(false)
         }
         val timeoutJob = bridgeScope.launch(Dispatchers.Main.immediate) {
-            delay(PREFERRED_COUNTRY_TIMEOUT_MS)
+            try {
+                delay(PREFERRED_COUNTRY_TIMEOUT_MS)
+            } catch (cancelled: CancellationException) {
+                if (attached.compareAndSet(false, true)) finish()
+                throw cancelled
+            }
             if (attached.compareAndSet(false, true)) {
                 runCatching { cv.connectBestAvailable() }
-                runCatching { locVc.stop() }
-                runCatching { locVc.close() }
                 finish()
                 PersistentLoggers.warn(
                     TAG,
@@ -53,7 +59,7 @@ internal class UrnetworkPreferredLocationConnector(
         runCatching {
             locVc.addFilteredLocationsListener { filtered, _ ->
                 bridgeScope.launch(Dispatchers.Main.immediate) {
-                    if (filtered == null) return@launch
+                    if (filtered == null || attached.get()) return@launch
                     val match = findBestMatch(filtered, selection) ?: return@launch
                     if (attached.compareAndSet(false, true)) {
                         timeoutJob.cancel()
@@ -61,8 +67,6 @@ internal class UrnetworkPreferredLocationConnector(
                             .onSuccess { }
                             .onFailure { PersistentLoggers.warn(TAG, "connect(match) threw: ${it.message}") }
                         Log.i(TAG, "preferred ${selection.summary()} matched connected")
-                        runCatching { locVc.stop() }
-                        runCatching { locVc.close() }
                         finish()
                     }
                 }
@@ -75,8 +79,6 @@ internal class UrnetworkPreferredLocationConnector(
                 bridgeScope.launch(Dispatchers.Main.immediate) {
                     PersistentLoggers.warn(TAG, "locVc setup failed: ${t.message} fallback connectBestAvailable")
                     runCatching { cv.connectBestAvailable() }
-                    runCatching { locVc.stop() }
-                    runCatching { locVc.close() }
                     finish()
                 }
             }

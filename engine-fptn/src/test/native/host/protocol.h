@@ -18,6 +18,8 @@ namespace fixture {
 inline int fail_config_allocation = -1;
 inline thread_local int allocations_left = -1;
 inline bool allocation_failed = false;
+inline std::function<void()> before_validation;
+inline std::function<void()> before_parse;
 }
 
 namespace fptn::logger {
@@ -47,6 +49,7 @@ struct IPv4Address {
       fixture::allocations_left = fixture::fail_config_allocation;
       fixture::fail_config_allocation = -1;
     }
+    if (fixture::before_validation) fixture::before_validation();
     in_addr address{};
     return inet_pton(AF_INET, text.c_str(), &address) == 1;
   }
@@ -57,6 +60,7 @@ struct IPPacket {
   IPPacketData data;
   const IPPacketData& Data() const { return data; }
   static std::shared_ptr<IPPacket> Parse(IPPacketData data) {
+    if (fixture::before_parse) fixture::before_parse();
     if (data.size() < 20 || data.front() >> 4 != 4) return nullptr;
     return std::make_shared<IPPacket>(std::move(data));
   }
@@ -87,6 +91,7 @@ inline Endpoint endpoint;
 inline Response response;
 inline bool handshake = true, throw_download = false;
 inline bool fail_handshake = false, fail_constructor = false;
+inline bool fail_after_handshake = false;
 inline int downloads = 0, timeout = 0;
 inline std::string path, payload, content_type;
 struct ApiClient {
@@ -100,6 +105,7 @@ struct ApiClient {
   bool TestHandshake(int seconds) {
     assert(seconds == 10);
     if (fail_handshake) throw std::runtime_error("timeout");
+    if (fail_after_handshake) fail_constructor = true;
     return handshake;
   }
   Response Get(std::string handle, int seconds) {

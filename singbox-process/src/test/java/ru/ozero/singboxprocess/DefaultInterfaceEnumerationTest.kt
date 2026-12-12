@@ -194,7 +194,7 @@ class DefaultInterfaceEnumerationTest {
         every { physical.isPointToPoint } throws disappeared
         every { physical.supportsMulticast() } throws disappeared
         mockkStatic(NetworkInterface::class) {
-            every { NetworkInterface.getNetworkInterfaces() } returns null
+            every { NetworkInterface.getNetworkInterfaces() } throws disappeared andThen null
             every { NetworkInterface.getByName("mobile0") } throws disappeared andThen physical
             assertFalse(singboxNetworkInterfaces(connectivity).hasNext())
             assertFalse(singboxNetworkInterfaces(connectivity).hasNext())

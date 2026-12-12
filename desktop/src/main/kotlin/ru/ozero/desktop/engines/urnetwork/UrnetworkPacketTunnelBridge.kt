@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import com.sun.jna.LastErrorException
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -7,6 +8,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
+import ru.ozero.desktop.vpn.windows.WintunException
 
 internal interface UrnetworkPacketBatchPort {
     fun send(batch: ByteArray): Int
@@ -37,7 +39,7 @@ internal class UrnetworkPacketTunnelBridge(
         try {
             receiveSubscription = sdkPort.subscribe { batch ->
                 runCatching {
-                    UrnetworkPacketBatchCodec.decode(batch).forEach(tunnel::writePacket)
+                    writeBatch(batch)
                 }.onFailure(::fail)
             }
             senderThread = Thread({ sendTunnelPackets(canReadPackets) }, "ozero-urnetwork-packet-pump").apply {
@@ -94,6 +96,36 @@ internal class UrnetworkPacketTunnelBridge(
         }
     }
 
+    fun stopPumping() {
+        running.set(false)
+    }
+
+    private fun writeBatch(batch: ByteArray) {
+        if (!running.get()) return
+        // Bound time on the native callback thread across the whole batch.
+        var retries = MAX_WRITE_RETRIES
+        for (packet in UrnetworkPacketBatchCodec.decode(batch)) {
+            while (running.get()) {
+                try {
+                    tunnel.writePacket(packet)
+                    break
+                } catch (error: Exception) {
+                    if (!isBackpressure(error) || retries == 0) throw error
+                    retries--
+                    Thread.sleep(DEFAULT_POLL_INTERVAL_MILLIS)
+                }
+            }
+            if (!running.get()) return
+        }
+    }
+
+    private fun isBackpressure(error: Exception): Boolean = when (error) {
+        is WintunException -> error.windowsError == ERROR_BUFFER_OVERFLOW
+        // LinuxTunDevice wraps JNA's LastErrorException in NativeCallFailure and IOException.
+        is IOException -> (error.cause?.cause as? LastErrorException)?.errorCode == EAGAIN
+        else -> false
+    }
+
     private fun sendTunnelPackets(canReadPackets: () -> Boolean) {
         while (running.get()) {
             try {
@@ -101,6 +133,7 @@ internal class UrnetworkPacketTunnelBridge(
                 if (packet == null) {
                     TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
                 } else {
+                    if (!running.get()) return
                     val accepted = sdkPort.send(UrnetworkPacketBatchCodec.encode(listOf(packet)))
                     check(accepted == 1) { "URnetwork SDK did not accept the tunnel packet" }
                 }
@@ -120,6 +153,9 @@ internal class UrnetworkPacketTunnelBridge(
     }
 
     companion object {
+        private const val MAX_WRITE_RETRIES = 8
+        private const val ERROR_BUFFER_OVERFLOW = 111
+        private const val EAGAIN = 11
         private const val DEFAULT_POLL_INTERVAL_MILLIS = 2L
         private const val MAX_POLL_INTERVAL_MILLIS = 100L
         private const val SENDER_STOP_TIMEOUT_MILLIS = 2_000L

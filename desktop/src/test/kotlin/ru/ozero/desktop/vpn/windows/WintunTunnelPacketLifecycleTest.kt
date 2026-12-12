@@ -53,9 +53,12 @@ class WintunTunnelPacketLifecycleTest {
 
         val sendFailure = IllegalStateException("Wintun send failed")
         api.sendFailure = sendFailure
-        assertSame(sendFailure, assertThrows(IllegalStateException::class.java) {
-            tunnel.writePacket(byteArrayOf(0x45))
-        })
+        assertSame(
+            sendFailure,
+            assertThrows(IllegalStateException::class.java) {
+                tunnel.writePacket(byteArrayOf(0x45))
+            },
+        )
         tunnel.close()
     }
 

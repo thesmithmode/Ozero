@@ -109,8 +109,10 @@ class WindowsNetworkServiceHostRequestLifecycleMatrixTest {
             statuses += arguments
             return advapiInt.invoke(name, arguments)
         }
-        override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? = kernelPointer.invoke(name, arguments)
-        override fun advapiPointer(name: String, arguments: Array<out Any?>): Pointer? = error("Unexpected advapi32 call: $name")
+        override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? =
+            kernelPointer.invoke(name, arguments)
+        override fun advapiPointer(name: String, arguments: Array<out Any?>): Pointer? =
+            error("Unexpected advapi32 call: $name")
         override fun wtsInt(name: String, arguments: Array<out Any?>): Int = error("Unexpected WTS call: $name")
         override fun lastError(): Int = 5
     }

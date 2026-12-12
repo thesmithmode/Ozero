@@ -146,7 +146,10 @@ class DesktopVpnController internal constructor(
     }
 
     fun markVerified(): Boolean = synchronized(lock) {
-        if (state != State.ACTIVE_UNVERIFIED || activeSession == null) return@synchronized false
+        val tunnel = activeSession?.tunnel ?: return@synchronized false
+        if (state != State.ACTIVE_UNVERIFIED || !tunnel.isProcessAlive() || !tunnel.isEngineAlive()) {
+            return@synchronized false
+        }
         state = State.VERIFIED
         true
     }

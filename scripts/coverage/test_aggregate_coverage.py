@@ -56,6 +56,7 @@ class AggregateTest(unittest.TestCase):
         for path in coverage.PYTHON_MODULES[1:]:
             self.add_source(path, [2], [])
             generated.append(inverse[path, 2])
+        self.add_source(coverage.POLICY_PROBE, [1, 2, 3], [(1, 2), (1, 3)])
         self.add_source(coverage.HELPER, generated, [(start, start + 4), (start, start + 1)])
 
     def aggregate(self):
@@ -68,9 +69,20 @@ class AggregateTest(unittest.TestCase):
     def test_complementary_arcs_and_lines_count_once(self):
         self.make_reports()
         self.assertEqual(self.aggregate(), set(coverage.PYTHON_TARGETS))
-        self.assertEqual(len(self.lines), 9)
+        self.assertEqual(len(self.lines), 12)
         self.assertTrue(all(value == [True] for value in self.lines.values()))
-        self.assertEqual(self.branches, {(coverage.PYTHON_MODULES[0], 3): [(2, 2)]})
+        self.assertEqual(self.branches, {
+            (coverage.PYTHON_MODULES[0], 3): [(2, 2)],
+            (coverage.POLICY_PROBE, 1): [(1, 2)],
+        })
+
+    def test_missing_standalone_probe_fails_closed(self):
+        self.make_reports()
+        del self.files[coverage.POLICY_PROBE]
+        self.xml.remove(self.xml.find(f"./class[@filename='{coverage.POLICY_PROBE}']"))
+        with self.assertRaisesRegex(ValueError, "incomplete Python"):
+            self.aggregate()
+        self.assertFalse(self.lines)
 
     def test_differing_branch_destinations_fail_closed(self):
         self.make_reports()

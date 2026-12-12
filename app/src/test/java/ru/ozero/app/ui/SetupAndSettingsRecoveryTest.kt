@@ -1,0 +1,260 @@
+package ru.ozero.app.ui
+
+import android.app.Activity
+import android.app.Application
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivityResultRegistryOwner
+import androidx.activity.result.ActivityResultRegistry
+import androidx.activity.result.ActivityResultRegistryOwner
+import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.junit4.StateRestorationTester
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.core.app.ActivityOptionsCompat
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.flow.MutableStateFlow
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.R
+import ru.ozero.app.ui.backup.BackupScreen
+import ru.ozero.app.ui.backup.BackupTestTags
+import ru.ozero.app.ui.backup.BackupUiState
+import ru.ozero.app.ui.backup.BackupViewModel
+import ru.ozero.app.ui.onboarding.OnboardingContent
+import ru.ozero.app.ui.settings.LanguageScreenTestTags
+import ru.ozero.app.ui.settings.SettingsUiState
+import ru.ozero.app.ui.settings.SettingsViewModel
+import ru.ozero.app.ui.splittunnel.AppRow
+import ru.ozero.app.ui.splittunnel.SplitTunnelTestTags
+import ru.ozero.app.ui.splittunnel.SplitTunnelUiState
+import ru.ozero.app.ui.splittunnel.SplitTunnelViewModel
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.corebackup.BackupCategory
+import ru.ozero.enginescore.settings.AppMode
+import ru.ozero.enginescore.settings.SettingsModel
+import ru.ozero.enginescore.settings.SplitTunnelMode
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w600dp-h1024dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SetupAndSettingsRecoveryTest {
+    @get:Rule
+    val rule = createAndroidComposeRule<ComponentActivity>()
+
+    private val owner = object : ViewModelStoreOwner {
+        override val viewModelStore = ViewModelStore()
+    }
+
+    @Composable
+    private fun TestScreen(content: @Composable () -> Unit) {
+        CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+            OzeroTheme { content() }
+        }
+    }
+
+    private inline fun <reified V : ViewModel> register(model: V) {
+        val factory = object : ViewModelProvider.Factory {
+            override fun <T : ViewModel> create(modelClass: Class<T>): T = requireNotNull(modelClass.cast(model))
+        }
+        rule.runOnUiThread { ViewModelProvider(owner, factory)[V::class.java] }
+    }
+
+    private fun text(id: Int) = rule.onNodeWithText(rule.activity.getString(id))
+
+    private fun render(screen: TopScreen, back: () -> Unit) {
+        val main = mockk<MainViewModel>()
+        val destination = RootNavigationDestination(
+            screen = screen,
+            onBack = back,
+            onConnectClick = { error("Unexpected connect") },
+            onOpenEngineParams = { error("Unexpected engine settings") },
+            destinations = emptyMap(),
+        )
+        rule.setContent { TestScreen { RootNavigationScreens(destination, main) } }
+    }
+
+    @Test
+    fun onboardingRestoresImportOnlyStepBetweenInformationPages() {
+        val backup = mockk<BackupViewModel>()
+        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        register(backup)
+        val page = mutableIntStateOf(1)
+        var skips = 0
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            TestScreen {
+                OnboardingContent(
+                    pageIndex = page.intValue,
+                    currentLocaleTag = null,
+                    currentAppMode = AppMode.SIMPLE,
+                    onLocaleSelect = {},
+                    onAppModeSelect = {},
+                    onNext = { page.intValue++ },
+                    onSkip = { skips++ },
+                    onFinish = { error("Early completion") },
+                )
+            }
+        }
+        text(R.string.onboarding_title_1).assertIsDisplayed()
+        rule.onNodeWithTag("onboarding_next").performClick()
+        text(R.string.onboarding_title_2).assertIsDisplayed()
+        restoration.emulateSavedInstanceStateRestore()
+        text(R.string.backup_import_button).assertIsDisplayed().assertIsEnabled()
+        text(R.string.backup_export_button).assertDoesNotExist()
+        text(R.string.backup_warning).assertDoesNotExist()
+        text(R.string.backup_title).assertDoesNotExist()
+        rule.onNodeWithTag("onboarding_next").performClick()
+        text(R.string.onboarding_title_3).assertIsDisplayed()
+        rule.onNodeWithTag("onboarding_skip").performClick()
+        rule.runOnIdle {
+            assertEquals(3, page.intValue)
+            assertEquals(1, skips)
+        }
+    }
+
+    @Test
+    fun standaloneBackupOffersBothActionsAndKeepsBackAvailableDuringImport() {
+        val state = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+        val backup = mockk<BackupViewModel>()
+        every { backup.uiState } returns state
+        register(backup)
+        var backs = 0
+        render(TopScreen.Backup) { backs++ }
+        text(R.string.backup_warning).assertIsDisplayed()
+        text(R.string.backup_export_button).assertIsEnabled()
+        text(R.string.backup_import_button).assertIsEnabled()
+        rule.runOnIdle { state.value = BackupUiState.InProgress }
+        text(R.string.backup_export_button).assertDoesNotExist()
+        text(R.string.backup_import_button).assertDoesNotExist()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun emptyAppSearchRecoversWithCachedIconAndHidesRowsForLocalBypass() {
+        val empty = SplitTunnelUiState.Content(SplitTunnelMode.BLOCKLIST, "browser", emptyList())
+        val state = MutableStateFlow<SplitTunnelUiState>(empty)
+        val model = mockk<SplitTunnelViewModel>(relaxed = true)
+        every { model.uiState } returns state
+        register(model)
+        var backs = 0
+        render(TopScreen.SplitTunnel) { backs++ }
+        rule.onNodeWithTag(SplitTunnelTestTags.EMPTY).assertIsDisplayed()
+        text(R.string.split_tunnel_no_apps).assertIsDisplayed()
+        val app = AppRow("org.example.browser", "Browser", false, false, ImageBitmap(16, 16))
+        rule.runOnIdle { state.value = empty.copy(apps = listOf(app)) }
+        rule.onNodeWithTag(SplitTunnelTestTags.EMPTY).assertDoesNotExist()
+        val row = hasTestTag(SplitTunnelTestTags.APP_ROW_PREFIX + app.packageName)
+        rule.onNode(isToggleable() and hasAnyAncestor(row)).performClick()
+        verify(exactly = 1) { model.onToggleApp(app.packageName, true) }
+        coVerify(exactly = 0) { model.loadIcon(any()) }
+        rule.runOnIdle { state.value = empty.copy(mode = SplitTunnelMode.BYPASS_LAN) }
+        text(R.string.split_tunnel_mode_bypass_lan_description).assertIsDisplayed()
+        rule.onNode(row).assertDoesNotExist()
+        rule.onNodeWithTag(SplitTunnelTestTags.SEARCH).assertDoesNotExist()
+        rule.onNodeWithTag(SplitTunnelTestTags.BACK).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun languageScreenTracksPersistedSelectionAndForwardsSystemDefault() {
+        val state = MutableStateFlow<SettingsUiState>(SettingsUiState.Loading)
+        val settings = mockk<SettingsViewModel>(relaxed = true)
+        every { settings.uiState } returns state
+        register(settings)
+        var backs = 0
+        render(TopScreen.Language) { backs++ }
+        val system = rule.onNodeWithTag(LanguageScreenTestTags.rowTag(null))
+        system.assertIsSelected()
+        val english = rule.onNodeWithTag(LanguageScreenTestTags.rowTag(SettingsModel.LOCALE_EN))
+        english.performClick()
+        verify(exactly = 1) { settings.onUiLocaleSelect(SettingsModel.LOCALE_EN) }
+        rule.runOnIdle {
+            state.value = SettingsUiState.Content(SettingsModel(uiLocaleTag = SettingsModel.LOCALE_EN))
+        }
+        english.assertIsSelected()
+        system.performClick()
+        verify(exactly = 1) { settings.onUiLocaleSelect(null) }
+        rule.onNodeWithTag(LanguageScreenTestTags.BACK).performClick()
+        rule.runOnIdle { assertEquals(1, backs) }
+    }
+
+    @Test
+    fun documentPickerCancellationDiscardsExportSelectionAndImportUsesOnlyTheReturnedUri() {
+        val model = mockk<BackupViewModel>(relaxed = true)
+        every { model.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        val requests = mutableListOf<String?>()
+        val activity = rule.activity
+        var result: Uri? = null
+        val picker = object : ActivityResultRegistryOwner {
+            override val activityResultRegistry = object : ActivityResultRegistry() {
+                override fun <I, O> onLaunch(
+                    requestCode: Int,
+                    contract: ActivityResultContract<I, O>,
+                    input: I,
+                    options: ActivityOptionsCompat?,
+                ) {
+                    requests += contract.createIntent(activity, input).action
+                    val code = if (result == null) Activity.RESULT_CANCELED else Activity.RESULT_OK
+                    check(dispatchResult(requestCode, code, Intent().setData(result)))
+                }
+            }
+        }
+        rule.setContent {
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker) {
+                OzeroTheme { BackupScreen(onBack = {}, viewModel = model) }
+            }
+        }
+        val general = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.GENERAL_SETTINGS.name
+        val dns = BackupTestTags.CATEGORY_CHECKBOX_PREFIX + BackupCategory.DNS_HOSTS.name
+        text(R.string.backup_export_button).performClick()
+        rule.onNodeWithTag(general).performClick()
+        rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
+        text(R.string.backup_import_button).performClick()
+        rule.waitForIdle()
+        verify(exactly = 0) { model.export(any(), any(), any()) }
+        verify(exactly = 0) { model.beginImport(any(), any()) }
+
+        val output = Uri.parse("content://example.invalid/export")
+        rule.runOnIdle { result = output }
+        text(R.string.backup_export_button).performClick()
+        rule.onNodeWithTag(dns).performClick()
+        rule.onNodeWithTag(BackupTestTags.CATEGORY_CONFIRM).performClick()
+        val input = Uri.parse("content://example.invalid/import")
+        rule.runOnIdle { result = input }
+        text(R.string.backup_import_button).performClick()
+        rule.waitForIdle()
+        verify(exactly = 1) { model.export(any(), output, BackupCategory.ALL - BackupCategory.DNS_HOSTS) }
+        verify(exactly = 1) { model.beginImport(any(), input) }
+        val actions = listOf(Intent.ACTION_CREATE_DOCUMENT, Intent.ACTION_OPEN_DOCUMENT)
+        assertEquals(actions + actions, requests)
+    }
+}

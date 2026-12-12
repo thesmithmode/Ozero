@@ -50,6 +50,35 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+internal data class SingboxSubscriptionState(
+    val subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
+    val subscriptionStoreAvailable: Boolean = true,
+    val refreshingSubscriptionId: String? = null,
+    val subscriptionError: String? = null,
+    val anotherSessionActive: Boolean = false,
+)
+
+internal data class SingboxSubscriptionActions(
+    val onAddSubscription: (String, String) -> Unit = { _, _ -> },
+    val onEditSubscription: (String, String, String) -> Unit = { _, _, _ -> },
+    val onRefreshSubscription: (String) -> Unit = {},
+    val onRefreshAllSubscriptions: () -> Unit = {},
+    val onRemoveSubscription: (String) -> Unit = {},
+    val onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
+    val onAllowInsecureTlsRetry: (String) -> Unit = {},
+    val onDisableInsecureTls: (String) -> Unit = {},
+    val onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
+)
+
+internal data class SingboxSubscriptionSelection(
+    val selectedSubscriptionProfileId: String? = null,
+    val chainProfileIds: List<String> = emptyList(),
+    val onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
+    val sortSubscriptionProfilesByName: Boolean = false,
+    val onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
+    val onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+)
+
 @Composable
 internal fun SingboxProfileSettingsScreen(
     modifier: Modifier = Modifier,
@@ -60,31 +89,14 @@ internal fun SingboxProfileSettingsScreen(
     importError: String?,
     preferencesError: String?,
     connectionSnapshot: SingboxDesktopConnection.Snapshot,
-    subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
-    subscriptionStoreAvailable: Boolean = true,
-    refreshingSubscriptionId: String? = null,
-    subscriptionError: String? = null,
-    anotherSessionActive: Boolean = false,
-    onAddSubscription: (String, String) -> Unit = { _, _ -> },
-    onEditSubscription: (String, String, String) -> Unit = { _, _, _ -> },
-    onRefreshSubscription: (String) -> Unit = {},
-    onRefreshAllSubscriptions: () -> Unit = {},
-    onRemoveSubscription: (String) -> Unit = {},
-    onMoveSubscription: (String, Int) -> Unit = { _, _ -> },
-    onAllowInsecureTlsRetry: (String) -> Unit = {},
-    onDisableInsecureTls: (String) -> Unit = {},
-    onToggleAutoUpdate: (String, Boolean) -> Unit = { _, _ -> },
-    selectedSubscriptionProfileId: String? = null,
-    chainProfileIds: List<String> = emptyList(),
-    onChainProfileToggle: (String, Boolean) -> Unit = { _, _ -> },
-    sortSubscriptionProfilesByName: Boolean = false,
-    onSubscriptionProfileSortChanged: (Boolean) -> Unit = {},
-    onSelectSubscriptionProfile: (DesktopSubscriptionProfile) -> Unit = {},
+    subscriptionState: SingboxSubscriptionState = SingboxSubscriptionState(),
+    subscriptionActions: SingboxSubscriptionActions = SingboxSubscriptionActions(),
+    selection: SingboxSubscriptionSelection = SingboxSubscriptionSelection(),
     onSelectImportedProfile: (SingboxDesktopProfile) -> Unit = {},
     onImport: () -> Unit,
     onSaveSelection: () -> Unit,
 ) {
-    val canImport = !anotherSessionActive &&
+    val canImport = !subscriptionState.anotherSessionActive &&
         connectionSnapshot.state == DesktopVpnController.State.STOPPED &&
         !connectionSnapshot.operationPending &&
         !connectionSnapshot.disconnecting
@@ -127,7 +139,7 @@ internal fun SingboxProfileSettingsScreen(
             SingboxProfileSummary(
                 profile = profile,
                 selectionSaved = savedProfileId == profileId,
-                subscriptionProfile = subscriptions.any { group ->
+                subscriptionProfile = subscriptionState.subscriptions.any { group ->
                     group.profiles.any { it.profileJson == profile.sourceJson }
                 },
                 onSaveSelection = onSaveSelection,
@@ -142,25 +154,11 @@ internal fun SingboxProfileSettingsScreen(
 
         HorizontalDivider()
         DesktopSubscriptionsSection(
-            subscriptions = subscriptions,
-            busyGroupId = refreshingSubscriptionId,
-            error = subscriptionError,
-            enabled = canImport && refreshingSubscriptionId == null && subscriptionStoreAvailable,
-            selectedProfileId = selectedSubscriptionProfileId,
-            chainProfileIds = chainProfileIds,
-            onChainProfileToggle = onChainProfileToggle,
-            sortProfilesByName = sortSubscriptionProfilesByName,
-            onSortProfilesByName = onSubscriptionProfileSortChanged,
-            onAdd = onAddSubscription,
-            onEdit = onEditSubscription,
-            onRefresh = onRefreshSubscription,
-            onRefreshAll = onRefreshAllSubscriptions,
-            onRemove = onRemoveSubscription,
-            onMove = onMoveSubscription,
-            onAllowInsecureTlsRetry = onAllowInsecureTlsRetry,
-            onDisableInsecureTls = onDisableInsecureTls,
-            onToggleAutoUpdate = onToggleAutoUpdate,
-            onSelectProfile = onSelectSubscriptionProfile,
+            state = subscriptionState,
+            actions = subscriptionActions,
+            selection = selection,
+            enabled = canImport && subscriptionState.refreshingSubscriptionId == null &&
+                subscriptionState.subscriptionStoreAvailable,
         )
     }
 }
@@ -248,34 +246,24 @@ private fun DesktopSingboxShareLinkImportSection(
     }
 }
 
+private class SubscriptionEditor {
+    var name by mutableStateOf("")
+    var url by mutableStateOf("")
+    var editingId by mutableStateOf<String?>(null)
+    var pendingRemoveId by mutableStateOf<String?>(null)
+    var pendingInsecureRetry by mutableStateOf<String?>(null)
+}
+
 @Composable
-@OptIn(ExperimentalLayoutApi::class)
 private fun DesktopSubscriptionsSection(
-    subscriptions: List<DesktopSubscriptionGroup>,
-    busyGroupId: String?,
-    error: String?,
+    state: SingboxSubscriptionState,
+    actions: SingboxSubscriptionActions,
+    selection: SingboxSubscriptionSelection,
     enabled: Boolean,
-    selectedProfileId: String?,
-    chainProfileIds: List<String>,
-    onChainProfileToggle: (String, Boolean) -> Unit,
-    sortProfilesByName: Boolean,
-    onSortProfilesByName: (Boolean) -> Unit,
-    onAdd: (String, String) -> Unit,
-    onEdit: (String, String, String) -> Unit,
-    onRefresh: (String) -> Unit,
-    onRefreshAll: () -> Unit,
-    onRemove: (String) -> Unit,
-    onMove: (String, Int) -> Unit,
-    onAllowInsecureTlsRetry: (String) -> Unit,
-    onDisableInsecureTls: (String) -> Unit,
-    onToggleAutoUpdate: (String, Boolean) -> Unit,
-    onSelectProfile: (DesktopSubscriptionProfile) -> Unit,
 ) {
-    var name by remember { mutableStateOf("") }
-    var url by remember { mutableStateOf("") }
-    var editingId by remember { mutableStateOf<String?>(null) }
-    var pendingRemoveId by remember { mutableStateOf<String?>(null) }
-    var pendingInsecureRetry by remember { mutableStateOf<String?>(null) }
+    val editor = remember { SubscriptionEditor() }
+    val subscriptions = state.subscriptions
+    val busyGroupId = state.refreshingSubscriptionId
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Text("Подписки sing-box", style = MaterialTheme.typography.titleMedium)
         Text(
@@ -292,79 +280,15 @@ private fun DesktopSubscriptionsSection(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        if (selectedProfileId == null) {
+        if (selection.selectedSubscriptionProfileId == null) {
             Text(
                 "Для цепочки сначала выберите основной профиль из подписки.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.tertiary,
             )
         }
-        OutlinedTextField(
-            value = name,
-            onValueChange = { name = it.take(128) },
-            enabled = enabled,
-            label = { Text("Название") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        OutlinedTextField(
-            value = url,
-            onValueChange = { url = it.take(4096) },
-            enabled = enabled,
-            label = { Text("URL подписки") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth(),
-        )
-        Button(
-            onClick = {
-                val currentEditId = editingId
-                if (currentEditId == null) {
-                    onAdd(name.trim(), url.trim())
-                } else {
-                    onEdit(currentEditId, name.trim(), url.trim())
-                }
-                name = ""
-                url = ""
-                editingId = null
-            },
-            enabled = enabled && name.isNotBlank() && url.isNotBlank(),
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(16.dp),
-        ) { Text(if (editingId == null) "Добавить подписку" else "Сохранить подписку") }
-        if (subscriptions.isNotEmpty()) {
-            OutlinedButton(
-                onClick = onRefreshAll,
-                enabled = enabled && busyGroupId == null,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(16.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-            ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
-        }
-        if (subscriptions.any { it.profiles.isNotEmpty() }) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Text("Сортировать серверы по имени", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                Switch(
-                    checked = sortProfilesByName,
-                    onCheckedChange = onSortProfilesByName,
-                    enabled = enabled,
-                )
-            }
-        }
-        if (editingId != null) {
-            TextButton(
-                onClick = {
-                    editingId = null
-                    name = ""
-                    url = ""
-                },
-                enabled = enabled,
-                colors = desktopSurfaceTextButtonColors(),
-            ) { Text("Отменить изменение") }
-        }
-        error?.let { ProfileMessageCard(it) }
+        SubscriptionEditorFields(editor, enabled, state, actions, selection)
+        state.subscriptionError?.let { ProfileMessageCard(it) }
         if (subscriptions.isEmpty()) {
             ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
         }
@@ -374,142 +298,259 @@ private fun DesktopSubscriptionsSection(
                 modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                Text(
-                    group.name,
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    subscriptionHost(group.url),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OzeroDesktopPalette.Text2,
-                )
-                Text(
-                    "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = OzeroDesktopPalette.Text2,
-                )
-                if (group.lastUpdated > 0) {
-                    Text(
-                        "Обновлено: ${DesktopLogTimestampFormatter.format(
-                            java.time.Instant.ofEpochMilli(group.lastUpdated),
-                        )}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OzeroDesktopPalette.Text2,
-                    )
-                }
-                if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
-                    ProfileMessageCard("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
-                }
-                if (group.lastAttemptAt > 0) {
-                    val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
-                    Text(
-                        "Последняя проверка: ${DesktopLogTimestampFormatter.format(
-                            java.time.Instant.ofEpochMilli(group.lastAttemptAt),
-                        )} · $attemptResult",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OzeroDesktopPalette.Text2,
-                    )
-                }
-                if (group.expiryDate > 0) {
-                    Text(
-                        "Подписка до: ${DesktopLogTimestampFormatter.format(
-                            java.time.Instant.ofEpochSecond(group.expiryDate),
-                        )}",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = OzeroDesktopPalette.Text2,
-                    )
-                }
-                group.lastRefreshErrorCode?.let { code ->
-                    ProfileMessageCard(subscriptionErrorLabel(code))
-                    if (code == "tls_certificate" && !group.allowInsecureTls) {
-                        TextButton(
-                            onClick = { pendingInsecureRetry = group.id },
-                            enabled = enabled,
-                            colors = desktopSurfaceTextButtonColors(),
-                        ) {
-                            Text("Повторить без проверки сертификата")
-                        }
-                    }
-                }
-                if (group.allowInsecureTls) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                    ) {
-                        Text("Не проверять сертификат TLS", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        Switch(
-                            checked = true,
-                            onCheckedChange = { checked -> if (!checked) onDisableInsecureTls(group.id) },
-                            enabled = enabled,
-                        )
-                    }
-                }
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(
-                        onClick = {
-                            editingId = group.id
-                            name = group.name
-                            url = group.url
-                        },
-                        enabled = enabled && busyGroupId == null,
-                        colors = desktopSurfaceTextButtonColors(),
-                    ) { Text("Изменить") }
-                    TextButton(
-                        onClick = { onMove(group.id, -1) },
-                        modifier = Modifier.semantics {
-                            contentDescription = "Переместить подписку «${group.name}» вверх"
-                        },
-                        enabled = enabled && group.userOrder > 0,
-                        colors = desktopSurfaceTextButtonColors(),
-                    ) { Text("↑") }
-                    TextButton(
-                        onClick = { onMove(group.id, 1) },
-                        modifier = Modifier.semantics {
-                            contentDescription = "Переместить подписку «${group.name}» вниз"
-                        },
-                        enabled = enabled && group.userOrder < subscriptions.size - 1,
-                        colors = desktopSurfaceTextButtonColors(),
-                    ) { Text("↓") }
-                    TextButton(
-                        onClick = { onRefresh(group.id) },
-                        enabled = enabled && busyGroupId == null,
-                        colors = desktopSurfaceTextButtonColors(),
-                    ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
-                    TextButton(
-                        onClick = { pendingRemoveId = group.id },
-                        enabled = enabled && busyGroupId == null,
-                        modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
-                        colors = desktopSurfaceTextButtonColors(),
-                    ) { Text("Удалить") }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                    Switch(
-                        checked = group.autoUpdate,
-                        onCheckedChange = { onToggleAutoUpdate(group.id, it) },
-                        enabled = enabled,
-                    )
-                }
-                sortDesktopSubscriptionProfiles(group.profiles, sortProfilesByName).forEach { profile ->
+                SubscriptionDetails(group, enabled, editor, actions)
+                SubscriptionControls(group, editor, enabled, state, actions)
+                val chainProfileIds = selection.chainProfileIds
+                val sorted = sortDesktopSubscriptionProfiles(group.profiles, selection.sortSubscriptionProfilesByName)
+                sorted.forEach { profile ->
                     SubscriptionProfileRow(
                         profile = profile,
-                        selectedProfileId = selectedProfileId,
+                        selectedProfileId = selection.selectedSubscriptionProfileId,
                         chainOrder = chainProfileIds.indexOf(profile.id),
                         enabled = enabled,
-                        onSelect = { onSelectProfile(profile) },
-                        onToggleChain = { onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
+                        onSelect = { selection.onSelectSubscriptionProfile(profile) },
+                        onToggleChain = { selection.onChainProfileToggle(profile.id, profile.id !in chainProfileIds) },
                     )
                 }
             }
         }
     }
-    pendingRemoveId?.let { id ->
+    SubscriptionDialogs(editor, subscriptions, enabled, actions)
+}
+
+@Composable
+private fun SubscriptionEditorFields(
+    editor: SubscriptionEditor,
+    enabled: Boolean,
+    state: SingboxSubscriptionState,
+    actions: SingboxSubscriptionActions,
+    selection: SingboxSubscriptionSelection,
+) {
+    val subscriptions = state.subscriptions
+    val busyGroupId = state.refreshingSubscriptionId
+    OutlinedTextField(
+        value = editor.name,
+        onValueChange = { editor.name = it.take(128) },
+        enabled = enabled,
+        label = { Text("Название") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = editor.url,
+        onValueChange = { editor.url = it.take(4096) },
+        enabled = enabled,
+        label = { Text("URL подписки") },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = {
+            val currentEditId = editor.editingId
+            if (currentEditId == null) {
+                actions.onAddSubscription(editor.name.trim(), editor.url.trim())
+            } else {
+                actions.onEditSubscription(currentEditId, editor.name.trim(), editor.url.trim())
+            }
+            editor.name = ""
+            editor.url = ""
+            editor.editingId = null
+        },
+        enabled = enabled && editor.name.isNotBlank() && editor.url.isNotBlank(),
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+    ) { Text(if (editor.editingId == null) "Добавить подписку" else "Сохранить подписку") }
+    if (subscriptions.isNotEmpty()) {
+        OutlinedButton(
+            onClick = actions.onRefreshAllSubscriptions,
+            enabled = enabled && busyGroupId == null,
+            modifier = Modifier.fillMaxWidth(),
+            shape = RoundedCornerShape(16.dp),
+            colors = desktopSurfaceOutlinedButtonColors(),
+        ) { Text(if (busyGroupId == ALL_SUBSCRIPTIONS_REFRESH_ID) "Обновление подписок…" else "Обновить все") }
+    }
+    if (subscriptions.any { it.profiles.isNotEmpty() }) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text("Сортировать серверы по имени", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+            Switch(
+                checked = selection.sortSubscriptionProfilesByName,
+                onCheckedChange = selection.onSubscriptionProfileSortChanged,
+                enabled = enabled,
+            )
+        }
+    }
+    if (editor.editingId != null) {
+        TextButton(
+            onClick = {
+                editor.editingId = null
+                editor.name = ""
+                editor.url = ""
+            },
+            enabled = enabled,
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text("Отменить изменение") }
+    }
+}
+
+@Composable
+private fun SubscriptionDetails(
+    group: DesktopSubscriptionGroup,
+    enabled: Boolean,
+    editor: SubscriptionEditor,
+    actions: SingboxSubscriptionActions,
+) {
+    Text(
+        group.name,
+        style = MaterialTheme.typography.bodyMedium,
+    )
+    Text(
+        subscriptionHost(group.url),
+        style = MaterialTheme.typography.labelSmall,
+        color = OzeroDesktopPalette.Text2,
+    )
+    Text(
+        "Серверов: ${group.profiles.size}" + subscriptionQuotaLabel(group),
+        style = MaterialTheme.typography.labelSmall,
+        color = OzeroDesktopPalette.Text2,
+    )
+    if (group.lastUpdated > 0) {
+        Text(
+            "Обновлено: ${DesktopLogTimestampFormatter.format(
+                java.time.Instant.ofEpochMilli(group.lastUpdated),
+            )}",
+            style = MaterialTheme.typography.labelSmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+    }
+    if (group.lastUpdated > 0 && group.lastRefreshErrorCode != null) {
+        ProfileMessageCard("Показаны данные предыдущей загрузки: обновить серверы не удалось.")
+    }
+    if (group.lastAttemptAt > 0) {
+        val attemptResult = if (group.lastRefreshErrorCode == null) "успешно" else "ошибка"
+        Text(
+            "Последняя проверка: ${DesktopLogTimestampFormatter.format(
+                java.time.Instant.ofEpochMilli(group.lastAttemptAt),
+            )} · $attemptResult",
+            style = MaterialTheme.typography.labelSmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+    }
+    if (group.expiryDate > 0) {
+        Text(
+            "Подписка до: ${DesktopLogTimestampFormatter.format(
+                java.time.Instant.ofEpochSecond(group.expiryDate),
+            )}",
+            style = MaterialTheme.typography.labelSmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+    }
+    group.lastRefreshErrorCode?.let { code ->
+        ProfileMessageCard(subscriptionErrorLabel(code))
+        if (code == "tls_certificate" && !group.allowInsecureTls) {
+            TextButton(
+                onClick = { editor.pendingInsecureRetry = group.id },
+                enabled = enabled,
+                colors = desktopSurfaceTextButtonColors(),
+            ) {
+                Text("Повторить без проверки сертификата")
+            }
+        }
+    }
+    if (group.allowInsecureTls) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            Text(
+                "Не проверять сертификат TLS",
+                Modifier.weight(1f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Switch(
+                checked = true,
+                onCheckedChange = { checked -> if (!checked) actions.onDisableInsecureTls(group.id) },
+                enabled = enabled,
+            )
+        }
+    }
+}
+
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun SubscriptionControls(
+    group: DesktopSubscriptionGroup,
+    editor: SubscriptionEditor,
+    enabled: Boolean,
+    state: SingboxSubscriptionState,
+    actions: SingboxSubscriptionActions,
+) {
+    val subscriptions = state.subscriptions
+    val busyGroupId = state.refreshingSubscriptionId
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        TextButton(
+            onClick = {
+                editor.editingId = group.id
+                editor.name = group.name
+                editor.url = group.url
+            },
+            enabled = enabled && busyGroupId == null,
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text("Изменить") }
+        TextButton(
+            onClick = { actions.onMoveSubscription(group.id, -1) },
+            modifier = Modifier.semantics {
+                contentDescription = "Переместить подписку «${group.name}» вверх"
+            },
+            enabled = enabled && group.userOrder > 0,
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text("↑") }
+        TextButton(
+            onClick = { actions.onMoveSubscription(group.id, 1) },
+            modifier = Modifier.semantics {
+                contentDescription = "Переместить подписку «${group.name}» вниз"
+            },
+            enabled = enabled && group.userOrder < subscriptions.size - 1,
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text("↓") }
+        TextButton(
+            onClick = { actions.onRefreshSubscription(group.id) },
+            enabled = enabled && busyGroupId == null,
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
+        TextButton(
+            onClick = { editor.pendingRemoveId = group.id },
+            enabled = enabled && busyGroupId == null,
+            modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
+            colors = desktopSurfaceTextButtonColors(),
+        ) { Text("Удалить") }
+    }
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+    ) {
+        Text("Обновлять автоматически", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+        Switch(
+            checked = group.autoUpdate,
+            onCheckedChange = { actions.onToggleAutoUpdate(group.id, it) },
+            enabled = enabled,
+        )
+    }
+}
+
+@Composable
+private fun SubscriptionDialogs(
+    editor: SubscriptionEditor,
+    subscriptions: List<DesktopSubscriptionGroup>,
+    enabled: Boolean,
+    actions: SingboxSubscriptionActions,
+) {
+    editor.pendingRemoveId?.let { id ->
         val group = subscriptions.firstOrNull { it.id == id }
         AlertDialog(
-            onDismissRequest = { pendingRemoveId = null },
+            onDismissRequest = { editor.pendingRemoveId = null },
             title = { Text("Удалить подписку?") },
             text = {
                 Text(
@@ -523,20 +564,20 @@ private fun DesktopSubscriptionsSection(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        if (enabled && group != null) onRemove(id)
-                        pendingRemoveId = null
+                        if (enabled && group != null) actions.onRemoveSubscription(id)
+                        editor.pendingRemoveId = null
                     },
                     enabled = enabled && group != null,
                 ) { Text("Удалить") }
             },
             dismissButton = {
-                TextButton(onClick = { pendingRemoveId = null }) { Text("Отмена") }
+                TextButton(onClick = { editor.pendingRemoveId = null }) { Text("Отмена") }
             },
         )
     }
-    pendingInsecureRetry?.let { id ->
+    editor.pendingInsecureRetry?.let { id ->
         AlertDialog(
-            onDismissRequest = { pendingInsecureRetry = null },
+            onDismissRequest = { editor.pendingInsecureRetry = null },
             title = { Text("Отключить проверку TLS?") },
             text = {
                 Text(
@@ -546,13 +587,13 @@ private fun DesktopSubscriptionsSection(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onAllowInsecureTlsRetry(id)
-                    pendingInsecureRetry = null
+                    actions.onAllowInsecureTlsRetry(id)
+                    editor.pendingInsecureRetry = null
                 }) {
                     Text("Доверять и повторить")
                 }
             },
-            dismissButton = { TextButton(onClick = { pendingInsecureRetry = null }) { Text("Отмена") } },
+            dismissButton = { TextButton(onClick = { editor.pendingInsecureRetry = null }) { Text("Отмена") } },
         )
     }
 }

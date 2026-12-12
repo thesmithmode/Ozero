@@ -316,7 +316,12 @@ class RootNavigationScreensFlowTest {
         val city = item("Portland", Location("US", "OR", "Portland"))
         val match = item("Seattle", Location("US", "WA", "Seattle"), featured = true)
         val ready = UrnetworkSettingsUiState.Ready(
-            listOf(country), listOf(region), listOf(city), listOf(match), selectedLocation = null, providePaused = false,
+            listOf(country),
+            listOf(region),
+            listOf(city),
+            listOf(match),
+            selectedLocation = null,
+            providePaused = false,
         )
         val state = MutableStateFlow<UrnetworkSettingsUiState>(ready)
         val locations = mockk<UrnetworkLocationsViewModel>(relaxed = true)

@@ -135,6 +135,24 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
             self.assertTrue(release.exists())
             self.assertTrue(process.stdin.closed)
 
+    def test_dns_stub_bind_is_private_and_never_creates_a_dangling_link_target(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            *_, shim = smoke.write_resolvectl_shim(Path(temporary))
+            stub = shim.with_name("stub-resolv.conf")
+            self.assertEqual("nameserver 127.0.0.53\n", stub.read_text())
+            with mock.patch.object(smoke.subprocess, "Popen", side_effect=OSError("capture")) as launch, \
+                    self.assertRaisesRegex(OSError, "capture"):
+                smoke.start_broker("private", 1000, shim)
+            command = launch.call_args.args[0]
+            unshare = command.index("/usr/bin/unshare")
+            self.assertEqual(["--mount", "--propagation", "private", "--", "/bin/sh", "-eu", "-c"],
+                             command[unshare + 1:unshare + 8])
+            script = command[unshare + 8]
+            self.assertEqual(str(stub), command[-1])
+            self.assertIn('test -f /etc/resolv.conf; mount -n --bind "$3" /etc/resolv.conf;', script)
+            self.assertNotIn(">", script)
+            self.assertNotIn("touch", script)
+
     def test_resolvectl_shim_answers_json_dns_preflight(self):
         with tempfile.TemporaryDirectory() as temporary:
             _, _, _, _, _, _, shim = smoke.write_resolvectl_shim(Path(temporary))

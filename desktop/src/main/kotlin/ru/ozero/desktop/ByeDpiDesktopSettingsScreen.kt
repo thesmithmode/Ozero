@@ -44,7 +44,7 @@ internal fun ByeDpiDesktopSettingsScreen(
                 DesktopVpnController.State.STOPPED -> "Отключено"
                 DesktopVpnController.State.STARTING -> "Подключение…"
                 DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-                DesktopVpnController.State.VERIFIED -> "Подключено"
+                DesktopVpnController.State.VERIFIED -> LocalDesktopSessionStatus.current ?: "Подключено"
                 DesktopVpnController.State.STOPPING -> "Отключение…"
                 DesktopVpnController.State.FAILED -> "Ошибка соединения"
             },

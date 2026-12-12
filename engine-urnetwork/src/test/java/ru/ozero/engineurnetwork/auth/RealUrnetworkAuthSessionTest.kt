@@ -132,14 +132,17 @@ class RealUrnetworkAuthSessionTest {
         for (jwt in listOf(null, "", " ")) {
             checkFailure("server returned empty jwt", NetworkCreateResult(NetworkCreateResultNetwork(jwt)))
         }
-        api.create = { _, _ -> throw Exception() }
+        api.create = { _, _ -> throw java.io.IOException() }
         assertEquals(GuestJwtResult.Error("API call failed"), service.acquireGuestJwt())
     }
 
     @Test
     fun `client handles session write failure and independent SDK errors without local state`() = session {
         api.failSetJwt = true
-        assertEquals(ClientJwtResult.Error("set api.byJwt failed: session unavailable"), service.acquireClientJwt("session"))
+        assertEquals(
+            ClientJwtResult.Error("set api.byJwt failed: session unavailable"),
+            service.acquireClientJwt("session"),
+        )
         assertEquals("", api.byJwt)
         api.failSetJwt = false
         space.asyncLocalState.localState = null
@@ -151,12 +154,15 @@ class RealUrnetworkAuthSessionTest {
         checkFailure("transport", null, Exception("transport"))
         checkFailure("empty response", null)
         for (message in listOf(null, "denied")) {
-            checkFailure(message ?: "unknown error", AuthNetworkClientResult("ignored", AuthNetworkClientError(message)))
+            checkFailure(
+                message ?: "unknown error",
+                AuthNetworkClientResult("ignored", AuthNetworkClientError(message)),
+            )
         }
         for (jwt in listOf(null, "", " ")) {
             checkFailure("server returned empty client jwt", AuthNetworkClientResult(jwt))
         }
-        api.client = { _, _ -> throw Exception() }
+        api.client = { _, _ -> throw java.io.IOException() }
         assertEquals(ClientJwtResult.Error("API call failed"), service.acquireClientJwt("session"))
         api.client = { _, callback -> callback.result(AuthNetworkClientResult("new"), null) }
         assertEquals(ClientJwtResult.Success("new"), service.acquireClientJwt("session"))
@@ -184,7 +190,10 @@ class RealUrnetworkAuthSessionTest {
             assertEquals("solana", wallet.blockchain)
             callback.result(AuthLoginResult(AuthLoginResultNetwork("existing"), walletAuth = wallet), null)
         }
-        assertEquals(DeviceWalletJwtResult.Success("existing", false), service.acquireDeviceWalletJwt(identity, "network"))
+        assertEquals(
+            DeviceWalletJwtResult.Success("existing", false),
+            service.acquireDeviceWalletJwt(identity, "network"),
+        )
         assertEquals(0, creations)
         api.login = { args, callback ->
             proof = assertNotNull(args.walletAuth)
@@ -206,7 +215,7 @@ class RealUrnetworkAuthSessionTest {
         suspend fun assertFailure(reason: String) {
             assertEquals(DeviceWalletJwtResult.Error(reason), service.acquireDeviceWalletJwt(identity, "network"))
         }
-        api.login = { _, _ -> throw Exception() }
+        api.login = { _, _ -> throw java.io.IOException() }
         assertFailure("authLogin: API call failed")
         api.login = { _, cb -> cb.result(null, Exception("offline")) }
         assertFailure("authLogin: offline")
@@ -219,7 +228,7 @@ class RealUrnetworkAuthSessionTest {
         assertFailure("offline")
         api.create = { _, cb -> cb.result(NetworkCreateResult(error = NetworkCreateResultError("denied")), null) }
         assertFailure("denied")
-        api.create = { _, _ -> throw Exception() }
+        api.create = { _, _ -> throw java.io.IOException() }
         assertFailure("API call failed")
     }
 
@@ -236,7 +245,7 @@ class RealUrnetworkAuthSessionTest {
     }
 
     @Test
-    fun `transport exceptions retain details and failed local persistence does not hide server reply`() = walletSession {
+    fun `transport errors retain details and failed persistence preserves the reply`() = walletSession {
         val state = spyk(checkNotNull(space.asyncLocalState.localState))
         every { state.byJwt = any() } throws IllegalStateException("storage unavailable")
         space.asyncLocalState.localState = state

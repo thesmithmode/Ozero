@@ -155,6 +155,28 @@ class DesktopProxyConnectionStartOutcomeTest {
         }
     }
 
+    @Test
+    fun `verification is rejected until the connection publishes its startup outcome`() {
+        val controller = FakeController()
+        val connection = newConnection(controller)
+        var accepted = false
+        controller.connectBarrier = {
+            controller.currentState = DesktopVpnController.State.ACTIVE_UNVERIFIED
+            accepted = connection.markVerified()
+        }
+
+        try {
+            val outcome = connection.connectWithOutcome(FakeEngine(), "{}", listOf(UPSTREAM_HOST))
+                .get(5, TimeUnit.SECONDS)
+            assertFalse(accepted)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+            assertTrue(connection.markVerified())
+            assertEquals(DesktopVpnController.State.VERIFIED, connection.snapshot().state)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
     private fun newConnection(controller: FakeController) = DesktopProxyConnection(
         controller = controller,
         tunnelConfig = HevSocksTunnelConfig(),

@@ -12,14 +12,17 @@ class WindowsAmneziaWarpInstallFailureCleanupMatrixTest {
         val order = mutableListOf<String>()
         val original = IOException("staging failed")
 
-        assertSame(original, assertThrows(IOException::class.java) {
-            WindowsAmneziaWarpInstallFailureCleanup.rethrow(
-                original,
-                installAttempted = false,
-                recover = { order += "recover" },
-                deleteRuntime = { order += "delete" },
-            )
-        })
+        assertSame(
+            original,
+            assertThrows(IOException::class.java) {
+                WindowsAmneziaWarpInstallFailureCleanup.rethrow(
+                    original,
+                    installAttempted = false,
+                    recover = { order += "recover" },
+                    deleteRuntime = { order += "delete" },
+                )
+            },
+        )
 
         assertEquals(listOf("delete"), order)
     }
@@ -29,14 +32,17 @@ class WindowsAmneziaWarpInstallFailureCleanupMatrixTest {
         val order = mutableListOf<String>()
         val original = IllegalArgumentException("install rejected")
 
-        assertSame(original, assertThrows(IllegalArgumentException::class.java) {
-            WindowsAmneziaWarpInstallFailureCleanup.rethrow(
-                original,
-                installAttempted = true,
-                recover = { order += "recover" },
-                deleteRuntime = { order += "delete" },
-            )
-        })
+        assertSame(
+            original,
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsAmneziaWarpInstallFailureCleanup.rethrow(
+                    original,
+                    installAttempted = true,
+                    recover = { order += "recover" },
+                    deleteRuntime = { order += "delete" },
+                )
+            },
+        )
 
         assertEquals(listOf("recover", "delete"), order)
     }
@@ -53,7 +59,10 @@ class WindowsAmneziaWarpInstallFailureCleanupMatrixTest {
                 original,
                 installAttempted = true,
                 recover = { throw recoveryFailure },
-                deleteRuntime = { deletionAttempts++; throw deletionFailure },
+                deleteRuntime = {
+                    deletionAttempts++
+                    throw deletionFailure
+                },
             )
         }
 

@@ -393,7 +393,7 @@ class SingboxEngine @Inject constructor(
         return startProxyMode(config, configUpstream)
     }
 
-    @Suppress("ReturnCount", "LongMethod")
+    @Suppress("ReturnCount")
     private suspend fun startProxyMode(
         config: EngineConfig.Singbox,
         upstream: ConfigBuilder.Upstream?,
@@ -464,17 +464,7 @@ class SingboxEngine @Inject constructor(
                 return StartResult.Failure("chain selected profile rejected: ${decision.error}")
             } else {
                 logCanonicalProfileSummary(config.profileId, canonicalBean.value)
-                val wrappers = if (upstream == null) {
-                    decodeProfiles(
-                        config.chainBeanBlobs,
-                        config.chainProfileIds,
-                        "chain",
-                        enforceSizeLimit = false,
-                        missingProfileIds = config.missingChainProfileIds,
-                    )
-                } else {
-                    DecodedProfiles(emptyList(), emptyList())
-                }
+                val wrappers = decodeProxyWrappers(config, upstream)
                 if (wrappers.failures.isNotEmpty()) return StartResult.Failure("chain wrapper rejected")
                 runCatching {
                     if (wrappers.beans.isNotEmpty()) {
@@ -512,6 +502,15 @@ class SingboxEngine @Inject constructor(
             return it
         }
 
+        return startProxyRuntime(json, generation, port, proxyAutoSelect)
+    }
+
+    private fun startProxyRuntime(
+        json: String,
+        generation: Long,
+        port: Int,
+        proxyAutoSelect: Boolean,
+    ): StartResult {
         val p = proxy ?: return StartResult.Failure("SingboxEngineService not connected for chain mode")
         val attemptedOwnerId = newRuntimeOwnerId()
         var runtimeStartAttempted = false
@@ -555,6 +554,23 @@ class SingboxEngine @Inject constructor(
                 "startProxyMode failed exceptionClass=${it::class.java.simpleName} stableCategory=aidl",
             )
             StartResult.Failure("AIDL failed")
+        }
+    }
+
+    private fun decodeProxyWrappers(
+        config: EngineConfig.Singbox,
+        upstream: ConfigBuilder.Upstream?,
+    ): DecodedProfiles {
+        return if (upstream == null) {
+            decodeProfiles(
+                config.chainBeanBlobs,
+                config.chainProfileIds,
+                "chain",
+                enforceSizeLimit = false,
+                missingProfileIds = config.missingChainProfileIds,
+            )
+        } else {
+            DecodedProfiles(emptyList(), emptyList())
         }
     }
 
@@ -679,30 +695,41 @@ class SingboxEngine @Inject constructor(
     }
 
     private suspend fun probeInternal(): ProbeResult {
-        val p = proxy ?: return ProbeResult.Failure("sing-box process is not connected")
-        val port = activeSocksPort.takeIf { it > 0 }
-            ?: return ProbeResult.Failure("sing-box SOCKS probe port is not active")
+        // A restart can reuse both the Binder and the port. Snapshot the generation while
+        // start/stop are excluded, then release the mutex before IPC or socket operations.
+        val generation: Long
+        val p: ISingboxEngineProcess
+        val port: Int
+        lifecycleMutex.withLock {
+            generation = lifecycleGeneration.get()
+            p = proxy ?: return ProbeResult.Failure("sing-box process is not connected")
+            port = activeSocksPort.takeIf { it > 0 }
+                ?: return ProbeResult.Failure("sing-box SOCKS probe port is not active")
+        }
         PersistentLoggers.debug(TAG, "probe start port=$port chainMode=$chainMode")
         val runtimeRunning = runCatching { p.runtimeRunning() }.getOrElse {
-            clearRuntimeState()
             logConfigException("runtime health check", it)
-            return ProbeResult.Failure("sing-box runtime health check failed")
+            return failLocalProbe(generation, "sing-box runtime health check failed")
         }
-        if (!runtimeRunning) {
-            clearRuntimeState()
-            return ProbeResult.Failure("sing-box runtime is not running")
-        }
+        if (!runtimeRunning) return failLocalProbe(generation, "sing-box runtime is not running")
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
         if (!localSocksReadiness.handshake(port)) {
-            clearRuntimeState()
-            return ProbeResult.Failure("sing-box SOCKS5 listener is unavailable")
+            return failLocalProbe(generation, "sing-box SOCKS5 listener is unavailable")
         }
-        return when (val result = routedProbe.probe(port)) {
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
+        return probeRoute(generation, port)
+    }
+
+    private suspend fun probeRoute(generation: Long, port: Int): ProbeResult {
+        val result = routedProbe.probe(port)
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
+        return when (result) {
             is RoutedProbeResult.Success -> ProbeResult.Success(latencyMs = result.latencyMs)
             is RoutedProbeResult.Failure -> {
                 PersistentLoggers.warn(
                     TAG,
                     "probe failed: reason=${result.reason} port=$port " +
-                        "chainMode=$chainMode runtimeRunning=$runtimeRunning",
+                        "chainMode=$chainMode runtimeRunning=true",
                 )
                 ProbeResult.Failure(
                     result.reason.probeFailureMessage(),
@@ -711,6 +738,13 @@ class SingboxEngine @Inject constructor(
             }
         }
     }
+
+    private suspend fun failLocalProbe(generation: Long, reason: String): ProbeResult.Failure =
+        lifecycleMutex.withLock {
+            if (!isCurrentLifecycle(generation)) return@withLock ProbeResult.Failure("stale sing-box probe")
+            clearRuntimeState()
+            ProbeResult.Failure(reason)
+        }
 
     override suspend fun awaitReady(): EnginePlugin.ReadyResult {
         val generation = lifecycleGeneration.get()
@@ -1099,23 +1133,23 @@ class SingboxEngine @Inject constructor(
 
     @Suppress("CognitiveComplexMethod")
     private fun bindOrFail(): StartResult.Failure? {
+        val conn: ServiceConnection
+        val connectionId: Long
+        val latch = CountDownLatch(1)
         synchronized(bindLock) {
             if (proxy != null) return null
-            val connectionId = connectionGeneration.incrementAndGet()
+            connectionId = connectionGeneration.incrementAndGet()
             serviceConn?.let { unbindService(it, "replaceBinding") }
             unlinkDeath()
-            val latch = CountDownLatch(1)
-            val conn = object : ServiceConnection {
+            conn = object : ServiceConnection {
                 override fun onServiceConnected(name: ComponentName, binder: IBinder) {
                     if (!isCurrentConnection(connectionId, this)) return
                     val connection = this
-                    proxy = ISingboxEngineProcess.Stub.asInterface(binder)
-                    engineBinder = binder
-                    val connectedProcessId = runCatching { proxy?.processId() ?: -1 }.getOrElse {
+                    val process = ISingboxEngineProcess.Stub.asInterface(binder)
+                    val connectedProcessId = runCatching { process?.processId() ?: -1 }.getOrElse {
                         logIpcFailure("processId", it, connectionId, -1)
                         -1
                     }
-                    engineProcessId = connectedProcessId
                     val recipient = IBinder.DeathRecipient {
                         synchronized(bindLock) {
                             if (!isCurrentConnection(connectionId, connection)) return@synchronized
@@ -1134,17 +1168,27 @@ class SingboxEngine @Inject constructor(
                             }
                         }
                     }
-                    deathRecipient = recipient
-                    if (runCatching { binder.linkToDeath(recipient, 0) }.onFailure {
-                            logIpcFailure("linkToDeath", it, connectionId, connectedProcessId)
-                        }.isFailure
-                    ) {
-                        recipient.binderDied()
+                    synchronized(bindLock) {
+                        if (!isCurrentConnection(connectionId, this)) return
+                        proxy = process
+                        engineBinder = binder
+                        engineProcessId = connectedProcessId
+                        deathRecipient = recipient
+                        if (runCatching { binder.linkToDeath(recipient, 0) }.onFailure {
+                                logIpcFailure("linkToDeath", it, connectionId, connectedProcessId)
+                            }.isFailure
+                        ) {
+                            recipient.binderDied()
+                            latch.countDown()
+                            return
+                        }
                         latch.countDown()
-                        return
                     }
-                    latch.countDown()
                     PersistentLoggers.debug(TAG, "SingboxEngineService connected")
+                }
+
+                override fun onNullBinding(name: ComponentName) {
+                    latch.countDown()
                 }
 
                 override fun onServiceDisconnected(name: ComponentName) {
@@ -1160,6 +1204,7 @@ class SingboxEngine @Inject constructor(
                         val ref = serviceConn
                         serviceConn = null
                         if (ref != null) unbindService(ref, "serviceDisconnected", connectionId)
+                        latch.countDown()
                         PersistentLoggers.warn(TAG, "SingboxEngineService disconnected — system unbind")
                         runCatching { onProcessDied() }.onFailure {
                             logIpcFailure("onProcessDied", it, connectionId)
@@ -1180,6 +1225,7 @@ class SingboxEngine @Inject constructor(
                         val ref = serviceConn
                         serviceConn = null
                         if (ref != null) unbindService(ref, "bindingDied", connectionId)
+                        latch.countDown()
                         PersistentLoggers.warn(TAG, "SingboxEngineService binding died")
                         runCatching { onProcessDied() }.onFailure {
                             logIpcFailure("onProcessDied", it, connectionId)
@@ -1196,17 +1242,25 @@ class SingboxEngine @Inject constructor(
                 if (isCurrentConnection(connectionId, conn)) serviceConn = null
                 return StartResult.Failure("bindService failed for SingboxEngineService — registered in manifest?")
             }
-            if (!latch.await(CONNECT_TIMEOUT_S, TimeUnit.SECONDS)) {
-                unbindService(conn, "bindTimeout", connectionId)
+        }
+        val connected = latch.await(CONNECT_TIMEOUT_S, TimeUnit.SECONDS)
+        synchronized(bindLock) {
+            if (!connected) {
                 if (isCurrentConnection(connectionId, conn)) {
+                    unlinkDeath()
+                    proxy = null
+                    engineProcessId = -1
+                    unbindService(conn, "bindTimeout", connectionId)
                     connectionGeneration.incrementAndGet()
                     serviceConn = null
                 }
                 return StartResult.Failure("SingboxEngineService bind timeout after ${CONNECT_TIMEOUT_S}s")
             }
             return if (proxy == null) {
-                unbindService(conn, "proxyNull", connectionId)
-                if (isCurrentConnection(connectionId, conn)) serviceConn = null
+                if (isCurrentConnection(connectionId, conn)) {
+                    serviceConn = null
+                    unbindService(conn, "proxyNull", connectionId)
+                }
                 StartResult.Failure("SingboxEngineService proxy null after bind")
             } else {
                 null

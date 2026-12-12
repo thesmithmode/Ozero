@@ -97,6 +97,8 @@ class UrnetworkDesktopSdkSessionTest {
         ) { _, method, args ->
             intercept(method.name, args ?: emptyArray()) ?: when (method.name) {
                 "urnet_connect_view_controller_get_connected" -> 1.toByte()
+                "urnet_connect_view_controller_get_connection_status" -> Memory(10).apply { setString(0, "CONNECTED") }
+                "urnet_free_string" -> (args?.first() as Memory).close()
                 "urnet_release" -> {
                     calls += "urnet_release:${args?.get(0)}"
                     1.toByte()

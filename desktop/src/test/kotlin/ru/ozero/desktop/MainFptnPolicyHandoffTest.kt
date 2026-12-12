@@ -146,9 +146,17 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         override fun getErrorStream(): InputStream = InputStream.nullInputStream()
         override fun onExit() = exit
         override fun isAlive() = !exit.isDone
-        override fun destroy() { exit.complete(this) }
+        override fun destroy() {
+            exit.complete(this)
+        }
         override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
-        override fun waitFor(): Int { destroy(); return 0 }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { destroy(); return true }
+        override fun waitFor(): Int {
+            destroy()
+            return 0
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            destroy()
+            return true
+        }
     }
 }

@@ -738,7 +738,9 @@ internal class LinuxHelperSessionBrokerClient(
                 failBroker(brokerFailure)
                 terminateFailedBroker()
             }
-            throw brokerFailure
+            // A response can fail validation before flush returns. Closing the failed
+            // helper's stdin must not replace the first protocol error with a write error.
+            throw (failure.get() as? LinuxHelperBrokerException ?: brokerFailure)
         }
         return try {
             val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
@@ -821,7 +823,7 @@ internal class LinuxHelperSessionBrokerClient(
         synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
 
         try {
-            checkAvailable()
+            // The readiness future also reports a transport failure between authorized and ready.
             val readiness = if (leaseState == null) {
                 ready
             } else {
@@ -945,6 +947,7 @@ internal class LinuxHelperSessionBrokerClient(
                 authorizationReady.complete(Unit)
             }
             "ready" -> synchronized(stateLock) {
+                checkAvailable()
                 validateIdentityEvent(frame, "ready", "readiness")
                 if (!authorizationReceived || readyReceived) {
                     throw LinuxHelperBrokerException("Linux helper returned invalid readiness metadata")
@@ -1122,11 +1125,25 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun failBroker(failureCause: Throwable, recordDiagnostic: Boolean = true) {
-        if (!failure.compareAndSet(null, failureCause)) return
-        completeBrokerFailure(failureCause, recordDiagnostic)
-        runCatching {
-            onBrokerFailure?.invoke((authorizationReceived || readyReceived) && !cleanupCompleted)
+        // Authorization alone cannot create a lease. Classify EOF and process exit identically
+        // before publishing the failure, even if a buffered ready frame arrives afterwards.
+        val terminal = synchronized(stateLock) {
+            val cause = if (!readyReceived && (failureCause as? LinuxHelperBrokerException)?.helperDidNotRun != true) {
+                LinuxHelperBrokerException(
+                    "${failureCause.message ?: "Linux helper failed before readiness"}; no lease was created",
+                    failureCause,
+                    helperDidNotRun = true,
+                )
+            } else {
+                failureCause
+            }
+            if (!failure.compareAndSet(null, cause)) return
+            cause
         }
+        runCatching {
+            onBrokerFailure?.invoke(readyReceived && !cleanupCompleted)
+        }
+        completeBrokerFailure(terminal, recordDiagnostic)
     }
 
     private fun completeBrokerFailure(failureCause: Throwable, recordDiagnostic: Boolean) {

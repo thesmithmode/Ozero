@@ -36,7 +36,11 @@ class DefaultInterfaceMonitorRecoveryTest {
         mockkConstructor(Handler::class)
         mockkConstructor(NetworkRequest.Builder::class)
         val request = mockk<NetworkRequest>()
-        every { anyConstructed<NetworkRequest.Builder>().addCapability(any()) } answers { self as NetworkRequest.Builder }
+        every {
+            anyConstructed<NetworkRequest.Builder>().addCapability(any())
+        } answers {
+            self as NetworkRequest.Builder
+        }
         every { anyConstructed<NetworkRequest.Builder>().build() } returns request
         every { anyConstructed<Handler>().postDelayed(capture(tasks), 100L) } returns true
         every { connectivity.requestNetwork(any(), capture(callbacks)) } just runs
@@ -48,6 +52,19 @@ class DefaultInterfaceMonitorRecoveryTest {
         every { connectivity.getNetworkCapabilities(network) } returns caps
         every { connectivity.getLinkProperties(network) } returns props
         every { props.interfaceName } returns null
+    }
+
+    @Test
+    fun `lost network capabilities clear the cached physical network until Android publishes a valid link`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        assertSame(network, monitor.currentPhysicalNetwork())
+        val caps = connectivity.getNetworkCapabilities(network)
+        every { connectivity.getNetworkCapabilities(network) } returns null
+        assertNull(monitor.currentPhysicalNetwork())
+        every { connectivity.getNetworkCapabilities(network) } throws SecurityException("permission revoked")
+        assertNull(monitor.currentPhysicalNetwork())
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        assertSame(network, monitor.currentPhysicalNetwork())
     }
 
     @AfterEach

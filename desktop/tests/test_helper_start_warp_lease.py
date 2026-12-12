@@ -47,6 +47,43 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"])
         self.assertTrue(listeners[0].closed)
 
+    def test_manual_lan_dns_rolls_back_after_successful_resolvectl_and_reconnects_with_stub(self):
+        request = warp_request()
+        name = request["interfaceName"]
+        process = mock.Mock(pid=4242)
+        apply_dns = helper.apply_warp_dns
+        with tempfile.TemporaryDirectory() as directory:
+            resolv = Path(directory) / "resolv.conf"
+            nss = Path(directory) / "nsswitch.conf"
+            nss.write_text("hosts: files dns\n")
+            resolv.write_text("nameserver 192.168.1.1\n")
+            with self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _), \
+                    mock.patch.object(helper, "validate_route_network_state"), \
+                    mock.patch.object(helper, "apply_warp_dns", apply_dns), \
+                    mock.patch.object(helper, "run_resolvectl") as resolver, \
+                    mock.patch.object(helper, "RESOLV_CONF", str(resolv)), \
+                    mock.patch.object(helper, "NSSWITCH_CONF", str(nss)), \
+                    mock.patch.object(helper.os.path, "exists", return_value=True), \
+                    mock.patch.object(helper, "terminate_owned_process"), \
+                    mock.patch.object(helper, "remove_awg_socket"), \
+                    mock.patch.object(helper, "remove_state") as remove:
+                with self.assertRaises(helper.ResolverInspectionError) as failed:
+                    helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+                self.assertEqual(("RESOLVER_UNAVAILABLE", {}), helper.SessionBroker._safe_error_payload(
+                    helper.SessionBroker._safe_failure_message(failed.exception), failed.exception,
+                ))
+                self.assertNotIn("192.168.1.1", str(failed.exception))
+                self.assertNotIn("active", [state["phase"] for state in writes])
+                self.assertFalse(writes[-1]["dnsApplied"])
+                remove.assert_called_once_with(self.lease_id)
+                self.assertEqual([mock.call(["dns", name, "1.1.1.1"]), mock.call(["domain", name, "~."]),
+                                  mock.call(["default-route", name, "yes"]), mock.call(["revert", name])],
+                                 resolver.call_args_list)
+                self.assertEqual("nameserver 192.168.1.1\n", resolv.read_text())
+                resolv.write_text("nameserver 127.0.0.53\n")
+                helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+                self.assertEqual("active", writes[-1]["phase"])
+
     def test_cancellation_before_tun_creation_cleans_the_starting_lease(self):
         request = warp_request()
         cancelled = threading.Event()
@@ -229,6 +266,11 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
 
     def prepared_start(self, request, process, cleanup=None):
         stack = contextlib.ExitStack()
+        directory = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        (directory / "resolv.conf").write_text("nameserver 127.0.0.53\n")
+        (directory / "nsswitch.conf").write_text("hosts: files dns\n")
+        stack.enter_context(mock.patch.object(helper, "RESOLV_CONF", str(directory / "resolv.conf")))
+        stack.enter_context(mock.patch.object(helper, "NSSWITCH_CONF", str(directory / "nsswitch.conf")))
         writes = []
         listeners = []
 

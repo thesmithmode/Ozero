@@ -108,6 +108,7 @@ internal class WindowsNetworkPipeInputStream(
         java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         if (length == 0) return 0
         val count = readPipe(buffer, offset, length)
+        check(count in 0..length) { "Named-pipe read returned an invalid byte count" }
         return if (count == 0) -1 else count
     }
 }
@@ -118,11 +119,13 @@ internal class WindowsNetworkPipeOutputStream(
     override fun write(value: Int) = write(byteArrayOf(value.toByte()))
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         var written = 0
         while (written < length) {
             val chunk = minOf(length - written, 16 * 1024)
             val count = writePipe(buffer, offset + written, chunk)
             check(count > 0) { "Named-pipe write made no progress" }
+            check(count <= chunk) { "Named-pipe write exceeded the requested chunk" }
             written += count
         }
     }
@@ -188,7 +191,10 @@ internal object WindowsNetworkServiceHost {
         }
     }
 
-    internal fun decodeRequestFrameBody(input: DataInputStream, frameLength: Int): WindowsNetworkBrokerProtocol.Request =
+    internal fun decodeRequestFrameBody(
+        input: DataInputStream,
+        frameLength: Int,
+    ): WindowsNetworkBrokerProtocol.Request =
         WindowsNetworkBrokerProtocol.decodeRequest(
             WindowsNetworkBrokerProtocol.readFrameBody(input, frameLength),
         )
@@ -199,6 +205,101 @@ internal object WindowsNetworkServiceHost {
         }
         val api = WinApi()
         api.runServiceDispatcher()
+    }
+
+    private class BrokerRequestHandler(
+        private val leases: WindowsNetworkBrokerOperations,
+        private val journal: WindowsNetworkServiceJournal,
+        private val authenticatedCaller: WindowsPipeCaller,
+        private val request: WindowsNetworkBrokerProtocol.Request,
+    ) {
+        private var warpFailureCode = 0
+
+        private fun recordStartupStage(stage: WindowsWarpStartupStage) {
+            val hasPendingJournalCheckpoint = warpFailureCode > 14
+            val isPendingJournalFailure = stage == WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
+            if (stage.responseCode != 0 && !(isPendingJournalFailure && hasPendingJournalCheckpoint)) {
+                warpFailureCode = stage.responseCode
+            }
+        }
+
+        fun execute(): WindowsNetworkBrokerProtocol.Response {
+            var tunnelInterfaceName: String? = null
+            var processExitCode: Int? = null
+            when (request) {
+                is WindowsNetworkBrokerProtocol.Request.Start -> {
+                    leases.start(authenticatedCaller, request.leaseId, request.plan)
+                    null
+                }
+                is WindowsNetworkBrokerProtocol.Request.StartWarp -> leases.startWarp(
+                    authenticatedCaller,
+                    request.leaseId,
+                    request.configIni,
+                    request.bypassLan,
+                    request.egressOnly,
+                    onStartupStage = ::recordStartupStage,
+                ).also { tunnelInterfaceName = it }
+                is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
+                    authenticatedCaller,
+                    request,
+                )
+                is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
+                    authenticatedCaller, request.leaseId, request.attachmentId, request.plan,
+                )
+                is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
+                    authenticatedCaller, request.leaseId, request.attachmentId,
+                )
+                is WindowsNetworkBrokerProtocol.Request.Stop -> leases.stop(
+                    authenticatedCaller,
+                    request.leaseId,
+                )
+                is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
+                    authenticatedCaller,
+                    request.leaseId,
+                    request.flowId,
+                    request.interfaceName,
+                    request.interfaceIndex,
+                    request.localAddress,
+                    request.localPort,
+                    request.remoteAddress,
+                )
+                is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
+                    authenticatedCaller,
+                    request.leaseId,
+                    request.flowId,
+                )
+                is WindowsNetworkBrokerProtocol.Request.Health -> {
+                    processExitCode = leases.hevExitCode(authenticatedCaller, request.leaseId)
+                }
+            }
+            return WindowsNetworkBrokerProtocol.Response(
+                request.requestId,
+                ok = true,
+                tunnelInterfaceName = tunnelInterfaceName,
+                processExitCode = processExitCode,
+            )
+        }
+
+        fun failureResponse(failure: Throwable): WindowsNetworkBrokerProtocol.Response {
+            val genericCode = when (failure) {
+                is SecurityException -> 2
+                is IllegalArgumentException -> {
+                    if (warpFailureCode != 0) runCatching { journal.recordFailure("WARP_START", failure) }
+                    2
+                }
+                else -> {
+                    val category = if (warpFailureCode != 0) "WARP_START" else "REQUEST"
+                    runCatching { journal.recordFailure(category, failure) }
+                    1
+                }
+            }
+            val warpError = request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..26
+            return WindowsNetworkBrokerProtocol.Response(
+                request.requestId,
+                ok = false,
+                errorCode = if (warpError) warpFailureCode else genericCode,
+            )
+        }
     }
 
     internal class WinApi(
@@ -216,7 +317,12 @@ internal object WindowsNetworkServiceHost {
                 val pipeSddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GA;;;${caller.userSid})"
                 val sddl = Memory((pipeSddl.length + 1L) * Native.WCHAR_SIZE)
                 sddl.setWideString(0, pipeSddl)
-                check(nativeCalls.advapiInt("ConvertStringSecurityDescriptorToSecurityDescriptorW", arrayOf(sddl, 1, descriptorOut, Pointer.NULL)) != 0) {
+                check(
+                    nativeCalls.advapiInt(
+                        "ConvertStringSecurityDescriptorToSecurityDescriptorW",
+                        arrayOf(sddl, 1, descriptorOut, Pointer.NULL),
+                    ) != 0
+                ) {
                     "Could not create the local interactive pipe security descriptor"
                 }
                 val descriptor = descriptorOut.getPointer(0)
@@ -228,13 +334,22 @@ internal object WindowsNetworkServiceHost {
             }
             override fun awaitClient(pipe: Pointer) = awaitPipeClient(pipe)
             override fun clientProcessId(pipe: Pointer) = namedPipeClientProcessId(pipe)
-            override fun authenticate(pipe: Pointer, caller: WindowsPipeCaller, pid: Int) = authenticateCaller(pipe, caller, pid)
+            override fun authenticate(pipe: Pointer, caller: WindowsPipeCaller, pid: Int) =
+                authenticateCaller(pipe, caller, pid)
             override fun input(pipe: Pointer) = pipeInputStream(pipe)
             override fun output(pipe: Pointer) = pipeOutputStream(pipe)
-            override fun flush(pipe: Pointer) { nativeCalls.kernelInt("FlushFileBuffers", arrayOf(pipe)) }
-            override fun disconnect(pipe: Pointer) { nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe)) }
-            override fun close(pipe: Pointer) { nativeCalls.kernelInt("CloseHandle", arrayOf(pipe)) }
-            override fun clearActivePipe() { activePipe = null }
+            override fun flush(pipe: Pointer) {
+                nativeCalls.kernelInt("FlushFileBuffers", arrayOf(pipe))
+            }
+            override fun disconnect(pipe: Pointer) {
+                nativeCalls.kernelInt("DisconnectNamedPipe", arrayOf(pipe))
+            }
+            override fun close(pipe: Pointer) {
+                nativeCalls.kernelInt("CloseHandle", arrayOf(pipe))
+            }
+            override fun clearActivePipe() {
+                activePipe = null
+            }
         }
         private val dispatcher = ServiceMain { runService() }
         private val serviceControl = WindowsServiceControlCallbacks(
@@ -299,23 +414,38 @@ internal object WindowsNetworkServiceHost {
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
             )
-            WindowsNetworkServiceStartupRecovery().recover(
+            runServiceLoop(
+                leases,
+                journal,
+                recoverHev = hevBackend::recoverBeforeNetworkRestoration,
+                recoverWarp = { journal.recoverWarpTunnel(warpBackend) },
+                recoverNetwork = configurator::recoverServiceNetworkState,
+                acceptClient = { serveOnePipe(leases, journal) },
+            )
+        }
+
+        internal fun runServiceLoop(
+            leases: WindowsNetworkLeaseService,
+            journal: WindowsNetworkServiceJournal,
+            recoverHev: () -> Unit,
+            recoverWarp: () -> Unit,
+            recoverNetwork: () -> Unit,
+            acceptClient: () -> Unit,
+            retryDelay: () -> Unit = { Thread.sleep(1_000) },
+        ) {
+            WindowsNetworkServiceStartupRecovery(retryDelay).recover(
                 recover = {
                     leases.recoverBeforeAcceptingClients(
                         recoverHevProcesses = {
-                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE") {
-                                hevBackend.recoverBeforeNetworkRestoration()
-                            }
+                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE", recoverHev)
                         },
                         recoverWarpTunnel = {
-                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE") {
-                                journal.recoverWarpTunnel(warpBackend)
-                            }
+                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE", recoverWarp)
                         },
                         recoverNetworkState = {
-                            runRecoveryStep(journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE") {
-                                configurator.recoverServiceNetworkState()
-                            }
+                            runRecoveryStep(
+                                journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE", recoverNetwork,
+                            )
                         },
                     )
                 },
@@ -329,11 +459,11 @@ internal object WindowsNetworkServiceHost {
                     try {
                         // A disconnected owner with failed cleanup is retried before a new pipe is exposed.
                         leases.retryDisconnectedOwnerCleanup()
-                        serveOnePipe(leases, journal)
+                        acceptClient()
                     } catch (failure: Throwable) {
                         // Reject the failed connection and retain the service-owned lease state.
                         runCatching { journal.recordFailure("PIPE", failure) }
-                        Thread.sleep(1_000)
+                        retryDelay()
                     }
                 }
                 serviceStatus(SERVICE_STOP_PENDING, 0, 30_000)
@@ -346,7 +476,7 @@ internal object WindowsNetworkServiceHost {
                     runCatching { journal.recordFailure("SHUTDOWN", failure) }
                     stopRequested.set(false)
                 }
-                Thread.sleep(1_000)
+                retryDelay()
             }
         }
 
@@ -443,112 +573,25 @@ internal object WindowsNetworkServiceHost {
                     trace("frame-read-entered")
                     val request = decodeRequestFrameBody(input, frameLength)
                     requestId = request.requestId
-                    val healthRequest = request is WindowsNetworkBrokerProtocol.Request.Health
-                    if (healthRequest) trace("health-request-decoded")
-                    if (healthRequest) trace("request-handler-entered")
-                    var warpFailureCode = 0
-                    fun failureCode(genericCode: Int) =
-                        if (request is WindowsNetworkBrokerProtocol.Request.StartWarp && warpFailureCode in 10..26) {
-                            warpFailureCode
-                        } else {
-                            genericCode
-                        }
-                    val response = try {
-                        var tunnelInterfaceName: String? = null
-                        var processExitCode: Int? = null
-                        when (request) {
-                            is WindowsNetworkBrokerProtocol.Request.Start -> {
-                                leases.start(authenticatedCaller, request.leaseId, request.plan)
-                                null
-                            }
-                            is WindowsNetworkBrokerProtocol.Request.StartWarp -> leases.startWarp(
-                                authenticatedCaller,
-                                request.leaseId,
-                                request.configIni,
-                                request.bypassLan,
-                                request.egressOnly,
-                                onStartupStage = { stage ->
-                                    val hasPendingJournalCheckpoint = warpFailureCode > 14
-                                    val isPendingJournalFailure =
-                                        stage == WindowsWarpStartupStage.FAILED_PENDING_JOURNAL
-                                    if (stage.responseCode != 0 &&
-                                        !(isPendingJournalFailure && hasPendingJournalCheckpoint)
-                                    ) {
-                                        warpFailureCode = stage.responseCode
-                                    }
-                                },
-                            ).also { tunnelInterfaceName = it }
-                            is WindowsNetworkBrokerProtocol.Request.StartHev -> leases.startHev(
-                                authenticatedCaller,
-                                request,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.AttachWarpPolicy -> leases.attachWarpPolicy(
-                                authenticatedCaller, request.leaseId, request.attachmentId, request.plan,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.DetachWarpPolicy -> leases.detachWarpPolicy(
-                                authenticatedCaller, request.leaseId, request.attachmentId,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.Stop -> leases.stop(
-                                authenticatedCaller,
-                                request.leaseId,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.PermitWarpFlow -> leases.permitWarpFlow(
-                                authenticatedCaller,
-                                request.leaseId,
-                                request.flowId,
-                                request.interfaceName,
-                                request.interfaceIndex,
-                                request.localAddress,
-                                request.localPort,
-                                request.remoteAddress,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.ReleaseWarpFlow -> leases.releaseWarpFlow(
-                                authenticatedCaller,
-                                request.leaseId,
-                                request.flowId,
-                            )
-                            is WindowsNetworkBrokerProtocol.Request.Health -> {
-                                processExitCode = leases.hevExitCode(authenticatedCaller, request.leaseId)
-                            }
-                        }
-                        WindowsNetworkBrokerProtocol.Response(
-                            request.requestId,
-                            ok = true,
-                            tunnelInterfaceName = tunnelInterfaceName,
-                            processExitCode = processExitCode,
-                        )
-                    } catch (_: SecurityException) {
-                        if (healthRequest) trace("request-handler-failed")
-                        WindowsNetworkBrokerProtocol.Response(
-                            request.requestId,
-                            ok = false,
-                            errorCode = failureCode(2),
-                        )
-                    } catch (failure: IllegalArgumentException) {
-                        if (healthRequest) trace("request-handler-failed")
-                        if (warpFailureCode != 0) runCatching { journal.recordFailure("WARP_START", failure) }
-                        WindowsNetworkBrokerProtocol.Response(
-                            request.requestId,
-                            ok = false,
-                            errorCode = failureCode(2),
-                        )
-                    } catch (failure: Throwable) {
-                        if (healthRequest) trace("request-handler-failed")
-                        val category = if (warpFailureCode != 0) "WARP_START" else "REQUEST"
-                        runCatching { journal.recordFailure(category, failure) }
-                        WindowsNetworkBrokerProtocol.Response(
-                            request.requestId,
-                            ok = false,
-                            errorCode = failureCode(1),
-                        )
+                    fun traceHealth(stage: String) {
+                        if (request is WindowsNetworkBrokerProtocol.Request.Health) trace(stage)
                     }
-                    if (healthRequest) trace("request-handler-complete")
-                    if (healthRequest) trace("response-write-entered")
+                    traceHealth("health-request-decoded")
+                    traceHealth("request-handler-entered")
+                    val handler = BrokerRequestHandler(leases, journal, authenticatedCaller, request)
+                    val response = try {
+                        handler.execute()
+                    } catch (failure: Throwable) {
+                        traceHealth("request-handler-failed")
+                        handler.failureResponse(failure)
+                    }
+                    traceHealth("request-handler-complete")
+                    traceHealth("response-write-entered")
                     WindowsNetworkBrokerProtocol.writeFrame(output, WindowsNetworkBrokerProtocol.encode(response))
-                    if (healthRequest) trace("response-written")
-                    if (healthRequest) trace("response-flush-entered")
+                    traceHealth("response-written")
+                    traceHealth("response-flush-entered")
                     pipeIo.flush(pipe)
-                    if (healthRequest) trace("response-flush-complete")
+                    traceHealth("response-flush-complete")
                 }
             } catch (_: IOException) {
                 // EOF releases the service-owned lease associated with this process identity.
@@ -753,21 +796,6 @@ internal object WindowsNetworkServiceHost {
             return count.getInt(0)
         }
 
-        private fun pipeInputStream(pipe: Pointer): WindowsNetworkPipeInputStream = WindowsNetworkPipeInputStream {
-                buffer, offset, length ->
-            val memory = Memory(length.toLong())
-            val count = read(pipe, memory, length)
-            if (count > 0) memory.read(0, buffer, offset, count)
-            count
-        }
-
-        private fun pipeOutputStream(pipe: Pointer): WindowsNetworkPipeOutputStream = WindowsNetworkPipeOutputStream {
-                buffer, offset, length ->
-            val memory = Memory(length.toLong())
-            memory.write(0, buffer, offset, length)
-            write(pipe, memory, length)
-        }
-
         private class ServiceMain(private val body: () -> Unit) : StdCallLibrary.StdCallCallback {
             fun invoke(argc: Int, argv: Pointer) = body()
         }
@@ -775,8 +803,22 @@ internal object WindowsNetworkServiceHost {
         private class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
             fun invoke(control: Int, eventType: Int, eventData: Pointer?, context: Pointer?): Int = body(control)
         }
-
     }
+
+    private fun WinApi.pipeInputStream(pipe: Pointer): WindowsNetworkPipeInputStream =
+        WindowsNetworkPipeInputStream { buffer, offset, length ->
+            val memory = Memory(length.toLong())
+            val count = read(pipe, memory, length)
+            if (count > 0) memory.read(0, buffer, offset, count)
+            count
+        }
+
+    private fun WinApi.pipeOutputStream(pipe: Pointer): WindowsNetworkPipeOutputStream =
+        WindowsNetworkPipeOutputStream { buffer, offset, length ->
+            val memory = Memory(length.toLong())
+            memory.write(0, buffer, offset, length)
+            write(pipe, memory, length)
+        }
 }
 
 internal class WindowsNetworkServiceStartupRecovery(

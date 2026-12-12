@@ -3,8 +3,8 @@ package ru.ozero.engineurnetwork
 import android.util.Log
 import com.bringyour.sdk.AccountWalletsListener
 import com.bringyour.sdk.Id
-import com.bringyour.sdk.Sub
 import com.bringyour.sdk.WalletViewController
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.PersistentLoggers
@@ -64,6 +64,7 @@ internal class UrnetworkPayoutWalletSetup {
                 false
             }
         }.onFailure {
+            if (it is CancellationException) throw it
             PersistentLoggers.warn(TAG, "endpoint sync threw: ${it.message}")
         }.getOrDefault(false)
     }
@@ -74,19 +75,18 @@ internal class UrnetworkPayoutWalletSetup {
         trigger: () -> Unit,
     ): Unit? {
         val deferred = CompletableDeferred<Unit>()
-        var sub: Sub? = null
-        sub = walletVc.addAccountWalletsListener(
-            AccountWalletsListener {
-                runCatching { sub?.close() }
-                deferred.complete(Unit)
-            },
-        )
-        return withTimeoutOrNull(timeoutMs) {
-            runCatching { trigger() }
-                .onFailure { PersistentLoggers.warn(TAG, "endpoint sync trigger threw: ${it.message}") }
-            deferred.await()
-        }.also {
-            if (it == null) runCatching { sub?.close() }
+        val sub = walletVc.addAccountWalletsListener(AccountWalletsListener { deferred.complete(Unit) })
+        return try {
+            withTimeoutOrNull(timeoutMs) {
+                runCatching { trigger() }
+                    .onFailure {
+                        if (it is CancellationException) throw it
+                        PersistentLoggers.warn(TAG, "endpoint sync trigger threw: ${it.message}")
+                    }
+                deferred.await()
+            }
+        } finally {
+            runCatching { sub?.close() }
         }
     }
 

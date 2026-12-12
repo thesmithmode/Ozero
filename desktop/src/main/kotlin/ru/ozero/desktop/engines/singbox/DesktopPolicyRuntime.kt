@@ -3,11 +3,14 @@ package ru.ozero.desktop.engines.singbox
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Job
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -27,6 +30,21 @@ internal class DesktopPolicyRuntime(
     private var liveEngineIds: List<String> = emptyList()
     private var activeProxyEndpoint: SocksEndpoint? = null
     private var verified = false
+    private var policySession: PolicySession? = null
+
+    /** Identity changes on every start, including a reconnect to the same engine. */
+    internal class PolicySession(
+        val policy: DesktopRoutingPolicy,
+        val engineId: String,
+        val dnsServerAddress: String,
+    ) {
+        @Volatile
+        var probeResult: LinuxPolicyProbeResult? = null
+            internal set
+
+        internal var probe: Job? = null
+    }
+
     private var operationPending = false
     private var disconnecting = false
     private var closed = false
@@ -68,10 +86,29 @@ internal class DesktopPolicyRuntime(
         )
     }
 
-    fun markVerified(): Boolean = synchronized(lock) {
+    val currentPolicySession: PolicySession?
+        get() = synchronized(lock) { policySession }
+
+    fun attachProbe(session: PolicySession, job: Job): Boolean = synchronized(lock) {
+        if (policySession !== session || session.probe != null || verified || operationPending || closed) {
+            return@synchronized false
+        }
+        session.probe = job
+        true
+    }
+
+    fun markVerified(): Boolean = markVerified(null, null)
+
+    fun markVerified(
+        expected: PolicySession?,
+        result: LinuxPolicyProbeResult? = null,
+    ): Boolean = synchronized(lock) {
+        if (expected != null && policySession !== expected) return@synchronized false
+        if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
         if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
             return@synchronized false
         }
+        if (expected != null) expected.probeResult = result
         verified = true
         true
     }
@@ -138,6 +175,7 @@ internal class DesktopPolicyRuntime(
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
+                            policySession = PolicySession(policy, checkNotNull(engineId), dnsServerAddress)
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {
                             null
@@ -255,6 +293,7 @@ internal class DesktopPolicyRuntime(
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
+                            policySession = PolicySession(policy, checkNotNull(engineId), dnsServerAddress)
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {
                             null
@@ -351,6 +390,10 @@ internal class DesktopPolicyRuntime(
     }
 
     fun cancelConnect(): Boolean = synchronized(lock) {
+        policySession?.probe?.takeIf { it.isActive }?.let {
+            it.cancel()
+            return@synchronized true
+        }
         if (!operationPending || disconnecting) return@synchronized false
         cancelStartRequested = true
         startupThread?.interrupt()
@@ -371,16 +414,13 @@ internal class DesktopPolicyRuntime(
         }
     }
 
-    private fun addSuppressedFailure(primary: Throwable, secondary: Throwable?) {
-        if (secondary != null && primary !== secondary && primary.suppressed.none { it === secondary }) {
-            primary.addSuppressed(secondary)
-        }
-    }
+    fun disconnect(): CompletableFuture<Boolean> = disconnectSession(null)
 
-    fun disconnect(): CompletableFuture<Boolean> {
+    fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> {
         val result = CompletableFuture<Boolean>()
+        val pendingProbe: Job?
         synchronized(lock) {
-            if (operationPending) {
+            if (operationPending || (expected != null && expected !== policySession)) {
                 result.complete(false)
                 return result
             }
@@ -392,11 +432,24 @@ internal class DesktopPolicyRuntime(
                 result.complete(true)
                 return result
             }
+            pendingProbe = policySession?.probe
+            policySession = null
             operationPending = true
             disconnecting = true
             verified = false
             errorMessage = null
         }
+        // Keep the protected routes in place until the bound probe has stopped using them.
+        if (pendingProbe != null && !pendingProbe.isCompleted) {
+            pendingProbe.cancel()
+            pendingProbe.invokeOnCompletion { scheduleDisconnect(result) }
+        } else {
+            scheduleDisconnect(result)
+        }
+        return result
+    }
+
+    private fun scheduleDisconnect(result: CompletableFuture<Boolean>) {
         executor.execute {
             var stopped = false
             try {
@@ -443,11 +496,7 @@ internal class DesktopPolicyRuntime(
                 result.complete(stopped)
             }
         }
-        return result
     }
-
-    private fun DesktopVpnController.State.isActive(): Boolean =
-        this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
 
     fun stopAndClose(timeoutSeconds: Long = 20): Boolean {
         val stopped = try {
@@ -470,3 +519,12 @@ internal class DesktopPolicyRuntime(
         stopAndClose()
     }
 }
+
+private fun addSuppressedFailure(primary: Throwable, secondary: Throwable?) {
+    if (secondary != null && primary !== secondary && primary.suppressed.none { it === secondary }) {
+        primary.addSuppressed(secondary)
+    }
+}
+
+private fun DesktopVpnController.State.isActive(): Boolean =
+    this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED

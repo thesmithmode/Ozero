@@ -181,5 +181,4 @@ class DesktopAppOperaSettingsPersistenceTest {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
-
 }

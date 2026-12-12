@@ -119,7 +119,7 @@ class DesktopWarpConnectionCleanupRetryMatrixTest {
             PersistentKeepalive = 25
             """.trimIndent(),
         ) as DesktopWarpProfileResult.Parsed
-    ).profile
+        ).profile
 
     private class FlakySession(private var failuresBeforeClose: Int) : AutoCloseable {
         var closeCalls = 0

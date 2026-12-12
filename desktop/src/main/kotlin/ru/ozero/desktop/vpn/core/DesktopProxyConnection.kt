@@ -99,7 +99,9 @@ class DesktopProxyConnection internal constructor(
         )
     }
 
-    fun markVerified(): Boolean = controller.markVerified()
+    fun markVerified(): Boolean = synchronized(lock) {
+        !closed && operation == null && activeEngine != null && controller.markVerified()
+    }
 
     /** Callbacks are asynchronous; [engine] ownership transfers only when this returns `true`. */
     fun connect(

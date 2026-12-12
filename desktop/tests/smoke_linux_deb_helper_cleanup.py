@@ -318,6 +318,8 @@ def write_resolvectl_shim(directory):
     release = directory / "release-dns"
     fail_domain = directory / "fail-domain"
     dns_state = directory / "simulated-dns-state.json"
+    with (directory / "stub-resolv.conf").open("x", encoding="ascii") as stub:
+        stub.write("nameserver 127.0.0.53\n")
     shim = directory / "resolvectl"
     shim.write_text(
         "#!/usr/bin/python3\n"
@@ -372,10 +374,15 @@ def start_broker(namespace, uid, shim):
         "/bin/sh",
         "-eu",
         "-c",
-        'mount --bind "$1" /usr/bin/resolvectl; exec "$2" session',
+        # Only bind over an existing target in the private mount namespace.
+        # Never create or write through /etc/resolv.conf, including dangling links.
+        'test -f /etc/resolv.conf; '
+        'mount -n --bind "$3" /etc/resolv.conf; '
+        'mount -n --bind "$1" /usr/bin/resolvectl; exec "$2" session',
         "ozero-helper-session",
         str(shim),
         HELPER,
+        str(shim.with_name("stub-resolv.conf")),
     ]
     process = subprocess.Popen(
         command,

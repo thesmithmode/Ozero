@@ -564,7 +564,11 @@ class WindowsNetworkBrokerClient internal constructor(
             fun open(onStage: (String) -> Unit = {}): PipeConnection = open(Api(), onStage)
 
             /** Injectable native boundary for deterministic SCM and pipe tests. */
-            internal fun open(api: Api, onStage: (String) -> Unit = {}, requireWindows: Boolean = true): PipeConnection {
+            internal fun open(
+                api: Api,
+                onStage: (String) -> Unit = {},
+                requireWindows: Boolean = true,
+            ): PipeConnection {
                 check(!requireWindows || System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
                     "Windows network service is available only on Windows"
                 }

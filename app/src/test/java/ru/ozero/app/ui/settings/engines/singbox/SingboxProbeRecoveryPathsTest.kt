@@ -23,16 +23,23 @@ class SingboxProbeRecoveryPathsTest {
     private val prefs = mockk<DataStore<Preferences>> { every { data } returns flowOf(emptyPreferences()) }
     private val profile = ProxyProfile(
         id = 12L, groupId = 3L, name = "test", protocolType = 0,
-        beanBlob = KryoSerializer.serialize(VLESSBean().apply {
-            uuid = "12345678-1234-1234-1234-123456789abc"
-            serverAddress = "192.0.2.1"
-            serverPort = 443
-            type = "tcp"
-        }),
+        beanBlob = KryoSerializer.serialize(
+            VLESSBean().apply {
+                uuid = "12345678-1234-1234-1234-123456789abc"
+                serverAddress = "192.0.2.1"
+                serverPort = 443
+                type = "tcp"
+            },
+        ),
     )
     private val dispatcher = StandardTestDispatcher()
     private val attempts = mutableListOf<String?>()
-    private val probe = SingboxProbeService(dao, prefs, SingboxProfileProbe { _, _ -> 17 }, probeDispatcher = dispatcher)
+    private val probe = SingboxProbeService(
+        dao,
+        prefs,
+        SingboxProfileProbe { _, _ -> 17 },
+        probeDispatcher = dispatcher,
+    )
 
     @Test
     fun transientWriteFailureRetriesMeasuredLatencyBeforeCompleting() = runTest(dispatcher) {
@@ -62,8 +69,14 @@ class SingboxProbeRecoveryPathsTest {
         val exception = assertFailsWith<CancellationException> {
             probe.probeAndAutoSelect(
                 listOf(profile),
-                { _, active -> states += active; if (!active) error("detached") },
-                { completed += it; error("detached") },
+                { _, active ->
+                    states += active
+                    if (!active) error("detached")
+                },
+                {
+                    completed += it
+                    error("detached")
+                },
             )
         }
         assertEquals("cancel write", exception.message)
@@ -95,10 +108,15 @@ class SingboxProbeRecoveryPathsTest {
             attempts.add(arg<String?>(4))
             1
         }
-        val failing = SingboxProbeService(dao, prefs, SingboxProfileProbe { _, _ ->
-            if (attempts.isEmpty()) error("no route")
-            throw CancellationException("stop")
-        }, probeDispatcher = dispatcher)
+        val failing = SingboxProbeService(
+            dao,
+            prefs,
+            SingboxProfileProbe { _, _ ->
+                if (attempts.isEmpty()) error("no route")
+                throw CancellationException("stop")
+            },
+            probeDispatcher = dispatcher,
+        )
         failing.probeAndAutoSelect(listOf(profile))
         assertFailsWith<CancellationException> { failing.probeAndAutoSelect(listOf(profile)) }
         assertEquals(

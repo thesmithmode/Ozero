@@ -271,16 +271,13 @@ class WindowsTelegramUnderlayRelay internal constructor(
             val localPort = parts[4].toIntOrNull() ?: return deny(id.toString())
             val remotePort = parts[6].toIntOrNull() ?: return deny(id.toString())
             val localAddress = runCatching { RouteInputs.ip(parts[3]) }.getOrNull()
-            if (flowInterface != interfaceIndex ||
-                localPort !in 1..65_535 ||
-                remotePort != WSS_PORT ||
-                localAddress == null ||
-                localAddress.literal != parts[3] ||
-                localAddress.family != 4 ||
-                TelegramDestination.resolve(parts[5], remotePort) == null
-            ) {
+            if (flowInterface != interfaceIndex || localPort !in 1..65_535 || remotePort != WSS_PORT) {
                 return deny(id.toString())
             }
+            if (localAddress == null || localAddress.literal != parts[3] || localAddress.family != 4) {
+                return deny(id.toString())
+            }
+            if (TelegramDestination.resolve(parts[5], remotePort) == null) return deny(id.toString())
             val flow = try {
                 WindowsEgressGuard.UnderlayFlow(
                     interfaceIndex = flowInterface,

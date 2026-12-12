@@ -4,9 +4,8 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -15,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import java.io.File
 import java.nio.file.Path
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -73,6 +73,8 @@ internal class DesktopAppTestFixture(
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
+    var singboxProfileFile: File? = null
+    var warpProfileFile: File? = null
 
     @Composable
     fun Content(
@@ -86,34 +88,44 @@ internal class DesktopAppTestFixture(
         warpSettingsScrollState: ScrollState? = null,
         masqueSettingsScrollState: ScrollState? = null,
         initialOnboarding: Boolean = false,
+        policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
     ) {
-        Box(Modifier.size(460.dp, 800.dp)) {
-            OzeroDesktopApp(
-                connection,
-                warpConnection,
-                byeDpiRuntime,
-                fptnConnection,
-                trafficStatsStore,
-                autoConnectCoordinator,
-                urNetworkConnection,
-                policyRuntime,
-                routingPolicyStore,
-                logStore,
-                settingsScrollState = settingsScrollState ?: rememberScrollState(),
-                singboxSettingsScrollState = singboxSettingsScrollState ?: rememberScrollState(),
-                fptnSettingsScrollState = fptnSettingsScrollState ?: rememberScrollState(),
-                masterDnsSettingsScrollState = masterDnsSettingsScrollState ?: rememberScrollState(),
-                trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
-                navigationState = navigationState,
-                backupDialogLauncher = backupDialogLauncher,
-                initialOnboarding = initialOnboarding,
-                warpRuntimeSupport = warpRuntimeSupport,
-                splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
-                operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
-                warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
-                masqueSettingsScrollState = masqueSettingsScrollState ?: rememberScrollState(),
-            )
+        val ui = DesktopAppUiOverrides(
+            settingsScrollState = settingsScrollState,
+            singboxSettingsScrollState = singboxSettingsScrollState,
+            fptnSettingsScrollState = fptnSettingsScrollState,
+            masterDnsSettingsScrollState = masterDnsSettingsScrollState,
+            trafficStatsListState = trafficStatsListState,
+            navigationState = navigationState,
+            backupDialogLauncher = backupDialogLauncher,
+            chooseSingboxProfileFile = { singboxProfileFile },
+            chooseWarpProfileFile = { warpProfileFile },
+            initialOnboarding = initialOnboarding,
+            warpRuntimeSupport = warpRuntimeSupport,
+            splitTunnelScrollState = splitTunnelScrollState,
+            operaSettingsScrollState = operaSettingsScrollState,
+            warpSettingsScrollState = warpSettingsScrollState,
+            masqueSettingsScrollState = masqueSettingsScrollState,
+        )
+        CompositionLocalProvider(
+            LocalDesktopPolicyProbe provides policyProbe,
+            LocalDesktopAppUiOverrides provides ui,
+        ) {
+            Box(Modifier.size(460.dp, 800.dp)) {
+                OzeroDesktopApp(
+                    connection,
+                    warpConnection,
+                    byeDpiRuntime,
+                    fptnConnection,
+                    trafficStatsStore,
+                    autoConnectCoordinator,
+                    urNetworkConnection,
+                    policyRuntime,
+                    routingPolicyStore,
+                    logStore,
+                )
+            }
         }
     }
 
@@ -129,9 +141,17 @@ internal class DesktopAppTestFixture(
 }
 
 internal fun windowsWarpSupport(serviceAvailable: Boolean): DesktopWarpRuntimeSupport {
-    val missing = if (serviceAvailable) emptyList() else listOf("The privileged Windows VPN service is not installed or unavailable")
+    val missing = if (serviceAvailable) {
+        emptyList()
+    } else {
+        listOf("The privileged Windows VPN service is not installed or unavailable")
+    }
     return DesktopWarpRuntimeSupport(
-        state = if (serviceAvailable) DesktopWarpRuntimeState.CONNECT_READY else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+        state = if (serviceAvailable) {
+            DesktopWarpRuntimeState.CONNECT_READY
+        } else {
+            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        },
         platform = DesktopWarpPlatform.WINDOWS_X64,
         missingRequirements = missing,
         connectionUnavailableReason = missing.joinToString("; "),

@@ -25,8 +25,14 @@ class MainPrivateHelpersTest {
         val wrapper = assertThrows(IllegalStateException::class.java) {
             invokeMainHelper(
                 "closeOwnedSingboxResources",
-                { events += "engine"; throw engineFailure },
-                { events += "runtime"; throw runtimeFailure },
+                {
+                    events += "engine"
+                    throw engineFailure
+                },
+                {
+                    events += "runtime"
+                    throw runtimeFailure
+                },
             )
         }
 

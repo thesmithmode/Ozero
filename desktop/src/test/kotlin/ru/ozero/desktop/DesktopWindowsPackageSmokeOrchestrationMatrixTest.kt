@@ -169,7 +169,9 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
         val expectedSteps: List<String>,
     )
 
-    private fun failureCases(): List<FailureCase> = listOf(
+    private fun failureCases(): List<FailureCase> = startupFailureCases() + resultFailureCases()
+
+    private fun startupFailureCases(): List<FailureCase> = listOf(
         FailureCase(
             name = "non-Windows host",
             configure = { windows = false },
@@ -260,6 +262,9 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
             expectedSteps = listOf("warp", "health", "rollback", "hev"),
             message = "HEV traffic failure",
         ),
+    )
+
+    private fun resultFailureCases(): List<FailureCase> = listOf(
         FailureCase(
             name = "missing user temp directory",
             configure = { userTempPath = null },

@@ -194,7 +194,7 @@ class SingboxSessionRecoveryTest {
     }
 
     @Test
-    fun `stats skip remote errors and unavailable samples while teardown errors do not poison a later bind`() = runTest {
+    fun `stats skip remote errors and missing samples and teardown errors allow rebinding`() = runTest {
         val config = config(proxy = true)
         assertIs<StartResult.Success>(engine.start(config, Upstream.None))
         every { process.getStats() } throws IllegalStateException("lost") andThen SingboxStats() andThen
@@ -311,26 +311,30 @@ class SingboxSessionRecoveryTest {
             "1.2.3.-1" to "00".repeat(9),
             "edge.example" to "!!",
         ).mapIndexed { index, (address, shortId) ->
-            KryoSerializer.serialize(VLESSBean().apply {
-                serverAddress = address
-                uuid = "id-$index"
-                realityShortId = shortId
-                realityPublicKey = if (index == 0) "A".repeat(43) else "!"
-                if (index == 0) {
-                    host = "host.example"
-                    sni = "sni.example"
-                    security = "reality"
-                }
-            })
+            KryoSerializer.serialize(
+                VLESSBean().apply {
+                    serverAddress = address
+                    uuid = "id-$index"
+                    realityShortId = shortId
+                    realityPublicKey = if (index == 0) "A".repeat(43) else "!"
+                    if (index == 0) {
+                        host = "host.example"
+                        sni = "sni.example"
+                        security = "reality"
+                    }
+                },
+            )
         }
         val invalid = listOf(
             ByteArray(65_537),
             KryoSerializer.serialize(ShadowsocksBean().apply { serverAddress = "invalid.example" }),
-            KryoSerializer.serialize(VLESSBean().apply {
-                serverAddress = "invalid.example"
-                host = "bad.example"
-                sni = "bad.example"
-            }),
+            KryoSerializer.serialize(
+                VLESSBean().apply {
+                    serverAddress = "invalid.example"
+                    host = "bad.example"
+                    sni = "bad.example"
+                },
+            ),
             KryoSerializer.serialize(VLESSBean().apply { serverAddress = "invalid.example" }),
         )
         val config = config(proxy = true).copy(
@@ -584,8 +588,52 @@ class SingboxSessionRecoveryTest {
         verify(exactly = 1) { context.unbindService(connections.last()) }
     }
 
+    @Test
+    fun `explicit SOCKS upstream replaces missing stored wrappers only for that start`() = runTest {
+        val missing = config(proxy = true).copy(
+            chainBeanBlobs = listOf(byteArrayOf()),
+            chainProfileIds = listOf(17L),
+            missingChainProfileIds = setOf(17L),
+        )
+        val configs = mutableListOf<String>()
+        every { process.startProxyMode(any(), capture(configs), any()) } returns Unit
+        try {
+            val result = engine.start(missing, Upstream.Socks5("127.0.0.1", 9999))
+            assertTrue(assertIs<StartResult.Success>(result).socksPort > 0)
+            val outbounds = JSONObject(configs.single()).getJSONArray("outbounds")
+            val byTag = (0 until outbounds.length()).map(outbounds::getJSONObject).associateBy { it.getString("tag") }
+            val profile = byTag.values.single { it.getString("type") == "vless" }
+            val upstream = byTag.getValue(profile.getString("detour"))
+            assertEquals("socks", upstream.getString("type"))
+            assertEquals(9999, upstream.getInt("server_port"))
+        } finally {
+            engine.stop()
+        }
+        assertEquals(StartResult.Failure("chain wrapper rejected"), engine.start(missing, Upstream.None))
+        assertEquals(1, configs.size)
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+    }
+
+    @Test
+    fun `corrupt proxy selection fails recovery before IPC and valid retry binds once`() = runTest {
+        val valid = config(proxy = true)
+        val invalid = valid.copy(protocolType = SingboxEngine.PROTOCOL_TROJAN)
+        assertEquals(
+            StartResult.Failure("chain recovery failed: PROTOCOL_MISMATCH"),
+            engine.start(invalid, Upstream.None),
+        )
+        assertTrue(connections.isEmpty())
+        assertIs<StartResult.Success>(engine.start(valid, Upstream.None))
+        engine.stop()
+        assertEquals(1, connections.size)
+    }
+
     private fun config(proxy: Boolean = false) =
-        EngineConfig.Singbox(beanBlob = blob("node.example"), protocolType = SingboxEngine.PROTOCOL_VLESS, proxyMode = proxy)
+        EngineConfig.Singbox(
+            beanBlob = blob("node.example"),
+            protocolType = SingboxEngine.PROTOCOL_VLESS,
+            proxyMode = proxy,
+        )
 
     private fun blob(host: String) = KryoSerializer.serialize(
         VLESSBean().apply {

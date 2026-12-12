@@ -358,7 +358,11 @@ class DesktopWarpConnection : AutoCloseable {
                                         if (state.isActive()) {
                                             outcome.interfaceName?.let(::startTrafficSampling)
                                         }
-                                        result = StartupAttemptResult.Active
+                                        result = if (egressOnly && activeEgressTarget == null) {
+                                            StartupAttemptResult.FailedCleanupLeasePending
+                                        } else {
+                                            StartupAttemptResult.Active
+                                        }
                                     }
                                 }
                             }

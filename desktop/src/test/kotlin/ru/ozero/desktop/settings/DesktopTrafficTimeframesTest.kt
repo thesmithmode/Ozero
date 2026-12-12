@@ -7,6 +7,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
@@ -16,7 +17,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.text.TextLayoutResult
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
@@ -26,6 +29,39 @@ import ru.ozero.desktop.OzeroDesktopTheme
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopTrafficTimeframesTest {
+    @Test
+    fun `high speed chart labels stay on one line at normal and double scale`() = runComposeUiTest {
+        val scale = mutableStateOf(1f)
+        val traffic = DesktopLiveTraffic(
+            hasTrafficSample = true,
+            samples = listOf(DesktopSpeedSample(1_000, 500f * 1024 * 1024, 0f)),
+        )
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                OzeroDesktopTheme {
+                    Box(Modifier.width(340.dp).padding(horizontal = 16.dp)) {
+                        DesktopLiveTrafficCard(traffic, compact = true)
+                    }
+                }
+            }
+        }
+        for (font in listOf(1f, 2f)) {
+            scale.value = font
+            val zero = onNodeWithText("0").getUnclippedBoundsInRoot()
+            val start = onNodeWithText("-1m").getUnclippedBoundsInRoot()
+            assertTrue(start.top >= zero.bottom + 4.dp)
+            for (text in listOf("500.0 MB/s", "250.0 MB/s", "-1m", "-30s", "now")) {
+                val layouts = mutableListOf<TextLayoutResult>()
+                onNodeWithText(text, useUnmergedTree = true).assertIsDisplayed()
+                    .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
+                val layout = layouts.single()
+                assertEquals(1, layout.lineCount, "$text at $font")
+                assertTrue(!layout.didOverflowHeight && !layout.isLineEllipsized(0), "$text at $font")
+                assertTrue(layout.getLineLeft(0) >= 0f && layout.getLineRight(0) <= layout.size.width, "$text at $font")
+            }
+        }
+    }
+
     @Test
     fun `a mouse wheel reveals the full last period at double font size`() = runComposeUiTest {
         setContent {
@@ -70,6 +106,10 @@ class DesktopTrafficTimeframesTest {
                 scale.value = font
                 val bounds = periods.map { it.getUnclippedBoundsInRoot() }
                 val context = "width=$size font=$font bounds=$bounds"
+                if (font == 1f) {
+                    val row = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
+                    assertTrue(bounds.first().left >= row.left && bounds.last().right <= row.right, context)
+                }
                 val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
                 val uptime = onNodeWithText("Время: 00:00").getUnclippedBoundsInRoot()
                 assertTrue(chart.top >= uptime.bottom + 4.dp, context)

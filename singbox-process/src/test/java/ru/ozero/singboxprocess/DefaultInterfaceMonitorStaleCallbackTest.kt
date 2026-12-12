@@ -10,7 +10,6 @@ import io.mockk.just
 import io.mockk.mockk
 import io.mockk.mockkConstructor
 import io.mockk.runs
-import io.mockk.slot
 import io.mockk.unmockkConstructor
 import io.mockk.verify
 import org.junit.jupiter.api.AfterEach

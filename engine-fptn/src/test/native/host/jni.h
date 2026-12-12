@@ -2,6 +2,7 @@
 
 #include <cassert>
 #include <cstdint>
+#include <functional>
 #include <semaphore>
 #include <string>
 #include <vector>
@@ -40,7 +41,9 @@ struct JNIEnv {
   int locals = 0, globals = 0, weak = 0, borrowed = 0, releases = 0;
   int opens = 0, socket_fd = -1, clears = 0, messages = 0;
   Batch received;
+  int byte_requests = 0;
   std::binary_semaphore failed{0};
+  std::function<void()> on_failure;
 
   jobject local(Object value = {}) {
     ++locals;
@@ -105,7 +108,8 @@ struct JNIEnv {
   }
   jobject NewObject(jclass, std::string method, int code, jstring body, jstring error) {
     assert(method == "<init>");
-    return fail == "object" ? nullptr : local({body->text, {}, {}, code, error->text});
+    if (!body || !error || fail == "object") return nullptr;
+    return local({body->text, {}, {}, code, error->text});
   }
   jbyte* GetByteArrayElements(jbyteArray data, void*) {
     return fail == "buffer" ? nullptr : data->bytes.data();
@@ -116,13 +120,16 @@ struct JNIEnv {
   }
   jobjectArray NewObjectArray(jsize count, jclass type, jobject initial) {
     assert(type->text == "[B" && !initial);
-    if (fail == "array") return nullptr;
+    if (fail == "array") {
+      pending = true;
+      return nullptr;
+    }
     auto array = local();
     array->batch.resize(count);
     return array;
   }
   jbyteArray NewByteArray(jsize size) {
-    if (fail == "bytes") {
+    if (fail == "bytes" || (fail == "second_bytes" && ++byte_requests == 2)) {
       pending = true;
       return nullptr;
     }
@@ -135,6 +142,10 @@ struct JNIEnv {
     data->bytes.assign(bytes, bytes + size);
   }
   void SetObjectArrayElement(jobjectArray array, jsize index, jbyteArray data) {
+    if (fail == "last_element" && index + 1 == array->batch.size()) {
+      pending = true;
+      return;
+    }
     array->batch.at(index) = data->bytes;
   }
   void CallVoidMethod(jobject target, std::string method) {
@@ -142,6 +153,7 @@ struct JNIEnv {
     if (method == "onOpenImpl") ++opens;
     else {
       assert(method == "onFailureImpl");
+      if (on_failure) on_failure();
       failed.release();
     }
     pending = fail == "callback";

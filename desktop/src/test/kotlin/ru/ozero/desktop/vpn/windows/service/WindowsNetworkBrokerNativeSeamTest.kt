@@ -38,8 +38,15 @@ class WindowsNetworkBrokerNativeSeamTest {
         var commandFailure = false
 
         override fun waitNamedPipe(name: WString, timeout: Int) = waitResult
-        override fun createFile(name: WString, access: Int, share: Int, security: Pointer?, creation: Int,
-                                flags: Int, template: Pointer?) = created
+        override fun createFile(
+            name: WString,
+            access: Int,
+            share: Int,
+            security: Pointer?,
+            creation: Int,
+            flags: Int,
+            template: Pointer?,
+        ) = created
         override fun queryPipeServerPid(pipe: Pointer) = pidResult
         override fun openServiceManager(onStage: (String) -> Unit): Pointer? {
             if (managerFailure) error("SCM unavailable")
@@ -59,8 +66,12 @@ class WindowsNetworkBrokerNativeSeamTest {
         }
         override fun expectedBrokerCommand(onStage: (String) -> Unit) =
             "\"C:\\Program Files\\Ozero\\Ozero.exe\" --windows-network-service"
-        override fun closeServiceHandle(handle: Pointer) { closed += Pointer.nativeValue(handle) }
-        override fun close(handle: Pointer) { closed += Pointer.nativeValue(handle) }
+        override fun closeServiceHandle(handle: Pointer) {
+            closed += Pointer.nativeValue(handle)
+        }
+        override fun close(handle: Pointer) {
+            closed += Pointer.nativeValue(handle)
+        }
     }
 
     @Test
@@ -173,11 +184,19 @@ class WindowsNetworkBrokerNativeSeamTest {
             assertEquals(response, it.exchange(request, stages::add))
         }
         val expected = ByteArrayOutputStream()
-        WindowsNetworkBrokerProtocol.writeFrame(DataOutputStream(expected), WindowsNetworkBrokerProtocol.encode(request))
+        WindowsNetworkBrokerProtocol.writeFrame(
+            DataOutputStream(expected),
+            WindowsNetworkBrokerProtocol.encode(request),
+        )
         assertEquals(expected.toByteArray().toList(), native.written.toByteArray().toList())
         assertEquals(
-            listOf("request-write-entered", "request-write-complete", "response-read-entered",
-                "response-decoded", "response-correlated"),
+            listOf(
+                "request-write-entered",
+                "request-write-complete",
+                "response-read-entered",
+                "response-decoded",
+                "response-correlated",
+            ),
             stages,
         )
         assertEquals(listOf(0x33L, 0x22L, 0x11L), native.closed)

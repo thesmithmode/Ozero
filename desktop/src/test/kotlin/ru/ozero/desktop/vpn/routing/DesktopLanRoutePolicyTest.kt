@@ -10,10 +10,12 @@ import java.math.BigInteger
 import java.net.InetAddress
 
 class DesktopLanRoutePolicyTest {
+    private fun ipv4Routes() = DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = false) +
+        DesktopLanRoutePolicy.bypassRoutes(includeIpv6 = false)
+
     @TestFactory
     fun `every generated IPv4 route owns both of its boundary addresses`() =
-        (DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = false) +
-            DesktopLanRoutePolicy.bypassRoutes(includeIpv6 = false))
+        ipv4Routes()
             .flatMap { route ->
                 val network = RouteInputs.network(route)
                 val (start, end) = interval(network)
@@ -36,8 +38,7 @@ class DesktopLanRoutePolicyTest {
 
     @Test
     fun `IPv4 tunnel and bypass routes form an exact ordered partition`() {
-        val intervals = (DesktopLanRoutePolicy.tunnelRoutes(includeIpv6 = false) +
-            DesktopLanRoutePolicy.bypassRoutes(includeIpv6 = false))
+        val intervals = ipv4Routes()
             .map(RouteInputs::network)
             .filter { it.address.family == 4 }
             .map(::interval)

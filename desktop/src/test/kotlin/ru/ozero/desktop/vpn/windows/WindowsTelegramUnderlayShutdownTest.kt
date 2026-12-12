@@ -57,7 +57,10 @@ class WindowsTelegramUnderlayShutdownTest {
         session.initialize()
         val failure = assertThrows(IOException::class.java) { session.close() }
         assertEquals("stdin failure", failure.cause?.message)
-        assertEquals("Windows TGWSS underlay helper exited with status 17", failure.cause?.suppressed?.single()?.message)
+        assertEquals(
+            "Windows TGWSS underlay helper exited with status 17",
+            failure.cause?.suppressed?.single()?.message,
+        )
         assertEquals(listOf("force"), helper.events)
         assertFalse(Files.exists(temp.resolve("runtime")))
     }

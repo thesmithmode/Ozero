@@ -84,14 +84,18 @@ class SplitTunnelViewModel @Inject constructor(
     fun onModeChange(mode: SplitTunnelMode) {
         if (mode == SplitTunnelMode.BYPASS_LAN) return
         if (tunnelController.state.value !is TunnelState.Idle) return
-        viewModelScope.launch { settingsRepository.setSplitMode(mode) }
+        viewModelScope.launch {
+            if (tunnelController.state.value is TunnelState.Idle) settingsRepository.setSplitMode(mode)
+        }
     }
 
     fun onToggleApp(packageName: String, checked: Boolean) {
         if (tunnelController.state.value !is TunnelState.Idle) return
         viewModelScope.launch {
+            if (tunnelController.state.value !is TunnelState.Idle) return@launch
             if (checked) {
                 val mode = settingsRepository.settings.map { it.splitMode }.first()
+                if (tunnelController.state.value !is TunnelState.Idle) return@launch
                 dao.upsert(AppSplitRule(packageName = packageName, isExcluded = mode == SplitTunnelMode.BLOCKLIST))
             } else {
                 dao.delete(packageName)
@@ -117,6 +121,7 @@ class SplitTunnelViewModel @Inject constructor(
             val mode = settingsRepository.settings.map { it.splitMode }.first()
             val isBlocklist = mode == SplitTunnelMode.BLOCKLIST
             val snapshot = runCatching { dao.observeAll().first() }.getOrNull() ?: return@launch
+            if (tunnelController.state.value !is TunnelState.Idle) return@launch
             snapshot.filter { it.isExcluded == isBlocklist }.forEach { dao.delete(it.packageName) }
         }
     }

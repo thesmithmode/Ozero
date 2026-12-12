@@ -36,6 +36,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -51,6 +52,7 @@ internal fun DesktopLiveTrafficCard(
     traffic: DesktopLiveTraffic,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    showIdleChart: Boolean = false,
 ) {
     var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     LaunchedEffect(traffic.sessionStartMs) {
@@ -74,7 +76,7 @@ internal fun DesktopLiveTrafficCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            if (traffic.hasTrafficSample) {
+            if (traffic.hasTrafficSample || showIdleChart) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     maxItemsInEachRow = if (compact) 1 else 2,
@@ -156,15 +158,18 @@ private fun DesktopLiveTrafficChart(
     val gridColor = OzeroDesktopPalette.Text3.copy(alpha = 0.25f)
     val borderColor = OzeroDesktopPalette.Text3.copy(alpha = 0.35f)
     val density = LocalDensity.current
-    val axisWidth = 44.dp * density.fontScale.coerceAtLeast(1f)
     val niceMax = remember(history) {
         chartNiceMax(if (history.isEmpty()) 0f else history.maxOf { maxOf(it.first, it.second) })
     }
     val axisStyle = MaterialTheme.typography.labelSmall.copy(
-        color = OzeroDesktopPalette.Text3,
-        fontSize = 8.sp,
-        lineHeight = 9.sp,
+        color = OzeroDesktopPalette.Text2,
+        fontSize = 9.sp,
+        lineHeight = 11.sp,
     )
+    val speedLabels = listOf(formatTrafficSpeed(niceMax.toDouble()), formatTrafficSpeed(niceMax / 2.0), "0")
+    val measurer = rememberTextMeasurer()
+    val widest = speedLabels.maxOf { measurer.measure(it, axisStyle, softWrap = false).size.width }
+    val axisWidth = maxOf(44.dp * density.fontScale, with(density) { widest.toDp() })
     Column(modifier = modifier) {
         Row(modifier = Modifier.weight(1f)) {
             Column(
@@ -172,9 +177,7 @@ private fun DesktopLiveTrafficChart(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End,
             ) {
-                Text(formatTrafficSpeed(niceMax.toDouble()), style = axisStyle)
-                Text(formatTrafficSpeed((niceMax / 2).toDouble()), style = axisStyle)
-                Text("0", style = axisStyle)
+                speedLabels.forEach { Text(it, style = axisStyle) }
             }
             Spacer(modifier = Modifier.width(4.dp))
             Canvas(modifier = Modifier.weight(1f).fillMaxHeight()) {
@@ -191,7 +194,7 @@ private fun DesktopLiveTrafficChart(
                 val stroke = Stroke(
                     width = with(density) { 2.dp.toPx() },
                     cap = StrokeCap.Butt,
-                    join = StrokeJoin.Miter,
+                    join = StrokeJoin.Round,
                 )
                 fun polyline(values: List<Float>) = Path().apply {
                     moveTo(0f, h - values[0] / niceMax * h)
@@ -202,7 +205,7 @@ private fun DesktopLiveTrafficChart(
             }
         }
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp, top = 4.dp),
             horizontalArrangement = Arrangement.SpaceBetween,
         ) {
             val labels = if (compact) {

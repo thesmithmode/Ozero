@@ -22,9 +22,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-class DataStoreWarpConfigSlotStoreTest {
+internal abstract class WarpSlotStoreFixture {
 
-    private val sample = WarpConfig(
+    protected val sample = WarpConfig(
         privateKey = "priv",
         publicKey = "pub",
         peerPublicKey = "peer",
@@ -38,7 +38,7 @@ class DataStoreWarpConfigSlotStoreTest {
         awgParams = AwgParams(),
     )
 
-    private fun newStore(
+    protected fun newStore(
         legacyConfig: WarpConfig? = null,
     ): DataStoreWarpConfigSlotStore {
         val slotDs = FakePreferencesDataStore()
@@ -47,13 +47,68 @@ class DataStoreWarpConfigSlotStoreTest {
         return DataStoreWarpConfigSlotStore(slotDs, legacy)
     }
 
-    private fun buildLegacyDataStore(config: WarpConfig?): FakePreferencesDataStore {
+    protected fun buildLegacyDataStore(config: WarpConfig?): FakePreferencesDataStore {
         val ds = FakePreferencesDataStore()
         if (config == null) return ds
         runBlocking { DataStoreWarpConfigStore(ds).save(config) }
         return ds
     }
 
+    protected fun buildValidSlotJson(
+        id: String,
+        name: String,
+        doHProvider: String? = null,
+    ): String {
+        val c = sample
+        val config = JSONObject()
+            .put("priv", c.privateKey)
+            .put("pub", c.publicKey)
+            .put("peerPub", c.peerPublicKey)
+            .put("peerEndpoint", c.peerEndpoint)
+            .put("ifaceV4", c.interfaceAddressV4)
+            .put("ifaceV6", c.interfaceAddressV6)
+            .put("license", c.accountLicense)
+            .put("mtu", c.mtu)
+            .put("dnsServers", JSONArray().put("1.1.1.1"))
+            .put("allowedIps", JSONArray().put("0.0.0.0/0").put("::/0"))
+            .put("keepalive", c.keepaliveSeconds)
+            .put(
+                "awgParams",
+                JSONObject()
+                    .put("jc", 0)
+                    .put("jmin", 0)
+                    .put("jmax", 0)
+                    .put("s1", 0)
+                    .put("s2", 0)
+                    .put("h1", 1)
+                    .put("h2", 2)
+                    .put("h3", 3)
+                    .put("h4", 4),
+            )
+        doHProvider?.let { config.put("doHProvider", it) }
+        return JSONObject()
+            .put("id", id)
+            .put("name", name)
+            .put("isActive", false)
+            .put("config", config)
+            .toString()
+    }
+
+    protected class FakePreferencesDataStore : DataStore<Preferences> {
+        private val state = MutableStateFlow<Preferences>(emptyPreferences())
+        override val data: Flow<Preferences> get() = state
+
+        override suspend fun updateData(
+            transform: suspend (t: Preferences) -> Preferences,
+        ): Preferences {
+            val updated = transform(state.value)
+            state.value = updated
+            return updated
+        }
+    }
+}
+
+internal class DataStoreWarpConfigSlotStoreTest : WarpSlotStoreFixture() {
     @Test
     fun `slots пустой на старте`() = runTest {
         val store = newStore()
@@ -334,7 +389,9 @@ class DataStoreWarpConfigSlotStoreTest {
         assertTrue(slots[0].isActive)
         assertFalse(slots[1].isActive)
     }
+}
 
+internal class WarpSlotDuplicateAndRecoveryTest : WarpSlotStoreFixture() {
     @Test
     fun `addSlot duplicate fingerprint бросает WarpConfigDuplicateException и не добавляет слот`() = runTest {
         val store = newStore()
@@ -651,58 +708,5 @@ class DataStoreWarpConfigSlotStoreTest {
         assertEquals(true, destination.data.first()[marker])
         store.clear()
         assertNull(destination.data.first()[marker])
-    }
-
-    private fun buildValidSlotJson(
-        id: String,
-        name: String,
-        doHProvider: String? = null,
-    ): String {
-        val c = sample
-        val config = JSONObject()
-            .put("priv", c.privateKey)
-            .put("pub", c.publicKey)
-            .put("peerPub", c.peerPublicKey)
-            .put("peerEndpoint", c.peerEndpoint)
-            .put("ifaceV4", c.interfaceAddressV4)
-            .put("ifaceV6", c.interfaceAddressV6)
-            .put("license", c.accountLicense)
-            .put("mtu", c.mtu)
-            .put("dnsServers", JSONArray().put("1.1.1.1"))
-            .put("allowedIps", JSONArray().put("0.0.0.0/0").put("::/0"))
-            .put("keepalive", c.keepaliveSeconds)
-            .put(
-                "awgParams",
-                JSONObject()
-                    .put("jc", 0)
-                    .put("jmin", 0)
-                    .put("jmax", 0)
-                    .put("s1", 0)
-                    .put("s2", 0)
-                    .put("h1", 1)
-                    .put("h2", 2)
-                    .put("h3", 3)
-                    .put("h4", 4),
-            )
-        doHProvider?.let { config.put("doHProvider", it) }
-        return JSONObject()
-            .put("id", id)
-            .put("name", name)
-            .put("isActive", false)
-            .put("config", config)
-            .toString()
-    }
-
-    private class FakePreferencesDataStore : DataStore<Preferences> {
-        private val state = MutableStateFlow<Preferences>(emptyPreferences())
-        override val data: Flow<Preferences> get() = state
-
-        override suspend fun updateData(
-            transform: suspend (t: Preferences) -> Preferences,
-        ): Preferences {
-            val updated = transform(state.value)
-            state.value = updated
-            return updated
-        }
     }
 }

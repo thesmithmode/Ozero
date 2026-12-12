@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
@@ -88,6 +89,7 @@ class WarpProfileSettingsScreenTest {
         val current: Int = 0,
         val total: Int = 0,
         val cooldownMs: Long = 0L,
+        val sessionStatus: String? = null,
     )
 
     private fun ComposeUiTest.render(
@@ -101,9 +103,13 @@ class WarpProfileSettingsScreenTest {
         setContent {
             Box(Modifier.size(900.dp, 1400.dp)) {
                 CompositionLocalProvider(
+                    LocalDesktopSessionStatus provides state.sessionStatus,
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
                         canOpenLinks = canOpenInfoLinks,
-                        openLink = openInfoLink ?: { uri -> calls.openedInfoLinks.add(uri); Unit },
+                        openLink = openInfoLink ?: { uri ->
+                            calls.openedInfoLinks.add(uri)
+                            Unit
+                        },
                     ),
                 ) {
                     OzeroDesktopTheme {
@@ -118,19 +124,21 @@ class WarpProfileSettingsScreenTest {
                             registrationCurrent = state.current,
                             registrationTotal = state.total,
                             cooldownRemainingMs = state.cooldownMs,
-                            onGenerate = { calls.events += "generate" },
-                            onCancelGenerate = { calls.events += "cancel" },
-                            onImport = { calls.events += "import" },
-                            onConnect = { calls.events += "connect" },
-                            onDisconnect = { calls.events += "disconnect" },
-                            onCreateCopy = { calls.events += "copy" },
-                            onSelect = { calls.events += "select:$it" },
-                            onRename = { id, name -> calls.events += "rename:$id:$name" },
-                            onEdit = { draft ->
-                                calls.edits += draft
-                                calls.acceptEdit
-                            },
-                            onDelete = { calls.events += "delete:$it" },
+                            actions = WarpProfileActions(
+                                onGenerate = { calls.events += "generate" },
+                                onCancelGenerate = { calls.events += "cancel" },
+                                onImport = { calls.events += "import" },
+                                onConnect = { calls.events += "connect" },
+                                onDisconnect = { calls.events += "disconnect" },
+                                onCreateCopy = { calls.events += "copy" },
+                                onSelect = { calls.events += "select:$it" },
+                                onRename = { id, name -> calls.events += "rename:$id:$name" },
+                                onEdit = { draft ->
+                                    calls.edits += draft
+                                    calls.acceptEdit
+                                },
+                                onDelete = { calls.events += "delete:$it" },
+                            ),
                         )
                     }
                 }
@@ -383,16 +391,18 @@ class WarpProfileSettingsScreenTest {
                         registrationCurrent = 0,
                         registrationTotal = 0,
                         cooldownRemainingMs = 0L,
-                        onGenerate = {},
-                        onCancelGenerate = {},
-                        onImport = {},
-                        onConnect = {},
-                        onDisconnect = {},
-                        onCreateCopy = {},
-                        onSelect = {},
-                        onRename = { _, _ -> },
-                        onEdit = { false },
-                        onDelete = {},
+                        actions = WarpProfileActions(
+                            onGenerate = {},
+                            onCancelGenerate = {},
+                            onImport = {},
+                            onConnect = {},
+                            onDisconnect = {},
+                            onCreateCopy = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onEdit = { false },
+                            onDelete = {},
+                        ),
                     )
                 }
             }
@@ -487,6 +497,28 @@ class WarpProfileSettingsScreenTest {
     }
 
     @Test
+    fun `confirmed WARP handshake does not override unavailable internet verification`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("linux", "Linux", ipv6 = false)
+        val state = State(
+            profiles = listOf(profile),
+            selected = profile.id,
+            snapshot = stopped.copy(
+                state = DesktopWarpConnection.State.VERIFIED,
+                peerHandshakeConfirmed = true,
+                sessionPresent = true,
+            ),
+            sessionStatus = "Доступ в интернет не подтверждён",
+        )
+        val update = render(state, calls)
+        onNodeWithText("Состояние: Доступ в интернет не подтверждён, handshake подтверждён").assertIsDisplayed()
+        onNodeWithText("Состояние: подключён", substring = true).assertDoesNotExist()
+        onNodeWithText("Отключить").assertIsEnabled()
+        update(state.copy(sessionStatus = "Интернет проверен при запуске"))
+        onNodeWithText("Состояние: Интернет проверен при запуске, handshake подтверждён").assertIsDisplayed()
+    }
+
+    @Test
     fun `verified handshake and pending shutdown render distinct connection policies`() = runComposeUiTest {
         val calls = Calls()
         val profile = slot("verified", "Verified", ipv6 = false)
@@ -544,7 +576,10 @@ class WarpProfileSettingsScreenTest {
         render(
             State(emptyList(), null, stopped),
             calls,
-            openInfoLink = { openAttempts++; error("browser launch failed: $it") },
+            openInfoLink = {
+                openAttempts++
+                error("browser launch failed: $it")
+            },
         )
 
         click("Информация о WARP")
@@ -619,10 +654,13 @@ class WarpProfileSettingsScreenTest {
         waitForIdle()
         with(calls.edits.single()) {
             assertEquals("a", slotId)
-            assertEquals(fields.values.toList(), listOf(
-                name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
-                jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
-            ))
+            assertEquals(
+                fields.values.toList(),
+                listOf(
+                    name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
+                    jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
+                ),
+            )
         }
     }
 }

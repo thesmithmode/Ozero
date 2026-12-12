@@ -61,6 +61,7 @@ class RealUrnetworkSdkBridge(
     private val deviceRef = AtomicReference<DeviceLocal?>(null)
     private val ioLoopRef = AtomicReference<IoLoop?>(null)
     private val connectVcRef = AtomicReference<ConnectViewController?>(null)
+    private val controllerGeneration = AtomicLong(0L)
     private val connectionStatusSubRef = AtomicReference<Sub?>(null)
     private val selectedLocationSubRef = AtomicReference<Sub?>(null)
     private val jwtRefreshSubRef = AtomicReference<Sub?>(null)
@@ -104,6 +105,7 @@ class RealUrnetworkSdkBridge(
             }
             startJobRef.set(myJob)
             try {
+                if (ioLoopRef.get() != null) closeSessionUnderLock(releaseRuntime = false)
                 withTimeoutOrNull(SDK_INIT_TIMEOUT_MS) {
                     withContext(Dispatchers.Main.immediate) {
                         runStartOnMain(byClientJwt, walletAddress)
@@ -207,6 +209,10 @@ class RealUrnetworkSdkBridge(
             cleanupOnFailure()
             return UrnetworkSdkBridge.StartResult.Failed("ConnectViewController unavailable")
         }
+        // The SDK may reuse a controller and deliver queued events after unsubscribe.
+        controllerGeneration.incrementAndGet()
+        unpaidBytesRef.set(0L)
+        subscriptionBalanceRef.set(null)
         connectVcRef.set(cv)
         attachConnectionStatusListener(cv)
         attachSelectedLocationListener(cv)
@@ -224,10 +230,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private suspend fun setupWalletControllerAndPipeline(device: DeviceLocal, walletAddress: String) {
+        val generation = controllerGeneration.get()
         val walletVcStarted = runCatching {
             val walletVc = device.openWalletViewController()
             walletVcRef.set(walletVc)
             walletVc?.addUnpaidByteCountListener { ubc ->
+                if (generation != controllerGeneration.get() || !running.get()) return@addUnpaidByteCountListener
                 unpaidBytesRef.set(ubc)
                 if (ubc > 0L && sharingTrafficLogged.compareAndSet(false, true)) {
                     PersistentLoggers.debug(
@@ -277,7 +285,10 @@ class RealUrnetworkSdkBridge(
         }
     }
 
-    private suspend fun stopUnderLock() {
+    private suspend fun stopUnderLock() = closeSessionUnderLock(releaseRuntime = true)
+
+    private suspend fun closeSessionUnderLock(releaseRuntime: Boolean) {
+        controllerGeneration.incrementAndGet()
         try {
             runCatching { bridgeScope.coroutineContext.cancelChildren() }
             val jwtRefreshSub = invalidateJwtRefreshListener()
@@ -314,6 +325,7 @@ class RealUrnetworkSdkBridge(
             if (completed == null) {
                 PersistentLoggers.warn(TAG, "stop timed out after ${STOP_TIMEOUT_MS}ms - refs cleared")
             }
+            if (!releaseRuntime) return
             val releaseOutcome = runCatching {
                 withTimeoutOrNull(RUNTIME_RELEASE_TIMEOUT_MS) { UrnetworkRuntime.release() }
             }
@@ -349,7 +361,6 @@ class RealUrnetworkSdkBridge(
     private fun closeDevice(device: DeviceLocal) {
         runCatching { device.setTunnelStarted(false) }
             .onFailure { PersistentLoggers.warn(TAG, "setTunnelStarted(false) threw: ${it.message}") }
-        tunnelStartedRef.set(false)
         runCatching { device.close() }
             .onFailure { PersistentLoggers.warn(TAG, "device.close threw: ${it.message}") }
     }
@@ -457,6 +468,7 @@ class RealUrnetworkSdkBridge(
         if (byClientJwt.isBlank()) return false
         if (deviceRef.get() != null) return true
         return lifecycleMutex.withLock {
+            if (!running.get() && ioLoopRef.get() != null) closeSessionUnderLock(releaseRuntime = false)
             if (deviceRef.get() != null) return@withLock true
             withContext(Dispatchers.Main.immediate) {
                 ensureDeviceOnMain(byClientJwt)
@@ -687,11 +699,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private fun attachConnectionStatusListener(cv: ConnectViewController) {
+        val generation = controllerGeneration.get()
         refreshConnectionStatus(cv)
         runCatching {
             val sub = cv.addConnectionStatusListener {
                 bridgeScope.launch(Dispatchers.Main.immediate) {
-                    refreshConnectionStatus(cv)
+                    if (controllerGeneration.get() == generation) refreshConnectionStatus(cv)
                 }
             }
             connectionStatusSubRef.getAndSet(sub)?.also { stale ->
@@ -713,11 +726,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private fun attachSelectedLocationListener(cv: ConnectViewController) {
+        val generation = controllerGeneration.get()
         refreshSelectedLocation(cv)
         runCatching {
             val sub = cv.addSelectedLocationListener {
                 bridgeScope.launch(Dispatchers.Main.immediate) {
-                    refreshSelectedLocation(cv)
+                    if (controllerGeneration.get() == generation) refreshSelectedLocation(cv)
                 }
             }
             selectedLocationSubRef.getAndSet(sub)?.also { stale ->
@@ -807,18 +821,22 @@ class RealUrnetworkSdkBridge(
 
     @Suppress("LongMethod", "ReturnCount")
     override suspend fun fetchSubscriptionBalance(): UrnetworkSdkBridge.SubscriptionBalanceSnapshot? {
+        val generation = controllerGeneration.get()
         if (!running.get()) return subscriptionBalanceRef.get()
         val device = deviceRef.get() ?: return null
         val api = runCatching { device.api }.getOrNull() ?: run {
             PersistentLoggers.warn(TAG, "device.api is null - cannot fetch subscription balance")
             return null
         }
-        val cached = subscriptionBalanceRef.get()
         val snapshot = withTimeoutOrNull(SUBSCRIPTION_BALANCE_TIMEOUT_MS) {
             suspendCancellableCoroutine<UrnetworkSdkBridge.SubscriptionBalanceSnapshot?> { cont ->
                 val resumed = AtomicBoolean(false)
                 val callback = SubscriptionBalanceCallback { result, err ->
                     if (!resumed.compareAndSet(false, true)) return@SubscriptionBalanceCallback
+                    if (generation != controllerGeneration.get() || !running.get()) {
+                        cont.resume(null)
+                        return@SubscriptionBalanceCallback
+                    }
                     if (err != null || result == null) {
                         PersistentLoggers.warn(TAG, "subscriptionBalance err=${err?.message}")
                         cont.resume(null)
@@ -858,12 +876,13 @@ class RealUrnetworkSdkBridge(
                 }
             }
         }
-        return when {
-            snapshot != null -> {
+        return lifecycleMutex.withLock {
+            if (generation != controllerGeneration.get() || !running.get()) return@withLock null
+            if (snapshot != null) {
                 subscriptionBalanceRef.set(snapshot)
                 snapshot
-            }
-            else -> {
+            } else {
+                val cached = subscriptionBalanceRef.get()
                 PersistentLoggers.warn(TAG, "subscriptionBalance timeout/null - using cached=${cached != null}")
                 cached
             }
@@ -915,8 +934,11 @@ class RealUrnetworkSdkBridge(
         return withContext(Dispatchers.Main.immediate) {
             try {
                 val capturedDevice = device
+                val ended = AtomicBoolean(false)
                 val callback = IoLoopDoneCallback {
+                    if (!ended.compareAndSet(false, true)) return@IoLoopDoneCallback
                     PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
+                    if (!deviceRef.compareAndSet(capturedDevice, null)) return@IoLoopDoneCallback closeDevice(capturedDevice)
                     val wasRunning = running.compareAndSet(true, false)
                     tunnelStartedRef.set(false)
                     connectIssuedRef.set(false)
@@ -931,9 +953,14 @@ class RealUrnetworkSdkBridge(
                 }
                 val loop = Sdk.newIoLoop(capturedDevice, tunFd, callback)
                 ioLoopRef.set(loop)
+                if (ended.get()) return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
                 runCatching { device.setTunnelStarted(true) }
                     .onSuccess { tunnelStartedRef.set(true) }
                     .onFailure { PersistentLoggers.warn(TAG, "setTunnelStarted(true) threw: ${it.message}") }
+                if (ended.get()) {
+                    tunnelStartedRef.set(false)
+                    return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
+                }
                 val providePausedNow = runCatching { device.providePaused }.getOrNull()
                 Log.i(TAG, "tunnelStarted fd=$tunFd providePaused=$providePausedNow")
                 if (issueConsumerConnect) {
@@ -950,6 +977,10 @@ class RealUrnetworkSdkBridge(
                     }
                 } else {
                     Log.i(TAG, "IoLoop fd=$tunFd tunnelStarted relay attach")
+                }
+                if (ended.get()) {
+                    connectIssuedRef.set(false)
+                    return@withContext UrnetworkSdkBridge.AttachResult.Failed("IoLoop ended during attach")
                 }
                 UrnetworkSdkBridge.AttachResult.Success
             } catch (t: Throwable) {

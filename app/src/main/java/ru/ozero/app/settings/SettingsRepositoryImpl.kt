@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.AutoStartGateway
@@ -320,7 +321,8 @@ class SettingsRepositoryImpl @Inject constructor(
         fun isValidDnsAddress(value: String): Boolean {
             if (value.contains(',')) return false
             if (IPV4_REGEX.matches(value)) return true
-            return value.contains(':') && IPV6_HEX_REGEX.matches(value)
+            return value.contains(':') && IPV6_HEX_REGEX.matches(value) &&
+                "http://[$value]/".toHttpUrlOrNull() != null
         }
 
         fun isValidHostname(value: String): Boolean {

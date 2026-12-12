@@ -50,7 +50,10 @@ class FptnPrePublicationCleanupTest {
             true
         }) { connection, result ->
             assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
-            assertEquals("FPTN host runner exited during route activation", connection.snapshot().diagnosticFailure?.message)
+            assertEquals(
+                "FPTN host runner exited during route activation",
+                connection.snapshot().diagnosticFailure?.message,
+            )
             assertTrue(Files.exists(workspace.resolve("fixture")))
             assertEquals(listOf("start"), operations())
             assertTrue(connection.stopAndClose())
@@ -112,6 +115,8 @@ class FptnPrePublicationCleanupTest {
         override fun onExit() = exit
         override fun waitFor() = 1
         override fun exitValue() = 1
-        override fun destroy() { alive = false }
+        override fun destroy() {
+            alive = false
+        }
     }
 }
