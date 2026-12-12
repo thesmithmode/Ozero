@@ -22,8 +22,13 @@ namespace fptn::common::network {
 struct Address {
   std::string value;
   Address() = default;
-  Address(const char* text) : value(text) {}
-  Address(boost::asio::ip::address_v4 ip) : value(ip.to_string()) {}
+  Address(const char* text) : value(text) {
+    if (fixture::scenario.starts_with("reject_address:") &&
+        fixture::scenario.substr(15) == value) throw std::invalid_argument("address");
+  }
+  Address(boost::asio::ip::address_v4 ip) : value(ip.to_string()) {
+    if (fixture::scenario == "reject_endpoint") throw std::invalid_argument("endpoint");
+  }
   bool IsEmpty() const { return value.empty(); }
   std::string ToString() const {
     // Faults in route metadata supplied by the external network library.

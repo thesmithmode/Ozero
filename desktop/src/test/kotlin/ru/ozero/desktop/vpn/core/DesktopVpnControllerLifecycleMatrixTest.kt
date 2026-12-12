@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.core
 
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -236,6 +237,28 @@ class DesktopVpnControllerLifecycleMatrixTest {
                 }
             }
         }
+    }
+
+    @Test
+    fun `public proxy connection adapter forwards verification and owns controller teardown`() {
+        val events = mutableListOf<String>()
+        val fixture = fixture(events)
+        val connection = DesktopProxyConnection(fixture.controller, fixture.tunnelConfig, fixture.provider)
+        connection.use {
+            assertFalse(it.markVerified())
+            val outcome = it.connectWithOutcome(fixture.engine, "{}", listOf("192.0.2.1"), ipv6Enabled = false)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome.get(5, TimeUnit.SECONDS))
+            assertTrue(it.markVerified())
+            assertEquals(DesktopVpnController.State.VERIFIED, fixture.controller.state)
+            fixture.processExit.complete(5)
+            val failed = it.snapshot()
+            assertEquals(DesktopVpnController.State.FAILED, failed.state)
+            assertTrue(failed.errorMessage.orEmpty().contains("с ошибкой"))
+        }
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.state)
+        assertEquals(1, fixture.processCloseAttempts())
+        assertEquals(1, fixture.proxyCloseAttempts())
+        assertEquals("route-close", events.last())
     }
 
     private fun fixture(

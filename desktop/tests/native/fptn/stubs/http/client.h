@@ -19,6 +19,8 @@ struct Client {
 
   std::pair<common::network::IPv4Address, common::network::IPv6Address> GetDns() {
     if (fixture::scenario == "dns_throw") throw std::runtime_error("dns");
+    if (fixture::scenario == "expanded_dns")
+      return {"192.0.2.53", "2001:0db8:0000:0000:0000:0000:0000:0053"};
     return {fixture::scenario == "no4" ? "" : "192.0.2.53",
             fixture::scenario == "no6" ? "" : "2001:db8::53"};
   }

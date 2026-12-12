@@ -1,12 +1,20 @@
 package ru.ozero.desktop.engines.tgwss
 
+import java.io.IOException
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.atomic.AtomicInteger
 import okhttp3.Dns
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
 class TelegramWssDesktopEngineConfigMatrixTest {
     @Test
@@ -67,6 +75,37 @@ class TelegramWssDesktopEngineConfigMatrixTest {
         cases.forEach { (json, message) ->
             val failure = assertThrows(IllegalArgumentException::class.java) { engine.start(json) }
             assertEquals(true, failure.message.orEmpty().contains(message), json)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `missing helper port prevents listener publication and releases any acquired relay`() {
+        val launches = AtomicInteger()
+        val process by lazy {
+            launches.incrementAndGet()
+            FakeBrokerProcess(startResultOverride = JSONObject().put("ready", "READY"))
+        }
+        val client = LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L })
+        val guardCalls = AtomicInteger()
+        val engine = TelegramWssDesktopEngine(directSocketGuard = {
+            guardCalls.incrementAndGet()
+            false
+        })
+        client.use {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val failure = assertThrows(IOException::class.java) {
+                    engine.start(config(warpPort = 1080, listenPort = 0))
+                }
+                if (currentLinuxUid() == 0L) {
+                    assertEquals(IllegalArgumentException::class.java, failure.cause?.javaClass)
+                    assertEquals(0, launches.get())
+                } else {
+                    assertEquals("Linux TGWSS helper returned no listening port", failure.message)
+                    assertEquals(2, process.requestCount.get())
+                }
+                assertEquals(0, guardCalls.get())
+            }
         }
     }
 
