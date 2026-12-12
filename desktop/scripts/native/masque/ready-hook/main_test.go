@@ -70,3 +70,48 @@ func TestRejectedReadyEvents(t *testing.T) {
 		})
 	}
 }
+
+func TestMarkerWriteRecoveryKeepsOtherSessionIntact(t *testing.T) {
+	dir := t.TempDir()
+	const marker = "сеанс 2/ready marker"
+	session := filepath.Join(dir, filepath.Dir(marker))
+	other := filepath.Join(dir, "ready marker")
+	for _, path := range []string{session, other} {
+		if err := os.WriteFile(path, []byte("pending"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []int{1, 0} {
+		if status == 0 {
+			if err := os.Remove(session); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Mkdir(session, 0700); err != nil {
+				t.Fatal(err)
+			}
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		cmd := exec.CommandContext(ctx, executable, "-test.run=^TestRejectedReadyEvents$")
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "OZERO_TEST_READY_CHILD=1", "USQUE_EVENT=connect", "OZERO_MASQUE_READY_FILE="+marker)
+		output, err := cmd.CombinedOutput()
+		cancel()
+		if cmd.ProcessState == nil || cmd.ProcessState.ExitCode() != status || (status == 1 && len(output) != 0) {
+			t.Fatalf("expected exit %d: %v %q", status, err, output)
+		}
+		if contents, err := os.ReadFile(other); err != nil || string(contents) != "pending" {
+			t.Fatalf("other session changed: %q %v", contents, err)
+		}
+		if status == 1 {
+			if contents, err := os.ReadFile(session); err != nil || string(contents) != "pending" {
+				t.Fatalf("blocking file changed: %q %v", contents, err)
+			}
+		} else if contents, err := os.ReadFile(filepath.Join(dir, marker)); err != nil || string(contents) != "ready" {
+			t.Fatalf("retry failed: %q %v", contents, err)
+		}
+	}
+}

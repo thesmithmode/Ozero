@@ -227,3 +227,79 @@ func TestStartupProtocol(t *testing.T) {
 		})
 	}
 }
+
+func TestHelperShutdownDuringClientHandshake(t *testing.T) {
+	for _, stop := range []string{"eof", "invalid command"} {
+		t.Run(stop, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+			defer cancel()
+			cmd := exec.CommandContext(ctx, os.Args[0], "-test.run=^TestStartupProtocol$")
+			cmd.Env = append(os.Environ(), "OZERO_UNDERLAY_TEST_CHILD=1", "OZERO_UNDERLAY_TEST_ACTION=run")
+			stdin, err := cmd.StdinPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer stdin.Close()
+			stdout, err := cmd.StdoutPipe()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := cmd.Start(); err != nil {
+				t.Fatal(err)
+			}
+			defer func() {
+				if cmd.ProcessState == nil {
+					cancel()
+					_ = cmd.Wait()
+				}
+			}()
+			if _, err := io.WriteString(stdin, "{\"version\":1,\"interfaceIndex\":1}\n"); err != nil {
+				t.Fatal(err)
+			}
+			reader := bufio.NewReader(stdout)
+			line, err := reader.ReadString('\n')
+			fields := strings.Fields(line)
+			if err != nil || len(fields) != 3 || fields[0] != "READY" {
+				t.Fatalf("missing READY event: %v", err)
+			}
+			token, err := base64.RawURLEncoding.DecodeString(fields[2])
+			if err != nil || len(token) != 32 {
+				t.Fatal("invalid READY token")
+			}
+			client, err := net.DialTimeout("tcp4", "127.0.0.1:"+fields[1], 5*time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer client.Close()
+			if err := client.SetDeadline(time.Now().Add(8 * time.Second)); err != nil {
+				t.Fatal(err)
+			}
+			// Wait for authentication to finish so shutdown must release a live
+			// client waiting for CONNECT. No destination is ever submitted.
+			if err := writeAll(client, append([]byte{5, 1, 2}, authPacket(socksUser, token)...)); err != nil {
+				t.Fatal(err)
+			}
+			var reply [4]byte
+			if _, err := io.ReadFull(client, reply[:]); err != nil || reply != [4]byte{5, 2, 1, 0} {
+				t.Fatalf("authentication reply %v: %v", reply, err)
+			}
+			if stop == "eof" {
+				err = stdin.Close()
+			} else {
+				_, err = io.WriteString(stdin, "STOP\n")
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if n, err := client.Read(reply[:]); n != 0 || err != io.EOF {
+				t.Fatalf("expected clean client close, got %d bytes: %v", n, err)
+			}
+			if output, err := io.ReadAll(reader); err != nil || len(output) != 0 {
+				t.Fatalf("unexpected events during shutdown (%d bytes): %v", len(output), err)
+			}
+			if err := cmd.Wait(); err != nil {
+				t.Fatalf("helper exit: %v", err)
+			}
+		})
+	}
+}
