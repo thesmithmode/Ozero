@@ -144,6 +144,7 @@ internal fun HomePage(
                     otherSessionState,
                     otherSessionOperationPending,
                     warpSnapshot,
+                    model.session.access,
                 )
             }
             HomePowerControl(model, actions, compact, idle)
@@ -219,7 +220,8 @@ private fun HomePowerControl(
         otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
     }
     DesktopPowerDisc(
-        state = powerDiscState,
+        state = model.session.access.powerState(powerDiscState),
+        localOnly = model.session.access == DesktopHomeAccess.Local,
         enabled = powerDiscEnabled,
         willDisconnect = !idle || otherSessionActive,
         willCancel = showCancelConnect,
@@ -301,6 +303,7 @@ internal class DesktopHomePageSession(
     val warpSnapshot: DesktopWarpConnection.Snapshot,
     val otherSession: DesktopHomeOtherSession,
     val liveTraffic: DesktopLiveTraffic,
+    val access: DesktopHomeAccess = DesktopHomeAccess.Standard,
 )
 
 internal class DesktopHomeOtherSession(
@@ -438,8 +441,13 @@ private fun HomeDesktopConnectionStatus(
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
     warpSnapshot: DesktopWarpConnection.Snapshot,
+    access: DesktopHomeAccess,
 ) {
     val status = when {
+        access == DesktopHomeAccess.Failed -> "Ошибка"
+        access == DesktopHomeAccess.Checking -> "Проверка подключения…"
+        access == DesktopHomeAccess.Local -> "Локальный режим"
+        access == DesktopHomeAccess.Unconfirmed -> "Маршрут активен"
         otherSessionLabel == null -> connectionStatusText(snapshot)
         otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
         otherSessionOperationPending -> "Подключение…"
@@ -455,8 +463,14 @@ private fun HomeDesktopConnectionStatus(
         else -> null
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        val description = when (access) {
+            DesktopHomeAccess.Local -> "ByeDPI · без внешнего VPN"
+            DesktopHomeAccess.Unconfirmed -> "$engine · Доступ в интернет не подтверждён"
+            DesktopHomeAccess.Confirmed -> "$engine · Интернет проверен при запуске"
+            else -> engine
+        }
         AnimatedContent(
-            targetState = status to engine,
+            targetState = status to description,
             transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
             label = "desktop-home-status",
         ) { (title, subtitle) ->
@@ -523,6 +537,7 @@ private fun desktopHumanReadableBytes(bytes: Long): String {
 private fun DesktopPowerDisc(
     state: DesktopPowerDiscState,
     enabled: Boolean,
+    localOnly: Boolean,
     willDisconnect: Boolean,
     willCancel: Boolean,
     onClick: () -> Unit,
@@ -554,11 +569,13 @@ private fun DesktopPowerDisc(
         label = "desktop-power-halo",
     )
     val haloColor = when (state) {
+        DesktopPowerDiscState.Neutral -> OzeroDesktopPalette.Violet.copy(alpha = 0.35f)
         DesktopPowerDiscState.Off -> Color.Transparent
         DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.5f)
         DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.55f)
     }
     val edgeColor = when (state) {
+        DesktopPowerDiscState.Neutral -> OzeroDesktopPalette.Violet.copy(alpha = 0.45f)
         DesktopPowerDiscState.Off -> OzeroDesktopPalette.GlassEdge
         DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.4f)
         DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.45f)
@@ -599,6 +616,7 @@ private fun DesktopPowerDisc(
                 .semantics {
                     contentDescription = when {
                         willCancel -> "Отменить подключение"
+                        localOnly && willDisconnect -> "Остановить ByeDPI"
                         willDisconnect -> "Отключить VPN"
                         else -> "Подключить VPN"
                     }

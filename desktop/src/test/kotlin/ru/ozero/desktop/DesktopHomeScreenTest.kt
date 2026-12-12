@@ -39,6 +39,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @Suppress("LargeClass")
 class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
+    private var access = DesktopHomeAccess.Standard
 
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
@@ -46,6 +47,27 @@ class DesktopHomeScreenTest {
         val selectionAccepted: Boolean = true,
         val onOpenSettings: (String) -> Unit = {},
     )
+
+    @Test
+    fun `Auto falling back to standalone ByeDPI announces local mode and stops the local engine`() = runComposeUiTest {
+        access = DesktopHomeAccess.Local
+        val actions = mutableListOf<String>()
+        setContent {
+            home(
+                compact = true,
+                otherSessionLabel = "ByeDPI",
+                otherSessionState = DesktopVpnController.State.VERIFIED,
+                otherSessionActive = true,
+                onDisconnectOther = { actions += "stop" },
+            )
+        }
+        onNodeWithText("Локальный режим").assertIsDisplayed()
+        onNodeWithText("ByeDPI · без внешнего VPN").assertIsDisplayed()
+        onNodeWithText("Подключено").assertDoesNotExist()
+        onNodeWithContentDescription("Отключить VPN").assertDoesNotExist()
+        onNodeWithContentDescription("Остановить ByeDPI").assertIsEnabled().performClick()
+        assertEquals(listOf("stop"), actions)
+    }
 
     @Test
     fun `compact expert home keeps power and engine controls visible from the top`() = runComposeUiTest {
@@ -826,6 +848,7 @@ class DesktopHomeScreenTest {
                                 state = otherSessionState,
                                 operationPending = otherSessionOperationPending,
                             ),
+                            access = access,
                             liveTraffic = DesktopLiveTraffic.EMPTY,
                         ),
                         controls = DesktopHomePageControls(

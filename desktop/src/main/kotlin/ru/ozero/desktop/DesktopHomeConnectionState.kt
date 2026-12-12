@@ -4,17 +4,49 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
-internal enum class DesktopPowerDiscState { Off, Connecting, Connected }
+internal enum class DesktopPowerDiscState { Off, Connecting, Connected, Neutral }
+
+internal enum class DesktopHomeAccess { Standard, Local, Checking, Confirmed, Unconfirmed, Failed }
+
+internal fun desktopHomeAccess(
+    proxy: DesktopProxyConnection.Snapshot,
+    byeDpi: DesktopVpnController.State,
+    checkPolicy: Boolean,
+    result: LinuxPolicyProbeResult?,
+): DesktopHomeAccess = when {
+    checkPolicy && proxy.state == DesktopVpnController.State.FAILED -> DesktopHomeAccess.Failed
+    proxy.state == DesktopVpnController.State.STOPPED && byeDpi == DesktopVpnController.State.VERIFIED ->
+        DesktopHomeAccess.Local
+    !checkPolicy -> DesktopHomeAccess.Standard
+    proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopHomeAccess.Checking
+    proxy.state != DesktopVpnController.State.VERIFIED -> DesktopHomeAccess.Standard
+    result is LinuxPolicyProbeResult.Verified -> DesktopHomeAccess.Confirmed
+    else -> DesktopHomeAccess.Unconfirmed
+}
+
+internal fun DesktopHomeAccess.powerState(default: DesktopPowerDiscState): DesktopPowerDiscState = when {
+    this == DesktopHomeAccess.Failed -> DesktopPowerDiscState.Off
+    this == DesktopHomeAccess.Checking -> DesktopPowerDiscState.Connecting
+    default == DesktopPowerDiscState.Connected &&
+        (this == DesktopHomeAccess.Local || this == DesktopHomeAccess.Unconfirmed) ->
+        DesktopPowerDiscState.Neutral
+    else -> default
+}
 
 internal fun desktopHomeBackdropState(
     singbox: SingboxDesktopConnection.Snapshot,
     warp: DesktopWarpConnection.Snapshot,
     proxy: DesktopProxyConnection.Snapshot,
     byeDpi: DesktopVpnController.State,
+    access: DesktopHomeAccess = DesktopHomeAccess.Standard,
 ): OzeroDesktopBackdropState = when {
-    byeDpi == DesktopVpnController.State.VERIFIED ||
-        warp.state == DesktopWarpConnection.State.VERIFIED ||
+    access == DesktopHomeAccess.Local ||
+        access == DesktopHomeAccess.Unconfirmed ||
+        access == DesktopHomeAccess.Failed -> OzeroDesktopBackdropState.Off
+    access == DesktopHomeAccess.Checking -> OzeroDesktopBackdropState.Connecting
+    warp.state == DesktopWarpConnection.State.VERIFIED ||
         proxy.state == DesktopVpnController.State.VERIFIED ||
         singbox.state == DesktopVpnController.State.VERIFIED -> OzeroDesktopBackdropState.Connected
     byeDpi.isConnectingState() ||
@@ -69,4 +101,17 @@ internal fun connectionStatusText(snapshot: SingboxDesktopConnection.Snapshot): 
     snapshot.state == DesktopVpnController.State.STOPPING -> "Отключение…"
     snapshot.state == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Отключено"
+}
+
+internal fun desktopHomeIpMetadata(
+    access: DesktopHomeAccess,
+    engineId: String?,
+    result: LinuxPolicyProbeResult?,
+    legacy: DesktopConnectionIpMetadata?,
+): DesktopConnectionIpMetadata? = when {
+    engineId == null -> null
+    access == DesktopHomeAccess.Confirmed && result is LinuxPolicyProbeResult.Verified ->
+        DesktopConnectionIpMetadata(engineId, result.info)
+    access == DesktopHomeAccess.Standard -> legacy?.takeIf { it.engineId.equals(engineId, ignoreCase = true) }
+    else -> null
 }

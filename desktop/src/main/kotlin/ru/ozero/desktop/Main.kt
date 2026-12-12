@@ -194,6 +194,7 @@ import ru.ozero.desktop.settings.desktopGfVpnServerOptions
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginewarp.WarpEditDraft
@@ -694,6 +695,7 @@ internal fun OzeroDesktopApp(
         mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
     }
     val subscriptionClient = remember { DesktopSubscriptionClient() }
+    val policyProbe = LocalDesktopPolicyProbe.current
     val desktopIpInfoProvider = remember { DesktopIpInfoProvider() }
     val autoStartManager = remember { DesktopAutoStartManager() }
     var autoStartError by remember { mutableStateOf<String?>(null) }
@@ -3295,43 +3297,49 @@ internal fun OzeroDesktopApp(
                     val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                     if (started != DesktopEngineStartOutcome.Started) return@connect started
 
-                    val finalized = finalizeDesktopEngineStart(
-                        startedOutcome = started,
-                        advanceActiveSession = {
+                    val finalized = finalizeDesktopPolicyStart(
+                        runtime = policyRuntime,
+                        expectedPolicyEngineId = expectedPolicyEngineId,
+                        probe = policyProbe,
+                        advance = { session, result ->
                             DesktopEngineSessionVerifier.markVerified(
                                 attemptedEngineId = engineId,
                                 activePolicyEngineId = policyRuntime.snapshot().engineId,
                                 expectedPolicyEngineId = expectedPolicyEngineId,
-                                markPolicyRuntime = policyRuntime::markVerified,
+                                markPolicyRuntime = { policyRuntime.markVerified(session, result) },
                                 markWarp = warpConnection::markVerified,
                                 markFptn = fptnConnection::markVerified,
                                 markByeDpi = byeDpiRuntime::markVerified,
                                 markUrNetwork = urNetworkConnection::markVerified,
                             )
                         },
-                        disconnectSessions = {
-                            val activePolicyEngineId = policyRuntime.snapshot().engineId
-                            val ownerSessionNames = when (engineId) {
-                                DesktopEngineOption.WARP.name -> listOf("POLICY", "WARP")
-                                DesktopEngineOption.FPTN.name -> listOf("POLICY", "FPTN")
-                                DesktopEngineOption.URNETWORK.name -> listOf("POLICY", "URNETWORK")
-                                DesktopEngineOption.BYEDPI.name -> if (expectedPolicyEngineId != null) {
-                                    listOf("POLICY")
-                                } else {
-                                    listOf("BYEDPI")
-                                }
-                                else -> listOf("POLICY")
-                            }
-                            DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
-                                attemptedEngineId = engineId,
-                                activePolicyEngineId = activePolicyEngineId,
-                                expectedPolicyEngineId = expectedPolicyEngineId,
-                            ) {
-                                val ownerSessions = ownerSessionNames.mapNotNull(switchSessionsByOwner::get)
-                                engineSwitch.disconnectSessions(ownerSessions)
-                            }
+                        disconnect = { session ->
+                            disconnectDesktopStartupOwner(
+                                policyRuntime,
+                                session,
+                                engineId,
+                                expectedPolicyEngineId,
+                                engineSwitch,
+                                switchSessionsByOwner,
+                            )
                         },
-                        onSessionActive = {
+                        onActive = active@{ result ->
+                            if (result != null || expectedPolicyEngineId == null) {
+                                recordDesktopEvent(
+                                    if (result is LinuxPolicyProbeResult.Unavailable) {
+                                        DesktopLogStore.Level.WARN
+                                    } else {
+                                        DesktopLogStore.Level.INFO
+                                    },
+                                    engineId,
+                                    when (result) {
+                                        is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
+                                        is LinuxPolicyProbeResult.Unavailable -> result.message
+                                        else -> "Локальный режим ByeDPI без внешнего VPN."
+                                    },
+                                )
+                                return@active
+                            }
                             lateinit var lookupJob: Job
                             lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
                                 try {
@@ -3369,6 +3377,11 @@ internal fun OzeroDesktopApp(
                             lookupJob.start()
                         },
                     )
+                    if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
+                    if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
+                        recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
+                        return@connect finalized
+                    }
                     if (finalized !is DesktopEngineStartOutcome.Started) {
                         val failure =
                             IllegalStateException("The active VPN session changed before startup was finalized")
@@ -3589,6 +3602,8 @@ internal fun OzeroDesktopApp(
                 )
                 return@Surface
             }
+            val policyResult = policyRuntime.currentPolicySession?.probeResult
+            val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
             Box(modifier = Modifier.fillMaxSize()) {
                 if (selectedTab == DesktopTab.Home) {
                     OzeroDesktopBackground(
@@ -3597,6 +3612,7 @@ internal fun OzeroDesktopApp(
                             warpConnectionSnapshot,
                             proxyConnectionSnapshot,
                             byeDpiState,
+                            access,
                         ),
                         content = {},
                     )
@@ -3617,8 +3633,12 @@ internal fun OzeroDesktopApp(
                                     connection = DesktopHomePageConnection(
                                         snapshot = connectionSnapshot,
                                         activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
-                                        ipMetadata = desktopConnectionIpMetadata
-                                            ?.takeIf { it.engineId.equals(activeEngineId, ignoreCase = true) },
+                                        ipMetadata = desktopHomeIpMetadata(
+                                            access,
+                                            activeEngineId,
+                                            policyResult,
+                                            desktopConnectionIpMetadata,
+                                        ),
                                     ),
                                     warpSnapshot = warpConnectionSnapshot,
                                     otherSession = DesktopHomeOtherSession(
@@ -3702,6 +3722,7 @@ internal fun OzeroDesktopApp(
                                             ),
                                     ),
                                     liveTraffic = liveTraffic,
+                                    access = access,
                                 ),
                                 controls = DesktopHomePageControls(
                                     appMode = appMode,
@@ -3723,6 +3744,7 @@ internal fun OzeroDesktopApp(
                                 ),
                                 autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
                                 showCancelConnect = autoConnectPending ||
+                                    access == DesktopHomeAccess.Checking ||
                                     warpRegistrationInProgress ||
                                     (
                                         proxyConnectionSnapshot.operationPending &&
@@ -3764,6 +3786,7 @@ internal fun OzeroDesktopApp(
                                     cancelDesktopIpMetadataLookup()
                                     val cancelled = when {
                                         autoConnectPending -> autoConnectCoordinator.cancel()
+                                        access == DesktopHomeAccess.Checking -> policyRuntime.cancelConnect()
                                         engineSwitch.cancelDuringCleanup() -> true
                                         proxyConnectionSnapshot.operationPending &&
                                             !proxyConnectionSnapshot.disconnecting ->

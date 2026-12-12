@@ -4,6 +4,8 @@ import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithContentDescription
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
@@ -13,12 +15,14 @@ import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
@@ -26,10 +30,13 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopSessionStatus
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
@@ -42,22 +49,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val events = CopyOnWriteArrayList<String>()
         val policy = DesktopRoutingPolicyStore()
         val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
-        val fptn = FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
-        fptn.runnerStarterForTests = { _, _, _, _, mode ->
-            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-            val process = OfflineProcess()
-            FptnRunnerSession(
-                process, "".reader().buffered(), process.outputStream,
-                AutoCloseable { events += "egress:routes" },
-                AutoCloseable { events += "egress:tun" },
-                Files.createTempDirectory(home, "bridge"),
-                DesktopFptnEgressTarget(
-                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                    CompletableFuture(), process::isAlive, { true },
-                ),
-            )
-        }
+        val fptn = offlineFptn(events)
         val calls = AtomicInteger()
         val release = CountDownLatch(1)
         val cancelled = CompletableFuture<Boolean>()
@@ -86,7 +78,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
-                    val provider = data.rememberedObjects().filterIsInstance<DesktopIpInfoProvider>().distinct().single()
+                    val provider = data.rememberedObjects()
+                        .filterIsInstance<DesktopIpInfoProvider>().distinct().single()
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
                     field.set(provider, client)
@@ -122,6 +115,113 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         assertTrue(events.indexOf("routes:close") < events.indexOf("egress:tun"))
     }
 
+    private fun offlineFptn(events: MutableList<String>): FptnDesktopConnection {
+        val fptn = FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
+        fptn.runnerStarterForTests = { _, _, _, _, mode ->
+            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+            val process = OfflineProcess()
+            FptnRunnerSession(
+                process, "".reader().buffered(), process.outputStream,
+                AutoCloseable { events += "egress:routes" },
+                AutoCloseable { events += "egress:tun" },
+                Files.createTempDirectory(home, "bridge"),
+                DesktopFptnEgressTarget(
+                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                    CompletableFuture(), process::isAlive, { true },
+                ),
+            )
+        }
+        return fptn
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["verified", "unavailable", "failed", "cancelled"])
+    fun `Auto waits for Linux route evidence and never starts a second metadata request`(expected: String) {
+        saveLocalFptnToken()
+        DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
+        val events = CopyOnWriteArrayList<String>()
+        val policy = DesktopRoutingPolicyStore()
+        val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events) }
+        val fptn = offlineFptn(events)
+        val probes = AtomicInteger()
+        val lookups = AtomicInteger()
+        val answer = CompletableDeferred<LinuxPolicyProbeResult>()
+        val probe = DesktopPolicyProbe { session ->
+            assertEquals("fptn", session.engineId)
+            assertEquals(policy.load(), session.policy)
+            probes.incrementAndGet()
+            answer.await()
+        }
+        val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                lateinit var data: CompositionData
+                setContent {
+                    data = currentComposer.compositionData
+                    fixture.Content(policyProbe = probe)
+                }
+                settle()
+                runOnIdle {
+                    val provider = data.rememberedObjects()
+                        .filterIsInstance<DesktopIpInfoProvider>().distinct().single()
+                    val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
+                    field.isAccessible = true
+                    val client = OkHttpClient.Builder().addInterceptor {
+                        lookups.incrementAndGet()
+                        throw java.io.IOException("No unbound metadata lookup is allowed")
+                    }.build()
+                    field.set(provider, client)
+                    check(field.get(provider) === client)
+                }
+                click(onNodeWithContentDescription("Подключить VPN"))
+                awaitState { probes.get() == 1 }
+                awaitMessage("Проверка подключения…")
+                settle()
+                assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+                onNodeWithText("Подключено").assertDoesNotExist()
+                val info = DesktopIpInfo("192.0.2.7", null, null, null)
+                when (expected) {
+                    "verified" -> {
+                        answer.complete(LinuxPolicyProbeResult.Verified(info))
+                        awaitMessage("192.0.2.7")
+                        settle()
+                        onNodeWithText("Подключено").assertExists()
+                        onNodeWithText("FPTN · Интернет проверен при запуске").assertExists()
+                        click(onNodeWithContentDescription("Отключить VPN"))
+                    }
+                    "unavailable" -> {
+                        answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
+                        awaitMessage("Маршрут активен")
+                        settle()
+                        onNodeWithText("FPTN · Доступ в интернет не подтверждён").assertExists()
+                        onNodeWithText("Подключено").assertDoesNotExist()
+                        assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+                        click(onNodeWithContentDescription("Отключить VPN"))
+                    }
+                    "failed" -> {
+                        answer.complete(LinuxPolicyProbeResult.Failed("Сбой проверки DNS"))
+                        awaitState {
+                            fixture.logStore.readRecent().any { "Не удалось подключиться: Сбой проверки DNS" in it }
+                        }
+                    }
+                    "cancelled" -> click(onNodeWithContentDescription("Отменить подключение"))
+                }
+                awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
+                assertNull(runtime.currentPolicySession)
+                answer.complete(LinuxPolicyProbeResult.Verified(info))
+                awaitMessage("Отключено")
+                settle()
+                onNodeWithText("192.0.2.7").assertDoesNotExist()
+                assertEquals(0, lookups.get())
+                assertEquals(1, probes.get())
+            }
+        }
+        assertEquals(1, events.count { it == "routes:close" })
+        assertEquals(1, events.count { it == "egress:tun" })
+    }
+
     private class OfflineProcess : Process() {
         private val exit = CompletableFuture<Process>()
         override fun getOutputStream() = ByteArrayOutputStream()
@@ -129,9 +229,17 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         override fun getErrorStream(): InputStream = InputStream.nullInputStream()
         override fun onExit() = exit
         override fun isAlive() = !exit.isDone
-        override fun destroy() { exit.complete(this) }
+        override fun destroy() {
+            exit.complete(this)
+        }
         override fun exitValue(): Int = if (isAlive) throw IllegalThreadStateException() else 0
-        override fun waitFor(): Int { destroy(); return 0 }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { destroy(); return true }
+        override fun waitFor(): Int {
+            destroy()
+            return 0
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            destroy()
+            return true
+        }
     }
 }

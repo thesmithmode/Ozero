@@ -1,0 +1,110 @@
+package ru.ozero.desktop
+
+import androidx.compose.runtime.staticCompositionLocalOf
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.core.LinuxPolicyTunReadiness
+
+internal fun interface DesktopPolicyProbe {
+    suspend fun verify(session: PolicySession): LinuxPolicyProbeResult
+}
+
+internal val LocalDesktopPolicyProbe = staticCompositionLocalOf<DesktopPolicyProbe?> {
+    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+        DesktopPolicyProbe { session ->
+            LinuxPolicyTunReadiness().verify(session.policy, session.engineId, session.dnsServerAddress)
+        }
+    } else {
+        null
+    }
+}
+
+private suspend fun DesktopPolicyRuntime.probeSession(
+    session: PolicySession,
+    probe: DesktopPolicyProbe,
+): LinuxPolicyProbeResult = supervisorScope {
+    val task = async(Dispatchers.IO, start = CoroutineStart.LAZY) { probe.verify(session) }
+    if (!attachProbe(session, task)) {
+        task.cancel()
+        throw CancellationException("Policy session changed before verification")
+    }
+    task.await()
+}
+
+/** A policy ID identifies the engine, but only the captured session identifies this particular start. */
+internal suspend fun finalizeDesktopPolicyStart(
+    runtime: DesktopPolicyRuntime,
+    expectedPolicyEngineId: String?,
+    probe: DesktopPolicyProbe?,
+    advance: (PolicySession?, LinuxPolicyProbeResult?) -> Boolean,
+    disconnect: suspend (PolicySession?) -> Boolean,
+    onActive: suspend (LinuxPolicyProbeResult?) -> Unit,
+): DesktopEngineStartOutcome {
+    val session = runtime.currentPolicySession
+    if (expectedPolicyEngineId != null && !expectedPolicyEngineId.equals(session?.engineId, ignoreCase = true)) {
+        return DesktopEngineStartOutcome.Cancelled
+    }
+    val result = if (session != null && expectedPolicyEngineId != null && probe != null) {
+        try {
+            runtime.probeSession(session, probe)
+        } catch (_: CancellationException) {
+            val cleaned = withContext(NonCancellable) {
+                runtime.currentPolicySession !== session || disconnect(session)
+            }
+            return if (cleaned) {
+                DesktopEngineStartOutcome.Cancelled
+            } else {
+                DesktopEngineStartOutcome.Failed(false, "Не удалось отключить маршрут после отмены проверки.")
+            }
+        } catch (_: Exception) {
+            LinuxPolicyProbeResult.Unavailable("Не удалось проверить доступ в интернет.")
+        }
+    } else {
+        null
+    }
+    if (runtime.currentPolicySession !== session) return DesktopEngineStartOutcome.Cancelled
+    if (result is LinuxPolicyProbeResult.Failed) {
+        return DesktopEngineStartOutcome.Failed(disconnect(session), result.message, errorCode = "EGRESS_UNREACHABLE")
+    }
+    return finalizeDesktopEngineStart(
+        startedOutcome = DesktopEngineStartOutcome.Started,
+        advanceActiveSession = { advance(session, result) },
+        disconnectSessions = { runtime.currentPolicySession === session && disconnect(session) },
+        onSessionActive = { onActive(result) },
+    )
+}
+
+internal suspend fun disconnectDesktopStartupOwner(
+    runtime: DesktopPolicyRuntime,
+    session: PolicySession?,
+    engineId: String,
+    expectedPolicyEngineId: String?,
+    engineSwitch: DesktopEngineSwitch,
+    owners: Map<String, DesktopEngineSwitch.Session>,
+): Boolean = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
+    attemptedEngineId = engineId,
+    activePolicyEngineId = runtime.snapshot().engineId,
+    expectedPolicyEngineId = expectedPolicyEngineId,
+) {
+    val policyStopped = session == null || withTimeoutOrNull(30_000) {
+        runtime.disconnectSession(session).await()
+    } == true
+    if (!policyStopped) return@disconnectIfCurrentOwner false
+    val owner = when (engineId) {
+        "WARP", "FPTN", "URNETWORK" -> engineId
+        "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
+        else -> null
+    }
+    owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
+}
