@@ -7,11 +7,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -29,10 +30,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.horizontalChipScroll
 
 internal val desktopDockHeight = with(OzeroDesktopTokens) {
     DockVerticalPadding * 2 + DockButtonVerticalPadding * 2 + DockIconSize + 3.dp + 16.dp
@@ -51,13 +55,12 @@ internal fun DesktopDock(
             mode, selectedTab, onSelected,
             compact = compact,
             shortLabels = mode == DesktopAppMode.EXPERT && labelWidth < 390.dp,
-            stackTabs = labelWidth < if (mode == DesktopAppMode.EXPERT) 300.dp else 285.dp,
-            widenTunnelTab = labelWidth < 510.dp,
+            available = maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2 -
+                OzeroDesktopTokens.DockHorizontalPadding * 2,
         )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DesktopDockRow(
     mode: DesktopAppMode,
@@ -65,14 +68,35 @@ private fun DesktopDockRow(
     onSelected: (DesktopTab) -> Unit,
     compact: Boolean,
     shortLabels: Boolean,
-    stackTabs: Boolean,
-    widenTunnelTab: Boolean,
+    available: Dp,
 ) {
     val tabs = when (mode) {
         DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
         DesktopAppMode.EXPERT -> DesktopTab.entries
     }
-    FlowRow(
+    val titles = tabs.map { tab ->
+        when {
+            mode == DesktopAppMode.SIMPLE -> requireNotNull(tab.simpleDockTitle)
+            shortLabels && tab == DesktopTab.Servers -> tab.screenTitle
+            shortLabels && tab == DesktopTab.SplitTunnel -> "Трафик"
+            else -> tab.expertDockTitle
+        }
+    }
+    val labelStyle = MaterialTheme.typography.labelSmall.copy(
+        fontWeight = FontWeight.SemiBold,
+        fontSize = 10.5.sp,
+        lineHeight = 16.sp,
+    )
+    val measurer = rememberTextMeasurer()
+    val widths = titles.map { title ->
+        val textWidth = measurer.measure(title, labelStyle, softWrap = false).size.width
+        maxOf(48.dp, with(LocalDensity.current) { textWidth.toDp() } + 5.dp)
+    }
+    val gaps = OzeroDesktopTokens.DockGap * (tabs.size - 1)
+    val required = widths.fold(gaps) { total, width -> total + width }
+    val equalWidth = (available - gaps) / tabs.size
+    val equal = widths.all { it <= equalWidth }
+    Row(
         modifier = Modifier
             .fillMaxWidth()
             .padding(
@@ -96,25 +120,17 @@ private fun DesktopDockRow(
             .padding(
                 horizontal = OzeroDesktopTokens.DockHorizontalPadding,
                 vertical = OzeroDesktopTokens.DockVerticalPadding,
-            ),
+            )
+            .horizontalChipScroll(rememberScrollState())
+            .width(maxOf(required, available)),
         horizontalArrangement = Arrangement.spacedBy(OzeroDesktopTokens.DockGap),
-        maxItemsInEachRow = if (stackTabs) 2 else tabs.size,
+        verticalAlignment = Alignment.CenterVertically,
     ) {
-        tabs.forEach { tab ->
+        tabs.forEachIndexed { index, tab ->
             val isSelected = selectedTab == tab
             val tint = if (isSelected) MaterialTheme.colorScheme.onSurface else OzeroDesktopPalette.Text2
-            val title = when {
-                mode == DesktopAppMode.SIMPLE -> requireNotNull(tab.simpleDockTitle)
-                shortLabels && tab == DesktopTab.Servers -> tab.screenTitle
-                shortLabels && tab == DesktopTab.SplitTunnel -> "Трафик"
-                else -> tab.expertDockTitle
-            }
-            val weight = when {
-                stackTabs -> 1f
-                shortLabels -> if (tab == DesktopTab.Settings) 1.2f else 1f
-                widenTunnelTab && mode == DesktopAppMode.EXPERT && tab == DesktopTab.SplitTunnel -> 1.45f
-                else -> 1f
-            }
+            val title = titles[index]
+            val weight = if (equal) 1f else widths[index].value
             Box(
                 modifier = Modifier
                     .weight(weight)
@@ -129,7 +145,7 @@ private fun DesktopDockRow(
                     }
                     .padding(
                         vertical = OzeroDesktopTokens.DockButtonVerticalPadding,
-                        horizontal = 4.dp,
+                        horizontal = 2.dp,
                     ),
                 contentAlignment = Alignment.Center,
             ) {
@@ -145,11 +161,8 @@ private fun DesktopDockRow(
                     Text(
                         text = title,
                         modifier = Modifier.fillMaxWidth(),
-                        style = MaterialTheme.typography.labelSmall.copy(
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 10.5.sp,
-                            lineHeight = 16.sp,
-                        ),
+                        style = labelStyle,
+                        maxLines = 1,
                         color = tint,
                         textAlign = TextAlign.Center,
                     )
