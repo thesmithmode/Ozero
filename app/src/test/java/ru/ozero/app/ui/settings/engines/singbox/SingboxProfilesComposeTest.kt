@@ -403,4 +403,52 @@ class SingboxProfilesComposeTest {
         verify(exactly = 1) { model.onConfirmManualLinks() }
         verify(exactly = 0) { model.onAddGroupConfirm() }
     }
+
+    @Test
+    fun invalidSubscriptionCanBeDismissedWithoutConfirmingOrReopeningTheAddMenu() {
+        every { model.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        every { model.onAddGroupDialog(any()) } answers {
+            state.value = state.value.copy(showAddGroupDialog = firstArg())
+        }
+        render()
+        compose.onNodeWithTag("singbox_add_button").performClick()
+        text(R.string.singbox_add_menu_subscription).performClick()
+        text(R.string.singbox_add_group_title).assertExists()
+        text(R.string.singbox_add_menu_file).assertDoesNotExist()
+        update { copy(addGroupName = "Draft", addGroupUrl = "invalid", addGroupError = "invalid_url") }
+        text(R.string.singbox_refresh_error_invalid_url).assertExists()
+        text(R.string.singbox_add_error_empty_fields).assertDoesNotExist()
+        text(R.string.singbox_cancel).performClick()
+        text(R.string.singbox_add_group_title).assertDoesNotExist()
+        text(R.string.singbox_add_menu_file).assertDoesNotExist()
+        verify(exactly = 1) { model.onShowAddMenu(false) }
+        verify(exactly = 1) { model.onAddGroupDialog(false) }
+        verify(exactly = 0) { model.onAddGroupConfirm() }
+    }
+
+    @Test
+    fun emptySubscriptionHintIsSuppressedDuringRefreshAndRestoredOnlyAfterTheErrorClears() {
+        render(state.value.copy(expandedGroupId = group.id))
+        val hint = text(R.string.singbox_no_profiles_hint)
+        hint.assertExists()
+        update { copy(isRefreshing = setOf(group.id)) }
+        hint.assertDoesNotExist()
+        val failure = compose.onNodeWithText(
+            app.getString(R.string.singbox_refresh_error, app.getString(R.string.singbox_refresh_error_http)),
+        )
+        update {
+            copy(isRefreshing = emptySet(), groupRefreshErrors = mapOf(group.id to SubscriptionRefreshErrorCode.HTTP))
+        }
+        hint.assertDoesNotExist()
+        failure.assertExists()
+        update { copy(groupRefreshErrors = emptyMap()) }
+        failure.assertDoesNotExist()
+        hint.assertExists()
+        val fresh = profile(12, "Fresh")
+        update { copy(groupProfiles = mapOf(group.id to listOf(fresh))) }
+        hint.assertDoesNotExist()
+        compose.onNodeWithText(fresh.name).assertExists()
+    }
 }

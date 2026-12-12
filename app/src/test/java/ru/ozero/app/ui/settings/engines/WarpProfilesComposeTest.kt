@@ -390,4 +390,58 @@ class WarpProfilesComposeTest {
         }
         row.assertIsSelected()
     }
+
+    @Test
+    fun manualDnsAndEndpointOverridesClearOnlyTheirOwnSelectionUntilExactValuesReturn() {
+        val dns = DnsPresets.ALL.last()
+        val endpoint = EndpointPresets.ALL.last()
+        val saved = draftFromSlot(reserve).copy(
+            endpoint = endpoint.endpoint,
+            dns = dns.servers.joinToString(", "),
+            doHProvider = DoHProvider.GOOGLE_8888,
+        )
+        val dnsRow = tag("warp_dns_preset_${dns.id}")
+        val endpointRow = tag("warp_tweaks_ep_${endpoint.id}")
+        render(configured.copy(editDraft = saved))
+        dnsRow.assertIsSelected()
+        endpointRow.assertIsSelected()
+        replace("dns", dns.servers.reversed().joinToString(", "))
+        dnsRow.assertIsNotSelected()
+        endpointRow.assertIsSelected()
+        replace("endpoint", "custom.example:5353")
+        endpointRow.assertIsNotSelected()
+        replace("dns", saved.dns)
+        dnsRow.assertIsSelected()
+        endpointRow.assertIsNotSelected()
+        assertEquals(saved.copy(endpoint = "custom.example:5353"), draft())
+        replace("endpoint", saved.endpoint)
+        endpointRow.assertIsSelected()
+        assertEquals(saved, draft())
+        assertEquals(configured.slots, state.value.slots)
+        verify(exactly = 0) { model.onSetActive(any()) }
+        verify(exactly = 0) { model.onSaveEdit() }
+    }
+
+    @Test
+    fun removingTheLastSlotDuringRegistrationRetainsCancellationAndRestoresEmptyImportOnFailure() {
+        render(configured.copy(isRegistering = true, progressTotal = 4, progressCurrent = 2, progressMirror = "mirror"))
+        val mirror = compose.onNodeWithText(app.getString(R.string.warp_progress_mirror_fmt, "mirror"))
+        mirror.assertExists()
+        update(state.value.copy(slots = emptyList(), activeSlotId = null))
+        mirror.assertExists()
+        text(R.string.warp_no_config).assertExists()
+        tag("warp_import_button_empty").assertDoesNotExist()
+        tag("warp_cancel_button").performClick()
+        verify(exactly = 1) { model.onCancelGenerate() }
+        update(WarpSettingsUiState(errorMessage = "Registration failed"))
+        mirror.assertDoesNotExist()
+        compose.onNodeWithText("Registration failed").assertExists()
+        tag("warp_cancel_button").assertDoesNotExist()
+        tag("warp_import_button_empty").assertExists()
+        update(configured)
+        compose.onNodeWithText("Registration failed").assertDoesNotExist()
+        tag("warp_import_button_empty").assertDoesNotExist()
+        tag("warp_import_button").assertExists()
+        compose.onNodeWithText(primary.name).assertIsSelected()
+    }
 }
