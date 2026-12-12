@@ -50,19 +50,19 @@ import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
-class RealUrnetworkSdkBridgeLifecycleTest {
-    private val deaths = mutableListOf<String>()
-    private val app = mockk<Application>(relaxed = true) {
+internal abstract class UrnetworkBridgeFixture {
+    protected val deaths = mutableListOf<String>()
+    protected val app = mockk<Application>(relaxed = true) {
         every { filesDir } returns File(".")
     }
-    private val config = InMemoryUrnetworkConfigStore()
-    private val bridge = RealUrnetworkSdkBridge(app, onIoLoopDied = { deaths += it }, configStore = config)
-    private val device get() = checkNotNull(space.device)
-    private val controller get() = checkNotNull(device.controller)
-    private val local get() = checkNotNull(space.asyncLocalState.localState)
-    private lateinit var space: NetworkSpace
+    protected val config = InMemoryUrnetworkConfigStore()
+    protected val bridge = RealUrnetworkSdkBridge(app, onIoLoopDied = { deaths += it }, configStore = config)
+    protected val device get() = checkNotNull(space.device)
+    protected val controller get() = checkNotNull(device.controller)
+    protected val local get() = checkNotNull(space.asyncLocalState.localState)
+    protected lateinit var space: NetworkSpace
 
-    private fun session(block: suspend () -> Unit) = runTest {
+    protected fun session(block: suspend () -> Unit) = runTest {
         Dispatchers.setMain(UnconfinedTestDispatcher(testScheduler))
         try {
             space = UrnetworkRuntime.ensure(app)
@@ -76,8 +76,11 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         }
     }
 
-    private suspend fun start() = bridge.start("", "", "", "session")
+    protected suspend fun start() = bridge.start("", "", "", "session")
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class RealUrnetworkSdkBridgeLifecycleTest : UrnetworkBridgeFixture() {
     @Test
     fun `SDK access failures isolate telemetry from routing and shutdown`() = session {
         val active = spyk(DeviceLocal(networkSpace = space))
@@ -165,8 +168,14 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         every { active.addContractStatusChangeListener(any()) } returns failing("contract")
         every { cv.addConnectionStatusListener(any()) } returns failing("status")
         every { cv.addSelectedLocationListener(any()) } returns failing("location")
-        every { cv.close() } answers { calls.add("controller"); error("controller closed") }
-        every { active.close() } answers { calls.add("device"); error("device closed") }
+        every { cv.close() } answers {
+            calls.add("controller")
+            error("controller closed")
+        }
+        every { active.close() } answers {
+            calls.add("device")
+            error("device closed")
+        }
         space.deviceFactory = { active }
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         bridge.stop()
@@ -319,12 +328,18 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         every { unreadable.startBalanceByteCount } throws IllegalStateException()
         every { unreadable.currentSubscription } throws IllegalStateException()
         api.balance = { it.result(unreadable, null) }
-        assertEquals(UrnetworkSdkBridge.SubscriptionBalanceSnapshot(0, 0, 0, 0, null, null), bridge.fetchSubscriptionBalance())
+        assertEquals(
+            UrnetworkSdkBridge.SubscriptionBalanceSnapshot(0, 0, 0, 0, null, null),
+            bridge.fetchSubscriptionBalance(),
+        )
         val sub = mockk<Subscription>()
         every { sub.plan } throws IllegalStateException()
         every { sub.store } throws IllegalStateException()
         api.balance = { it.result(SubscriptionBalanceResult(40, 4, 100, sub), null) }
-        assertEquals(UrnetworkSdkBridge.SubscriptionBalanceSnapshot(40, 4, 100, 56, null, null), bridge.fetchSubscriptionBalance())
+        assertEquals(
+            UrnetworkSdkBridge.SubscriptionBalanceSnapshot(40, 4, 100, 56, null, null),
+            bridge.fetchSubscriptionBalance(),
+        )
     }
 
     @Test
@@ -420,7 +435,11 @@ class RealUrnetworkSdkBridgeLifecycleTest {
             device.contractStatus = status
             listener.contractStatusChanged(status)
             assertEquals(
-                UrnetworkSdkBridge.ContractStatusSnapshot(status.insufficientBalance, status.noPermission, status.premium),
+                UrnetworkSdkBridge.ContractStatusSnapshot(
+                    status.insufficientBalance,
+                    status.noPermission,
+                    status.premium,
+                ),
                 bridge.contractStatus().value,
             )
         }
@@ -491,7 +510,10 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         assertSame(local.connectLocation, local.defaultLocation)
         assertSame(requested, device.defaultLocation)
     }
+}
 
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class UrnetworkBridgeProfileAndAccountTest : UrnetworkBridgeFixture() {
     @Test
     fun `provide controls are guarded before start and persist network and control modes while running`() = session {
         local.provideNetworkMode = "unsupported"
@@ -532,18 +554,22 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         for (type in UrnetworkWindowType.entries) {
             for (fixed in listOf(false, true)) {
                 for (direct in listOf(false, true)) {
-                    bridge.applyPerformanceProfile(type, fixed, direct)
-                    if (type == UrnetworkWindowType.AUTO && direct) {
-                        assertNull(device.performanceProfile)
-                    } else {
-                        val profile = assertNotNull(device.performanceProfile)
-                        assertEquals(if (type == UrnetworkWindowType.SPEED) "speed" else "quality", profile.windowType)
-                        assertEquals(direct, profile.allowDirect)
-                        assertEquals(if (fixed) 1L else 2L, profile.windowSize.windowSizeMin)
-                        assertEquals(if (fixed) 1L else 6L, profile.windowSize.windowSizeMax)
-                    }
+                    checkProfile(type, fixed, direct)
                 }
             }
+        }
+    }
+
+    private fun checkProfile(type: UrnetworkWindowType, fixed: Boolean, direct: Boolean) {
+        bridge.applyPerformanceProfile(type, fixed, direct)
+        if (type == UrnetworkWindowType.AUTO && direct) {
+            assertNull(device.performanceProfile)
+        } else {
+            val profile = assertNotNull(device.performanceProfile)
+            assertEquals(if (type == UrnetworkWindowType.SPEED) "speed" else "quality", profile.windowType)
+            assertEquals(direct, profile.allowDirect)
+            assertEquals(if (fixed) 1L else 2L, profile.windowSize.windowSizeMin)
+            assertEquals(if (fixed) 1L else 6L, profile.windowSize.windowSizeMax)
         }
     }
 
@@ -656,7 +682,14 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         assertEquals(expected, bridge.fetchSubscriptionBalance())
 
         api.balance = { it.result(SubscriptionBalanceResult(25, 1, 60_000_000_000L, null), null) }
-        val updated = UrnetworkSdkBridge.SubscriptionBalanceSnapshot(25, 1, 60_000_000_000L, 59_999_999_974L, null, null)
+        val updated = UrnetworkSdkBridge.SubscriptionBalanceSnapshot(
+            25,
+            1,
+            60_000_000_000L,
+            59_999_999_974L,
+            null,
+            null,
+        )
         assertEquals(updated, bridge.fetchSubscriptionBalance())
         bridge.stop()
         assertEquals(updated, bridge.fetchSubscriptionBalance())
@@ -706,7 +739,13 @@ class RealUrnetworkSdkBridgeLifecycleTest {
         val api = Api()
         var unavailable = true
         space.deviceFactory = {
-            DeviceLocal(readApi = { check(!unavailable); api }, networkSpace = space)
+            DeviceLocal(
+                readApi = {
+                    check(!unavailable)
+                    api
+                },
+                networkSpace = space,
+            )
         }
         assertEquals(UrnetworkSdkBridge.StartResult.Success, start())
         suspend fun assertNoMetrics() {
