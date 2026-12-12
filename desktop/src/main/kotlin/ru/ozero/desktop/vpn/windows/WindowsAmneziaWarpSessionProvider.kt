@@ -546,6 +546,14 @@ internal open class WindowsAmneziaWarpServiceConfig(memory: Memory) : Structure(
     )
 }
 
+internal class WindowsWarpRecoveryOperations(
+    val query: (String) -> String?,
+    val prepareDirectory: (Path) -> Unit,
+    val capture: (String, Path) -> WindowsAmneziaWarpCapturedProcessHandle?,
+    val uninstall: (Path, String) -> Unit,
+    val deleteRuntime: (Path) -> Unit,
+)
+
 /** Uses the pinned official AmneziaWG Windows service and Wintun driver. */
 class WindowsAmneziaWarpSessionProvider {
     /** Installs a tunnel from the service-owned runtime. This API is called only inside the LocalSystem broker. */
@@ -621,13 +629,30 @@ class WindowsAmneziaWarpSessionProvider {
             "The service-owned WARP tunnel name is invalid."
         }
         val root = serviceRuntimeRoot(create = false)
+        val operations = WindowsWarpRecoveryOperations(
+            query = WindowsAmneziaWarpServiceProcessInspector::queryWindowsServiceBinaryPath,
+            prepareDirectory = { directory ->
+                restrictDirectoryAcl(directory)
+                requireSecureDirectory(root)
+                requireSecureDirectory(directory)
+            },
+            capture = WindowsAmneziaWarpServiceProcessInspector::captureOwnedServiceProcess,
+            uninstall = { executable, name ->
+                runCommand(executable, executable.parent, "/uninstalltunnelservice", name)
+            },
+            deleteRuntime = { directory -> deleteTree(directory, root) },
+        )
+        recoverRuntime(tunnelName, root, operations)
+    }
+
+    internal fun recoverRuntime(tunnelName: String, root: Path, operations: WindowsWarpRecoveryOperations) {
         val directory = root.resolve(tunnelName)
         require(directory.normalize().parent == root.normalize()) {
             "The Windows WARP runtime escaped its fixed service directory."
         }
         val executable = directory.resolve(EXE_FILE)
         val serviceNames = tunnelServiceNames(tunnelName).mapNotNull { name ->
-            WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(name)?.let { name to it }
+            operations.query(name)?.let { name to it }
         }
         val processHandles = mutableListOf<WindowsAmneziaWarpCapturedProcessHandle>()
         var processExit = "not-observed"
@@ -642,9 +667,7 @@ class WindowsAmneziaWarpSessionProvider {
                 require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
                     "The Windows WARP runtime directory is unsafe."
                 }
-                restrictDirectoryAcl(directory)
-                requireSecureDirectory(root)
-                requireSecureDirectory(directory)
+                operations.prepareDirectory(directory)
                 require(
                     !Files.isSymbolicLink(executable) &&
                         Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS),
@@ -652,10 +675,10 @@ class WindowsAmneziaWarpSessionProvider {
                     "The Windows WARP runtime executable is unsafe."
                 }
                 serviceNames.forEach { (name, _) ->
-                    WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(name, executable)
+                    operations.capture(name, executable)
                         ?.let(processHandles::add)
                 }
-                runCommand(executable, directory, "/uninstalltunnelservice", tunnelName)
+                operations.uninstall(executable, tunnelName)
                 if (processHandles.isNotEmpty()) {
                     processExit = "timeout"
                     check(
@@ -670,7 +693,7 @@ class WindowsAmneziaWarpSessionProvider {
                 }
                 check(
                     tunnelServiceNames(tunnelName).all {
-                        WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(it) == null
+                        operations.query(it) == null
                     },
                 ) {
                     "AmneziaWG tunnel service remained installed after cleanup."
@@ -680,7 +703,7 @@ class WindowsAmneziaWarpSessionProvider {
                 require(!Files.isSymbolicLink(directory) && Files.isDirectory(directory, LinkOption.NOFOLLOW_LINKS)) {
                     "The Windows WARP runtime directory is unsafe."
                 }
-                deleteTree(directory, root)
+                operations.deleteRuntime(directory)
             }
         } catch (failure: Exception) {
             val deletionFailure = generateSequence<Throwable>(failure) { it.cause }
