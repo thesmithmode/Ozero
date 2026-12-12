@@ -116,6 +116,7 @@ class NetworkManagerStateTest(unittest.TestCase):
                 ]) as run:
             with self.assertRaises(helper.MissingHelperDependency) as raised:
                 helper.restore_network_manager_vpns(state)
+            self.assertEqual("NetworkManager is active but nmcli is unavailable", str(raised.exception))
             broker._respond_failure(1, broker._safe_failure_message(raised.exception), raised.exception)
             self.assertEqual([], helper.active_network_manager_vpns())
         self.assertEqual(4, run.call_count)
@@ -123,6 +124,9 @@ class NetworkManagerStateTest(unittest.TestCase):
         self.assertEqual("DEPENDENCY_MISSING", frame["error_code"])
         self.assertEqual({"dependency": "network-manager"}, frame["error_params"])
         self.assertEqual("nmcli is unavailable", frame["error"])
+        missing = helper.MissingHelperDependency("nmcli is unavailable")
+        self.assertEqual((frame["error_code"], frame["error_params"]),
+                         broker._safe_error_payload(broker._safe_failure_message(missing), missing))
 
     def test_invalid_resolved_links_cannot_look_like_a_successful_dns_preflight(self):
         for link in (

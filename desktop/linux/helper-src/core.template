@@ -1658,7 +1658,7 @@ def active_network_manager_vpns():
     except FileNotFoundError:
         if not network_manager_service_active():
             return []
-        raise MissingHelperDependency("nmcli is unavailable") from None
+        raise MissingHelperDependency("NetworkManager is active but nmcli is unavailable") from None
     except (OSError, subprocess.SubprocessError):
         raise HelperError("NetworkManager active VPNs could not be inspected") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
@@ -5122,6 +5122,8 @@ class SessionBroker:
         if isinstance(root_cause, RouteConflictError):
             return root_cause.safe_message or cls.ROUTE_CONFLICT_MESSAGE
         if isinstance(root_cause, MissingHelperDependency):
+            if str(root_cause) == "NetworkManager is active but nmcli is unavailable":
+                return "nmcli is unavailable"
             return str(root_cause)
         if isinstance(root_cause, TunUnavailableError):
             return "The Linux TUN device is unavailable or inaccessible"
