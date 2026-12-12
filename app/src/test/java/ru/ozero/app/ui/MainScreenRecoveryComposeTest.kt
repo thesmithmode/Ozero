@@ -40,12 +40,14 @@ import ru.ozero.app.ui.components.BOTTOM_DOCK_TAB_TEST_TAG_PREFIX
 import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.commonnet.IpInfo
 import ru.ozero.commonvpn.BytesFormatter
 import ru.ozero.commonvpn.HealthMonitor
 import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
+import ru.ozero.enginescore.settings.TrafficMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w640dp-h1280dp-mdpi")
@@ -100,6 +102,150 @@ class MainScreenRecoveryComposeTest {
     private fun update(next: ExpertMainState) {
         compose.runOnIdle { state.value = next }
         compose.waitForIdle()
+    }
+
+    @Test
+    fun replacingTheHostKeepsExpertChartChoiceAndRetargetsPowerRefreshAndDockActions() {
+        val owner = mutableStateOf("before")
+        compose.setContent {
+            val current = owner.value
+            val callbacks = ExpertMainCallbacks(
+                onConnectClick = { events += "$current:power" },
+                onManualEngineSelect = { events += "$current:chip:$it" },
+                onRefreshIpInfo = { events += "$current:refresh" },
+                onOpenEngineParams = { events += "$current:params:$it" },
+                onOpenSplitTunnel = { events += "$current:split" },
+                onOpenSettings = { events += "$current:settings" },
+            )
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                OzeroTheme { ExpertMainContent(initial, callbacks) }
+            }
+        }
+        for (fontScale in listOf(1f, 1.15f)) {
+            compose.runOnIdle {
+                scale.value = fontScale
+                owner.value = "before"
+                events.clear()
+            }
+            text(R.string.chart_tf_5min).performClick()
+            tag(MainScreenTestTags.IP_CARD).performClick()
+            compose.runOnIdle { owner.value = "after" }
+            text(R.string.chart_tf_5min).assertIsSelected()
+            tag(MainScreenTestTags.IP_CARD).performClick()
+            tag("power_disc").performClick()
+            tag(MainScreenTestTags.ENGINE_CHIP_PREFIX + "AUTO").performClick()
+            dock("servers").performClick()
+            dock("split_tunnel").performClick()
+            dock("settings").performClick()
+            compose.runOnIdle {
+                assertEquals(
+                    listOf(
+                        "before:refresh", "after:refresh", "after:power", "after:chip:null",
+                        "after:params:URNETWORK", "after:split", "after:settings",
+                    ),
+                    events,
+                )
+            }
+        }
+    }
+
+    @Test
+    fun simpleLayoutRetainsPendingEngineAndMovesActionsToNewHostAfterResizing() {
+        val owner = mutableStateOf("original")
+        val simple = SimpleMainState(
+            tunnelState = TunnelState.Connected(EngineId.WARP, 1080),
+            switching = SwitchingTransition(EngineId.WARP, EngineId.URNETWORK),
+            powerState = PowerDiscState.Switching,
+            isConnected = false,
+            manualEngine = null,
+            urnetworkPeerCount = 0,
+            urnetworkPeerSearchSeconds = 25,
+        )
+        compose.setContent {
+            val current = owner.value
+            val callbacks = SimpleMainCallbacks(
+                onConnectClick = { events += "$current:power" },
+                onOpenSplitTunnel = { events += "$current:split" },
+                onOpenSettings = { events += "$current:settings" },
+            )
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                OzeroTheme { SimpleMainContent(simple, callbacks) }
+            }
+        }
+        dock("settings").performClick()
+        compose.runOnIdle { owner.value = "next" }
+        dock("split_tunnel").performClick()
+        compose.runOnIdle { scale.value = 1.25f }
+        text(R.string.main_status_switching).assertIsDisplayed()
+        tag(MainScreenTestTags.URNETWORK_PEER_SEARCHING).assertIsDisplayed()
+        dock("settings").performClick()
+        compose.runOnIdle { owner.value = "latest" }
+        dock("split_tunnel").performClick()
+        dock("settings").performClick()
+        dock("servers").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(
+                listOf("original:settings", "next:split", "next:settings", "latest:split", "latest:settings"),
+                events,
+            )
+        }
+    }
+
+    @Test
+    fun activeGraphRangeSurvivesPeerExitAndHealthUpdatesUntilScreenRecreation() {
+        val restoration = renderExpert()
+        text(R.string.chart_tf_30min).performClick()
+        val loaded = IpInfoState.Loaded(IpInfo("192.0.2.7", "Example", "DE", "Town", 1))
+        val connected = initial.copy(ipInfo = loaded, urnetworkPeerCount = 3)
+        update(connected)
+        compose.onNodeWithText("192.0.2.7").assertIsDisplayed()
+        compose.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT, useUnmergedTree = true).assertTextEquals("3")
+        text(R.string.chart_tf_30min).assertIsSelected()
+        tag(MainScreenTestTags.IP_CARD).performClick()
+        update(connected.copy(ipInfo = IpInfoState.Loading, urnetworkPeerCount = 4))
+        compose.onNodeWithText("192.0.2.7").assertDoesNotExist()
+        compose.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT, useUnmergedTree = true).assertTextEquals("4")
+        text(R.string.chart_tf_30min).assertIsSelected()
+        update(connected.copy(ipInfo = IpInfoState.Error("offline"), stagnant = true))
+        text(R.string.ip_card_refresh).assertIsDisplayed()
+        tag(MainScreenTestTags.STAGNATION_BADGE).assertIsDisplayed()
+        tag(MainScreenTestTags.IP_CARD).performClick()
+        update(connected.copy(healthStatus = HealthMonitor.Status.DEGRADED))
+        tag(MainScreenTestTags.STAGNATION_BADGE).assertDoesNotExist()
+        tag(MainScreenTestTags.HEALTH_DEGRADED_BADGE).assertExists()
+        text(R.string.chart_tf_30min).assertIsSelected()
+        restoration.emulateSavedInstanceStateRestore()
+        text(R.string.chart_tf_1min).assertIsSelected()
+        compose.onNodeWithText("192.0.2.7").assertIsDisplayed()
+        assertEquals(listOf("refresh", "refresh"), events)
+    }
+
+    @Test
+    fun proxyCardAndSelectedChipFollowPortAndEngineWhileGraphTotalsStayVisible() {
+        val stats = TunnelStats(3, 512, 4, 4096, 0, 0.0, 0.0, 0)
+        val proxy = initial.copy(trafficMode = TrafficMode.PROXY, stats = stats, urnetworkPeerCount = 2)
+        state.value = proxy
+        renderExpert()
+        fun port(value: Int) =
+            compose.onNodeWithText(compose.activity.getString(R.string.main_proxy_endpoint_port, value))
+        port(1080).assertIsDisplayed()
+        text(R.string.chart_tf_5min).performClick()
+        update(proxy.copy(switching = SwitchingTransition(EngineId.URNETWORK, EngineId.WARP)))
+        tag(MainScreenTestTags.PROXY_ENDPOINT_CARD).assertDoesNotExist()
+        tag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertDoesNotExist()
+        tag(MainScreenTestTags.ENGINE_CHIP_PREFIX + "WARP").assertIsSelected()
+        dock("servers").performClick()
+        val switched = proxy.copy(tunnelState = TunnelState.Connected(EngineId.WARP, 8080))
+        update(switched)
+        port(1080).assertDoesNotExist()
+        port(8080).assertIsDisplayed()
+        text(R.string.chart_tf_5min).assertIsSelected()
+        compose.onNodeWithText("↓ " + BytesFormatter.humanReadable(4096)).assertIsDisplayed()
+        update(switched.copy(trafficMode = TrafficMode.TUN))
+        tag(MainScreenTestTags.PROXY_ENDPOINT_CARD).assertDoesNotExist()
+        text(R.string.chart_tf_5min).assertIsSelected()
+        dock("split_tunnel").performClick()
+        assertEquals(listOf("settings:WARP", "split"), events)
     }
 
     @Test

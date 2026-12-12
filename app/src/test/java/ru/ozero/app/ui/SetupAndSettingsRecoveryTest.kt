@@ -12,9 +12,11 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
@@ -25,6 +27,7 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
@@ -99,6 +102,114 @@ class SetupAndSettingsRecoveryTest {
             destinations = emptyMap(),
         )
         rule.setContent { TestScreen { RootNavigationScreens(destination, main) } }
+    }
+
+    @Test
+    fun onboardingSelectionRestoresSystemLanguageAndFollowsTheLatestModeAfterReturning() {
+        val backup = mockk<BackupViewModel>()
+        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        register(backup)
+        val locale = mutableStateOf<String?>(null)
+        val mode = mutableStateOf(AppMode.SIMPLE)
+        val page = mutableIntStateOf(0)
+        val events = mutableListOf<String>()
+        val restoration = StateRestorationTester(rule)
+        restoration.setContent {
+            TestScreen {
+                OnboardingContent(
+                    pageIndex = page.intValue,
+                    currentLocaleTag = locale.value,
+                    currentAppMode = mode.value,
+                    onLocaleSelect = {
+                        locale.value = it
+                        events += "locale:$it"
+                    },
+                    onAppModeSelect = {
+                        mode.value = it
+                        events += "mode:$it"
+                    },
+                    onNext = { page.intValue++ },
+                    onSkip = { events += "skip" },
+                    onFinish = { events += "finish:${mode.value}" },
+                )
+            }
+        }
+        fun language(value: String) = rule.onNodeWithTag("onboarding_locale_$value")
+        fun card(value: String) = rule.onNodeWithTag("onboarding_mode_$value")
+        language("system").assertIsSelected()
+        language("zh-CN").performScrollTo().performClick()
+        language("zh-CN").assertIsSelected()
+        language("system").assertIsNotSelected()
+        language("ja").performScrollTo().performClick()
+        restoration.emulateSavedInstanceStateRestore()
+        language("ja").assertIsSelected()
+        language("system").performScrollTo().performClick()
+        language("system").assertIsSelected()
+        rule.onNodeWithTag("onboarding_next").performClick()
+        text(R.string.onboarding_title_1).assertIsDisplayed()
+        rule.runOnIdle { page.intValue = 4 }
+        card("simple").assertIsSelected()
+        card("expert").performScrollTo().performClick()
+        card("expert").assertIsSelected()
+        card("simple").assertIsNotSelected()
+        rule.runOnIdle { page.intValue = 3 }
+        text(R.string.onboarding_title_3).assertIsDisplayed()
+        rule.onNodeWithTag("onboarding_next").performClick()
+        card("expert").assertIsSelected()
+        card("simple").performScrollTo().performClick()
+        rule.onNodeWithTag("onboarding_next").assertDoesNotExist()
+        rule.onNodeWithTag("onboarding_finish").performClick()
+        rule.runOnIdle {
+            assertEquals(
+                listOf("locale:zh-CN", "locale:ja", "locale:null", "mode:EXPERT", "mode:SIMPLE", "finish:SIMPLE"),
+                events,
+            )
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w320dp-h720dp-mdpi")
+    fun importProgressCanCompleteAfterPagingAwayWithoutTriggeringNavigation() {
+        val importState = MutableStateFlow<BackupUiState>(BackupUiState.Idle)
+        val backup = mockk<BackupViewModel>()
+        every { backup.uiState } returns importState
+        register(backup)
+        val page = mutableIntStateOf(2)
+        var next = 0
+        var skips = 0
+        rule.setContent {
+            TestScreen {
+                OnboardingContent(
+                    pageIndex = page.intValue,
+                    currentLocaleTag = "en",
+                    currentAppMode = AppMode.EXPERT,
+                    onLocaleSelect = {},
+                    onAppModeSelect = {},
+                    onNext = {
+                        next++
+                        page.intValue++
+                    },
+                    onSkip = { skips++ },
+                    onFinish = { error("Unexpected finish") },
+                )
+            }
+        }
+        text(R.string.backup_import_button).assertIsEnabled()
+        rule.runOnIdle { importState.value = BackupUiState.InProgress }
+        text(R.string.backup_import_button).assertDoesNotExist()
+        rule.onNodeWithTag("onboarding_next").performClick()
+        text(R.string.onboarding_title_3).assertIsDisplayed()
+        rule.runOnIdle { importState.value = BackupUiState.Idle }
+        text(R.string.onboarding_title_3).assertIsDisplayed()
+        rule.runOnIdle { page.intValue = 2 }
+        text(R.string.backup_import_button).assertIsEnabled()
+        text(R.string.backup_export_button).assertDoesNotExist()
+        rule.onNodeWithTag("onboarding_skip").performClick()
+        rule.runOnIdle {
+            assertEquals(1, next)
+            assertEquals(1, skips)
+            assertEquals(2, page.intValue)
+        }
     }
 
     @Test
