@@ -15,6 +15,8 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
+import ru.ozero.enginescore.PersistentLogger
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.Upstream
 import ru.ozero.enginescore.WireGuardOutboundConfig
@@ -25,6 +27,7 @@ import ru.ozero.singboxconfig.PersistedProfileRecovery
 import ru.ozero.singboxconfig.RecoveryFailureCategory
 import ru.ozero.singboxconfig.RecoveryResult
 import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.ShadowsocksBean
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
@@ -33,6 +36,7 @@ import ru.ozero.singboxroom.entity.ProxyProfile
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 class SingboxConfigFailureTest {
     private val store = mockk<DataStore<Preferences>>()
@@ -53,6 +57,79 @@ class SingboxConfigFailureTest {
     @AfterEach
     fun restoreBuilders() {
         unmockkObject(PersistedProfileRecovery, ConfigBuilder)
+    }
+
+    @Test
+    fun `recovery preserves explicit support reasons ahead of generic categories for both modes`() = runTest {
+        mockkObject(PersistedProfileRecovery)
+        for (reason in BeanSupportError.entries) {
+            every { PersistedProfileRecovery.recover(any(), any<Int>()) } returns RecoveryResult.Failure(
+                RecoveryFailureCategory.UNSUPPORTED_PROFILE,
+                emptyList(),
+                reason,
+            )
+            rejected(config, "profile rejected: $reason", "chain selected profile rejected: $reason")
+        }
+    }
+
+    @Test
+    fun `anonymous canonicalization failures report a safe fallback class in both modes`() = runTest {
+        restoreProfile()
+        val failure = object : IllegalArgumentException("private diagnostic") {}
+        every { ConfigBuilder.canonicalBean(any()) } throws failure
+        val messages = captureWarnings {
+            rejected(config, "config failed: CANONICALIZATION", "chain canonicalization failed")
+        }
+        assertTrue(messages.any { "category=CANONICALIZATION" in it && "exceptionClass=Throwable" in it })
+        assertTrue(messages.any { "stage=chain canonicalization exceptionClass=Throwable" in it })
+        assertTrue(messages.none { "private diagnostic" in it })
+    }
+
+    @Test
+    fun `rejected profile diagnostics distinguish absent and populated transport fields without printing them`() =
+        runTest {
+            val standard = ConfigBuilder.canonicalBean(bean)
+            val alternate = ConfigBuilder.canonicalBean(
+                ShadowsocksBean().apply {
+                    serverAddress = "node.example"
+                    serverPort = 443
+                    password = "synthetic"
+                },
+            )
+            restoreProfile()
+            val error = BeanSupportError.UNSUPPORTED_SECURITY
+            every { ConfigBuilder.supportDecisionCanonical(any()) } returns BeanSupportDecision.Unsupported(error)
+            for ((sni, host) in listOf("" to "", "edge.example" to "", "" to "front.example", "edge.example" to "front.example")) {
+                val value = standard.value as VLESSBean
+                value.sni = sni
+                value.host = host
+                every { ConfigBuilder.canonicalBean(any()) } returns standard
+                val messages = captureWarnings {
+                    rejected(config, "profile rejected: $error", "chain selected profile rejected: $error")
+                }
+                val fields = "hasSni=${sni.isNotEmpty()} hasHost=${host.isNotEmpty()}"
+                assertEquals(2, messages.count { fields in it })
+                assertTrue(messages.none { "edge.example" in it || "front.example" in it })
+            }
+            every { ConfigBuilder.canonicalBean(any()) } returns alternate
+            val messages = captureWarnings {
+                rejected(config, "profile rejected: $error", "chain selected profile rejected: $error")
+            }
+            assertEquals(2, messages.count { "hasSni=false hasHost=false" in it })
+        }
+
+    private suspend fun captureWarnings(block: suspend () -> Unit): List<String> {
+        val messages = mutableListOf<String>()
+        val previous = PersistentLoggers.instance
+        val logger = mockk<PersistentLogger>(relaxed = true)
+        every { logger.warn(any(), capture(messages), any()) } returns Unit
+        try {
+            PersistentLoggers.instance = logger
+            block()
+        } finally {
+            PersistentLoggers.instance = previous
+        }
+        return messages
     }
 
     @Test

@@ -590,6 +590,51 @@ class SingboxEngineProbeTest {
     }
 
     @Test
+    fun `proxy owner replaced before publication rolls back only the attempted owner`() = runTest {
+        val engine = buildEngine()
+        val process = mockk<ISingboxEngineProcess>()
+        val attempted = slot<Long>()
+        val stopped = mutableListOf<Long>()
+        every { process.startProxyMode(capture(attempted), any(), any()) } returns Unit
+        every { process.stopAndWait(capture(stopped), any()) } returns true
+        every { process.runtimeRunning() } answers {
+            engine.setPrivateField("runtimeOwnerId", attempted.captured xor 1L)
+            true
+        }
+        engine.setPrivateField("proxy", process)
+        val config = EngineConfig.Singbox(
+            beanBlob = makeVlessBlob(),
+            protocolType = SingboxEngine.PROTOCOL_VLESS,
+            proxyMode = true,
+        )
+
+        val result = engine.start(config, Upstream.None)
+
+        assertEquals(StartResult.Failure("stale sing-box proxy start"), result)
+        assertEquals(0, engine.privateIntField("activeSocksPort"))
+        assertEquals(listOf(attempted.captured), stopped)
+        assertEquals(attempted.captured xor 1L, engine.privateField("runtimeOwnerId"))
+        engine.stop()
+        assertEquals(listOf(attempted.captured, attempted.captured xor 1L), stopped)
+    }
+
+    @Test
+    fun `partial death registration is discarded without unlinking an unrelated recipient`() = runTest {
+        val engine = buildEngine()
+        val binder = mockk<IBinder>(relaxed = true)
+        val recipient = mockk<IBinder.DeathRecipient>()
+        engine.setPrivateField("engineBinder", binder)
+        engine.stop()
+        assertEquals(null, engine.privateField("engineBinder"))
+        assertEquals(null, engine.privateField("deathRecipient"))
+        engine.setPrivateField("deathRecipient", recipient)
+        engine.stop()
+        assertEquals(null, engine.privateField("engineBinder"))
+        assertEquals(null, engine.privateField("deathRecipient"))
+        verify(exactly = 0) { binder.unlinkToDeath(any(), any()) }
+    }
+
+    @Test
     fun `proxy mode publishes socks port without warmup routed probe`() = runTest {
         val engine = buildEngine()
         var probeCalls = 0

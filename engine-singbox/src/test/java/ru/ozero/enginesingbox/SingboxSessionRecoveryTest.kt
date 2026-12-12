@@ -80,6 +80,104 @@ class SingboxSessionRecoveryTest {
     }
 
     @Test
+    fun `a replacement service delivered during proxy readiness never receives rollback for the old owner`() = runTest {
+        val replacement = replaceProcessDuringReadiness()
+        val owners = mutableListOf<Long>()
+        every { process.startProxyMode(capture(owners), any(), any()) } returns Unit
+        val proxy = config(proxy = true)
+        assertEquals(StartResult.Failure("stale sing-box proxy start"), engine.start(proxy, Upstream.None))
+        verify(exactly = 1) { process.stopAndWait(owners.single(), any()) }
+        verify(exactly = 0) { replacement.stopAndWait(any(), any()) }
+        assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+
+        assertIs<StartResult.Success>(engine.start(proxy, Upstream.None))
+        verify(exactly = 1) { replacement.startProxyMode(any(), any(), any()) }
+        engine.stop()
+        verify(exactly = 1) { replacement.stopAndWait(any(), any()) }
+        assertEquals(1, connections.size)
+    }
+
+    @Test
+    fun `TUN service replacement during readiness leaves the original descriptor with the caller`() = runTest {
+        val replacement = replaceProcessDuringReadiness()
+        val descriptor = mockk<ParcelFileDescriptor>(relaxUnitFun = true)
+        val owners = mutableListOf<Long>()
+        every { process.startWithConfig(capture(owners), descriptor, any(), any()) } returns Unit
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(61) } returns descriptor
+            assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+            assertEquals(TunAttachResult.Failure("stale sing-box attach"), engine.attachTun(61))
+            assertEquals(TunAttachResult.Failure("attachTun called before start()"), engine.attachTun(61))
+            verify(exactly = 1) { descriptor.close() }
+            verify(exactly = 0) { ParcelFileDescriptor.adoptFd(61) }
+            verify(exactly = 1) { process.stopAndWait(owners.single(), any()) }
+            verify(exactly = 0) { replacement.stopAndWait(any(), any()) }
+            assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+        }
+        assertIs<StartResult.Success>(engine.start(config(proxy = true), Upstream.None))
+        engine.stop()
+        verify(exactly = 1) { replacement.stopAndWait(any(), any()) }
+    }
+
+    private fun replaceProcessDuringReadiness(): ISingboxEngineProcess {
+        val replacement = mockk<ISingboxEngineProcess>(relaxed = true)
+        val updatedBinder = mockk<IBinder>(relaxed = true)
+        every { updatedBinder.queryLocalInterface(any()) } returns replacement
+        every { replacement.runtimeRunning() } returns true
+        every { replacement.stopAndWait(any(), any()) } returns true
+        every { process.runtimeRunning() } answers {
+            connections.single().onServiceConnected(component, updatedBinder)
+            true
+        }
+        return replacement
+    }
+
+    @Test
+    fun `diagnostic failure before descriptor transfer releases the duplicate without stopping an unstarted owner`() =
+        runTest {
+            val logger = mockk<PersistentLogger>(relaxed = true)
+            val previous = PersistentLoggers.instance
+            val descriptor = mockk<ParcelFileDescriptor>(relaxUnitFun = true)
+            every { logger.debug(any(), match { it.startsWith("attachTun start generation=") }) } throws
+                IllegalArgumentException("diagnostic unavailable")
+            assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+            try {
+                PersistentLoggers.instance = logger
+                mockkStatic(ParcelFileDescriptor::class) {
+                    every { ParcelFileDescriptor.fromFd(73) } returns descriptor
+                    val failure = assertIs<TunAttachResult.Failure>(engine.attachTun(73))
+                    assertTrue("diagnostic unavailable" in failure.reason)
+                    assertEquals(TunAttachResult.Failure("attachTun called before start()"), engine.attachTun(73))
+                    verify(exactly = 1) { descriptor.close() }
+                    verify(exactly = 0) { ParcelFileDescriptor.adoptFd(73) }
+                    verify(exactly = 0) { process.startWithConfig(any(), any(), any(), any()) }
+                    verify(exactly = 0) { process.stopAndWait(any(), any()) }
+                }
+            } finally {
+                PersistentLoggers.instance = previous
+                engine.stop()
+            }
+        }
+
+    @Test
+    fun `missing process metadata preserves selected profile identity and does not block a healthy proxy`() = runTest {
+        val logger = mockk<PersistentLogger>(relaxed = true)
+        val previous = PersistentLoggers.instance
+        every { process.processId() } throws IllegalStateException("metadata unavailable")
+        try {
+            PersistentLoggers.instance = logger
+            assertIs<StartResult.Success>(engine.start(config(proxy = true).copy(profileId = 37L), Upstream.None))
+            verify(exactly = 1) {
+                logger.warn(any(), match { "operation=processId" in it && "processId=-1 profileId=37" in it }, any())
+            }
+            verify(exactly = 1) { process.startProxyMode(any(), any(), any()) }
+        } finally {
+            PersistentLoggers.instance = previous
+            engine.stop()
+        }
+    }
+
+    @Test
     fun `binder loss during proxy health check cannot publish a stale port or stop a replacement`() = runTest {
         val owners = mutableListOf<Long>()
         val stops = mutableListOf<Long>()
