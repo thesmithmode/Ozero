@@ -88,6 +88,204 @@ class DesktopTrafficStatsStoreTest {
     }
 
     @Test
+    fun `loading after starting a session keeps the live session running`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file) { 4_000L }
+        val id = store.startSession("WARP", startedAt = 1_000L)
+
+        val loaded = store.load().single()
+
+        assertEquals(id, loaded.id)
+        assertEquals(DesktopSessionStatus.RUNNING, loaded.status)
+        assertEquals(null, loaded.endedAt)
+        assertEquals(0L, loaded.durationMs)
+    }
+
+    @Test
+    fun `starting after reload recovers prior interrupted sessions but keeps new one live`() {
+        val file = directory.resolve("history.json")
+        DesktopTrafficStatsStore(file).startSession("WARP", startedAt = 1_000L)
+        val restartedStore = DesktopTrafficStatsStore(file) { 4_000L }
+
+        val newId = restartedStore.startSession("FPTN", startedAt = 3_000L)
+        val loaded = restartedStore.load().associateBy { it.id }
+
+        assertEquals(DesktopSessionStatus.FAILED, loaded.values.single { it.engineId == "WARP" }.status)
+        assertEquals(DesktopSessionStatus.RUNNING, loaded.getValue(newId).status)
+        assertEquals(null, loaded.getValue(newId).endedAt)
+    }
+
+    @Test
+    fun `starting validates identifiers and timestamps before writing`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+
+        assertThrows(IllegalArgumentException::class.java) { store.startSession("bad engine", 1L) }
+        assertThrows(IllegalArgumentException::class.java) { store.startSession("WARP", -1L) }
+        assertFalse(Files.exists(file))
+        val id = store.startSession("A:_-9", 0L)
+        assertEquals(id, UUID.fromString(id).toString())
+        assertEquals(1, store.load().size)
+    }
+
+    @Test
+    fun `load rejects missing empty non regular malformed and oversized history files`() {
+        val empty = directory.resolve("empty.json")
+        Files.createFile(empty)
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(empty).load() }
+
+        val folder = directory.resolve("folder.json")
+        Files.createDirectory(folder)
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(folder).load() }
+
+        val malformed = directory.resolve("malformed.json")
+        Files.write(malformed, byteArrayOf(0xc3.toByte(), 0x28))
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(malformed).load() }
+
+        val oversized = directory.resolve("oversized.json")
+        Files.write(oversized, ByteArray(2_097_153) { 0x20 })
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(oversized).load() }
+    }
+
+    @Test
+    fun `rejects invalid session field combinations and non integral numbers`() {
+        fun base() = JSONObject()
+            .put("id", UUID(0L, 3L).toString())
+            .put("engineId", "WARP")
+            .put("startedAt", 100L)
+            .put("endedAt", 100L)
+            .put("rxBytes", JSONObject.NULL)
+            .put("txBytes", JSONObject.NULL)
+            .put("durationMs", 0L)
+            .put("status", "DISCONNECTED")
+        val invalidSessions = listOf(
+            base().put("engineId", "bad engine"),
+            base().put("startedAt", -1L),
+            base().put("endedAt", 99L),
+            base().put("durationMs", -1L),
+            base().put("rxBytes", -1L).put("txBytes", -1L),
+            base().put("rxBytes", 1L),
+            base().put("endedAt", JSONObject.NULL).put("status", "DISCONNECTED"),
+            base().put("endedAt", 100L).put("status", "RUNNING"),
+            base().put("endedAt", JSONObject.NULL).put("status", "RUNNING").put("durationMs", 1L),
+        )
+
+        invalidSessions.forEachIndexed { index, session ->
+            val file = directory.resolve("invalid-session-$index.json")
+            Files.writeString(
+                file,
+                JSONObject().put("version", 1)
+                    .put("sessions", JSONArray().put(JSONObject(session.toString())))
+                    .toString(),
+            )
+            assertThrows(IOException::class.java) { DesktopTrafficStatsStore(file).load() }
+        }
+
+        val decimal = directory.resolve("decimal.json")
+        Files.writeString(
+            decimal,
+            """
+                {"version":1,"sessions":[{"id":"${UUID(0L, 4L)}","engineId":"WARP","startedAt":100,"endedAt":100,
+                "rxBytes":1.5,"txBytes":2,"durationMs":0,"status":"DISCONNECTED"}]}
+            """.trimIndent(),
+        )
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(decimal).load() }
+    }
+
+    @Test
+    fun `completed records are trimmed while running records remain and cleanup is idempotent`() {
+        val file = directory.resolve("history.json")
+        val sessions = JSONArray()
+        repeat(2_000) { index ->
+            val id = UUID(1L, index.toLong() + 1L).toString()
+            sessions.put(
+                JSONObject()
+                    .put("id", id)
+                    .put("engineId", "WARP")
+                    .put("startedAt", index.toLong() + 1L)
+                    .put("endedAt", index.toLong() + 1L)
+                    .put("rxBytes", JSONObject.NULL)
+                    .put("txBytes", JSONObject.NULL)
+                    .put("durationMs", 0L)
+                    .put("status", "DISCONNECTED"),
+            )
+        }
+        Files.writeString(file, JSONObject().put("version", 1).put("sessions", sessions).toString())
+        val store = DesktopTrafficStatsStore(file)
+        val latest = store.startSession("FPTN", 3_000L)
+
+        assertEquals(2_000, store.load().size)
+        assertEquals(UUID(1L, 2L).toString(), store.load().first().id)
+        store.deleteSession(latest)
+        store.deleteSession("missing")
+        store.clearCompleted()
+        store.clearCompleted()
+
+        assertEquals(latest, DesktopTrafficStatsStore(file).load().single().id)
+    }
+
+    @Test
+    fun `missing file starts empty and checkpoint persists an empty history`() {
+        val file = directory.resolve("nested/history.json")
+        val store = DesktopTrafficStatsStore(file)
+
+        assertTrue(store.load().isEmpty())
+        store.checkpoint()
+
+        assertTrue(Files.exists(file))
+        assertTrue(DesktopTrafficStatsStore(file).load().isEmpty())
+    }
+
+    @Test
+    fun `finish operations clamp earlier times and reject negative bulk timestamp`() {
+        val store = DesktopTrafficStatsStore(directory.resolve("history.json"))
+        val first = store.startSession("WARP", 1_000L)
+        val second = store.startSession("FPTN", 2_000L)
+
+        assertThrows(IllegalArgumentException::class.java) { store.finishRunningSessions(-1L) }
+        store.finishSession(first, endedAt = 0L, failed = true)
+        store.finishRunningSessions(endedAt = 1_000L)
+
+        val sessions = store.load().associateBy { it.id }
+        assertEquals(1_000L, sessions.getValue(first).endedAt)
+        assertEquals(0L, sessions.getValue(first).durationMs)
+        assertEquals(DesktopSessionStatus.FAILED, sessions.getValue(first).status)
+        assertEquals(2_000L, sessions.getValue(second).endedAt)
+        assertEquals(0L, sessions.getValue(second).durationMs)
+    }
+
+    @Test
+    fun `updates and finishes ignore unknown or completed sessions but reject either negative counter`() {
+        val store = DesktopTrafficStatsStore(directory.resolve("history.json"))
+        val id = store.startSession("WARP", 1_000L)
+
+        assertThrows(IllegalArgumentException::class.java) { store.updateTraffic(id, -1L, 0L) }
+        assertThrows(IllegalArgumentException::class.java) { store.updateTraffic(id, 0L, -1L) }
+        store.updateTraffic("unknown", 1L, 2L)
+        store.finishSession("unknown", endedAt = 2_000L)
+        store.finishRunningSessions(endedAt = 2_000L)
+        store.finishRunningSessions(endedAt = 3_000L)
+        store.updateTraffic(id, 10L, 20L)
+        store.finishSession(id, endedAt = 4_000L)
+
+        assertEquals(DesktopSessionStatus.DISCONNECTED, store.load().single().status)
+        assertEquals(null, store.load().single().rxBytes)
+    }
+
+    @Test
+    fun `deleting a completed session removes it while running records stay protected`() {
+        val store = DesktopTrafficStatsStore(directory.resolve("history.json"))
+        val running = store.startSession("WARP", 1_000L)
+        val completed = store.startSession("FPTN", 2_000L)
+        store.finishSession(completed, 3_000L)
+
+        store.deleteSession(running)
+        store.deleteSession(completed)
+
+        assertEquals(listOf(running), store.load().map { it.id })
+    }
+
+    @Test
     fun `shutdown finalizes running sessions with outcome of engine cleanup`() {
         val file = directory.resolve("history.json")
         val store = DesktopTrafficStatsStore(file)
@@ -279,16 +477,44 @@ class DesktopTrafficStatsStoreTest {
                 "sessions",
                 JSONArray().put(session().put("txBytes", 10L)),
             ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("rxBytes", -1L).put("txBytes", -1L)),
+            ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("id", UUID(0xabcL, 0xdefL).toString().uppercase())),
+            ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("engineId", "WARP.")),
+            ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("startedAt", "1000")),
+            ).toString(),
+            JSONObject().put("version", 1).put(
+                "sessions",
+                JSONArray().put(session().put("durationMs", JSONObject.NULL)),
+            ).toString(),
         )
 
         documents.forEachIndexed { index, contents ->
             val file = directory.resolve("invalid-$index.json")
             Files.writeString(file, contents)
 
-            assertThrows(IOException::class.java) {
-                DesktopTrafficStatsStore(file).load()
-            }
+            assertThrows(
+                IOException::class.java,
+                { DesktopTrafficStatsStore(file).load() },
+                "invalid document $index",
+            )
         }
+
+        val tooManySessions = JSONArray()
+        repeat(MAX_STORED_SESSIONS + 1) { tooManySessions.put(JSONObject()) }
+        val oversizedHistory = directory.resolve("too-many-sessions.json")
+        Files.writeString(oversizedHistory, JSONObject().put("version", 1).put("sessions", tooManySessions).toString())
+        assertThrows(IOException::class.java) { DesktopTrafficStatsStore(oversizedHistory).load() }
     }
 
     private companion object {

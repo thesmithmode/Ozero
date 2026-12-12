@@ -24,6 +24,7 @@ internal class DesktopTrafficStatsStore(
     private val normalizedFile = file.toAbsolutePath().normalize()
     private var sessions: MutableList<DesktopTrafficSession>? = null
     private var recoveryChecked = false
+    private val interruptedSessionIds = mutableSetOf<String>()
 
     internal fun sessionRecorder(): DesktopTrafficSessionRecorder = trafficSessionRecorder
 
@@ -37,7 +38,7 @@ internal class DesktopTrafficStatsStore(
         val timestamp = now()
         current.indices.forEach { index ->
             val session = current[index]
-            if (session.status == DesktopSessionStatus.RUNNING) {
+            if (session.status == DesktopSessionStatus.RUNNING && session.id in interruptedSessionIds) {
                 current[index] = session.copy(
                     endedAt = timestamp.coerceAtLeast(session.startedAt),
                     durationMs = (timestamp - session.startedAt).coerceAtLeast(0L),
@@ -54,6 +55,7 @@ internal class DesktopTrafficStatsStore(
                 throw failure
             }
         }
+        interruptedSessionIds.clear()
         return current.toList()
     }
 
@@ -205,6 +207,7 @@ internal class DesktopTrafficStatsStore(
         ) {
             throw IOException("Desktop traffic history has duplicate entries")
         }
+        interruptedSessionIds += parsed.filter { it.status == DesktopSessionStatus.RUNNING }.map { it.id }
         return parsed.also { sessions = it }
     }
 
