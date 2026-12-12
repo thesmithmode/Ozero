@@ -218,6 +218,12 @@ def isolated(uid, descriptors):
     # Namespace handles, resolver shim, UAPI sockets and journals die with PID 1.
     command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     require(not any(Path("/run").iterdir()), "Private runtime directory is not empty")
+    # Ubuntu links /etc/resolv.conf into /run. Create the bind targets only
+    # inside this verified, empty tmpfs, never by following the host's symlink.
+    resolver_dir = Path("/run/systemd/resolve")
+    resolver_dir.mkdir(parents=True)
+    for name in ("stub-resolv.conf", "resolv.conf"):
+        (resolver_dir / name).touch(exist_ok=False)
     helper = SimpleNamespace(**runpy.run_path(deb.HELPER))
     helper.validate_installation(require_warp=True)
     helper.validate_warp_runtime()
