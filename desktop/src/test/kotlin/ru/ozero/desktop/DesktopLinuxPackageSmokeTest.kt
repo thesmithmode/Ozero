@@ -16,6 +16,37 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 
 class DesktopLinuxPackageSmokeTest {
     @Test
+    fun `installed package completes the fake helper session after logging the startup failure`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val driver = FakeInstalledHelperDriver()
+        val stages = mutableListOf<String>()
+        DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) { store ->
+            stages += "startup"
+            val startup = store.readRecent()
+            assertTrue(startup.any { "Unhandled desktop runtime failure:" in it })
+            assertTrue(startup.none { "package-smoke-secret" in it })
+            appendHelperDiagnostics(store)
+            DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
+                store,
+                driver,
+                1000,
+                Path.of("/fake/helper"),
+                warpReadinessSmoke = { log ->
+                    assertTrue(log === store)
+                    assertTrue(driver.closed)
+                    assertTrue(driver.issuedTokens.all { bytes -> bytes.all { it == 0.toByte() } })
+                    assertTrue(DesktopLinuxPackageSmoke.hasRouteValidationDiagnostic(log.readRecent()))
+                    stages += "readiness"
+                },
+            )
+            stages += "complete"
+        }
+        assertEquals(listOf("startup", "readiness", "complete"), stages)
+        assertEquals(driver.startedLeaseIds, driver.stoppedLeaseIds)
+        assertEquals(2, driver.authorizationChecks)
+    }
+
+    @Test
     fun `installed helper orchestration runs against a fake driver without launching processes`() {
         val directory = Files.createTempDirectory("ozero-helper-driver-test-")
         try {
@@ -150,6 +181,11 @@ class DesktopLinuxPackageSmokeTest {
 
     private fun helperSmokeStore(path: Path): DesktopLogStore {
         val store = DesktopLogStore(path)
+        appendHelperDiagnostics(store)
+        return store
+    }
+
+    private fun appendHelperDiagnostics(store: DesktopLogStore) {
         val requestId = "12345678-1234-1234-1234-123456789abc"
         store.append(
             DesktopLogStore.Level.ERROR,
@@ -162,7 +198,6 @@ class DesktopLinuxPackageSmokeTest {
             "Linux helper broker",
             "Route plan schema is invalid; validate_routes_request",
         )
-        return store
     }
 
     private data class SmokeFailureCase(

@@ -12,6 +12,92 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleValidationMatrixTest {
     @Test
+    fun `a reconnect rejection retains the diagnostic and never reuses the first cycle probes`() {
+        val failures = listOf(
+            DesktopEngineStartOutcome.Cancelled,
+            DesktopEngineStartOutcome.Rejected,
+            DesktopEngineStartOutcome.Failed(true, "second start failed"),
+            DesktopEngineStartOutcome.Failed(false, "second start failed", errorCode = "ROUTING_POLICY_UNVERIFIED"),
+        )
+        for (outcome in failures) {
+            for (available in listOf(false, true)) {
+                val dependencies = FakeRunDependencies()
+                val session = dependencies.session
+                session.connectOutcomes += listOf(DesktopEngineStartOutcome.Started, outcome)
+                session.helperDiagnosticAvailable = available
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    InstalledLinuxVpnLifecycleSmoke.run(dependencies)
+                }
+                assertEquals("fake diagnostic", failure.cause?.message)
+                assertTrue(failure.message.orEmpty().contains("did not complete its normal VPN connect path"))
+                assertEquals(2, session.connectCount)
+                assertEquals(1, session.disconnectCount)
+                assertEquals(1, session.awaitDisconnectCount)
+                assertEquals(2, session.directProbeCount)
+                assertEquals(listOf("ipv4", "ipv6"), session.markerRequests.map { it.second })
+                assertEquals(listOf("203.0.113.7"), session.dnsRequests)
+                assertEquals(0, session.awaitRequestsCount)
+                assertEquals(1, session.stopCount)
+                assertEquals(1, session.closeResourcesCount)
+                assertFalse(session.connected)
+            }
+        }
+    }
+
+    @Test
+    fun `reconnect faults stop at the current probe and close the second session exactly once`() {
+        val cases = listOf(
+            ReconnectFault("active VPN session", 0) { activeState = DesktopVpnController.State.STOPPED },
+            ReconnectFault("not routed through the HEV tunnel", 0) { badIpv4TunnelRoute = true },
+            ReconnectFault("IPv6 profile destination", 0) { badIpv6TunnelRoute = true },
+            ReconnectFault("marker response", 1) { badIpv4Marker = true },
+            ReconnectFault("IPv6 marker response", 2) { badIpv6Marker = true },
+            ReconnectFault("fake DNS failure", 2, dns = true) { failureAt = "dns" },
+            ReconnectFault("did not restore", 2, dns = true) { changedSnapshotWhenDisconnected = true },
+            ReconnectFault("destination remained routed", 2, dns = true) { leaveIpv4Route = true },
+            ReconnectFault("IPv6 VPN destination remained", 2, dns = true) { leaveIpv6Route = true },
+            ReconnectFault("interface remained", 2, dns = true) { leaveTunnel = true },
+            ReconnectFault("not available after VPN disconnect", 2, dns = true) { directResponseAfterDisconnect = "" },
+        )
+        for (case in cases) {
+            val dependencies = FakeRunDependencies()
+            val session = dependencies.session
+            val secondCycle = object : InstalledLinuxVpnLifecycleSmoke.LifecycleSession by session {
+                override fun connect(): DesktopEngineStartOutcome {
+                    if (session.connectCount == 1) session.apply(case.inject)
+                    return session.connect()
+                }
+            }
+            val run = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies by dependencies {
+                override fun openSession(
+                    initialNetwork: List<String>,
+                    pkexecAuthorized: Boolean,
+                ): InstalledLinuxVpnLifecycleSmoke.LifecycleSession = secondCycle
+            }
+            val failure = assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxVpnLifecycleSmoke.run(run)
+            }
+            assertTrue(failure.message.orEmpty().contains(case.message), failure.message)
+            assertEquals(2, session.connectCount, case.message)
+            assertEquals(2, session.disconnectCount, case.message)
+            assertEquals(2, session.awaitDisconnectCount, case.message)
+            assertEquals(2 + case.markers, session.markerRequests.size, case.message)
+            assertEquals(if (case.dns) 2 else 1, session.dnsRequests.size, case.message)
+            assertEquals(0, session.awaitRequestsCount, case.message)
+            assertEquals(1, session.stopCount, case.message)
+            assertEquals(1, session.closeResourcesCount, case.message)
+            assertFalse(session.connected, case.message)
+        }
+    }
+
+    private data class ReconnectFault(
+        val message: String,
+        val markers: Int,
+        val dns: Boolean = false,
+        val inject: FakeLifecycleSession.() -> Unit,
+    )
+
+    @Test
     fun `loopback namespace accepts only loopback without destination routes`() {
         InstalledLinuxVpnLifecycleSmoke.validateLoopbackOnlyNetworkNamespace(
             linksExitCode = 0,

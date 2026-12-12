@@ -7,6 +7,7 @@ import java.util.UUID
 import java.util.stream.Stream
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -19,6 +20,83 @@ import org.junit.jupiter.params.provider.MethodSource
 class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
     @TempDir
     private lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `package publishes a result only after validating both observer snapshots during rollback`() {
+        val route = "192.0.2.77/32"
+        val validRoute = "$route|5|0.0.0.0|10|NetMgmt|Alive"
+        val service = "WireGuardTunnel\$ozeroABC123456"
+        val scenarios = listOf(
+            ObserverRun("complete", listOf(validRoute), emptyList(), null),
+            ObserverRun("wrong route", listOf("198.51.100.1/32|5|0.0.0.0|10|NetMgmt|Alive"), emptyList(), "route snapshot"),
+            ObserverRun("missing route", emptyList(), emptyList(), "No active rollback route"),
+            ObserverRun("wrong service", listOf(validRoute), listOf("unrelated"), "service snapshot"),
+            ObserverRun("residual service", listOf(validRoute), listOf(service), "Tunnel service remained"),
+        )
+        for (scenario in scenarios) {
+            val base = FakeDependencies(temporaryDirectory)
+            val root = Files.createTempDirectory(temporaryDirectory, "observer-")
+            val requests = Files.createDirectory(root.resolve("requests"))
+            val responses = Files.createDirectory(root.resolve("responses"))
+            val stages = mutableListOf<String>()
+            val nonces = mutableSetOf<UUID>()
+            val dependencies = object : DesktopWindowsPackageSmoke.Dependencies by base {
+                override fun verifyWarpFailureRollback(reportStage: (String) -> Unit) {
+                    fun snapshot(operation: String, value: String, rows: List<String>): List<String> =
+                        DesktopWindowsPackageSmoke.requestObserverSnapshotAt(root, operation, listOf(value)) { stage ->
+                            reportStage(stage)
+                            if (stage.endsWith("-requested")) {
+                                val request = Files.list(requests).use { paths ->
+                                    paths.filter { file ->
+                                        val name = file.fileName.toString().removeSuffix(".request")
+                                        !Files.exists(responses.resolve("$name.response"))
+                                    }.toList().single()
+                                }
+                                val nonce = request.fileName.toString().removeSuffix(".request")
+                                Files.write(
+                                    responses.resolve("$nonce.response"),
+                                    listOf("OK|$nonce") + rows,
+                                    Charsets.US_ASCII,
+                                )
+                                check(Files.readAllLines(request) == listOf(nonce, operation, value))
+                                check(nonces.add(UUID.fromString(nonce)))
+                            }
+                        }
+
+                    check(snapshot("ROUTES", route, scenario.routes) == listOf(validRoute)) {
+                        "No active rollback route"
+                    }
+                    check(snapshot("SERVICES", service, scenario.services).isEmpty()) { "Tunnel service remained" }
+                    base.verifyWarpFailureRollback(reportStage)
+                }
+            }
+
+            val failure = runCatching { DesktopWindowsPackageSmoke.runWith(dependencies, stages::add) }.exceptionOrNull()
+            val expectedQueries = if (scenario.routes == listOf(validRoute)) 2 else 1
+            assertEquals(expectedQueries, nonces.size, scenario.name)
+            assertEquals(expectedQueries, stages.count { it.endsWith("-requested") }, scenario.name)
+            if (scenario.failure == null) {
+                assertNull(failure)
+                assertEquals(2, stages.count { it.endsWith("-result-validated") })
+                assertEquals(listOf("warp", "health", "rollback", "hev", "write"), base.completedSteps)
+                assertEquals("OZERO_WINDOWS_PACKAGE_SMOKE_OK", Files.readString(base.outputPath))
+            } else {
+                assertTrue(failure is IllegalStateException, scenario.name)
+                assertTrue(failure?.message.orEmpty().contains(scenario.failure), scenario.name)
+                assertFalse(Files.exists(base.outputPath))
+                assertEquals(listOf("warp", "health"), base.completedSteps)
+                assertFalse("package:warp-rollback-verified" in stages)
+                assertFalse("package:hev-started" in stages)
+            }
+        }
+    }
+
+    private data class ObserverRun(
+        val name: String,
+        val routes: List<String>,
+        val services: List<String>,
+        val failure: String?,
+    )
 
     @Test
     fun `successful orchestration reports each milestone and writes its marker`() {
