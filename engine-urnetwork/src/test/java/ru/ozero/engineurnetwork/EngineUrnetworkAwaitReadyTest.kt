@@ -36,6 +36,56 @@ class EngineUrnetworkAwaitReadyTest {
     )
 
     @Test
+    fun `partial tunnel states require independent readiness evidence`() = runTest {
+        val partial = listOf(
+            UrnetworkSdkBridge.RuntimeSnapshot(tunnelStarted = true),
+            UrnetworkSdkBridge.RuntimeSnapshot(connectIssued = true),
+            UrnetworkSdkBridge.RuntimeSnapshot(connectionStatus = "CONNECTING", peers = -1),
+        )
+        for (initial in partial) {
+            val terminal = listOf(
+                initial.copy(providerStateAdded = 1),
+                initial.copy(peers = 1),
+                initial.copy(connectionStatus = "ConNeCtEd"),
+                initial.copy(tunnelStarted = true, connectIssued = true),
+                initial.copy(connectionStatus = "DISCONNECTED"),
+            )
+            for ((index, snapshot) in terminal.withIndex()) {
+                val bridge = CountableBridge(fixedPeers = 10)
+                var reads = 0
+                bridge.runtimeSnapshotProvider = { if (++reads == 1) initial else snapshot }
+                val result = engine(bridge, backgroundScope, startupReadyTimeoutMs = 125L).awaitReady()
+                if (index == terminal.lastIndex) {
+                    assertIs<EnginePlugin.ReadyResult.Timeout>(result)
+                    assertEquals(3, reads)
+                } else {
+                    assertEquals(EnginePlugin.ReadyResult.Ready, result)
+                    assertEquals(2, reads)
+                }
+                assertEquals(0, bridge.peerCountCalls.get())
+                assertEquals(0, bridge.connectionStatusCalls.get())
+            }
+        }
+    }
+
+    @Test
+    fun `snapshot failure reads each legacy signal independently until one recovers`() = runTest {
+        for (recoverPeers in listOf(true, false)) {
+            val bridge = CountableBridge()
+            bridge.runtimeSnapshotProvider = { error("snapshot unavailable") }
+            bridge.peerCountProvider = {
+                if (recoverPeers && bridge.peerCountCalls.get() == 2) 1 else error("no peer data")
+            }
+            bridge.connectionStatusProvider = {
+                if (!recoverPeers && bridge.connectionStatusCalls.get() == 2) "CONNECTED" else error("no status")
+            }
+            assertEquals(EnginePlugin.ReadyResult.Ready, engine(bridge, backgroundScope).awaitReady())
+            assertEquals(2, bridge.peerCountCalls.get())
+            assertEquals(2, bridge.connectionStatusCalls.get())
+        }
+    }
+
+    @Test
     fun `awaitReady ready when peers positive`() = runTest {
         val bridge = CountableBridge(fixedPeers = 3)
         val eng = engine(bridge, backgroundScope)
