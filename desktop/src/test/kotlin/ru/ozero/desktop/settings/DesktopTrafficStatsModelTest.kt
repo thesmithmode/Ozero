@@ -86,6 +86,61 @@ class DesktopTrafficStatsModelTest {
         assertEquals("0", result.sessions.first().id)
     }
 
+    @Test
+    fun `partial counters are not measured traffic`() {
+        val partial = session("partial", "WARP", 1_000L, 500L, null)
+
+        val stats = DesktopTrafficStatsModel.build(
+            listOf(partial),
+            DesktopTrafficTimeframe.ALL,
+            nowMs = 2_000L,
+        )
+
+        assertTrue(!partial.hasTraffic)
+        assertEquals(0, stats.measuredSessionCount)
+        assertEquals(0L, stats.totalRxBytes)
+        assertEquals(0L, stats.totalTxBytes)
+        assertTrue(stats.engineSummaries.isEmpty())
+        assertTrue(stats.chartBuckets.isEmpty())
+    }
+
+    @Test
+    fun `all history chart caps at twelve hundred monthly buckets`() {
+        val monthMs = 30L * 24L * 3_600_000L
+        val sessions = (0..1_199).map { index ->
+            session(index.toString(), "WARP", index * monthMs, 1L, 0L)
+        }
+
+        val chart = DesktopTrafficStatsModel.buildChart(sessions, DesktopTrafficTimeframe.ALL, nowMs = 0L)
+
+        assertEquals(1_200, chart.first.size)
+        assertEquals(0L, chart.first.first())
+        assertEquals(1_199L * monthMs, chart.first.last())
+        val allLine = chart.second.getValue(DesktopTrafficStatsModel.ALL_ENGINES)
+        assertEquals(1_200, allLine.size)
+        assertEquals(1L, allLine.first())
+        assertEquals(1L, allLine.last())
+    }
+
+    @Test
+    fun `chart ignores sessions before the fixed timeframe begins`() {
+        val now = 2_000_000_000_000L
+        val outsidePeriod = listOf(
+            session("old", "WARP", now - 24L * 3_600_000L - 3_600_000L, 50L, 20L),
+            session("future", "WARP", now + 3_600_000L, 70L, 30L),
+        )
+
+        val chart = DesktopTrafficStatsModel.buildChart(
+            outsidePeriod,
+            DesktopTrafficTimeframe.DAY,
+            now,
+        )
+
+        assertEquals(25, chart.first.size)
+        assertEquals(Math.floorDiv(now, 3_600_000L) * 3_600_000L, chart.first.last())
+        assertEquals(0L, chart.second.getValue(DesktopTrafficStatsModel.ALL_ENGINES).sum())
+    }
+
     private fun session(id: String, engine: String, startedAt: Long, rx: Long?, tx: Long?) =
         DesktopTrafficSession(
             id = id,
