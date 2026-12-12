@@ -56,3 +56,49 @@ class WarpLabTest(unittest.TestCase):
                     return_value=SimpleNamespace(stdout=output)):
                 with self.assertRaisesRegex(RuntimeError, "identity"):
                     smoke.handshake("lab", "awg", "tun", "wanted")
+
+    def test_dns_requires_fresh_ordered_setup_for_the_active_tunnel(self):
+        setup = [["dns", smoke.CLIENT, smoke.PEER_IP], ["domain", smoke.CLIENT, "~."],
+                 ["default-route", smoke.CLIENT, "yes"]]
+        self.assertEqual(smoke.PEER_IP, smoke.active_dns(setup, setup[0][1:]))
+        for calls, state in (([], setup[0][1:]), (setup[::-1], setup[0][1:]),
+                             (setup, ["other", smoke.PEER_IP]), (setup, [smoke.CLIENT, smoke.ENDPOINT]),
+                             (setup + [["revert", smoke.CLIENT]], setup[0][1:]),
+                             (setup + [["dns", smoke.CLIENT, smoke.ENDPOINT]], setup[0][1:])):
+            with self.subTest(calls=calls, state=state), self.assertRaisesRegex(RuntimeError, "DNS"):
+                smoke.active_dns(calls, state)
+
+    def test_dns_response_requires_the_exact_fresh_a_question(self):
+        name = "a1.test"
+        query = bytes.fromhex("12340100000100000000000002613104746573740000010001")
+        answer = smoke.dns_answer(query, name)
+        self.assertEqual(bytes.fromhex("123481800001000100000000") + query[12:] +
+                         bytes.fromhex("c00c00010001000000000004c6336432"), answer)
+        for invalid in (query[:11], query[:-1], query.replace(b"a1", b"b2"),
+                        query[:-4] + bytes.fromhex("001c0001"), answer):
+            with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "DNS"):
+                smoke.dns_answer(invalid, name)
+
+    def test_traffic_probe_rejects_either_half_bypassing_warp_or_recursive_endpoint(self):
+        for devices in (["lab0"], [smoke.CLIENT, "lab0"], [smoke.CLIENT] * 3):
+            routes = ['[{"dev":"%s"}]' % device for device in devices]
+            with self.subTest(devices=devices), mock.patch.object(smoke.deb, "run_ip", side_effect=routes), \
+                    mock.patch.object(smoke.subprocess, "Popen") as start:
+                with self.assertRaisesRegex(RuntimeError, "route"):
+                    smoke.verify_traffic("client", "peer", None, smoke.PEER_IP)
+                start.assert_not_called()
+
+    def test_cleanup_rejects_unreserved_policy_changes(self):
+        with mock.patch.object(smoke.deb, "assert_interface_absent"), \
+                mock.patch.object(smoke.deb, "assert_network_state"), \
+                mock.patch.object(smoke.deb, "assert_state_absent"), \
+                mock.patch.object(smoke.deb, "network_policy_state", return_value={"-6": {"rules": []}}):
+            with self.assertRaisesRegex(RuntimeError, "Routing policy"):
+                smoke.assert_clean("client", "lease", helper, {"-6": {"rules": [{"priority": 32766}]}})
+
+    def test_client_rejects_unexpected_dns_result_before_connecting(self):
+        with mock.patch.object(smoke.socket, "getaddrinfo", return_value=[(0, 0, 0, "", (smoke.ENDPOINT, 30432))]), \
+                mock.patch.object(smoke.socket, "create_connection") as connect:
+            with self.assertRaisesRegex(RuntimeError, "DNS answer"):
+                smoke.send_probe("probe.test")
+            connect.assert_not_called()
