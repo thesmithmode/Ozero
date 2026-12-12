@@ -50,6 +50,48 @@ class SingboxRuntimeLifecycleTest {
     }
 
     @Test
+    fun `a live server requires both callback references and retains ownership while they are restored`() = runBlocking {
+        startTun()
+        val runtime = SingboxRuntime::class.java
+        val callbacks = listOf("platformInterface", "commandServerHandler").map { name ->
+            runtime.getDeclaredField(name).apply { isAccessible = true }
+        }
+        val original = callbacks.map { it.get(null) }
+        try {
+            for ((platform, handler) in listOf(false to true, true to false, false to false, true to true)) {
+                callbacks[0].set(null, original[0].takeIf { platform })
+                callbacks[1].set(null, original[1].takeIf { handler })
+                assertEquals(platform && handler, SingboxRuntime.isRunning())
+                assertFalse(SingboxRuntime.startIfIdle(context, 99, "probe", protector))
+                assertEquals(startup, CommandServer.calls)
+                assertTrue(closed.isEmpty())
+            }
+        } finally {
+            callbacks.forEachIndexed { index, field -> field.set(null, original[index]) }
+        }
+        SingboxRuntime.stop(1)
+        assertEquals(listOf(41), closed)
+        assertFalse(SingboxRuntime.isRunning())
+    }
+
+    @Test
+    fun `restart releases an existing server even when role and owner metadata are missing`() = runBlocking {
+        startTun()
+        for (field in listOf("activeRuntimeRole", "activeOwnerId")) {
+            SingboxRuntime::class.java.getDeclaredField(field).apply { isAccessible = true }.set(null, null)
+        }
+        SingboxRuntime.start(context, 7, -1, "{}", protector)
+        assertEquals(startup + listOf("closeService", "close") + startup, CommandServer.calls)
+        assertEquals(listOf(41), closed)
+        SingboxRuntime.stop(1)
+        assertTrue(SingboxRuntime.isRunning())
+        SingboxRuntime.stop(7)
+        assertFalse(SingboxRuntime.isRunning())
+        assertEquals(2, CommandServer.calls.count { it == "close" })
+        assertEquals(listOf(41), closed)
+    }
+
+    @Test
     fun `probe cannot replace the active owner and stale stops preserve its descriptor`() = runBlocking {
         startTun()
         assertTrue(SingboxRuntime.isRunning())

@@ -43,6 +43,46 @@ class SingboxBindingRecoveryTest {
     )
 
     @Test
+    fun `binding lost while reading the pid cannot publish the stale service`() = recover(async = false) { connection ->
+        every { service.processId() } answers {
+            connection.onBindingDied(component)
+            71
+        } andThen 72
+        connection.onServiceConnected(component, binder)
+    }
+
+    @Test
+    fun `binding rejected after synchronous disconnect leaves the next generation usable`() = runTest {
+        every { binder.queryLocalInterface(any()) } returns service
+        every { service.runtimeRunning() } returns true
+        every { service.stopAndWait(any(), any()) } returns true
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            val connection = secondArg<ServiceConnection>()
+            connections += connection
+            if (connections.size == 1) {
+                connection.onServiceDisconnected(component)
+                false
+            } else {
+                connection.onServiceConnected(component, binder)
+                true
+            }
+        }
+        assertEquals(
+            StartResult.Failure("bindService failed for SingboxEngineService — registered in manifest?"),
+            engine.start(config, Upstream.None),
+        )
+        verify(exactly = 0) { service.startProxyMode(any(), any(), any()) }
+        assertEquals(1, crashes)
+        assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+        connections.first().onServiceConnected(component, binder)
+        connections.first().onBindingDied(component)
+        assertEquals(1, crashes)
+        engine.stop()
+        verify(exactly = 1) { service.stopAndWait(any(), any()) }
+        verify(exactly = 1) { context.unbindService(connections.last()) }
+    }
+
+    @Test
     fun `async death registration failure releases once without waiting for bind timeout`() = recover {
         every { binder.linkToDeath(any(), 0) } throws IllegalStateException("binder gone")
         it.onServiceConnected(component, binder)
