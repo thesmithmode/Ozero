@@ -103,6 +103,57 @@ class NetworkManagerStateTest(unittest.TestCase):
                     self.assertRaises(helper.HelperError):
                 helper.active_network_manager_vpns()
 
+    def test_missing_nmcli_during_restore_reaches_broker_only_when_manager_active(self):
+        state = {"handoffConnections": [
+            {"uuid": "12345678-1234-4234-8234-123456789abc", "type": "vpn", "device": "tun0"},
+        ]}
+        output = io.StringIO()
+        broker = helper.SessionBroker(1000, 1000, -1, output)
+        with mock.patch.object(helper, "validate_installed_executable"), \
+                mock.patch.object(helper.subprocess, "run", side_effect=[
+                    FileNotFoundError("/private/path"), completed(b"active\n"),
+                    FileNotFoundError(), completed(b"inactive\n"),
+                ]) as run:
+            with self.assertRaises(helper.MissingHelperDependency) as raised:
+                helper.restore_network_manager_vpns(state)
+            broker._respond_failure(1, broker._safe_failure_message(raised.exception), raised.exception)
+            self.assertEqual([], helper.active_network_manager_vpns())
+        self.assertEqual(4, run.call_count)
+        frame = json.loads(output.getvalue())
+        self.assertEqual("DEPENDENCY_MISSING", frame["error_code"])
+        self.assertEqual({"dependency": "network-manager"}, frame["error_params"])
+        self.assertEqual("nmcli is unavailable", frame["error"])
+
+    def test_invalid_resolved_links_cannot_look_like_a_successful_dns_preflight(self):
+        for link in (
+            None, {"Domains": ["~."]}, {"Name": "", "Domains": ["~."]},
+            {"Name": "tun9", "Domains": "~."}, {"Name": "tun9", "Domains": [None]},
+            {"Name": "tun9", "Domains": [{"RouteOnly": True}]},
+            {"Name": "eth0", "Domains": ["~.", None]},
+            {"Name": "tun9", "Domains": [{"Name": ".", "RouteOnly": "true"}]},
+        ):
+            status = {"Interfaces": [{"Name": "eth0"}, link]}
+            with self.subTest(link=link):
+                with mock.patch.object(helper.subprocess, "run", return_value=completed(json.dumps(status).encode())), \
+                        mock.patch.object(helper, "describe_tunnel_device", return_value=None), \
+                        self.assertRaises(helper.ResolverInspectionError) as raised:
+                    helper.conflicting_resolved_dns_tunnel("ozero0")
+                broker = helper.SessionBroker
+                self.assertEqual(("RESOLVER_UNAVAILABLE", {}), broker._safe_error_payload(
+                    broker._safe_failure_message(raised.exception), raised.exception,
+                ))
+
+    def test_valid_idle_and_split_dns_links_allow_connection(self):
+        status = {"Interfaces": [
+            {"Name": "lo"}, {"Name": "eth0", "Domains": []},
+            {"Name": "eth1", "Domains": ["example.org", {"Name": "corp.test", "RouteOnly": True}]},
+            {"Name": "ozero0", "Domains": [{"Name": ".", "RouteOnly": True}]},
+        ]}
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(json.dumps(status).encode())), \
+                mock.patch.object(helper, "describe_tunnel_device") as describe:
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        describe.assert_not_called()
+
     def test_dns_tunnel_conflict_supports_json_text_fallback_and_fails_closed_on_bad_output(self):
         payload = {"Interfaces": [
             None,

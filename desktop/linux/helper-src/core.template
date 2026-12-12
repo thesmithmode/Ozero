@@ -1579,6 +1579,7 @@ def conflicting_resolved_dns_tunnel(interface_name):
             raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
     if result is None:
         return None
+    incomplete = False
     if result.returncode == 0:
         try:
             status = json.loads(result.stdout.decode("utf-8", "strict"))
@@ -1590,22 +1591,23 @@ def conflicting_resolved_dns_tunnel(interface_name):
         devices = []
         for link in interfaces:
             if not isinstance(link, dict):
+                incomplete = True
                 continue
             device = link.get("Name")
-            domains = link.get("Domains")
-            if not isinstance(device, str) or not isinstance(domains, list):
+            domains = link.get("Domains", [])
+            if not isinstance(device, str) or not device.strip() or not isinstance(domains, list):
+                incomplete = True
                 continue
-            if any(
-                domain == "~."
-                or (
-                    isinstance(domain, dict)
-                    and (
-                        domain.get("Name") == "~."
-                        or (domain.get("Name") == "." and domain.get("RouteOnly") is True)
-                    )
-                )
-                for domain in domains
-            ):
+            root_route = False
+            for domain in domains:
+                name = domain.get("Name") if isinstance(domain, dict) else domain
+                route_only = domain.get("RouteOnly", False) if isinstance(domain, dict) else False
+                if not isinstance(name, str) or not name.strip() or not isinstance(route_only, bool):
+                    incomplete = True
+                    continue
+                if name == "~." or (name == "." and route_only):
+                    root_route = True
+            if root_route:
                 devices.append(device)
     else:
         result = resolved_status(["status"])
@@ -1622,6 +1624,9 @@ def conflicting_resolved_dns_tunnel(interface_name):
         conflict = describe_tunnel_device("DNS", device)
         if conflict is not None:
             return conflict
+    # Report a known conflict first, but never infer a clear route from partial data.
+    if incomplete:
+        raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
     return None
 
 
@@ -1651,7 +1656,7 @@ def active_network_manager_vpns():
     except FileNotFoundError:
         if not network_manager_service_active():
             return []
-        raise MissingHelperDependency("NetworkManager is active but nmcli is unavailable") from None
+        raise MissingHelperDependency("nmcli is unavailable") from None
     except (OSError, subprocess.SubprocessError):
         raise HelperError("NetworkManager active VPNs could not be inspected") from None
     if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
