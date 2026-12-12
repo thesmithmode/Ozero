@@ -447,6 +447,7 @@ internal class LinuxHelperSessionBrokerClient(
         leaseId: String,
         payload: JSONObject,
         timeoutMillis: Long = defaultRequestTimeoutMillis,
+        onCleanupFailed: (String) -> Unit = {},
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         val leaseState = LeaseState(payload.optString("mode"))
@@ -477,7 +478,12 @@ internal class LinuxHelperSessionBrokerClient(
                         startFailure.addSuppressed(it)
                     }
             }
-            if (!cleanupFailed) leases.remove(leaseId, leaseState)
+            if (cleanupFailed) {
+                // start() cannot return a lease on failure. Preserve a retry path for its owner.
+                runCatching { onCleanupFailed(leaseId) }.onFailure(startFailure::addSuppressed)
+            } else {
+                leases.remove(leaseId, leaseState)
+            }
             synchronized(stateLock) {
                 if (!leaseState.stopped && !cleanupFailed) leaseState.exitSignal.completeExceptionally(startFailure)
             }
@@ -856,19 +862,19 @@ internal class LinuxHelperSessionBrokerClient(
                     launched.destroy()
                     if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
                         recordFailure(
-                            "Linux helper cleanup did not finish after a failed request write",
+                            "Linux helper cleanup did not finish after a broker transport failure",
                             LinuxHelperBrokerException("Linux helper cleanup is still running"),
                         )
                     }
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     recordFailure(
-                        "Linux helper cleanup was interrupted after a failed request write",
+                        "Linux helper cleanup was interrupted after a broker transport failure",
                         LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
                     )
                 } catch (terminationFailure: Throwable) {
                     recordFailure(
-                        "Linux helper could not be signaled after a failed request write",
+                        "Linux helper could not be signaled after a broker transport failure",
                         terminationFailure,
                     )
                 }
@@ -909,7 +915,12 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 readFailure
             }
-            if (!closed.get()) failBroker(brokerFailure)
+            if (!closed.get()) {
+                failBroker(brokerFailure)
+                // The failed client is discarded. A helper still reading stdin would otherwise
+                // keep its leases alive indefinitely, blocking the next connection.
+                if (readyReceived && launched.isAlive) terminateFailedBroker()
+            }
         }
     }
 
@@ -1306,7 +1317,12 @@ internal object LinuxHelperSessionBroker {
         true
     }.getOrDefault(false)
 
-    fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long = 120_000): LinuxHelperSessionLease {
+    fun start(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long = 120_000,
+        onCleanupFailed: (String) -> Unit = {},
+    ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         synchronized(recoveryLock) {
             recoverOrphanedLeases(timeoutMillis)
@@ -1314,7 +1330,7 @@ internal object LinuxHelperSessionBroker {
         }
         val active = getClient()
         return try {
-            active.start(leaseId, payload, timeoutMillis)
+            active.start(leaseId, payload, timeoutMillis, onCleanupFailed)
         } catch (failure: Throwable) {
             if (failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
                 recoveryRegistry.stopped(leaseId)
