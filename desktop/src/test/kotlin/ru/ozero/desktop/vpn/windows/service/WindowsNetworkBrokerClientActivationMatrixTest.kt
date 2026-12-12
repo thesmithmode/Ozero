@@ -329,6 +329,40 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
         assertEquals(1, pipe.closeCalls)
     }
 
+    @Test
+    fun `rejected HEV stop retains ownership until confirmation and preserves observed process status`() {
+        listOf(0, -1, Int.MAX_VALUE).forEach { status ->
+            val pipe = RecordingTransport().apply { health = { status } }
+            val replacement = RecordingTransport()
+            val available = ArrayDeque(listOf(pipe, replacement))
+            val client = WindowsNetworkBrokerClient { available.removeFirst() }
+            val request = hevRequest()
+            val handle = client.startHevSession(request)
+            try {
+                assertTrue(handle.awaitExit(5_000))
+                pipe.acceptStop = false
+                val failure = assertThrows(RouteConfigurationException::class.java) { handle.close() }
+                assertTrue(failure.cause is DefinitiveWindowsBrokerStopRejection)
+                assertEquals(0, pipe.closeCalls)
+                assertThrows(IllegalStateException::class.java) { client.healthCheck() }
+                assertEquals(status, handle.exitCodeOrNull())
+            } finally {
+                pipe.acceptStop = true
+                handle.close()
+            }
+
+            handle.close()
+            assertEquals(status, handle.onExit.toCompletableFuture().getNow(null))
+            val stops = pipe.requests.filterIsInstance<WindowsNetworkBrokerProtocol.Request.Stop>()
+            assertEquals(listOf(request.leaseId, request.leaseId), stops.map { it.leaseId })
+            assertEquals(2, stops.map { it.requestId }.distinct().size)
+            assertEquals(1, pipe.closeCalls)
+            client.healthCheck()
+            assertTrue(replacement.requests.single() is WindowsNetworkBrokerProtocol.Request.Health)
+            assertEquals(1, replacement.closeCalls)
+        }
+    }
+
     private fun plan() = RoutePlan(
         interfaceName = "ozero-policy",
         fwmark = null,
