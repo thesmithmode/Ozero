@@ -1,6 +1,7 @@
 #define _GNU_SOURCE
 #include "listener-control.h"
 #include <assert.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <netinet/in.h>
 #include <pthread.h>
@@ -22,7 +23,24 @@ static void *stop_many(void *unused) {
     return NULL;
 }
 
+static void stop_published_socket(void) {
+    int pair[2];
+    assert(socketpair(AF_UNIX, SOCK_STREAM, 0, pair) == 0);
+    assert(ozero_listener_begin());
+    assert(ozero_listener_publish(pair[0]) == 0);
+    assert(close(pair[0]) == 0);
+    char byte;
+    assert(recv(pair[1], &byte, 1, MSG_DONTWAIT) == -1);
+    assert(errno == EAGAIN || errno == EWOULDBLOCK);
+    assert(ozero_listener_stop() == 0);
+    assert(recv(pair[1], &byte, 1, MSG_DONTWAIT) == 0);
+    ozero_listener_finish();
+    assert(ozero_listener_stop() == -1);
+    assert(close(pair[1]) == 0);
+}
+
 int main(void) {
+    stop_published_socket();
     for (int i = 0; i < 100; i++) {
         int before_start = listener();
         assert(ozero_listener_publish(before_start) == -1);

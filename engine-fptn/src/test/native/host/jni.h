@@ -142,6 +142,10 @@ struct JNIEnv {
     data->bytes.assign(bytes, bytes + size);
   }
   void SetObjectArrayElement(jobjectArray array, jsize index, jbyteArray data) {
+    if (fail == "last_element" && index + 1 == array->batch.size()) {
+      pending = true;
+      return;
+    }
     array->batch.at(index) = data->bytes;
   }
   void CallVoidMethod(jobject target, std::string method) {
