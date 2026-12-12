@@ -1,0 +1,25 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.compositionLocalOf
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
+
+/** Missing screen states are remembered by the app, independently of tab visibility. */
+internal data class DesktopAppUiOverrides(
+    val settingsScrollState: ScrollState? = null,
+    val singboxSettingsScrollState: ScrollState? = null,
+    val fptnSettingsScrollState: ScrollState? = null,
+    val masterDnsSettingsScrollState: ScrollState? = null,
+    val warpSettingsScrollState: ScrollState? = null,
+    val masqueSettingsScrollState: ScrollState? = null,
+    val splitTunnelScrollState: ScrollState? = null,
+    val operaSettingsScrollState: ScrollState? = null,
+    val trafficStatsListState: LazyListState? = null,
+    val navigationState: DesktopAppNavigationState? = null,
+    val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    val initialOnboarding: Boolean = false,
+    val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
+)
+
+internal val LocalDesktopAppUiOverrides = compositionLocalOf { DesktopAppUiOverrides() }

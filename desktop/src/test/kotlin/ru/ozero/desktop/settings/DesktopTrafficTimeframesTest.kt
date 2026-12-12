@@ -70,6 +70,10 @@ class DesktopTrafficTimeframesTest {
                 scale.value = font
                 val bounds = periods.map { it.getUnclippedBoundsInRoot() }
                 val context = "width=$size font=$font bounds=$bounds"
+                if (font == 1f) {
+                    val row = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
+                    assertTrue(bounds.first().left >= row.left && bounds.last().right <= row.right, context)
+                }
                 val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
                 val uptime = onNodeWithText("Время: 00:00").getUnclippedBoundsInRoot()
                 assertTrue(chart.top >= uptime.bottom + 4.dp, context)

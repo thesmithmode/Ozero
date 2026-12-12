@@ -4,8 +4,6 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
@@ -90,7 +88,25 @@ internal class DesktopAppTestFixture(
         policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
     ) {
-        CompositionLocalProvider(LocalDesktopPolicyProbe provides policyProbe) {
+        val ui = DesktopAppUiOverrides(
+            settingsScrollState = settingsScrollState,
+            singboxSettingsScrollState = singboxSettingsScrollState,
+            fptnSettingsScrollState = fptnSettingsScrollState,
+            masterDnsSettingsScrollState = masterDnsSettingsScrollState,
+            trafficStatsListState = trafficStatsListState,
+            navigationState = navigationState,
+            backupDialogLauncher = backupDialogLauncher,
+            initialOnboarding = initialOnboarding,
+            warpRuntimeSupport = warpRuntimeSupport,
+            splitTunnelScrollState = splitTunnelScrollState,
+            operaSettingsScrollState = operaSettingsScrollState,
+            warpSettingsScrollState = warpSettingsScrollState,
+            masqueSettingsScrollState = masqueSettingsScrollState,
+        )
+        CompositionLocalProvider(
+            LocalDesktopPolicyProbe provides policyProbe,
+            LocalDesktopAppUiOverrides provides ui,
+        ) {
             Box(Modifier.size(460.dp, 800.dp)) {
                 OzeroDesktopApp(
                     connection,
@@ -103,19 +119,6 @@ internal class DesktopAppTestFixture(
                     policyRuntime,
                     routingPolicyStore,
                     logStore,
-                    settingsScrollState = settingsScrollState ?: rememberScrollState(),
-                    singboxSettingsScrollState = singboxSettingsScrollState ?: rememberScrollState(),
-                    fptnSettingsScrollState = fptnSettingsScrollState ?: rememberScrollState(),
-                    masterDnsSettingsScrollState = masterDnsSettingsScrollState ?: rememberScrollState(),
-                    trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
-                    navigationState = navigationState,
-                    backupDialogLauncher = backupDialogLauncher,
-                    initialOnboarding = initialOnboarding,
-                    warpRuntimeSupport = warpRuntimeSupport,
-                    splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
-                    operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
-                    warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
-                    masqueSettingsScrollState = masqueSettingsScrollState ?: rememberScrollState(),
                 )
             }
         }
