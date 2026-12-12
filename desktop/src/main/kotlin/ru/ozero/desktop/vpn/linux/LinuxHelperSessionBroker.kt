@@ -738,7 +738,9 @@ internal class LinuxHelperSessionBrokerClient(
                 failBroker(brokerFailure)
                 terminateFailedBroker()
             }
-            throw brokerFailure
+            // A response can fail validation before flush returns. Closing the failed
+            // helper's stdin must not replace the first protocol error with a write error.
+            throw (failure.get() as? LinuxHelperBrokerException ?: brokerFailure)
         }
         return try {
             val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
@@ -1138,10 +1140,10 @@ internal class LinuxHelperSessionBrokerClient(
             if (!failure.compareAndSet(null, cause)) return
             cause
         }
-        completeBrokerFailure(terminal, recordDiagnostic)
         runCatching {
             onBrokerFailure?.invoke(readyReceived && !cleanupCompleted)
         }
+        completeBrokerFailure(terminal, recordDiagnostic)
     }
 
     private fun completeBrokerFailure(failureCause: Throwable, recordDiagnostic: Boolean) {

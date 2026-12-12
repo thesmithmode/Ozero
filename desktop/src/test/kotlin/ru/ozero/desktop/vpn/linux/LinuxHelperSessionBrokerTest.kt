@@ -1085,6 +1085,7 @@ class LinuxHelperSessionBrokerTest {
         private val authorizationEventOverride: JSONObject? = null,
         private val readyEventOverride: JSONObject? = null,
         private val responseOverride: ((JSONObject) -> JSONObject)? = null,
+        private val awaitExitBeforeFlush: Boolean = false,
     ) : Process() {
         private val clientOutput = PipedInputStream()
         private val serverOutput = PipedOutputStream(clientOutput)
@@ -1147,6 +1148,7 @@ class LinuxHelperSessionBrokerTest {
             }
 
             override fun flush() {
+                if (awaitExitBeforeFlush) check(exited.await(5, TimeUnit.SECONDS))
                 if (requestOutputClosed.get()) throw IOException("Fake helper stdin is closed")
             }
 
