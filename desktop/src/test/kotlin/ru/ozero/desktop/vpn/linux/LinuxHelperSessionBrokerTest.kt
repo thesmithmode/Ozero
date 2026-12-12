@@ -1308,19 +1308,20 @@ class LinuxHelperSessionBrokerTest {
         }
 
         fun blockRequestWritesWithFullPipe() {
-            blockRequestWrites = true
             val initialReadCompleted = CountDownLatch(1)
+            blockedPipeOutput.write(0)
             Thread {
-                runCatching { blockedPipeInput.read() }
+                check(blockedPipeInput.read() == 0)
                 initialReadCompleted.countDown()
                 releaseBlockedPipeReader.await()
             }.apply {
                 isDaemon = true
                 start()
             }
-            blockedPipeOutput.write(0)
             check(initialReadCompleted.await(1, TimeUnit.SECONDS))
             blockedPipeOutput.write(ByteArray(1_024))
+            check(blockedPipeInput.available() == 1_024)
+            blockRequestWrites = true
         }
 
         fun awaitRequestCount(expectedCount: Int, timeoutMillis: Long): Boolean {
