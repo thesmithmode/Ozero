@@ -246,4 +246,44 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             }
         }
     }
+
+    @Test
+    fun `classifier startup must retain unfinished tunnel cleanup and block another attempt`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            var closes = 0
+            val host = UrnetworkDesktopHostAdapter(
+                Path.of("."),
+                "test",
+                tunnelFactory = UrnetworkTunnelFactory {
+                    throw UrnetworkStartupCleanupException(IllegalStateException("opening tunnel")) {
+                        if (++closes == 1) error("still busy")
+                    }
+                },
+                endpointResolver = { error("Unexpected DNS") },
+            )
+            val connection = UrnetworkDesktopConnection(host)
+            val denied = assertThrows(IllegalArgumentException::class.java) { connection.prepareEgressTarget(false) }
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertSame(denied, connection.snapshot().diagnosticFailure)
+            assertEquals(false, connection.snapshot().cleanupPending)
+            assertEquals(0, requests(process).size)
+            val failure = assertThrows(UrnetworkStartupCleanupException::class.java) {
+                connection.prepareEgressTarget(true)
+            }
+            val snapshot = connection.snapshot()
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, snapshot.state)
+            assertSame(failure, snapshot.diagnosticFailure)
+            assertEquals(true, snapshot.cleanupPending)
+            assertEquals(false, connection.startupCleanupComplete())
+            assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+            assertEquals(1, closes)
+            connection.disconnect()
+            assertEquals(2, closes)
+            assertEquals(true, connection.startupCleanupComplete())
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+        }
+    }
 }

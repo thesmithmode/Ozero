@@ -30,7 +30,7 @@ internal class UrnetworkPacketTunnelBridge(
     }
 
     @Synchronized
-    fun start(): CompletableFuture<Throwable> {
+    fun start(canReadPackets: () -> Boolean = { true }): CompletableFuture<Throwable> {
         check(!closed.get()) { "URnetwork packet bridge is already closed" }
         check(started.compareAndSet(false, true)) { "URnetwork packet bridge can only be started once" }
         check(running.compareAndSet(false, true)) { "URnetwork packet bridge is already running" }
@@ -40,7 +40,7 @@ internal class UrnetworkPacketTunnelBridge(
                     UrnetworkPacketBatchCodec.decode(batch).forEach(tunnel::writePacket)
                 }.onFailure(::fail)
             }
-            senderThread = Thread(::sendTunnelPackets, "ozero-urnetwork-packet-pump").apply {
+            senderThread = Thread({ sendTunnelPackets(canReadPackets) }, "ozero-urnetwork-packet-pump").apply {
                 isDaemon = true
                 start()
             }
@@ -94,10 +94,10 @@ internal class UrnetworkPacketTunnelBridge(
         }
     }
 
-    private fun sendTunnelPackets() {
+    private fun sendTunnelPackets(canReadPackets: () -> Boolean) {
         while (running.get()) {
             try {
-                val packet = tunnel.readPacket()
+                val packet = if (canReadPackets()) tunnel.readPacket() else null
                 if (packet == null) {
                     TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
                 } else {
