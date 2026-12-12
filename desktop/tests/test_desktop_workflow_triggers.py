@@ -490,8 +490,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('"/usr/bin/pkexec"', smoke)
         self.assertIn('if [[ "$command_status" -ne 0 ]]', step)
         self.assertIn("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK", step)
+        self.assertIn("desktop/tests/smoke_linux_deb_policy.py", step)
+        self.assertIn("OZERO_INSTALLED_LINUX_POLICY_LAB_OK", step)
+        self.assertIn("InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)", smoke)
+        self.assertIn("InstalledLinuxPolicyTunSmoke.exercise(dependencies)", smoke)
         for invariant in (
-            "requireLoopbackOnlyNetworkNamespace()",
+            "requireLoopbackOnlyNetworkNamespace(dependencies)",
             "connection.connectWithOutcome(profile)",
             "session.snapshot().diagnosticFailure",
             'reportStage("connect-failed")',
