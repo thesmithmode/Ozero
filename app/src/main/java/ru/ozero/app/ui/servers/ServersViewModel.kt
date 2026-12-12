@@ -51,10 +51,7 @@ class ServersViewModel @Inject constructor(
         val entry = state.entry ?: return
         val exit = state.exit ?: return
         viewModelScope.launch {
-            dao.upsertPair(
-                entry = entry.copy(role = "entry", pairId = exit.id),
-                exit = exit.copy(role = "exit", pairId = entry.id),
-            )
+            dao.updateSelectedPair(entry.id, exit.id, clear = false)
         }
     }
 
@@ -63,10 +60,7 @@ class ServersViewModel @Inject constructor(
         val entry = state.entry ?: return
         val exit = state.exit ?: return
         viewModelScope.launch {
-            dao.upsertPair(
-                entry = entry.copy(pairId = null),
-                exit = exit.copy(pairId = null),
-            )
+            dao.updateSelectedPair(entry.id, exit.id, clear = true)
         }
     }
 }
