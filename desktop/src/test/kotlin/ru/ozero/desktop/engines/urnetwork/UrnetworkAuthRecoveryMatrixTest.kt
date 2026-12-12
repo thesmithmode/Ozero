@@ -128,7 +128,7 @@ class UrnetworkAuthRecoveryMatrixTest {
                     userData: Pointer?,
                 ) {
                     requests += JSONObject(argsJson)
-                    if (requests.size == 1) callback.invoke(null, invalid, null)
+                    if (requests.size == 1) callback.invoke(userData, invalid, null)
                     else native.api.urnet_api_network_create(api, argsJson, callback, userData)
                 }
             }
@@ -193,11 +193,11 @@ class UrnetworkAuthRecoveryMatrixTest {
     fun `interruption before a delayed authentication callback rolls back and permits a fresh attempt`() {
         val native = FakeNative()
         val entered = CountDownLatch(1)
-        val pending = AtomicReference<AuthCallback>()
+        val pending = AtomicReference<() -> Unit>()
         val failure = AtomicReference<Throwable>()
         val api = object : UrnetworkNativeApi by native.api {
             override fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) {
-                pending.set(callback)
+                pending.set { callback.invoke(userData, LOGIN, null) }
                 entered.countDown()
             }
         }
@@ -207,7 +207,7 @@ class UrnetworkAuthRecoveryMatrixTest {
         } finally {
             worker.interrupt()
             worker.join(5_000)
-            pending.get()?.invoke(null, LOGIN, null)
+            pending.get()?.invoke()
         }
         assertFalse(worker.isAlive)
         assertTrue(failure.get() is InterruptedException)
@@ -216,6 +216,41 @@ class UrnetworkAuthRecoveryMatrixTest {
         val next = FakeNative(loginResult = LOGIN)
         start(next.api)
         assertEquals(listOf("wallet"), next.byJwts)
+    }
+
+    @Test
+    fun `late challenge after timeout cannot complete the next request or replace its signature`() {
+        val native = FakeNative(loginResult = LOGIN)
+        var staleCallback: AuthCallback? = null
+        var staleToken: Pointer? = null
+        val api = object : UrnetworkNativeApi by native.api {
+            override fun urnet_api_auth_wallet_challenge(
+                api: Long,
+                argsJson: String,
+                callback: AuthCallback,
+                userData: Pointer?,
+            ) {
+                if (staleCallback == null) {
+                    staleCallback = callback
+                    staleToken = checkNotNull(userData)
+                    return
+                }
+                assertSame(staleCallback, callback)
+                assertNotEquals(staleToken, userData)
+                callback.invoke(staleToken, null, "expired")
+                callback.invoke(userData, challenge(2), null)
+            }
+        }
+        val error = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)
+        }
+        assertEquals("URnetwork authentication timed out", error.message)
+        assertReleased(native)
+        assertTrue(native.createArgs.isEmpty())
+        start(api)
+        assertEquals(listOf("wallet"), native.byJwts)
+        assertEquals(1, native.loginArgs.size)
+        verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 2)
     }
 
     @Test

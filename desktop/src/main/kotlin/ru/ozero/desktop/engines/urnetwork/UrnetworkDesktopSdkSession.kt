@@ -37,7 +37,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
         running.get() &&
             !closed.get() &&
             packetBridge.isHealthy() &&
-            nativeApi.urnet_connect_view_controller_get_connected(connectController) != 0.toByte()
+            hasConnectedProvider(nativeApi, connectController)
 
     override fun close() {
         if (closed.get()) return
@@ -96,29 +96,29 @@ internal class UrnetworkDesktopSdkSession private constructor(
             try {
                 val bridgeFailure = packetBridgeFailure.getNow(null)
                 if (bridgeFailure != null) {
-                    exit.complete(bridgeFailure)
-                    running.set(false)
+                    failSession(bridgeFailure)
                     return
                 }
-                if (nativeApi.urnet_connect_view_controller_get_connected(connectController) == 0.toByte()) {
-                    exit.complete(IOException("URnetwork connection ended unexpectedly"))
-                    running.set(false)
+                if (!hasConnectedProvider(nativeApi, connectController)) {
+                    failSession(IOException("URnetwork connection ended unexpectedly"))
                     return
                 }
                 Thread.sleep(MONITOR_INTERVAL_MILLIS)
             } catch (interrupted: InterruptedException) {
-                if (running.get()) {
-                    exit.complete(interrupted)
-                    running.set(false)
-                }
+                failSession(interrupted)
                 Thread.currentThread().interrupt()
                 return
             } catch (failure: Throwable) {
-                exit.complete(IOException("URnetwork session monitor failed", failure))
-                running.set(false)
+                failSession(IOException("URnetwork session monitor failed", failure))
                 return
             }
         }
+    }
+
+    private fun failSession(error: Throwable) {
+        if (!running.compareAndSet(true, false)) return
+        packetBridge.stopPumping()
+        exit.complete(error)
     }
 
     private fun closeDevice(handle: Long): Result<Unit> = runCatching {
@@ -186,7 +186,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_TIMEOUT_SECONDS)
                 while (System.nanoTime() < deadline) {
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
-                    if (hasConnectedProvider(api, controller)) {
+                    if (hasConnectedProvider(api, controller, starting = true)) {
                         check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
                         providerReady.set(true)
                         return UrnetworkDesktopSdkSession(
@@ -233,12 +233,16 @@ internal class UrnetworkDesktopSdkSession private constructor(
             }
         }
 
-        private fun hasConnectedProvider(api: UrnetworkNativeApi, controller: Long): Boolean {
+        private fun hasConnectedProvider(
+            api: UrnetworkNativeApi,
+            controller: Long,
+            starting: Boolean = false,
+        ): Boolean {
             val status = UrnetworkNativeLibrary.takeString(
                 api,
                 api.urnet_connect_view_controller_get_connection_status(controller),
             )
-            check(status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
+            check(!starting || status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
             return status == "CONNECTED" && api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()
         }
 

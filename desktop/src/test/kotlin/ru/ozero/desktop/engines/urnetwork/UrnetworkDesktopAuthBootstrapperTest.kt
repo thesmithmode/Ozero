@@ -71,12 +71,12 @@ class UrnetworkDesktopAuthBootstrapperTest {
                 "urnet_api_auth_wallet_challenge" -> {
                     challenges += JSONObject(args[1] as String)
                     val result = challengeResponse(challenges.size)
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, result, null)
                     null
                 }
                 "urnet_api_auth_login" -> {
                     loginArgs += JSONObject(args[1] as String)
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, loginResult, loginError)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, loginResult, loginError)
                     null
                 }
                 "urnet_api_network_create" -> {
@@ -85,7 +85,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     val proof = create.optJSONObject("wallet_auth")
                     val replay = proof != null && loginArgs.any { proof.similar(it.optJSONObject("wallet_auth")) }
                     val result = if (replay) """{"error":{"message":"challenge already used"}}""" else guestResult
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(args[3] as Pointer?, result, null)
                     null
                 }
                 "urnet_api_set_by_jwt" -> {
