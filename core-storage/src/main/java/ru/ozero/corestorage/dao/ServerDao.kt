@@ -22,6 +22,26 @@ interface ServerDao {
         upsert(exit)
     }
 
+    @Transaction
+    suspend fun updateSelectedPair(entryId: String, exitId: String, clear: Boolean) {
+        if (entryId == exitId) return
+        val entry = findById(entryId) ?: return
+        val exit = findById(exitId) ?: return
+        if (clear) {
+            if (entry.pairId != exitId || exit.pairId != entryId) return
+            upsertPair(entry.copy(pairId = null), exit.copy(pairId = null))
+            return
+        }
+        if (entry.protocol != "vless" || exit.protocol != "vless") return
+        for (server in listOf(entry, exit)) {
+            val oldId = server.pairId ?: continue
+            if (oldId == entryId || oldId == exitId) continue
+            val old = findById(oldId) ?: continue
+            if (old.pairId == server.id) upsert(old.copy(pairId = null))
+        }
+        upsertPair(entry.copy(role = "entry", pairId = exitId), exit.copy(role = "exit", pairId = entryId))
+    }
+
     @Query("SELECT * FROM servers ORDER BY priority ASC, lastCheckedAt DESC")
     fun observeAll(): Flow<List<ServerEntity>>
 
