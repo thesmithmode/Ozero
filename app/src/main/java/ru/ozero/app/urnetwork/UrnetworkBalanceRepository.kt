@@ -69,6 +69,14 @@ class RealUrnetworkBalanceRepository(
 
     override suspend fun refresh() = refreshMutex.withLock {
         _state.value = _state.value.copy(isLoading = true)
+        try {
+            refreshBalance()
+        } finally {
+            if (_state.value.isLoading) _state.value = _state.value.copy(isLoading = false)
+        }
+    }
+
+    private suspend fun refreshBalance() {
         coroutineScope {
             val balanceDeferred = async {
                 runCatching { withTimeout(fetchTimeoutMs) { bridge.fetchSubscriptionBalance() } }

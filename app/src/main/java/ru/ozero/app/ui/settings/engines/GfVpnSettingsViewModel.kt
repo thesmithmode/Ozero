@@ -25,7 +25,10 @@ class GfVpnSettingsViewModel @Inject constructor(
 
     fun updateOptions(transform: (GfVpnOptions) -> GfVpnOptions) {
         viewModelScope.launch {
-            if (tunnelController.state.value is TunnelState.Idle) repository.updateGfVpnOptions(transform)
+            if (tunnelController.state.value !is TunnelState.Idle) return@launch
+            repository.updateGfVpnOptions { current ->
+                if (tunnelController.state.value is TunnelState.Idle) transform(current) else current
+            }
         }
     }
 }
