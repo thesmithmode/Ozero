@@ -77,11 +77,11 @@ class StartSequenceCoordinator(
 
     suspend fun run() {
         if (state.stopping.get()) return
-        val settings = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-            runCatching { deps.settingsRepository.settings.first() }.getOrNull()
-        }
+        val settings = readStartupSetting { deps.settingsRepository.settings.first() }
+        if (state.stopping.get()) return
         val effectiveSettings = settings ?: SettingsModel()
         val splitConfig = readSplitConfig(effectiveSettings.splitMode)
+        if (state.stopping.get()) return
         val trafficMode = effectiveSettings.trafficMode
         val killswitch = effectiveSettings.killswitchEnabled
         killswitchSetter(trafficMode == TrafficMode.TUN && killswitch)
@@ -123,6 +123,7 @@ class StartSequenceCoordinator(
         } else {
             autoPicks
         }
+        if (state.stopping.get()) return
         if (picks.isEmpty()) {
             val mode = if (manualEngine == null) "auto" else "manual"
             val targetForUi = resolveTargetForUi(manualEngine, effectiveSettings)
@@ -163,8 +164,8 @@ class StartSequenceCoordinator(
         notifyFailure: Boolean,
         preserveTunOnFailure: Boolean,
     ): Boolean {
-        deps.tunnelController.onProbing(activeEngineId)
         if (state.stopping.get()) return false
+        deps.tunnelController.onProbing(activeEngineId)
         if (trafficMode == TrafficMode.PROXY) {
             return runSingleProxy(activeEngineId, activeConfig, notifyFailure)
         }
@@ -319,20 +320,27 @@ class StartSequenceCoordinator(
         return tun to chain
     }
 
+    private suspend fun <T> readStartupSetting(read: suspend () -> T): T? =
+        withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
+            try {
+                read()
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+        }
+
     private suspend fun readSplitConfig(mode: SplitTunnelMode): SplitTunnelConfig {
         val allowlist = if (mode == SplitTunnelMode.ALLOWLIST) {
-            val r = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                runCatching { deps.splitTunnelRulesProvider.allowlistPackages() }.getOrNull()
-            }
+            val r = readStartupSetting { deps.splitTunnelRulesProvider.allowlistPackages() }
             if (r == null) PersistentLoggers.warn(TAG, "allowlist read timeout — fallback emptySet")
             r ?: emptySet()
         } else {
             emptySet()
         }
         val blocklist = if (mode == SplitTunnelMode.BLOCKLIST) {
-            val r = withTimeoutOrNull(SETTINGS_READ_TIMEOUT_MS) {
-                runCatching { deps.splitTunnelRulesProvider.blocklistPackages() }.getOrNull()
-            }
+            val r = readStartupSetting { deps.splitTunnelRulesProvider.blocklistPackages() }
             if (r == null) PersistentLoggers.warn(TAG, "blocklist read timeout — fallback emptySet")
             r ?: emptySet()
         } else {
@@ -388,6 +396,7 @@ class StartSequenceCoordinator(
     ): List<Pair<EngineId, EngineConfig>> {
         val candidates = mutableListOf<Pair<EngineId, EngineConfig>>()
         for (id in settings.engineAutoPriority) {
+            if (state.stopping.get()) return emptyList()
             if (id.manualStandaloneOnly) continue
             if (!engineAllowedForTrafficMode(id, trafficMode)) continue
             val config = buildEngineConfig(id, settings, trafficMode) ?: continue
@@ -406,6 +415,7 @@ class StartSequenceCoordinator(
         val accepted = mutableListOf<Pair<EngineId, EngineConfig>>()
         val protector = SocketProtector { _ -> true }
         for ((id, cfg) in candidates) {
+            if (state.stopping.get()) return emptyList()
             val plugin = deps.enginePlugins.first { it.id == id }
             val preflight = plugin.preflight()
             if (preflight == null) {
@@ -417,6 +427,7 @@ class StartSequenceCoordinator(
             val result = withTimeoutOrNull(PREFLIGHT_HARD_TIMEOUT_MS) {
                 runCatching { preflight.probe(protector) }
                     .getOrElse {
+                        if (it is CancellationException) throw it
                         EnginePreflight.Result.Fail("preflight threw: ${it.message}")
                     }
             } ?: EnginePreflight.Result.Fail("preflight hard-timeout ${PREFLIGHT_HARD_TIMEOUT_MS}ms")
