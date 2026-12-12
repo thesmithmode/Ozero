@@ -56,6 +56,7 @@ import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -100,9 +101,15 @@ internal fun DesktopTrafficStatsScreen(
                 if (liveWarpSnapshot.receivedBytes != null && liveWarpSnapshot.sentBytes != null) {
                     LiveTrafficRow(liveWarpSnapshot.receivedBytes, liveWarpSnapshot.sentBytes)
                 } else {
-                    TrafficInfoCard(
-                        "Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.",
-                    )
+                    val status = LocalDesktopSessionStatus.current
+                    val message = when {
+                        status == null -> "Текущий WARP-сеанс подключён, но runtime этой платформы " +
+                            "не предоставляет доступные счётчики трафика."
+                        liveWarpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
+                            "Проверка подключения WARP… Счётчики трафика недоступны."
+                        else -> "WARP · $status. Счётчики трафика недоступны."
+                    }
+                    TrafficInfoCard(message)
                 }
             }
         }

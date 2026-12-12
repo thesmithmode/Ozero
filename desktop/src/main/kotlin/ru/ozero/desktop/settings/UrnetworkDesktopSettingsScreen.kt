@@ -22,6 +22,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 
@@ -52,7 +53,7 @@ internal fun UrnetworkDesktopSettingsScreen(
                         "на этой системе он недоступен."
                 },
             )
-            Text("Сеанс: ${connectionLabel(connection)}")
+            Text("Сеанс: ${connectionLabel(connection, LocalDesktopSessionStatus.current)}")
             if (connection.failure != null) {
                 Text(
                     "Ошибка. Подробности смотрите в журнале.",
@@ -151,13 +152,16 @@ private fun UrnetworkSettingsCard(title: String, content: @Composable () -> Unit
     }
 }
 
-private fun connectionLabel(snapshot: UrnetworkDesktopConnection.Snapshot): String = when (snapshot.state) {
+private fun connectionLabel(
+    snapshot: UrnetworkDesktopConnection.Snapshot,
+    sessionStatus: String?,
+): String = when (snapshot.state) {
     UrnetworkDesktopConnection.State.STOPPED -> "отключён"
     UrnetworkDesktopConnection.State.STARTING -> "подключение"
     UrnetworkDesktopConnection.State.CONNECTED ->
-        "подключён, сквозной трафик не подтверждён"
+        if (sessionStatus != null) "Проверка подключения…" else "подключён, сквозной трафик не подтверждён"
     UrnetworkDesktopConnection.State.VERIFIED ->
-        "подключён, сквозной трафик подтверждён"
+        sessionStatus ?: "подключён, сквозной трафик подтверждён"
     UrnetworkDesktopConnection.State.STOPPING -> "отключение"
     UrnetworkDesktopConnection.State.FAILED -> "ошибка"
 }

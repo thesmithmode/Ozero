@@ -23,6 +23,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -47,7 +48,7 @@ fun DesktopMasterDnsSettingsScreen(
     val unsavedChanges = toml != configToml ||
         resolverText.split('\n').map(String::trim).filter(String::isNotEmpty) != resolvers
     val editingEnabled = state == DesktopVpnController.State.STOPPED && !operationPending
-    val connectionPresentation = desktopMasterDnsConnectionPresentation(state)
+    val connectionPresentation = desktopMasterDnsConnectionPresentation(state, LocalDesktopSessionStatus.current)
     Column(
         modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp),

@@ -55,6 +55,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import java.awt.Desktop
 import java.net.URI
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
@@ -622,7 +623,7 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Text3,
             )
             Text(
-                text = "Состояние: ${connection.statusLabel()}",
+                text = "Состояние: ${connection.statusLabel(LocalDesktopSessionStatus.current)}",
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text,
             )
@@ -882,18 +883,13 @@ private fun DesktopWarpRuntimeSupport.platformLabel(): String = when (platform) 
     DesktopWarpPlatform.UNSUPPORTED -> "неподдерживаемая платформа"
 }
 
-private fun DesktopWarpConnection.Snapshot.statusLabel(): String = when (state) {
+private fun DesktopWarpConnection.Snapshot.statusLabel(sessionStatus: String?): String = when (state) {
     DesktopWarpConnection.State.STOPPED -> "отключён"
     DesktopWarpConnection.State.STARTING -> "запуск"
-    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> if (peerHandshakeConfirmed) {
-        "проверка внешнего трафика…"
-    } else {
-        "проверка внешнего трафика…"
-    }
-    DesktopWarpConnection.State.VERIFIED -> if (peerHandshakeConfirmed) {
-        "подключён, handshake подтверждён"
-    } else {
-        "подключён"
+    DesktopWarpConnection.State.ACTIVE_UNVERIFIED -> "проверка внешнего трафика…"
+    DesktopWarpConnection.State.VERIFIED -> buildString {
+        append(sessionStatus ?: "подключён")
+        if (peerHandshakeConfirmed) append(", handshake подтверждён")
     }
     DesktopWarpConnection.State.STOPPING -> "остановка"
     DesktopWarpConnection.State.FAILED -> if (sessionPresent) "требуется очистка" else "ошибка подключения"

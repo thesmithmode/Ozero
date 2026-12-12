@@ -3,7 +3,6 @@ package ru.ozero.desktop
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -3604,7 +3603,7 @@ internal fun OzeroDesktopApp(
             }
             val policyResult = policyRuntime.currentPolicySession?.probeResult
             val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
-            Box(modifier = Modifier.fillMaxSize()) {
+            DesktopSessionContent(access, checkPolicy = policyProbe != null) {
                 if (selectedTab == DesktopTab.Home) {
                     OzeroDesktopBackground(
                         state = desktopHomeBackdropState(
