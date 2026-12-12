@@ -32,7 +32,7 @@ enum class BackupCategory {
 
 private fun BackupSettings.hasGeneral(): Boolean = listOfNotNull(
     ipv6Enabled, autoStart, manualEngine, engineAutoPriority, trafficMode, uiLocaleTag, appMode, fptnToken,
-    operaRegion, operaSelection, operaServerAddress,
+    operaRegion, operaSelection, operaServerAddress, operaAutoEnabled, gfVpnOptions,
 ).isNotEmpty()
 
 private fun BackupSettings.hasDns(): Boolean =
