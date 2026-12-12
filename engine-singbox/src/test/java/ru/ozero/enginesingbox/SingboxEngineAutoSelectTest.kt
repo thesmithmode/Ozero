@@ -194,6 +194,73 @@ class SingboxEngineAutoSelectTest {
     private fun awaitInit() = Thread.sleep(300)
 
     @Test
+    fun `automatic selection retries changing runtime inputs but accepts metadata edits`() =
+        kotlinx.coroutines.test.runTest {
+            val first = makeProfile(1L, 1L, "one.example", 443)
+            val second = makeProfile(2L, 1L, "two.example", 443)
+            val stable = listOf(first, second)
+            val before = listOf(
+                listOf(first),
+                stable.reversed(),
+                listOf(first.copy(protocolType = SingboxEngine.PROTOCOL_TROJAN), second),
+                listOf(first, second.copy(beanBlob = makeVlessBlob("old.example"))),
+                stable.map { it.copy(name = "Renamed", beanBlob = it.beanBlob.copyOf()) },
+            )
+            for ((index, initial) in before.withIndex()) {
+                var reads = 0
+                val dao = object : ProxyProfileDao by fakeProfileDao(emptyMap()) {
+                    override fun getAutoCandidatesFlow(limit: Int): Flow<List<ProxyProfile>> = flow {
+                        emit(if (reads++ == 0) initial else stable)
+                    }
+                }
+                val prefs = mutablePreferencesOf(
+                    selectedProfileKey to SingboxEngine.SELECTED_AUTO,
+                    dnsServersKey to emptySet<String>(),
+                )
+                val engine = SingboxEngine(
+                    context = mockk(relaxed = true),
+                    dataStore = fakeDataStore(prefs),
+                    profileDao = dao,
+                    proxyChainDao = fakeProxyChainDao(listOf(6L)),
+                )
+                val config = assertIs<EngineConfig.Singbox>(engine.buildProxyConfigAwaitingStorage(null))
+                assertEquals(if (index == before.lastIndex) 2 else 4, reads)
+                assertEquals(listOf(1L, 2L), config.autoSelectProfileIds)
+                assertTrue(config.autoSelectBeanBlobs[0].contentEquals(first.beanBlob))
+                assertTrue(config.autoSelectBeanBlobs[1].contentEquals(second.beanBlob))
+                assertTrue(config.proxyMode)
+                assertTrue(config.chainProfileIds.isEmpty())
+                assertEquals(EngineConfig.Singbox.DEFAULT_DNS_SERVERS, config.dnsServers)
+            }
+        }
+
+    @Test
+    fun `chain reorder retries snapshot and a deleted wrapper retains its new position`() =
+        kotlinx.coroutines.test.runTest {
+            val selected = makeProfile(1L, 1L, "one.example", 443)
+            val wrapper = makeProfile(2L, 1L, "two.example", 443)
+            var reads = 0
+            val chain = object : ProxyChainDao by fakeProxyChainDao() {
+                override suspend fun getAll(): List<ProxyChainStep> {
+                    val ids = if (reads++ == 0) listOf(2L, 3L) else listOf(3L, 1L, 2L)
+                    return ids.mapIndexed { index, id -> ProxyChainStep(profileId = id, userOrder = index) }
+                }
+            }
+            val engine = SingboxEngine(
+                context = mockk(relaxed = true),
+                dataStore = fakeDataStore(mutablePreferencesOf(selectedProfileKey to selected.id)),
+                profileDao = fakeProfileDao(mapOf(1L to listOf(selected, wrapper))),
+                proxyChainDao = chain,
+            )
+            val config = assertIs<EngineConfig.Singbox>(engine.buildManualConfigAwaitingStorage(null))
+            assertEquals(4, reads)
+            assertEquals(listOf(3L, 2L), config.chainProfileIds)
+            assertEquals(setOf(3L), config.missingChainProfileIds)
+            assertTrue(config.chainBeanBlobs.first().isEmpty())
+            assertTrue(config.chainBeanBlobs.last().contentEquals(wrapper.beanBlob))
+        }
+
+    @Test
     fun `first manual config reads selected profile from storage snapshot`() = kotlinx.coroutines.test.runTest {
         val selected = makeProfile(42L, 1L, "cold.example.com", 443)
         val prefs = mutablePreferencesOf(beanKey to selected.beanBlob, selectedProfileKey to selected.id)

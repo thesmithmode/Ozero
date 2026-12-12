@@ -55,6 +55,29 @@ class DefaultInterfaceMonitorRecoveryTest {
     }
 
     @Test
+    fun `independent metering and congestion changes update the same interface`() {
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val caps = mockk<NetworkCapabilities>()
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        every { caps.hasCapability(any()) } returns true
+        every { caps.hasTransport(any()) } returns false
+        every { props.interfaceName } returns physical.name
+        monitor.start(listener)
+        val callback = callbacks.single()
+        for ((metered, congested) in listOf(true to false, false to true, true to true)) {
+            every { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) } returns !metered
+            every { caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_CONGESTED) } returns !congested
+            callback.onCapabilitiesChanged(network, caps)
+            verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, metered, congested) }
+        }
+        monitor.close(listener)
+        callback.onCapabilitiesChanged(network, caps)
+        verify(exactly = 4) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+        assertTrue(tasks.isEmpty())
+    }
+
+    @Test
     fun `lost network capabilities clear the cached physical network until Android publishes a valid link`() {
         val monitor = DefaultInterfaceMonitor(connectivity)
         assertSame(network, monitor.currentPhysicalNetwork())

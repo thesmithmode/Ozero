@@ -38,6 +38,34 @@ class OperaTunBindingRollbackTest {
     }
 
     @Test
+    fun `failed readiness and unbind exceptions release the owner and permit replacement`() = runTest {
+        val connections = connectImmediately()
+        every { remote.runtimeRunning() } throws IllegalStateException("service unavailable") andThen true
+        every { context.unbindService(any()) } throws IllegalArgumentException("already unbound")
+        mockkStatic(ParcelFileDescriptor::class) {
+            val old = mockk<ParcelFileDescriptor>(relaxed = true)
+            val next = mockk<ParcelFileDescriptor>(relaxed = true)
+            every { ParcelFileDescriptor.fromFd(51) } returns old
+            every { ParcelFileDescriptor.fromFd(52) } returns next
+            assertFalse(bridge.start(51, "{}"))
+            assertFalse(bridge.isRunning())
+            verify(exactly = 1) { context.unbindService(connections.first()) }
+            verify(exactly = 1) { remote.stopAndWait(any(), any()) }
+            verify(exactly = 1) { old.close() }
+            assertTrue(bridge.start(52, "{}"))
+            assertTrue(bridge.isRunning())
+            every { binder.isBinderAlive } returns false
+            bridge.stop()
+            bridge.stop()
+            assertFalse(bridge.isRunning())
+            assertEquals(2, connections.size)
+            verify(exactly = 1) { context.unbindService(connections.last()) }
+            verify(exactly = 1) { next.close() }
+            verify(exactly = 1) { remote.stopAndWait(any(), any()) }
+        }
+    }
+
+    @Test
     fun `permission denial before binding never unbinds and descriptor failure frees the retry binding`() = runTest {
         val denied = SecurityException("permission revoked")
         every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } throws denied
