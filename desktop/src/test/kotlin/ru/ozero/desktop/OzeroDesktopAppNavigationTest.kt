@@ -25,6 +25,7 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -385,7 +386,12 @@ class OzeroDesktopAppNavigationTest {
             onNodeWithText("Подробнее").assertIsDisplayed().performClick()
             onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(setupMessage)
             onNodeWithText("Закрыть").performClick()
-            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+            settle()
+            onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
+            val openSettings = onNodeWithText("Открыть настройки движка").assertIsEnabled()
+            openSettings.performScrollTo()
+            settle()
+            openSettings.assertIsDisplayed().performClick()
             settle()
             onNodeWithText("Sing-box").assertIsDisplayed()
         }
@@ -409,7 +415,12 @@ class OzeroDesktopAppNavigationTest {
                 "Импортируйте токен FPTN и выберите сервер в настройках движка.",
             )
             onNodeWithText("Закрыть").performClick()
-            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+            settle()
+            onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
+            val openSettings = onNodeWithText("Открыть настройки движка").assertIsEnabled()
+            openSettings.performScrollTo()
+            settle()
+            openSettings.assertIsDisplayed().performClick()
             settle()
             onNodeWithText("Импортировать токен").assertIsDisplayed()
         }
@@ -512,7 +523,9 @@ class OzeroDesktopAppNavigationTest {
             assertEquals(DesktopRoutingMatchMode.ALL, original.matchMode)
             clickText("OR")
             assertEquals(original.copy(matchMode = DesktopRoutingMatchMode.ANY), policies.load().rules.single())
+            back()
             clickDock("Настройки")
+            back()
             clickDock("Туннелирование")
             onNodeWithText("${original.id}:").assertExists()
             clickText("AND")
