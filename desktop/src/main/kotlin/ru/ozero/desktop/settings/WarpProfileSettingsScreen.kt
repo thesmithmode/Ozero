@@ -59,6 +59,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
@@ -547,7 +548,9 @@ private fun WarpRuntimeCard(
                 color = OzeroDesktopPalette.Aqua,
             )
             Text(
-                text = if (runtimeSupport.canConnect) {
+                text = if (runtimeSupport.state == DesktopWarpRuntimeState.CHECKING) {
+                    runtimeSupport.connectionUnavailableReason
+                } else if (runtimeSupport.canConnect) {
                     "Новый WARP-профиль можно получить через HTTPS-источники регистрации. Конфигурация проверяется по ключу Cloudflare и маршрутам полного туннеля. Linux runtime подтверждает handshake с peer; доступ внешнего трафика проверяется отдельно."
                 } else {
                     "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. Для подключения не выполнены системные требования."
@@ -577,7 +580,7 @@ private fun WarpRuntimeCard(
                     color = OzeroDesktopPalette.Text2,
                 )
             }
-            if (!runtimeSupport.canConnect) {
+            if (runtimeSupport.state == DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY) {
                 Text(
                     text = "Что потребуется для подключения:",
                     style = MaterialTheme.typography.labelMedium,

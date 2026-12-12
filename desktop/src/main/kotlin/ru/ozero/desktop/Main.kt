@@ -126,7 +126,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
@@ -631,7 +630,7 @@ internal fun OzeroDesktopApp(
     navigationState: DesktopAppNavigationState = remember { DesktopAppNavigationState() },
     backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
     initialOnboarding: Boolean = false,
-    warpRuntimeSupport: DesktopWarpRuntimeSupport = remember { DesktopWarpSupport.current() },
+    warpRuntimeSupport: DesktopWarpRuntimeSupport = rememberDesktopWarpRuntimeSupport(),
 ) {
     val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
     val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
@@ -2373,6 +2372,7 @@ internal fun OzeroDesktopApp(
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
     }
+    val awaitingWarp = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
     val desktopEngineReadiness = DesktopEngineReadiness(
         warpSupported = warpRuntimeSupport.canConnect,
         byeDpiSupported = byeDpiCapabilities.availableForFullTunnel,
@@ -3692,9 +3692,10 @@ internal fun OzeroDesktopApp(
                                     manualEngineId = userPreferences.manualEngineId,
                                     engineAutoPriority = userPreferences.engineAutoPriority,
                                     supportedEngineIds = supportedEngineIds,
-                                    selectedEngineAvailable =
-                                    userPreferences.manualEngineId?.let(desktopEngineAvailable)
-                                        ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable),
+                                    selectedEngineAvailable = !awaitingWarp && (
+                                        userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                                            ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
+                                        ),
                                     selectedEngineSupported = userPreferences.manualEngineId
                                         ?.let(desktopEngineSupported) == true,
                                     engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
@@ -3704,7 +3705,7 @@ internal fun OzeroDesktopApp(
                                             it != activeEngineId && desktopEngineAvailable(it)
                                         } == true,
                                 ),
-                                autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled,
+                                autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
                                 showCancelConnect = autoConnectPending ||
                                     warpRegistrationInProgress ||
                                     (
