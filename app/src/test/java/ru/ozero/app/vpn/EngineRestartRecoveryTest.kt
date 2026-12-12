@@ -82,6 +82,21 @@ class EngineRestartRecoveryTest {
         val ui = transition.snapshot.copy(byedpiUiSettings = ignored.byedpiUiSettings, byedpiUseUiMode = true)
         val changedUi = ui.copy(byedpiUiSettings = ui.byedpiUiSettings.copy(splitPosition = 3))
         source.handle(Trigger(ui, changedUi))
-        assertEquals(listOf(transition.snapshot, changedUi), restarts)
+        val args = changedUi.copy(byedpiWinningArgs = "-S")
+        source.handle(Trigger(changedUi, args))
+        assertEquals(listOf(transition.snapshot, changedUi, args), restarts)
+    }
+
+    @Test
+    fun onlyFirstMatchingSnapshotIsAcceptedDuringStartup() = runTest {
+        state = TunnelState.Connecting(EngineId.GFVPN)
+        val accepted = initial.copy(manualEngine = EngineId.GFVPN)
+        val revised = accepted.copy(byedpiWinningArgs = "-S")
+        observer.handle(Trigger(initial, accepted))
+        assertTrue(restarts.isEmpty())
+        observer.handle(Trigger(initial, revised))
+        val noTarget = initial.copy(engineAutoPriority = null)
+        observer.handle(Trigger(revised, noTarget))
+        assertEquals(listOf(revised, noTarget), restarts)
     }
 }

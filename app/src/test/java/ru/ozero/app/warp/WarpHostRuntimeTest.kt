@@ -294,4 +294,21 @@ class WarpHostRuntimeTest {
         }
         assertEquals(listOf("reset:0", "stop:0", "reset:0", "stop:0"), calls.takeLast(4))
     }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun tunnelThatSurvivesBothShutdownAttemptsRequiresTermination() = runtime { api ->
+        val tasks = queueShutdownTasks()
+        assertEquals(0, api.turnOn(tun, "wg", "ini", "path"))
+        failures["off"] = 2
+        service.onDestroy()
+        mockkStatic(Process::class) {
+            every { Process.myPid() } returns 3456
+            justRun { Process.killProcess(any()) }
+            tasks.getValue("warp-runtime-cleanup")()
+            tasks.getValue("warp-runtime-watchdog")()
+            verify(exactly = 1) { Process.killProcess(3456) }
+        }
+        assertEquals(listOf("on:37", "off:0", "off:0"), calls)
+    }
 }
