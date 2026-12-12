@@ -1415,21 +1415,24 @@ internal object WindowsEgressGuard {
             )
             val enumHandle = enumHandleOut.getPointer(0L)
                 ?: throw WindowsEgressGuardException("WFP filter enumeration returned an empty handle")
-            val filtersOut = Memory(Native.POINTER_SIZE.toLong())
-            val countOut = Memory(java.lang.Integer.BYTES.toLong())
-            filtersOut.clear()
-            countOut.clear()
-            var allocated: Pointer? = null
-            try {
+            val enumeration = AutoCloseable {
+                check("FwpmFilterDestroyEnumHandle0", api.fwpm("FwpmFilterDestroyEnumHandle0", handle, enumHandle))
+            }
+            return enumeration.use {
+                val filtersOut = Memory(Native.POINTER_SIZE.toLong())
+                val countOut = Memory(java.lang.Integer.BYTES.toLong())
+                filtersOut.clear()
+                countOut.clear()
                 check(
                     "FwpmFilterEnum0",
                     api.fwpm("FwpmFilterEnum0", handle, enumHandle, 1, filtersOut, countOut),
                 )
-                allocated = filtersOut.getPointer(0L)
-                return countOut.getInt(0L) > 0
-            } finally {
-                allocated?.let(::free)
-                check("FwpmFilterDestroyEnumHandle0", api.fwpm("FwpmFilterDestroyEnumHandle0", handle, enumHandle))
+                val allocated = filtersOut.getPointer(0L)
+                try {
+                    countOut.getInt(0L) > 0
+                } finally {
+                    free(allocated)
+                }
             }
         }
 
