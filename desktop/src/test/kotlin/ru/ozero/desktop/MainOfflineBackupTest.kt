@@ -57,7 +57,10 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         val token = checkNotNull(tokenStore.load())
         val original = DesktopUserPreferences(manualEngineId = "FPTN")
         DesktopPreferencesStore().save(original)
-        val saved = DesktopUserPreferences(lastEngineId = "gfvpn", selectedServerId = desktopGfVpnServerOptions().first().id)
+        val saved = DesktopUserPreferences(
+            lastEngineId = "gfvpn",
+            selectedServerId = desktopGfVpnServerOptions().first().id,
+        )
         DesktopBackupArchive.write(source, DesktopBackupData(saved, emptyList()), password())
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             blockWrites(DesktopPaths.current.byeDpi()) {

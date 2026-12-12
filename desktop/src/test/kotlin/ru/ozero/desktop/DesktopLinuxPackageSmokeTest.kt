@@ -21,11 +21,17 @@ class DesktopLinuxPackageSmokeTest {
         try {
             val store = DesktopLogStore(directory.resolve("desktop.log"))
             val requestId = "12345678-1234-1234-1234-123456789abc"
-            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+            store.append(
+                DesktopLogStore.Level.ERROR,
+                "Linux helper broker",
                 "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
-                    "validate_session_start_payload")
-            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
-                "Route plan schema is invalid; validate_routes_request")
+                    "validate_session_start_payload",
+            )
+            store.append(
+                DesktopLogStore.Level.ERROR,
+                "Linux helper broker",
+                "Route plan schema is invalid; validate_routes_request",
+            )
             val driver = FakeInstalledHelperDriver()
 
             DesktopLinuxPackageSmoke.runInstalledHelperSessionSmoke(
@@ -82,9 +88,12 @@ class DesktopLinuxPackageSmokeTest {
         try {
             val store = DesktopLogStore(directory.resolve("desktop.log"))
             val requestId = "12345678-1234-1234-1234-123456789abc"
-            store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+            store.append(
+                DesktopLogStore.Level.ERROR,
+                "Linux helper broker",
                 "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
-                    "validate_session_start_payload PKEXEC_UID=1000")
+                    "validate_session_start_payload PKEXEC_UID=1000",
+            )
             val driver = FakeInstalledHelperDriver()
 
             val failure = runCatching {
@@ -107,7 +116,11 @@ class DesktopLinuxPackageSmokeTest {
             SmokeFailureCase("port", FakeInstalledHelperDriver(readyPort = 0)),
             SmokeFailureCase("token", FakeInstalledHelperDriver(readyTokenSize = 31)),
             SmokeFailureCase("cancel", FakeInstalledHelperDriver(cancelAccepted = false)),
-            SmokeFailureCase("request", FakeInstalledHelperDriver(invalidRequestAccepted = true), "invalid engine start"),
+            SmokeFailureCase(
+                "request",
+                FakeInstalledHelperDriver(invalidRequestAccepted = true),
+                "invalid engine start",
+            ),
         )
 
         scenarios.forEach { scenario ->
@@ -122,7 +135,10 @@ class DesktopLinuxPackageSmokeTest {
 
                 assertTrue(thrown is IllegalStateException, "${scenario.name} should fail smoke validation")
                 if (scenario.messagePart != null) {
-                    assertTrue(thrown?.message.orEmpty().contains(scenario.messagePart), "${scenario.name}: ${thrown?.message}")
+                    assertTrue(
+                        thrown?.message.orEmpty().contains(scenario.messagePart),
+                        "${scenario.name}: ${thrown?.message}",
+                    )
                 }
                 assertTrue(scenario.driver.closed, "${scenario.name} should close the driver")
                 assertTrue(scenario.driver.issuedTokens.all { token -> token.all { it == 0.toByte() } })
@@ -135,11 +151,17 @@ class DesktopLinuxPackageSmokeTest {
     private fun helperSmokeStore(path: Path): DesktopLogStore {
         val store = DesktopLogStore(path)
         val requestId = "12345678-1234-1234-1234-123456789abc"
-        store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
+        store.append(
+            DesktopLogStore.Level.ERROR,
+            "Linux helper broker",
             "Remote helper request requestId=$requestId failed: HelperError: Request mode is unsupported; " +
-                "validate_session_start_payload")
-        store.append(DesktopLogStore.Level.ERROR, "Linux helper broker",
-            "Route plan schema is invalid; validate_routes_request")
+                "validate_session_start_payload",
+        )
+        store.append(
+            DesktopLogStore.Level.ERROR,
+            "Linux helper broker",
+            "Route plan schema is invalid; validate_routes_request",
+        )
         return store
     }
 
@@ -168,7 +190,9 @@ class DesktopLinuxPackageSmokeTest {
         val rejectedLeaseIds = mutableListOf<String>()
         val stopRequests = mutableListOf<String>()
 
-        override fun stop(leaseId: String) { stopRequests += leaseId }
+        override fun stop(leaseId: String) {
+            stopRequests += leaseId
+        }
         override fun verifyUnknownStopDidNotLaunch() = Unit
         override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
             starts += 1
@@ -191,10 +215,18 @@ class DesktopLinuxPackageSmokeTest {
             if (!invalidRequestAccepted) rejectedLeaseIds += leaseId
             return if (invalidRequestAccepted) null else IllegalArgumentException("invalid payload")
         }
-        override fun startInvalidRoutesRequest() { routesRequests += 1 }
-        override fun verifyAuthorizationCleanup(uid: Long) { authorizationChecks += 1 }
-        override fun verifyPkexecCancellation(helperPath: Path, uid: Long) { authorizationChecks += 1 }
-        override fun close() { closed = true }
+        override fun startInvalidRoutesRequest() {
+            routesRequests += 1
+        }
+        override fun verifyAuthorizationCleanup(uid: Long) {
+            authorizationChecks += 1
+        }
+        override fun verifyPkexecCancellation(helperPath: Path, uid: Long) {
+            authorizationChecks += 1
+        }
+        override fun close() {
+            closed = true
+        }
     }
 
     @Test
@@ -239,8 +271,11 @@ class DesktopLinuxPackageSmokeTest {
             assertTrue(failure is IllegalStateException)
             assertEquals("Linux package smoke is available only on Linux", failure?.message)
         } finally {
-            if (previousOsName == null) System.clearProperty("os.name")
-            else System.setProperty("os.name", previousOsName)
+            if (previousOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", previousOsName)
+            }
         }
     }
 
@@ -419,7 +454,9 @@ class DesktopLinuxPackageSmokeTest {
         )
         rejectedRows.forEach { row ->
             assertFalse(
-                DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(listOf("ERROR [Linux helper broker] $row")),
+                DesktopLinuxPackageSmoke.hasInstalledHelperRequestDiagnostic(
+                    listOf("ERROR [Linux helper broker] $row"),
+                ),
                 "Unexpectedly accepted malformed diagnostic: $row",
             )
         }

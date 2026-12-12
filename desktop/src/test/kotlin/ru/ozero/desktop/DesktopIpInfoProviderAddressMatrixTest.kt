@@ -63,7 +63,11 @@ class DesktopIpInfoProviderAddressMatrixTest {
             AddressCase("rejects an IPv4 octet above 255", """{"ip":"192.0.2.256"}""", null),
             AddressCase("rejects an IPv4 address with extra octets", """{"ip":"192.0.2.1.5"}""", null),
             AddressCase("rejects a negative IPv4 octet", """{"ip":"192.0.-1.1"}""", null),
-            AddressCase("rejects a non-address IPv6 string containing only allowed characters", """{"ip":"1::2::3"}""", null),
+            AddressCase(
+                "rejects a non-address IPv6 string containing only allowed characters",
+                """{"ip":"1::2::3"}""",
+                null,
+            ),
             AddressCase(
                 "keeps a non two-letter country code absent",
                 """{"ip":"198.51.100.10","country_code":"USA"}""",

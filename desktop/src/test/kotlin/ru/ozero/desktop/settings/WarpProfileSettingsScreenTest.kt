@@ -103,7 +103,10 @@ class WarpProfileSettingsScreenTest {
                 CompositionLocalProvider(
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
                         canOpenLinks = canOpenInfoLinks,
-                        openLink = openInfoLink ?: { uri -> calls.openedInfoLinks.add(uri); Unit },
+                        openLink = openInfoLink ?: { uri ->
+                            calls.openedInfoLinks.add(uri)
+                            Unit
+                        },
                     ),
                 ) {
                     OzeroDesktopTheme {
@@ -118,19 +121,21 @@ class WarpProfileSettingsScreenTest {
                             registrationCurrent = state.current,
                             registrationTotal = state.total,
                             cooldownRemainingMs = state.cooldownMs,
-                            onGenerate = { calls.events += "generate" },
-                            onCancelGenerate = { calls.events += "cancel" },
-                            onImport = { calls.events += "import" },
-                            onConnect = { calls.events += "connect" },
-                            onDisconnect = { calls.events += "disconnect" },
-                            onCreateCopy = { calls.events += "copy" },
-                            onSelect = { calls.events += "select:$it" },
-                            onRename = { id, name -> calls.events += "rename:$id:$name" },
-                            onEdit = { draft ->
-                                calls.edits += draft
-                                calls.acceptEdit
-                            },
-                            onDelete = { calls.events += "delete:$it" },
+                            actions = WarpProfileActions(
+                                onGenerate = { calls.events += "generate" },
+                                onCancelGenerate = { calls.events += "cancel" },
+                                onImport = { calls.events += "import" },
+                                onConnect = { calls.events += "connect" },
+                                onDisconnect = { calls.events += "disconnect" },
+                                onCreateCopy = { calls.events += "copy" },
+                                onSelect = { calls.events += "select:$it" },
+                                onRename = { id, name -> calls.events += "rename:$id:$name" },
+                                onEdit = { draft ->
+                                    calls.edits += draft
+                                    calls.acceptEdit
+                                },
+                                onDelete = { calls.events += "delete:$it" },
+                            ),
                         )
                     }
                 }
@@ -383,16 +388,18 @@ class WarpProfileSettingsScreenTest {
                         registrationCurrent = 0,
                         registrationTotal = 0,
                         cooldownRemainingMs = 0L,
-                        onGenerate = {},
-                        onCancelGenerate = {},
-                        onImport = {},
-                        onConnect = {},
-                        onDisconnect = {},
-                        onCreateCopy = {},
-                        onSelect = {},
-                        onRename = { _, _ -> },
-                        onEdit = { false },
-                        onDelete = {},
+                        actions = WarpProfileActions(
+                            onGenerate = {},
+                            onCancelGenerate = {},
+                            onImport = {},
+                            onConnect = {},
+                            onDisconnect = {},
+                            onCreateCopy = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onEdit = { false },
+                            onDelete = {},
+                        ),
                     )
                 }
             }
@@ -544,7 +551,10 @@ class WarpProfileSettingsScreenTest {
         render(
             State(emptyList(), null, stopped),
             calls,
-            openInfoLink = { openAttempts++; error("browser launch failed: $it") },
+            openInfoLink = {
+                openAttempts++
+                error("browser launch failed: $it")
+            },
         )
 
         click("Информация о WARP")
@@ -619,10 +629,13 @@ class WarpProfileSettingsScreenTest {
         waitForIdle()
         with(calls.edits.single()) {
             assertEquals("a", slotId)
-            assertEquals(fields.values.toList(), listOf(
-                name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
-                jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
-            ))
+            assertEquals(
+                fields.values.toList(),
+                listOf(
+                    name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
+                    jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
+                ),
+            )
         }
     }
 }

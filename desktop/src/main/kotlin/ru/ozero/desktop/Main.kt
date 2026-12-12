@@ -185,6 +185,10 @@ import ru.ozero.desktop.settings.dueDesktopSubscriptions
 import ru.ozero.desktop.settings.updateDesktopSubscriptionSource
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
+import ru.ozero.desktop.settings.SingboxSubscriptionActions
+import ru.ozero.desktop.settings.SingboxSubscriptionSelection
+import ru.ozero.desktop.settings.SingboxSubscriptionState
+import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.desktopGfVpnServerOptions
 import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
@@ -1197,8 +1201,9 @@ internal fun OzeroDesktopApp(
                         runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
                     }
                     val selectedId = latestPreferences.selectedServerId
-                        ?.takeIf { latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                            it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+                        ?.takeIf {
+                            latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                                it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
                         }
                         ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
                     if (selectedId != null &&
@@ -1251,8 +1256,9 @@ internal fun OzeroDesktopApp(
                         runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
                     }
                     val selectedId = latestPreferences.selectedServerId
-                        ?.takeIf { latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                            it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+                        ?.takeIf {
+                            latestPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                                it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
                         }
                         ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
                     val selectedWasRefreshed = selectedId != null &&
@@ -4010,43 +4016,49 @@ internal fun OzeroDesktopApp(
                                 importError = singboxImportError,
                                 preferencesError = profileSaveError,
                                 connectionSnapshot = connectionSnapshot,
-                                subscriptions = subscriptionGroups,
-                                subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
-                                refreshingSubscriptionId = refreshingSubscriptionId,
-                                subscriptionError = subscriptionError,
-                                anotherSessionActive = warpSessionBusy ||
-                                    byeDpiOperationPending ||
-                                    byeDpiState != DesktopVpnController.State.STOPPED ||
-                                    fptnSnapshot.operationPending ||
-                                    fptnSnapshot.state != DesktopVpnController.State.STOPPED,
-                                onAddSubscription = addSubscription,
-                                onEditSubscription = editSubscription,
-                                onRefreshSubscription = { id -> refreshSubscription(id, null) },
-                                onRefreshAllSubscriptions = refreshAllSubscriptions,
-                                onRemoveSubscription = removeSubscription,
-                                onMoveSubscription = moveSubscription,
-                                onAllowInsecureTlsRetry = allowInsecureTlsRetry,
-                                onDisableInsecureTls = disableInsecureTls,
-                                onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
-                                selectedSubscriptionProfileId = selectedSubscriptionProfileId,
-                                chainProfileIds = userPreferences.singboxChainProfileIds,
-                                onChainProfileToggle = { profileId, enabled ->
-                                    val ids = if (enabled) {
-                                        (userPreferences.singboxChainProfileIds + profileId).distinct()
-                                    } else {
-                                        userPreferences.singboxChainProfileIds.filterNot { it == profileId }
-                                    }
-                                    val updated = userPreferences.copy(singboxChainProfileIds = ids)
-                                    runCatching { preferencesStore.save(updated) }
-                                        .onSuccess {
-                                            userPreferences = updated
-                                            profileSaveError = null
+                                subscriptionState = SingboxSubscriptionState(
+                                    subscriptions = subscriptionGroups,
+                                    subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
+                                    refreshingSubscriptionId = refreshingSubscriptionId,
+                                    subscriptionError = subscriptionError,
+                                    anotherSessionActive = warpSessionBusy ||
+                                        byeDpiOperationPending ||
+                                        byeDpiState != DesktopVpnController.State.STOPPED ||
+                                        fptnSnapshot.operationPending ||
+                                        fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+                                ),
+                                subscriptionActions = SingboxSubscriptionActions(
+                                    onAddSubscription = addSubscription,
+                                    onEditSubscription = editSubscription,
+                                    onRefreshSubscription = { id -> refreshSubscription(id, null) },
+                                    onRefreshAllSubscriptions = refreshAllSubscriptions,
+                                    onRemoveSubscription = removeSubscription,
+                                    onMoveSubscription = moveSubscription,
+                                    onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+                                    onDisableInsecureTls = disableInsecureTls,
+                                    onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+                                ),
+                                selection = SingboxSubscriptionSelection(
+                                    selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+                                    chainProfileIds = userPreferences.singboxChainProfileIds,
+                                    onChainProfileToggle = { profileId, enabled ->
+                                        val ids = if (enabled) {
+                                            (userPreferences.singboxChainProfileIds + profileId).distinct()
+                                        } else {
+                                            userPreferences.singboxChainProfileIds.filterNot { it == profileId }
                                         }
-                                        .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
-                                },
-                                sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
-                                onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
-                                onSelectSubscriptionProfile = selectSubscriptionProfile,
+                                        val updated = userPreferences.copy(singboxChainProfileIds = ids)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess {
+                                                userPreferences = updated
+                                                profileSaveError = null
+                                            }
+                                            .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
+                                    },
+                                    sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+                                    onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
+                                    onSelectSubscriptionProfile = selectSubscriptionProfile,
+                                ),
                                 onSelectImportedProfile = { importedProfile ->
                                     profile = importedProfile
                                     profileError = null
@@ -4127,40 +4139,43 @@ internal fun OzeroDesktopApp(
                                 registrationCurrent = warpRegistrationCurrent,
                                 registrationTotal = warpRegistrationTotal,
                                 cooldownRemainingMs = warpCooldownRemainingMs,
-                                onGenerate = generateWarpProfile,
-                                onCancelGenerate = cancelWarpProfileGeneration,
-                                onImport = importWarpProfile,
-                                onConnect = {
-                                    startDesktopEngine(DesktopEngineOption.WARP.name).whenComplete { result, failure ->
-                                        SwingUtilities.invokeLater {
-                                            warpConnectionSnapshot = warpConnection.snapshot()
-                                            warpProfileError = when {
-                                                failure != null ->
-                                                    failure.message
-                                                        ?: "Не удалось безопасно подключить WARP."
-                                                result is DesktopEngineStartOutcome.Started -> null
-                                                result == DesktopEngineStartOutcome.Cancelled -> null
-                                                result is DesktopEngineStartOutcome.Failed -> result.message
-                                                result == DesktopEngineStartOutcome.Rejected ->
-                                                    "Другое переключение уже выполняется."
-                                                else -> "Не удалось подключить WARP."
+                                actions = WarpProfileActions(
+                                    onGenerate = generateWarpProfile,
+                                    onCancelGenerate = cancelWarpProfileGeneration,
+                                    onImport = importWarpProfile,
+                                    onConnect = {
+                                        val attempt = startDesktopEngine(DesktopEngineOption.WARP.name)
+                                        attempt.whenComplete { result, failure ->
+                                            SwingUtilities.invokeLater {
+                                                warpConnectionSnapshot = warpConnection.snapshot()
+                                                warpProfileError = when {
+                                                    failure != null ->
+                                                        failure.message
+                                                            ?: "Не удалось безопасно подключить WARP."
+                                                    result is DesktopEngineStartOutcome.Started -> null
+                                                    result == DesktopEngineStartOutcome.Cancelled -> null
+                                                    result is DesktopEngineStartOutcome.Failed -> result.message
+                                                    result == DesktopEngineStartOutcome.Rejected ->
+                                                        "Другое переключение уже выполняется."
+                                                    else -> "Не удалось подключить WARP."
+                                                }
                                             }
                                         }
-                                    }
-                                },
-                                onDisconnect = {
-                                    cancelDesktopIpMetadataLookup()
-                                    if (proxyConnectionSnapshot.engineId == "warp") {
-                                        policyRuntime.disconnect()
-                                    } else {
-                                        warpConnection.disconnect()
-                                    }
-                                },
-                                onCreateCopy = createWarpProfileCopy,
-                                onSelect = saveWarpProfileSelection,
-                                onRename = renameWarpProfile,
-                                onEdit = editWarpProfile,
-                                onDelete = deleteWarpProfile,
+                                    },
+                                    onDisconnect = {
+                                        cancelDesktopIpMetadataLookup()
+                                        if (proxyConnectionSnapshot.engineId == "warp") {
+                                            policyRuntime.disconnect()
+                                        } else {
+                                            warpConnection.disconnect()
+                                        }
+                                    },
+                                    onCreateCopy = createWarpProfileCopy,
+                                    onSelect = saveWarpProfileSelection,
+                                    onRename = renameWarpProfile,
+                                    onEdit = editWarpProfile,
+                                    onDelete = deleteWarpProfile,
+                                ),
                             )
                         } else if (settingsDestination == SettingsDestination.AutoMode) {
                             DesktopAutoModeSettingsScreen(
@@ -4170,7 +4185,8 @@ internal fun OzeroDesktopApp(
                                 urNetworkTermsAccepted = userPreferences.urNetworkTermsAccepted,
                                 onEnableUrNetworkAuto = if (
                                     desktopEngineSupported(DesktopEngineOption.URNETWORK.name) &&
-                                    !autoConnectPending && activeEngineId == null
+                                    !autoConnectPending &&
+                                    activeEngineId == null
                                 ) {
                                     {
                                         val priority = userPreferences.engineAutoPriority

@@ -16,8 +16,11 @@ class InstalledLinuxSmokePlatformGuardTest {
             assertInstanceOf(IllegalStateException::class.java, failure)
             assertEquals("Installed Linux VPN smoke is available only on Linux", failure?.message)
         } finally {
-            if (previousOsName == null) System.clearProperty("os.name")
-            else System.setProperty("os.name", previousOsName)
+            if (previousOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", previousOsName)
+            }
         }
     }
 }

@@ -85,7 +85,7 @@ class DesktopAppSubscriptionRemovalTest {
         preferencesStore.save(
             DesktopUserPreferences(
                 appMode = DesktopAppMode.EXPERT,
-                    lastEngineId = "singbox",
+                lastEngineId = "singbox",
                 manualEngineId = "SINGBOX",
                 selectedServerId = "sb-${profile.id}",
             ),

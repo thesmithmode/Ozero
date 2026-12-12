@@ -117,5 +117,4 @@ class DesktopAppRoutingPolicySaveFailureTest {
         runOnIdle { scrollState.dispatchRawDelta(scrollState.maxValue.toFloat()) }
         mainClock.advanceTimeBy(100)
     }
-
 }

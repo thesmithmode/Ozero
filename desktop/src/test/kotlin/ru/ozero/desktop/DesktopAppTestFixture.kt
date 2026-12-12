@@ -129,9 +129,17 @@ internal class DesktopAppTestFixture(
 }
 
 internal fun windowsWarpSupport(serviceAvailable: Boolean): DesktopWarpRuntimeSupport {
-    val missing = if (serviceAvailable) emptyList() else listOf("The privileged Windows VPN service is not installed or unavailable")
+    val missing = if (serviceAvailable) {
+        emptyList()
+    } else {
+        listOf("The privileged Windows VPN service is not installed or unavailable")
+    }
     return DesktopWarpRuntimeSupport(
-        state = if (serviceAvailable) DesktopWarpRuntimeState.CONNECT_READY else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+        state = if (serviceAvailable) {
+            DesktopWarpRuntimeState.CONNECT_READY
+        } else {
+            DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY
+        },
         platform = DesktopWarpPlatform.WINDOWS_X64,
         missingRequirements = missing,
         connectionUnavailableReason = missing.joinToString("; "),
