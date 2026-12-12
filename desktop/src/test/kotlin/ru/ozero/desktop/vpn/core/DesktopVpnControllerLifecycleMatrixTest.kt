@@ -8,6 +8,9 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedProvider
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
@@ -177,18 +180,78 @@ class DesktopVpnControllerLifecycleMatrixTest {
         assertEquals(1, events.count { it == "route-close" })
     }
 
+    @ParameterizedTest(name = "verified={0}, HEV retries={1}, route retries={2}, stale signal={3}")
+    @MethodSource("reconnectCases")
+    fun `replacement admission waits for successful teardown and ignores late exit from the old generation`(
+        verified: Boolean,
+        processRetries: Int,
+        routeRetries: Int,
+        exceptional: Boolean,
+    ) {
+        val events = mutableListOf<String>()
+        val fixture = fixture(
+            events,
+            processCount = 2,
+            processCloseFailures = processRetries,
+            routeCloseFailures = routeRetries,
+        )
+        val controller = fixture.controller
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.connect())
+        if (verified) assertTrue(controller.markVerified())
+        repeat(processRetries + routeRetries) { attempt ->
+            val failure = assertThrows(IllegalStateException::class.java) { fixture.connect() }
+            assertSame(controller.failure, failure.cause)
+            assertEquals(DesktopVpnController.State.FAILED, controller.state)
+            assertFalse(controller.markVerified())
+            assertEquals(1, fixture.engineStarts())
+            assertEquals(1, fixture.processStarts())
+            assertEquals(1, fixture.routeActivations())
+            assertEquals(1, fixture.proxyCloseAttempts())
+            assertEquals((attempt + 1 - processRetries).coerceAtLeast(0), events.count { it == "route-close" })
+        }
+
+        assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, fixture.connect())
+        assertEquals(2, fixture.engineStarts())
+        assertEquals(2, fixture.processStarts())
+        assertEquals(2, fixture.routeActivations())
+        assertEquals(processRetries + 1, fixture.processCloseAttempts())
+        assertEquals(routeRetries + 1, events.count { it == "route-close" })
+        assertTrue(controller.markVerified())
+        if (exceptional) fixture.processExit.completeExceptionally(IOException("old process"))
+        else fixture.processExit.complete(23)
+        assertEquals(DesktopVpnController.State.VERIFIED, controller.state)
+        assertEquals(null, controller.failure)
+        assertEquals(DesktopVpnController.State.STOPPED, controller.stop())
+        assertEquals(2, fixture.proxyCloseAttempts())
+        assertEquals(processRetries + 2, fixture.processCloseAttempts())
+        assertEquals(routeRetries + 2, events.count { it == "route-close" })
+    }
+
+    companion object {
+        @JvmStatic
+        fun reconnectCases() = listOf(false, true).flatMap { verified ->
+            (0..2).flatMap { process ->
+                (0..2).flatMap { route ->
+                    listOf(false, true).map { exceptional -> Arguments.of(verified, process, route, exceptional) }
+                }
+            }
+        }
+    }
+
     private fun fixture(
         events: MutableList<String>,
         engineFailure: Throwable? = null,
         processInitiallyAlive: Boolean = true,
         processCloseFailures: Int = 0,
         processCount: Int = 1,
+        routeCloseFailures: Int = 0,
         engineExitsBeforeRouteActivation: Boolean = false,
         engineExitsDuringRouteActivation: Boolean = false,
     ): Fixture {
         val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
         var routeActivations = 0
+        var routeCloseAttempts = 0
         val engineExit = if (engineExitsBeforeRouteActivation || engineExitsDuringRouteActivation) {
             CompletableFuture<Int>()
         } else {
@@ -204,7 +267,10 @@ class DesktopVpnControllerLifecycleMatrixTest {
                             IllegalStateException("engine exited during route activation"),
                         )
                     }
-                    return AutoCloseable { events += "route-close" }
+                    return AutoCloseable {
+                        events += "route-close"
+                        if (++routeCloseAttempts <= routeCloseFailures) throw IOException("route cleanup pending")
+                    }
                 }
             },
             runtimeIdentityProvider = ::runtimeIdentity,

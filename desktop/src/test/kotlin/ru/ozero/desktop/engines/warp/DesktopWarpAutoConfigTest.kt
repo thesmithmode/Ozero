@@ -1,7 +1,12 @@
 package ru.ozero.desktop.engines.warp
 
 import kotlinx.coroutines.test.runTest
+import org.json.JSONObject
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.Arguments
+import org.junit.jupiter.params.provider.MethodSource
+import org.junit.jupiter.params.provider.ValueSource
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -233,6 +238,81 @@ class DesktopWarpAutoConfigTest {
             DesktopWarpAutoConfig.requestBodyFor("https://mirror.example/api/warp")
                 .contains("\"deviceType\":\"computer\""),
         )
+    }
+
+    @ParameterizedTest(name = "envelope={0}, rejected peer={1}, accepted peer={2}")
+    @MethodSource("mirrorCases")
+    fun `registration falls back across range boundaries and activates cooldown only after validation`(
+        envelope: String,
+        rejected: String,
+        accepted: String,
+    ) = runTest {
+        fun response(host: String): String {
+            val ini = validConf.replace(DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_HOST, host)
+            val root = JSONObject().put("success", true)
+            val content = JSONObject().put("amQuick", "missing").put("wgQuick", "")
+            root.put("content", content)
+            when (envelope) {
+                "amQuick", "wgQuick" -> content.put(envelope, "header\n$ini")
+                "configBase64" -> content.put(envelope, Base64.getEncoder().encodeToString(ini.toByteArray()))
+                "nested" -> root.put("data", JSONObject()).put("configs", JSONObject().put("profile", ini))
+                else -> root.put(envelope, ini)
+            }
+            return root.toString()
+        }
+
+        val transport = FakeTransport(responses = listOf(rejected, accepted).map { Result.success(response(it)) })
+        val mirrors = listOf("https://first.example/api/warp", "https://second.example:443/api/generate")
+        var now = 100L
+        val registration = DesktopWarpAutoConfig(transport, mirrors, concurrency = 1, nowMs = { now })
+        val progress = mutableListOf<String>()
+
+        val selected = registration.register(progress::add).getOrThrow()
+
+        assertEquals("$accepted:4500", selected.profile.config.peerEndpoint)
+        assertEquals(listOf("1/2", "2/2"), progress)
+        assertEquals(mirrors, transport.calls.map { it.url })
+        assertEquals(mirrors.map { DesktopWarpAutoConfig.requestBodyFor(it) }, transport.calls.map { it.body })
+        now--
+        assertEquals(DesktopWarpAutoConfig.COOLDOWN_MS, registration.remainingCooldownMs())
+        assertTrue(registration.register().isFailure)
+        assertEquals(2, transport.calls.size)
+        now = 100L + DesktopWarpAutoConfig.COOLDOWN_MS
+        assertEquals(0L, registration.remainingCooldownMs())
+    }
+
+    @ParameterizedTest
+    @ValueSource(
+        strings = [
+            "https:///api/warp", "https://mirror.example/api/warp?", "https://mirror.example/api/warp#",
+            "https://mirror.example:444/api/warp", "https://@mirror.example/api/generate",
+            "https://mirror.example/api/%77arp", "https://mirror.example/api/warp/../warp",
+            "https://bad host.example/api/warp",
+        ],
+    )
+    fun `one invalid registration endpoint rejects the entire mirror set before any calls`(url: String) {
+        val transport = FakeTransport(Result.success(validConf))
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpAutoConfig(transport, listOf("https://valid.example/api/warp", url))
+        }
+        assertTrue(transport.calls.isEmpty())
+    }
+
+    companion object {
+        @JvmStatic
+        fun mirrorCases() = listOf(
+            "amQuick", "wgQuick", "configBase64", "nested", "data", "config", "wireguard", "conf",
+        ).flatMap { envelope ->
+            mapOf(
+                "162.159.191.255" to "162.159.192.1",
+                "162.159.196.1" to "162.159.195.254",
+                "188.114.95.255" to "188.114.96.1",
+                "188.114.100.1" to "188.114.99.254",
+                "162.158.192.1" to "162.159.193.1",
+                "188.115.96.1" to "188.114.98.1",
+                "a.b.c.example" to "162.159.194.1",
+            ).map { (bad, good) -> Arguments.of(envelope, bad, good) }
+        }
     }
 
     private fun auto(transport: DesktopWarpRegistrationTransport) = DesktopWarpAutoConfig(
