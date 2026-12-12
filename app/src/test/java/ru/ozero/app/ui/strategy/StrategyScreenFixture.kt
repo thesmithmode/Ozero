@@ -31,21 +31,21 @@ abstract class StrategyScreenFixture {
     protected val model = mockk<StrategyTestViewModel>(relaxUnitFun = true)
     protected var backCount = 0
 
-    private fun bindModel() {
-        every { model.isRunning } returns running
-        every { model.strategies } returns results
-        every { model.domainLists } returns domains
-        every { model.savedStrategies } returns saved
-        every { model.evolutionState } returns evolution
-        every { model.runSummary } returns summary
-        every { model.errorMessage } returns error
-        every { model.settings } returns options
-        every { model.usageHistory } returns history
-        every { model.currentNetworkId } returns network
-        every { model.onSettingsChange(any()) } answers { options.value = firstArg() }
-        every { model.onErrorDismiss() } answers { error.value = null }
-        every { model.onStart() } answers { running.value = true }
-        every { model.onStop() } answers { running.value = false }
+    protected fun bindModel(target: StrategyTestViewModel = model) {
+        every { target.isRunning } returns running
+        every { target.strategies } returns results
+        every { target.domainLists } returns domains
+        every { target.savedStrategies } returns saved
+        every { target.evolutionState } returns evolution
+        every { target.runSummary } returns summary
+        every { target.errorMessage } returns error
+        every { target.settings } returns options
+        every { target.usageHistory } returns history
+        every { target.currentNetworkId } returns network
+        every { target.onSettingsChange(any()) } answers { options.value = firstArg() }
+        every { target.onErrorDismiss() } answers { error.value = null }
+        every { target.onStart() } answers { running.value = true }
+        every { target.onStop() } answers { running.value = false }
     }
 
     protected fun render(): StateRestorationTester {
