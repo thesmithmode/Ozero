@@ -75,26 +75,33 @@ class GfVpnEngineSessionTest {
         }
         runtime = GfVpnRuntime(context)
         engine = GfVpnEngine(context)
-        remote = Messenger(Handler(Looper.getMainLooper()) { request ->
-            requests += request.what
-            replies = request.replyTo
-            if (respond && request.what !in listOf(GfVpnProcessService.ABORT, GfVpnProcessService.CAPTCHA_DISMISS)) {
-                replies.send(Message.obtain(null, GfVpnProcessService.RESULT).apply {
-                    data = Bundle().apply {
-                        putInt("requestId", request.arg1)
-                        putBoolean("ok", request.what != rejected)
-                        putString("error", "rejected")
-                        putInt("port", sessionPort)
-                        putString("username", "user")
-                        putString("password", "pass")
-                        putLong("latencyMs", latency)
-                        putLong("bytesIn", 400)
-                        putLong("bytesOut", 250)
-                    }
-                })
-            }
-            true
-        })
+        remote = Messenger(
+            Handler(Looper.getMainLooper()) { request ->
+                requests += request.what
+                replies = request.replyTo
+                if (
+                    respond &&
+                    request.what !in listOf(GfVpnProcessService.ABORT, GfVpnProcessService.CAPTCHA_DISMISS)
+                ) {
+                    replies.send(
+                        Message.obtain(null, GfVpnProcessService.RESULT).apply {
+                            data = Bundle().apply {
+                                putInt("requestId", request.arg1)
+                                putBoolean("ok", request.what != rejected)
+                                putString("error", "rejected")
+                                putInt("port", sessionPort)
+                                putString("username", "user")
+                                putString("password", "pass")
+                                putLong("latencyMs", latency)
+                                putLong("bytesIn", 400)
+                                putLong("bytesOut", 250)
+                            }
+                        },
+                    )
+                }
+                true
+            },
+        )
     }
 
     @After
@@ -263,12 +270,14 @@ class GfVpnEngineSessionTest {
             main.idle()
             assertTrue(pending.cancel(true))
             main.idle()
-            replies.send(Message.obtain(null, GfVpnProcessService.RESULT).apply {
-                data = Bundle().apply {
-                    putInt("requestId", 2)
-                    putBoolean("ok", true)
-                }
-            })
+            replies.send(
+                Message.obtain(null, GfVpnProcessService.RESULT).apply {
+                    data = Bundle().apply {
+                        putInt("requestId", 2)
+                        putBoolean("ok", true)
+                    }
+                },
+            )
             main.idle()
             assertTrue(pending.isCancelled)
             assertEquals(index + 1, unbinds)
@@ -444,9 +453,10 @@ class GfVpnEngineSessionTest {
         val notify = GfVpnEngine::class.java.getDeclaredMethod(
             "notifyChanged", GfVpnRuntime::class.java, kotlin.coroutines.Continuation::class.java,
         ).apply { isAccessible = true }
-        suspend fun deliver(owner: GfVpnRuntime) = kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Unit> {
-            notify.invoke(engine, owner, it)
-        }
+        suspend fun deliver(owner: GfVpnRuntime) =
+            kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn<Unit> {
+                notify.invoke(engine, owner, it)
+            }
         val old = GfVpnRuntime(context)
         deliver(old)
         old.close()
@@ -481,9 +491,11 @@ class GfVpnEngineSessionTest {
     }
 
     private fun challenge(url: String?) {
-        replies.send(Message.obtain(null, GfVpnProcessService.CAPTCHA_EVENT).apply {
-            data = Bundle().apply { putString("url", url) }
-        })
+        replies.send(
+            Message.obtain(null, GfVpnProcessService.CAPTCHA_EVENT).apply {
+                data = Bundle().apply { putString("url", url) }
+            },
+        )
         main.idle()
     }
 

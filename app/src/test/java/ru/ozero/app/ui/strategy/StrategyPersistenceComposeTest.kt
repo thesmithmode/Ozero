@@ -46,6 +46,7 @@ import ru.ozero.commonvpn.TunnelController
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class StrategyPersistenceComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
     @get:Rule val folder = TemporaryFolder()
 
     private val storageScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)

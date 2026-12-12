@@ -175,7 +175,10 @@ class SingboxProbeBinderTest {
         every { process.startProxyModeIfIdle(any(), any(), any()) } throws IllegalStateException()
         probe(count = 2)
         assertEquals(listOf(1L, 2L), completed)
-        assertEquals(List(2) { SingboxProbeService.LATENCY_FAILED to SingboxProbeService.PROBE_ERROR_FAILED }, results.toList())
+        assertEquals(
+            List(2) { SingboxProbeService.LATENCY_FAILED to SingboxProbeService.PROBE_ERROR_FAILED },
+            results.toList()
+        )
         verify(exactly = 3) { context.unbindService(any()) }
         verify(exactly = 3) { binder.unlinkToDeath(any(), 0) }
         verify(exactly = 0) { process.stopAndWait(any(), any()) }

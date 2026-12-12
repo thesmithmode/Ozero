@@ -14,39 +14,40 @@ class EvolutionEngineScoringTest {
     lateinit var temp: File
 
     @Test
-    fun `partial HTTP results contribute latency and score while transport failures count only against score`() = runTest {
-        val probe = object : SocksProbeClient {
-            override suspend fun probe(site: String): ProbeResult = when (site) {
-                "success" -> ProbeResult(site, true, 100)
-                "headers" -> ProbeResult(site, false, 200, responseCode = 100)
-                "body" -> ProbeResult(site, false, 300, responseCode = 599, actualLength = 1)
-                "outside" -> ProbeResult(site, false, 9999, responseCode = 600)
-                "missing" -> ProbeResult(site, false, 9999)
-                else -> throw IOException("offline")
+    fun `partial HTTP results contribute latency and score while transport failures count only against score`() =
+        runTest {
+            val probe = object : SocksProbeClient {
+                override suspend fun probe(site: String): ProbeResult = when (site) {
+                    "success" -> ProbeResult(site, true, 100)
+                    "headers" -> ProbeResult(site, false, 200, responseCode = 100)
+                    "body" -> ProbeResult(site, false, 300, responseCode = 599, actualLength = 1)
+                    "outside" -> ProbeResult(site, false, 9999, responseCode = 600)
+                    "missing" -> ProbeResult(site, false, 9999)
+                    else -> throw IOException("offline")
+                }
             }
+            val pool = GenePool(listOf("-K"))
+            val engine = EvolutionEngine(
+                byeDpiEngine = AlwaysSucceedEngine(),
+                probeFactory = { _, _ -> probe },
+                evolver = StrategyEvolver(pool),
+                pool = pool,
+                sites = listOf("success", "headers", "body", "outside", "missing", "offline"),
+                settings = EvolutionEngine.EvolutionSettings(
+                    populationSize = 1,
+                    maxGenerations = 1,
+                    successRateExponent = 1.0,
+                    latencyClampMs = 1000.0,
+                ),
+            )
+            val results = mutableListOf<EvolutionEngine.GenerationResult>()
+
+            engine.evolve(listOf("-K"), results::add)
+
+            val result = results.single()
+            assertEquals(1.0 / 6, result.bestSuccessRate)
+            assertEquals((1.0 + 0.3 + 0.6) / 6 * 0.8, result.bestFitness, 1e-10)
         }
-        val pool = GenePool(listOf("-K"))
-        val engine = EvolutionEngine(
-            byeDpiEngine = AlwaysSucceedEngine(),
-            probeFactory = { _, _ -> probe },
-            evolver = StrategyEvolver(pool),
-            pool = pool,
-            sites = listOf("success", "headers", "body", "outside", "missing", "offline"),
-            settings = EvolutionEngine.EvolutionSettings(
-                populationSize = 1,
-                maxGenerations = 1,
-                successRateExponent = 1.0,
-                latencyClampMs = 1000.0,
-            ),
-        )
-        val results = mutableListOf<EvolutionEngine.GenerationResult>()
-
-        engine.evolve(listOf("-K"), results::add)
-
-        val result = results.single()
-        assertEquals(1.0 / 6, result.bestSuccessRate)
-        assertEquals((1.0 + 0.3 + 0.6) / 6 * 0.8, result.bestFitness, 1e-10)
-    }
 
     @Test
     fun `empty seeds skip launch and notifications while repeated commands share evaluations`() = runTest {
@@ -133,7 +134,11 @@ class EvolutionEngineScoringTest {
 
             assertEquals(seed, best.toCommand())
             assertEquals((0..6).toList(), results.map { it.stagnationCount })
-            assertTrue(results.all { result -> result.population.size == 4 && result.population.any { it.first == best } })
+            assertTrue(
+                results.all { result ->
+                    result.population.size == 4 && result.population.any { it.first == best }
+                },
+            )
             assertTrue(memory.hasData())
         }
     }
