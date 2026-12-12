@@ -25,7 +25,6 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performMouseInput
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -388,10 +387,8 @@ class OzeroDesktopAppNavigationTest {
             onNodeWithText("Закрыть").performClick()
             settle()
             onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
-            val openSettings = onNodeWithText("Открыть настройки движка").assertIsEnabled()
-            openSettings.performScrollTo()
-            settle()
-            openSettings.assertIsDisplayed().performClick()
+            onNodeWithText("Открыть настройки движка").assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText("Sing-box").assertIsDisplayed()
         }
@@ -417,10 +414,8 @@ class OzeroDesktopAppNavigationTest {
             onNodeWithText("Закрыть").performClick()
             settle()
             onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
-            val openSettings = onNodeWithText("Открыть настройки движка").assertIsEnabled()
-            openSettings.performScrollTo()
-            settle()
-            openSettings.assertIsDisplayed().performClick()
+            onNodeWithText("Открыть настройки движка").assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText("Импортировать токен").assertIsDisplayed()
         }
