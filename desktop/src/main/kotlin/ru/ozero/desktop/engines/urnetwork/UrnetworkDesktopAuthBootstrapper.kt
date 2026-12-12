@@ -48,9 +48,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             check(api != 0L) { "URnetwork authentication API is unavailable" }
             val clientJwt = try {
                 val identity = DeviceIdentity.loadOrCreate(storageDirectory.resolve(IDENTITY_FILE))
-                val message = requestWalletChallenge(api, identity.walletAddress)
-                val walletAuth = identity.walletAuth(message)
-                val byJwt = authenticateNetwork(api, walletAuth)
+                val byJwt = authenticateNetwork(api, identity)
                 nativeApi.urnet_api_set_by_jwt(api, byJwt)
                 acquireClientJwt(api)
             } finally {
@@ -99,16 +97,32 @@ internal class UrnetworkDesktopAuthBootstrapper(
             ?: throw IllegalStateException("URnetwork wallet challenge returned no message")
     }
 
-    /** Same order as Android: per-device wallet network first, then a guest network when wallet auth fails. */
-    private fun authenticateNetwork(api: Long, walletAuth: JSONObject): String = try {
-        authenticateWalletNetwork(api, walletAuth)
-    } catch (walletFailure: IllegalStateException) {
+    private fun authenticateNetwork(api: Long, identity: DeviceIdentity): String {
+        val loginMessage = requestWalletChallenge(api, identity.walletAddress)
+        val loginProof = identity.walletAuth(loginMessage)
         try {
-            createGuestNetwork(api)
-        } catch (guestFailure: IllegalStateException) {
-            guestFailure.addSuppressed(walletFailure)
-            throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
+            loginWallet(api, loginProof)?.let { return it }
+        } catch (failure: IllegalStateException) {
+            return retryAsGuest(api, failure)
         }
+
+        // Login consumes its challenge even for an unbound wallet. A challenge failure
+        // must stop here before either wallet signup or the legacy guest fallback.
+        val createMessage = requestWalletChallenge(api, identity.walletAddress)
+        check(createMessage != loginMessage) { "URnetwork wallet challenge was already used" }
+        val createProof = identity.walletAuth(createMessage)
+        return try {
+            createWalletNetwork(api, createProof)
+        } catch (failure: IllegalStateException) {
+            retryAsGuest(api, failure)
+        }
+    }
+
+    private fun retryAsGuest(api: Long, walletFailure: IllegalStateException): String = try {
+        createGuestNetwork(api)
+    } catch (guestFailure: IllegalStateException) {
+        guestFailure.addSuppressed(walletFailure)
+        throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
     }
 
     private fun createGuestNetwork(api: Long): String {
@@ -127,7 +141,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             ?: throw IllegalStateException("URnetwork guest network returned no credential")
     }
 
-    private fun authenticateWalletNetwork(api: Long, walletAuth: JSONObject): String {
+    private fun loginWallet(api: Long, walletAuth: JSONObject): String? {
         val loginResult = callAuth { callback ->
             nativeApi.urnet_api_auth_login(
                 api,
@@ -140,7 +154,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
         login.optJSONObject("error")?.let { throw IllegalStateException("URnetwork wallet sign-in was rejected") }
         login.optJSONObject("network")?.optString("by_jwt")?.takeIf(String::isNotBlank)?.let { return it }
         check(login.has("wallet_auth")) { "URnetwork wallet sign-in did not return a network credential" }
+        return null
+    }
 
+    private fun createWalletNetwork(api: Long, walletAuth: JSONObject): String {
         val createResult = callAuth { callback ->
             nativeApi.urnet_api_network_create(
                 api,
