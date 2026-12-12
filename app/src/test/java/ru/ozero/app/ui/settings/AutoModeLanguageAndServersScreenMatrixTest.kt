@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
@@ -13,10 +14,13 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
+import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import io.mockk.coVerify
 import io.mockk.every
 import io.mockk.mockk
 import io.mockk.verify
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
 import org.junit.Rule
@@ -31,6 +35,7 @@ import ru.ozero.app.ui.servers.ServersTestTags
 import ru.ozero.app.ui.servers.ServersUiState
 import ru.ozero.app.ui.servers.ServersViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.corestorage.dao.ServerDao
 import ru.ozero.corestorage.entity.ServerEntity
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.SettingsModel
@@ -186,6 +191,71 @@ class AutoModeLanguageAndServersScreenMatrixTest {
         verify(exactly = 1) { viewModel.onSavePair() }
         verify(exactly = 1) { viewModel.onClearPair() }
         assertEquals(1, backCount)
+    }
+
+    @Test
+    @Config(qualifiers = "w540dp-h900dp-mdpi")
+    fun pairPreviewAndActionsFollowProtocolChangesRemovalAndReselection() {
+        val first = server("first", "DE")
+        val second = server("second", "NL")
+        val replacement = server("alternative", "FI")
+        val rows = MutableStateFlow(listOf(first, second, replacement))
+        val dao = mockk<ServerDao>(relaxed = true)
+        every { dao.observeAll() } returns rows
+        val model = composeRule.runOnUiThread { ServersViewModel(dao) }
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val save = composeRule.onNodeWithTag(ServersTestTags.SAVE)
+        val clear = composeRule.onNodeWithTag(ServersTestTags.CLEAR)
+        val unset = composeRule.onNodeWithText(context.getString(R.string.servers_preview_unset))
+        fun select(entry: Boolean, id: String) {
+            val menu = if (entry) ServersTestTags.ENTRY_DROPDOWN else ServersTestTags.EXIT_DROPDOWN
+            val prefix = if (entry) ServersTestTags.ENTRY_OPTION_PREFIX else ServersTestTags.EXIT_OPTION_PREFIX
+            composeRule.onNodeWithTag(menu).performClick()
+            composeRule.onNodeWithTag(prefix + id).performClick()
+            composeRule.onNodeWithTag(prefix + id).assertDoesNotExist()
+        }
+        fun unavailable() {
+            unset.assertExists()
+            save.assertIsNotEnabled()
+            clear.assertIsNotEnabled()
+        }
+        fun preview(exit: ServerEntity) = composeRule.onNodeWithText(
+            context.getString(R.string.servers_preview_format, first.country, first.protocol, exit.country, exit.protocol),
+        )
+        try {
+            composeRule.setContent { OzeroTheme { ServersScreen(onBack = {}, viewModel = model) } }
+            select(true, first.id)
+            unavailable()
+            select(false, first.id)
+            unavailable()
+            select(false, second.id)
+            preview(second).assertIsDisplayed()
+            save.assertIsEnabled()
+            clear.assertIsEnabled()
+            composeRule.runOnIdle { rows.value = listOf(first, second.copy(protocol = "other"), replacement) }
+            unavailable()
+            preview(second).assertDoesNotExist()
+            composeRule.runOnIdle { rows.value = listOf(first.copy(protocol = "other"), second, replacement) }
+            unavailable()
+            composeRule.runOnIdle { rows.value = listOf(first, replacement) }
+            unavailable()
+            coVerify(exactly = 0) { dao.updateSelectedPair(any(), any(), any()) }
+            select(false, replacement.id)
+            preview(replacement).assertIsDisplayed()
+            save.performClick()
+            coVerify(exactly = 1) { dao.updateSelectedPair(first.id, replacement.id, clear = false) }
+            composeRule.runOnIdle { rows.value = emptyList() }
+            composeRule.onNodeWithTag(ServersTestTags.EMPTY).assertExists()
+            save.assertDoesNotExist()
+            clear.assertDoesNotExist()
+            composeRule.runOnIdle { rows.value = listOf(replacement, first) }
+            preview(replacement).assertIsDisplayed()
+            clear.performClick()
+            coVerify(exactly = 1) { dao.updateSelectedPair(first.id, replacement.id, clear = true) }
+            coVerify(exactly = 2) { dao.updateSelectedPair(any(), any(), any()) }
+        } finally {
+            model.viewModelScope.cancel()
+        }
     }
 
     private fun server(id: String, country: String): ServerEntity = ServerEntity(
