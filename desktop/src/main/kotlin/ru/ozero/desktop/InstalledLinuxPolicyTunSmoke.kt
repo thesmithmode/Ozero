@@ -6,6 +6,7 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.net.Proxy
 import java.net.Socket
 import java.nio.file.Files
@@ -19,6 +20,7 @@ import ru.ozero.desktop.engines.singbox.SingboxPolicyTunConfig
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.DnsMessage
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 /** Only for the private two-namespace Debian package lab. Never runs as part of normal connection startup. */
@@ -133,6 +135,8 @@ internal object InstalledLinuxPolicyTunSmoke {
     internal fun requireUnavailable(request: () -> String) {
         try {
             request()
+        } catch (failure: ProtocolException) {
+            throw IllegalStateException("Received an incomplete response after upstream shutdown", failure)
         } catch (_: IOException) {
             return
         }
@@ -150,15 +154,18 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     internal fun parseFakeIp(reply: ByteArray): String {
-        val query = InstalledDnsProbe.query.drop(2)
-        check(reply.size >= query.size + 16 && reply.take(2) == query.take(2))
-        check(reply[2].toInt() and 0x82 == 0x80 && reply[3].toInt() and 15 == 0)
-        check(reply.slice(4..7) == listOf<Byte>(0, 1, 0, 1))
-        check(reply.drop(12).take(query.size - 12) == query.drop(12))
-        val answer = reply.drop(query.size)
-        check(answer.take(6) == listOf<Byte>(-64, 12, 0, 1, 0, 1) && answer.slice(10..11) == listOf<Byte>(0, 4))
-        val address = answer.slice(12..15).toByteArray()
+        val query = InstalledDnsProbe.query
+        val id = ((query[2].toInt() and 0xff) shl 8) or (query[3].toInt() and 0xff)
+        val addresses = try {
+            DnsMessage.addresses(reply, DOMAIN, expectedType = 1, expectedId = id)
+        } catch (failure: IllegalArgumentException) {
+            throw IllegalStateException("Invalid policy DNS reply", failure)
+        }
+        check(reply[6] == 0.toByte() && reply[7] == 1.toByte() && addresses.size == 1) {
+            "Expected one policy DNS answer"
+        }
+        val address = addresses.single().address
         check(address[0] == 198.toByte() && address[1].toInt() in 18..19) { "DNS bypassed policy FakeIP" }
-        return InetAddress.getByAddress(address).hostAddress
+        return addresses.single().hostAddress
     }
 }

@@ -162,7 +162,7 @@ internal object DesktopLinuxPackageSmoke {
         warpReadinessSmoke: (DesktopLogStore) -> Unit = ::verifyWarpBrokerReadinessTimeoutFinishesConnect,
     ) {
         reportPhase("installed-helper-client-ready")
-        try {
+        driver.use {
             val unknownLeaseId = newLeaseId()
             driver.stop(unknownLeaseId)
             driver.stop(unknownLeaseId)
@@ -233,8 +233,6 @@ internal object DesktopLinuxPackageSmoke {
             driver.verifyAuthorizationCleanup(uid)
             driver.verifyPkexecCancellation(helperPath, uid)
             reportPhase("installed-pkexec-cancellation-cleanup-complete")
-        } finally {
-            driver.close()
         }
         warpReadinessSmoke(store)
     }
