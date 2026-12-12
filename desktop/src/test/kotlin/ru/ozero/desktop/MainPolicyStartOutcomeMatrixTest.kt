@@ -155,7 +155,13 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         assertEquals(DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target."), failure)
         assertEquals(1, target.closeCount.get())
         target.close()
-        assertEquals(DesktopEngineStartOutcome.Rejected, start(runtime).outcome())
+        assertEquals(2, target.closeCount.get())
+
+        val replacement = DesktopPolicyRuntimeTestTarget("warp", 25002, events)
+        val rejected = start(runtime, targets = listOf(replacement)).outcome()
+        assertEquals(DesktopEngineStartOutcome.Rejected, rejected)
+        assertEquals(1, replacement.closeCount.get())
+        assertNull(runtime.currentPolicySession)
     }
 
     @ParameterizedTest
