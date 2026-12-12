@@ -193,6 +193,10 @@ func (r *relay) handle(client net.Conn) {
 		_ = writeSocksReply(client, 1, nil)
 		return
 	}
+	relayStreams(client, outbound)
+}
+
+func relayStreams(client, outbound net.Conn) {
 	defer outbound.Close()
 	_ = client.SetDeadline(time.Time{})
 	bound, ok := outbound.LocalAddr().(*net.TCPAddr)
@@ -356,6 +360,11 @@ func (r *relay) dialTelegram(remote *net.TCPAddr) (net.Conn, error) {
 		},
 	}
 	connection, err := dialer.DialContext(ctx, "tcp4", remote)
+	return r.finishDial(ctx, id, connection, err)
+}
+
+// Register before checking cancellation so shutdown cannot miss a completed dial.
+func (r *relay) finishDial(ctx context.Context, id uint64, connection net.Conn, err error) (net.Conn, error) {
 	if err == nil {
 		r.addConnection(connection)
 		if err = ctx.Err(); err == nil {
