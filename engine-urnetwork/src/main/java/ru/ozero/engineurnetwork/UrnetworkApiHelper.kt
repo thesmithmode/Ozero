@@ -2,6 +2,7 @@ package ru.ozero.engineurnetwork
 
 import com.bringyour.sdk.DeviceLocal
 import com.bringyour.sdk.Sdk
+import kotlinx.coroutines.CancellableContinuation
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.enginescore.PersistentLoggers
@@ -25,7 +26,7 @@ internal class UrnetworkApiHelper(
                 val resumed = AtomicBoolean(false)
                 runCatching {
                     api.getAccountPoints { result, err ->
-                        if (!resumed.compareAndSet(false, true)) return@getAccountPoints
+                        if (!cont.acceptReply(device, resumed)) return@getAccountPoints
                         if (err != null || result == null) {
                             PersistentLoggers.warn(TAG, "getAccountPoints err=${err?.message}")
                             cont.resume(null)
@@ -80,7 +81,7 @@ internal class UrnetworkApiHelper(
                 val resumed = AtomicBoolean(false)
                 runCatching {
                     api.getNetworkReliability { result, err ->
-                        if (!resumed.compareAndSet(false, true)) return@getNetworkReliability
+                        if (!cont.acceptReply(device, resumed)) return@getNetworkReliability
                         if (err != null || result == null) {
                             PersistentLoggers.warn(TAG, "getNetworkReliability err=${err?.message}")
                             cont.resume(null)
@@ -110,7 +111,7 @@ internal class UrnetworkApiHelper(
                 val resumed = AtomicBoolean(false)
                 runCatching {
                     api.getNetworkReferralCode { result, err ->
-                        if (!resumed.compareAndSet(false, true)) return@getNetworkReferralCode
+                        if (!cont.acceptReply(device, resumed)) return@getNetworkReferralCode
                         if (err != null || result == null) {
                             PersistentLoggers.warn(TAG, "getNetworkReferralCode err=${err?.message}")
                             cont.resume(null)
@@ -126,6 +127,13 @@ internal class UrnetworkApiHelper(
                 }
             }
         }
+    }
+
+    private fun <T> CancellableContinuation<T?>.acceptReply(device: DeviceLocal, resumed: AtomicBoolean): Boolean {
+        if (!resumed.compareAndSet(false, true) || !isActive) return false
+        if (running.get() && deviceRef.get() === device) return true
+        resume(null)
+        return false
     }
 
     private companion object {
