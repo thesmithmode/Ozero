@@ -3523,8 +3523,18 @@ internal fun OzeroDesktopApp(
                                 "Очистите текущий сеанс перед повтором."
                         result is DesktopAutoConnectCoordinator.Result.Connected -> null
                         result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
-                        result is DesktopAutoConnectCoordinator.Result.Exhausted ->
-                            "Не удалось подключиться: ${result.lastFailure}"
+                        result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
+                            val message = "Не удалось подключиться: ${result.lastFailure}"
+                            val alternative = DesktopEngineOption.URNETWORK.name
+                            if (manualEngineId == null && alternative in priority &&
+                                desktopEngineSupported(alternative) && !userPreferences.urNetworkTermsAccepted
+                            ) {
+                                "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
+                                    "и ознакомьтесь с условиями."
+                            } else {
+                                message
+                            }
+                        }
                         result is DesktopAutoConnectCoordinator.Result.Blocked ->
                             result.message
                         result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
