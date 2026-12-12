@@ -133,4 +133,41 @@ class NavigationAndEndpointComponentsMatrixTest {
             as android.content.ClipboardManager
         assertEquals("127.0.0.1:1080", clipboard.primaryClip?.getItemAt(0)?.text)
     }
+
+    @Test
+    fun endpointReplacementCopiesOnlyTheCurrentPortAndHidesDuringReconnect() {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val clipboard = app.getSystemService(android.content.Context.CLIPBOARD_SERVICE)
+            as android.content.ClipboardManager
+        val tunnel = mutableStateOf<TunnelState>(TunnelState.Connected(EngineId.WARP, 1))
+        composeRule.setContent {
+            OzeroTheme { ProxyEndpointCard(TrafficMode.PROXY, tunnel.value, null) }
+        }
+
+        fun copy(port: Int) {
+            composeRule.onNodeWithText(app.getString(R.string.main_proxy_endpoint_port, port)).assertIsDisplayed()
+            composeRule.onNodeWithText(app.getString(R.string.main_proxy_endpoint_copy)).performClick()
+            composeRule.runOnIdle {
+                assertEquals("127.0.0.1:$port", clipboard.primaryClip?.getItemAt(0)?.text.toString())
+            }
+        }
+
+        copy(1)
+        composeRule.runOnIdle { tunnel.value = TunnelState.Connected(EngineId.OPERA, 65535) }
+        composeRule.onNodeWithText(app.getString(R.string.main_proxy_endpoint_port, 1)).assertDoesNotExist()
+        copy(65535)
+        for (next in listOf(
+            TunnelState.Disconnecting,
+            TunnelState.Probing(),
+            TunnelState.Connecting(EngineId.OPERA),
+            TunnelState.Failed(EngineId.OPERA, "offline"),
+            TunnelState.Connected(EngineId.OPERA, -1),
+        )) {
+            composeRule.runOnIdle { tunnel.value = next }
+            composeRule.onNodeWithTag(MainScreenTestTags.PROXY_ENDPOINT_CARD).assertDoesNotExist()
+            composeRule.onNodeWithText(app.getString(R.string.main_proxy_endpoint_copy)).assertDoesNotExist()
+        }
+        composeRule.runOnIdle { tunnel.value = TunnelState.Connected(EngineId.OPERA, 8080) }
+        copy(8080)
+    }
 }
