@@ -1,6 +1,7 @@
 #include "jnienv/jnienv.h"
 #include "censorship_strategy.h"
 #include "wrappers/utils/utils.h"
+#include "wrappers/wrapper_websocket_client/wrapper_websocket_client.h"
 
 extern "C" std::chrono::steady_clock::time_point __real__ZNSt6chrono3_V212steady_clock3nowEv();
 extern "C" std::chrono::steady_clock::time_point __wrap__ZNSt6chrono3_V212steady_clock3nowEv() {
@@ -116,6 +117,16 @@ void testHttp() {
     assert(env.locals == 0);
   }
   env.fail.clear();
+  // A JNI allocation can fail even for an empty response field. The next
+  // request must still be able to construct an independent response.
+  for (auto response : {api::Response{204, "", ""}, api::Response{200, "data", ""}}) {
+    api::response = response;
+    env.fail = "string:";
+    assert(!HTTP(Get)(&env, nullptr, handle, &path, 8));
+    assert(!env.locals && !env.borrowed);
+    env.fail.clear();
+    expectResponse(HTTP(Get)(&env, nullptr, handle, &path, 8), response.code, response.body, "");
+  }
   HTTP(Destroy)(&env, nullptr, handle);
   HTTP(Destroy)(&env, nullptr, 0);
   expectResponse(HTTP(Get)(&env, nullptr, 0, &path, 1), 400, "{}", "Object is empty");
@@ -137,6 +148,10 @@ void testSni() {
   auto before = api::downloads;
   assert(!check() && api::downloads == before);
   api::handshake = true;
+  api::fail_after_handshake = true;
+  assert(!check() && !env.borrowed && api::downloads == before);
+  api::fail_after_handshake = false;
+  api::fail_constructor = false;
   api::response = {404, "", "missing"};
   assert(!check());
   api::response = {200, "data", ""};
@@ -209,17 +224,20 @@ void testCallbacks() {
   env.fail.clear();
   receive({nullptr, std::make_shared<Packet>()});
   assert(env.globals == 1 && env.messages == 0);
-  env.fail = "array";
-  receive(packets);
-  env.fail = "bytes";
-  receive(packets);
-  assert(env.messages == 0 && env.clears == 1);
+  for (auto fault : {"array", "bytes", "second_bytes"}) {
+    env.fail = fault;
+    env.byte_requests = 0;
+    auto clears = env.clears;
+    receive(packets);
+    assert(!env.messages && !env.pending && !env.locals && env.clears == clears + 1);
+  }
+  auto clears = env.clears;
   env.fail = "callback";
   receive(packets);
   callbacks.on_socket_opened_callback(42);
   callbacks.on_connected_callback();
   callbacks.on_connected_callback();
-  assert(env.opens == 1 && env.socket_fd == 42 && env.clears == 4 && !env.pending);
+  assert(env.opens == 1 && env.socket_fd == 42 && env.clears == clears + 3 && !env.pending);
   assert(env.messages == 1 && env.received == Batch({{0, -1}, {2, 3}}));
   env.fail.clear();
   receive({second});
@@ -396,6 +414,66 @@ void testFailureDeliveryUnavailable() {
   transport::retry = false;
 }
 
+void testSendDuringStartupAndStop() {
+  // Drive the wrapper directly as the Android proxy serializes JNI calls.
+  // Pause before a transport exists, then stop after parsing a valid frame
+  // begins but before it can be handed to the active transport.
+  fptn::wrapper::WrapperWebsocketClient client(&env.receiver, host.text, 443,
+      "192.0.2.2", "2001:db8::1", name.text, "fixture", fingerprint.text, "1",
+      Mode::kSni, Strategy::kSingleRollingTunnel);
+  api::net::IPPacketData frame(20);
+  frame[0] = 0x45;
+  frame[3] = 20;
+  std::binary_semaphore validating{0}, resume{0};
+  fixture::before_validation = [&] {
+    validating.release();
+    resume.acquire();
+  };
+  transport::sent.clear();
+  assert(client.Start() && validating.try_acquire_for(3s));
+  assert(!client.IsStarted() && !client.Send(frame) && transport::sent.empty());
+  resume.release();
+  assert(transport::started.try_acquire_for(3s));
+  fixture::before_validation = {};
+  fixture::before_parse = [&] { assert(client.Stop()); };
+  assert(!client.Send(frame) && transport::sent.empty());
+  fixture::before_parse = {};
+  assert(!client.IsStarted());
+  assert(client.Start() && transport::started.try_acquire_for(3s));
+  assert(client.Send(frame) && transport::sent == frame);
+  assert(client.Stop());
+}
+
+void testStopFromFailureCallback() {
+  // The failure callback executes on the reconnect worker. Do not destroy
+  // its Java owner or start a replacement until the detached worker exits.
+  std::promise<void> exited;
+  auto done = exited.get_future();
+  transport::worker_exited = &exited;
+  transport::retry = true;
+  transport::attempts = 0;
+  std::promise<jlong> published;
+  auto id = published.get_future();
+  env.on_failure = [&] {
+    const auto handle = id.get();
+    assert(!WS(IsStarted)(&env, nullptr, handle));
+    assert(WS(Stop)(&env, nullptr, handle));
+  };
+  auto handle = socketHandle("");
+  published.set_value(handle);
+  assert(done.wait_for(3s) == std::future_status::ready);
+  assert(env.failed.try_acquire() && transport::attempts == 2);
+  assert(!env.locals && !env.pending);
+  env.on_failure = {};
+  transport::worker_exited = nullptr;
+  transport::retry = false;
+  assert(WS(Run)(&env, nullptr, handle));
+  assert(transport::started.try_acquire_for(3s));
+  assert(WS(IsStarted)(&env, nullptr, handle));
+  WS(Destroy)(&env, nullptr, handle);
+  assert(!env.weak && !env.failed.try_acquire());
+}
+
 void testFailures() {
   Object invalid{"invalid"};
   auto handle = socketHandle("", &invalid);
@@ -427,6 +505,8 @@ int main() {
   testConfigAllocationRecovery();
   testReconnectWindow();
   testFailureDeliveryUnavailable();
+  testSendDuringStartupAndStop();
+  testStopFromFailureCallback();
   testFailures();
   assert(fptn::logger::initializations == 1);
   assert(!env.locals && !env.globals && !env.weak && !env.borrowed && !env.pending);

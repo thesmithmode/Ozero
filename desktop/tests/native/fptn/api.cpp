@@ -99,11 +99,23 @@ void Lifecycle() {
   assert(fptn_host_session_destroy(session, &error));
 }
 
+void StopBeforeStart() {
+  auto* session = Create();
+  assert(fptn_host_session_stop(session, nullptr));
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+  assert(!fptn_host_session_start(session, 3000, &plan, &error));
+  assert(error.code == FPTN_HOST_ERROR_INVALID_ARGUMENT);
+  assert(!fptn_host_session_is_alive(session));
+  assert(fptn_host_session_stop(session, &error) && !error.code);
+  assert(fptn_host_session_destroy(session, nullptr));
+}
+
 void InitializationAllocationFailures() {
-  // Keep inputs short so CopyInput uses inline storage. Walk the allocations
-  // inside session initialization until one complete create succeeds.
   scenario = {};
   auto config = Config();
+  std::string interface_name(80, 'a');
+  config.interface_name = interface_name.data();
+  config.interface_name_size = interface_name.size();
   for (int index = 0; index < 100; ++index) {
     fixture::allocations_before_failure = index;
     auto* session = fptn_host_session_create(&config, &error);
@@ -196,6 +208,62 @@ void CancelStart() {
   assert(fptn_host_session_destroy(session, &error));
 }
 
+void StopDuringRoutePreparation() {
+  scenario = "stop_during_format";
+  auto* session = Create();
+  auto result = std::async(std::launch::async, [session] {
+    return fptn_host_session_start(session, 3000, &plan, &error);
+  });
+  assert(fixture::formatting.try_acquire_for(std::chrono::seconds(3)));
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STARTING);
+  fptn_host_error_v1 cleanup{};
+  assert(fptn_host_session_stop(session, &cleanup) && !cleanup.code);
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+  fixture::resume_format.release();
+  assert(!result.get() && error.code == FPTN_HOST_ERROR_TERMINATED);
+  assert(!fptn_host_session_is_alive(session));
+  assert(fptn_host_session_state(session) == FPTN_HOST_STATE_STOPPED);
+  assert(fptn_host_session_destroy(session, &cleanup) && !cleanup.code);
+  scenario = {};
+}
+
+void IndependentSessionsAndCleanupRetry() {
+  auto config = Config();
+  std::string name(sizeof(plan.interface_name) - 1, 'a');
+  config.interface_name = name.data();
+  config.interface_name_size = name.size();
+  config.mtu = 9000;
+  auto* first = fptn_host_session_create(&config, &error);
+  assert(first && !error.code);
+  name.assign(name.size(), 'b');  // The caller's storage is no longer borrowed.
+  auto* second = Create();
+  assert(fptn_host_session_start(first, 3000, &plan, &error));
+  assert(std::string(plan.interface_name) == std::string(name.size(), 'a'));
+  assert(plan.interface_name[sizeof(plan.interface_name) - 1] == '\0');
+  assert(plan.mtu == 9000);
+  assert(fptn_host_session_start(second, 3000, &plan, &error));
+  assert(std::string(plan.interface_name) == "ozero-fptn" && plan.mtu == 1420);
+  assert(fptn_host_session_stop(first, &error));
+  assert(fptn_host_session_is_alive(second));
+  assert(fptn_host_session_destroy(first, &error));
+  assert(fptn_host_session_destroy(second, &error));
+
+  // Failed cleanup can be retried on the same handle. No start is allowed
+  // between attempts, even if the manager is still retained.
+  scenario = "stop_fail";
+  auto* retained = Create();
+  assert(fptn_host_session_start(retained, 3000, &plan, &error));
+  assert(!fptn_host_session_stop(retained, &error));
+  assert(error.code == FPTN_HOST_ERROR_STOP_FAILED);
+  assert(fptn_host_session_state(retained) == FPTN_HOST_STATE_FAILED);
+  assert(!fptn_host_session_start(retained, 3000, &plan, &error));
+  assert(error.code == FPTN_HOST_ERROR_INVALID_ARGUMENT);
+  scenario = {};
+  assert(fptn_host_session_stop(retained, &error) && !error.code);
+  assert(fptn_host_session_stop(retained, &error) && !error.code);
+  assert(fptn_host_session_destroy(retained, &error));
+}
+
 void StartFailure(std::string_view mode, int code) {
   scenario = mode;
   auto* session = Create();
@@ -220,11 +288,14 @@ int main() {
   scenario = {};
   InvalidArguments();
   Lifecycle();
+  StopBeforeStart();
   InitializationAllocationFailures();
   MonitorCreationFailure();
   MonitorExitDuringStop();
   LateRegistration();
   CancelStart();
+  StopDuringRoutePreparation();
+  IndependentSessionsAndCleanupRetry();
   StartFailure("timeout", FPTN_HOST_ERROR_TIMEOUT);
   StartFailure("early", FPTN_HOST_ERROR_TERMINATED);
   StartFailure("route_exit", FPTN_HOST_ERROR_TERMINATED);

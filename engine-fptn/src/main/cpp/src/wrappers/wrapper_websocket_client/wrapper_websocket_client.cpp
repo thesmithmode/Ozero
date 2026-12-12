@@ -185,7 +185,10 @@ void WrapperWebsocketClient::onIPPackets(fptn::common::network::BatchIPPacketPtr
   for (const auto& packet : packets) if (packet && !packet->Data().empty()) ++count;
   if (count == 0) return;
   jobjectArray java_packets = env->NewObjectArray(count, byte_array_class_, nullptr);
-  if (!java_packets) return;
+  if (!java_packets) {
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    return;
+  }
   jsize index = 0;
   for (const auto& packet : packets) {
     if (!packet || packet->Data().empty()) continue;
@@ -196,7 +199,7 @@ void WrapperWebsocketClient::onIPPackets(fptn::common::network::BatchIPPacketPtr
     env->SetObjectArrayElement(java_packets, index++, java_packet);
     env->DeleteLocalRef(java_packet);
   }
-  if (!env->ExceptionCheck()) env->CallVoidMethod(wrapper_, on_message_impl_, java_packets);
+  if (index == count && !env->ExceptionCheck()) env->CallVoidMethod(wrapper_, on_message_impl_, java_packets);
   if (env->ExceptionCheck()) env->ExceptionClear();
   env->DeleteLocalRef(java_packets);
 }
