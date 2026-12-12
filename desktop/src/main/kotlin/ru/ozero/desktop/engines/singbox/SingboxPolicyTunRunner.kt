@@ -18,6 +18,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.routing.LinuxRouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.UpstreamBypassResolver
 import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
@@ -361,11 +362,20 @@ internal class SingboxPolicyTunRunner(
             linux: Boolean,
             consentHandover: Boolean,
         ): RoutePlan {
-            require(
-                hosts.none { route ->
-                    InetAddress.getByName(route.substringBefore('/')).isLoopbackAddress
+            hosts.forEach { route ->
+                val address = RouteInputs.network(route).address
+                require(!InetAddress.getByName(address.literal).isLoopbackAddress) {
+                    "Proxy upstream bypass must not point at a loopback interface."
                 }
-            ) { "Proxy upstream bypass must not point at a loopback interface." }
+                val fakeIpRange = if (address.family == 4) {
+                    SingboxPolicyTunConfig.FAKEIP_INET4_RANGE
+                } else {
+                    SingboxPolicyTunConfig.FAKEIP_INET6_RANGE
+                }
+                require(RouteInputs.network("${address.literal}/${fakeIpRange.substringAfter('/')}").prefix != fakeIpRange) {
+                    "An upstream bypass route conflicts with the policy TUN FakeIP range."
+                }
+            }
             require(!linux || "${config.dnsServerAddress}/32" !in hosts) {
                 "The policy DNS server conflicts with an upstream bypass route."
             }
