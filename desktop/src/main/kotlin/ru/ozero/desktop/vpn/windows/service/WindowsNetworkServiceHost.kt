@@ -108,6 +108,7 @@ internal class WindowsNetworkPipeInputStream(
         java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         if (length == 0) return 0
         val count = readPipe(buffer, offset, length)
+        check(count in 0..length) { "Named-pipe read returned an invalid byte count" }
         return if (count == 0) -1 else count
     }
 }
@@ -118,11 +119,13 @@ internal class WindowsNetworkPipeOutputStream(
     override fun write(value: Int) = write(byteArrayOf(value.toByte()))
 
     override fun write(buffer: ByteArray, offset: Int, length: Int) {
+        java.util.Objects.checkFromIndexSize(offset, length, buffer.size)
         var written = 0
         while (written < length) {
             val chunk = minOf(length - written, 16 * 1024)
             val count = writePipe(buffer, offset + written, chunk)
             check(count > 0) { "Named-pipe write made no progress" }
+            check(count <= chunk) { "Named-pipe write exceeded the requested chunk" }
             written += count
         }
     }
@@ -411,23 +414,38 @@ internal object WindowsNetworkServiceHost {
                 warpBackend = warpBackend,
                 hevBackend = hevBackend,
             )
-            WindowsNetworkServiceStartupRecovery().recover(
+            runServiceLoop(
+                leases,
+                journal,
+                recoverHev = hevBackend::recoverBeforeNetworkRestoration,
+                recoverWarp = { journal.recoverWarpTunnel(warpBackend) },
+                recoverNetwork = configurator::recoverServiceNetworkState,
+                acceptClient = { serveOnePipe(leases, journal) },
+            )
+        }
+
+        internal fun runServiceLoop(
+            leases: WindowsNetworkLeaseService,
+            journal: WindowsNetworkServiceJournal,
+            recoverHev: () -> Unit,
+            recoverWarp: () -> Unit,
+            recoverNetwork: () -> Unit,
+            acceptClient: () -> Unit,
+            retryDelay: () -> Unit = { Thread.sleep(1_000) },
+        ) {
+            WindowsNetworkServiceStartupRecovery(retryDelay).recover(
                 recover = {
                     leases.recoverBeforeAcceptingClients(
                         recoverHevProcesses = {
-                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE") {
-                                hevBackend.recoverBeforeNetworkRestoration()
-                            }
+                            runRecoveryStep(journal, "HEV_RECOVERY_BEGIN", "HEV_RECOVERY_COMPLETE", recoverHev)
                         },
                         recoverWarpTunnel = {
-                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE") {
-                                journal.recoverWarpTunnel(warpBackend)
-                            }
+                            runRecoveryStep(journal, "WARP_RECOVERY_BEGIN", "WARP_RECOVERY_COMPLETE", recoverWarp)
                         },
                         recoverNetworkState = {
-                            runRecoveryStep(journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE") {
-                                configurator.recoverServiceNetworkState()
-                            }
+                            runRecoveryStep(
+                                journal, "NETWORK_RECOVERY_BEGIN", "NETWORK_RECOVERY_COMPLETE", recoverNetwork,
+                            )
                         },
                     )
                 },
@@ -441,11 +459,11 @@ internal object WindowsNetworkServiceHost {
                     try {
                         // A disconnected owner with failed cleanup is retried before a new pipe is exposed.
                         leases.retryDisconnectedOwnerCleanup()
-                        serveOnePipe(leases, journal)
+                        acceptClient()
                     } catch (failure: Throwable) {
                         // Reject the failed connection and retain the service-owned lease state.
                         runCatching { journal.recordFailure("PIPE", failure) }
-                        Thread.sleep(1_000)
+                        retryDelay()
                     }
                 }
                 serviceStatus(SERVICE_STOP_PENDING, 0, 30_000)
@@ -458,7 +476,7 @@ internal object WindowsNetworkServiceHost {
                     runCatching { journal.recordFailure("SHUTDOWN", failure) }
                     stopRequested.set(false)
                 }
-                Thread.sleep(1_000)
+                retryDelay()
             }
         }
 
