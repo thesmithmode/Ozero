@@ -38,6 +38,8 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+RESOLV_CONF = "/etc/resolv.conf"
+NSSWITCH_CONF = "/etc/nsswitch.conf"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
 SINGBOX_PATH = "/usr/libexec/ozero/sing-box"
 STATE_DIRECTORY = "/run/ozero-vpn"
@@ -4312,6 +4314,62 @@ def ensure_awg_uapi_directory():
     return directory
 
 
+def read_resolver_config(path):
+    # The helper is privileged. Never block on a FIFO or include host configuration in errors.
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_CLOEXEC | os.O_NONBLOCK | os.O_NOCTTY)
+        with os.fdopen(fd, "rb") as stream:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ResolverInspectionError("Unexpected system resolver configuration file")
+            data = stream.read(65537)
+        if len(data) > 65536 or b"\0" in data:
+            raise ResolverInspectionError("Invalid system resolver configuration")
+        return data.decode("ascii", "replace").splitlines()
+    except OSError:
+        raise ResolverInspectionError("System resolver configuration is unavailable") from None
+
+
+def uses_nss_resolve():
+    # Debian's nss-resolve can precede nss-dns, leaving resolv.conf as fallback only.
+    try:
+        lines = read_resolver_config(NSSWITCH_CONF)
+    except ResolverInspectionError:
+        return False
+    for line in lines:
+        database, _, services = line.partition("#")[0].partition(":")
+        if database.strip().lower() != "hosts":
+            continue
+        for service in re.sub(r"\[[^]]*\]", "", services.lower()).split():
+            if service == "dns":
+                return False
+            if service == "resolve":
+                arch = getattr(sys.implementation, "_multiarch", "")
+                return any(os.path.isfile(f"{base}/{arch}/libnss_resolve.so.2") for base in ("/usr/lib", "/lib"))
+        break
+    return False
+
+
+def verify_system_dns(dns_servers):
+    if uses_nss_resolve():
+        return
+    servers = set()
+    for line in read_resolver_config(RESOLV_CONF):
+        fields = line.partition("#")[0].partition(";")[0].split()
+        if not fields or fields[0] != "nameserver":
+            continue
+        try:
+            servers.add(ipaddress.ip_address(fields[1]).compressed)
+        except (IndexError, ValueError):
+            raise ResolverInspectionError("Invalid system DNS server") from None
+    # The non-stub systemd file lists upstreams directly. A LAN fallback in
+    # that list bypasses resolved's per-link ~. routing, even after a successful set.
+    permitted = {"127.0.0.53", "127.0.0.54"}
+    if os.path.realpath(RESOLV_CONF) == "/run/systemd/resolve/resolv.conf":
+        permitted.update(dns_servers)
+    if not servers or not servers <= permitted:
+        raise ResolverInspectionError("System DNS does not use the VPN resolver")
+
+
 def run_resolvectl(arguments):
     resolved_status(arguments, inspection=False)
 
@@ -4324,6 +4382,7 @@ def apply_warp_dns(interface_name, dns_servers):
     run_resolvectl(["dns", interface_name, *dns_servers])
     run_resolvectl(["domain", interface_name, "~."])
     run_resolvectl(["default-route", interface_name, "yes"])
+    verify_system_dns(dns_servers)
 
 
 def apply_warp_routes(state, plan, cancel_event=None):

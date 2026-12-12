@@ -196,7 +196,8 @@ class HelperRuntimePreflightTest(unittest.TestCase):
 
     def test_resolvectl_maps_failures_and_applies_all_dns_settings(self):
         success = types.SimpleNamespace(stdout=b"", stderr=b"", returncode=0)
-        with mock.patch.object(helper.subprocess, "run", return_value=success) as run:
+        with mock.patch.object(helper, "read_resolver_config", return_value=["nameserver 127.0.0.53"]), \
+                mock.patch.object(helper.subprocess, "run", return_value=success) as run:
             helper.apply_warp_dns("awg0", ["1.1.1.1"])
         self.assertEqual(3, run.call_count)
         with mock.patch.object(helper.subprocess, "run", return_value=success) as run:
