@@ -142,7 +142,11 @@ class RawUpdaterErrorClassifierCoverageTest {
         groupDao.groups += invalidUrl
         assertRefreshCode(OkHttpClient(), invalidUrl, SubscriptionRefreshErrorCode.INVALID_URL)
 
-        server.enqueue(MockResponse().setBody("vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?type=tcp&security=none"))
+        server.enqueue(
+            MockResponse().setBody(
+                "vless://aaaaaaaa-1111-1111-1111-aaaaaaaaaaaa@node.example:443?type=tcp&security=none",
+            ),
+        )
         val unavailableProfiles = mockk<ProxyProfileDao>()
         coEvery { unavailableProfiles.getAutoCandidatesByGroupId(any(), any()) } throws
             IllegalStateException("profile storage unavailable")
@@ -190,7 +194,15 @@ class RawUpdaterErrorClassifierCoverageTest {
             val error = IOException("interrupted", cause)
             val client = OkHttpClient.Builder().addInterceptor { throw error }.build()
             var attempts = 0
-            val updater = RawUpdater(client, groupDao, profileDao, fallbackClient = { attempts++; null })
+            val updater = RawUpdater(
+                client,
+                groupDao,
+                profileDao,
+                fallbackClient = {
+                    attempts++
+                    null
+                },
+            )
             val group = addGroup()
 
             assertTransportFailure(error, updater.refresh(group).exceptionOrNull())

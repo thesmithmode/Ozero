@@ -199,6 +199,9 @@ class SavedStrategyComposeTest : StrategyScreenFixture() {
         val positions = ids.map { id ->
             tag("saved_item_$id").assertIsDisplayed().fetchSemanticsNode().boundsInRoot.top
         }
-        assertTrue("Unexpected order for ${ids.toList()} at $positions", positions.zipWithNext().all { it.first < it.second })
+        assertTrue(
+            "Unexpected order for ${ids.toList()} at $positions",
+            positions.zipWithNext().all { it.first < it.second }
+        )
     }
 }

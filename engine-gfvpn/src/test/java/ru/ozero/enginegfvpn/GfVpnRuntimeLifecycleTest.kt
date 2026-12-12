@@ -33,26 +33,28 @@ class GfVpnRuntimeLifecycleTest {
             true
         }
         val requests = mutableListOf<Int>()
-        val remote = Messenger(android.os.Handler(Looper.getMainLooper()) { request ->
-            requests += request.what
-            when (request.what) {
-                GfVpnProcessService.START, GfVpnProcessService.STOP -> {
-                    val response = Message.obtain(null, GfVpnProcessService.RESULT)
-                    response.arg1 = request.arg1
-                    response.data = Bundle().apply {
-                        putInt("requestId", request.arg1)
-                        putBoolean("ok", true)
-                        if (request.what == GfVpnProcessService.START) {
-                            putInt("port", 1080)
-                            putString("username", "test-user")
-                            putString("password", "test-password")
+        val remote = Messenger(
+            android.os.Handler(Looper.getMainLooper()) { request ->
+                requests += request.what
+                when (request.what) {
+                    GfVpnProcessService.START, GfVpnProcessService.STOP -> {
+                        val response = Message.obtain(null, GfVpnProcessService.RESULT)
+                        response.arg1 = request.arg1
+                        response.data = Bundle().apply {
+                            putInt("requestId", request.arg1)
+                            putBoolean("ok", true)
+                            if (request.what == GfVpnProcessService.START) {
+                                putInt("port", 1080)
+                                putString("username", "test-user")
+                                putString("password", "test-password")
+                            }
                         }
+                        request.replyTo.send(response)
                     }
-                    request.replyTo.send(response)
                 }
-            }
-            true
-        })
+                true
+            },
+        )
         val runtime = GfVpnRuntime(context)
 
         val started = runtime.start("RU", "client-test")

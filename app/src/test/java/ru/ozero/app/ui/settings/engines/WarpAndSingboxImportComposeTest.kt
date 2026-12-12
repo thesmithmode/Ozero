@@ -93,7 +93,10 @@ class WarpAndSingboxImportComposeTest {
         compose.onNodeWithText(app.getString(R.string.singbox_add_menu_file)).performClick()
         compose.waitForIdle()
         assertEquals(Intent.ACTION_OPEN_DOCUMENT, request.action)
-        assertArrayEquals(arrayOf("text/*", "application/octet-stream"), request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES))
+        assertArrayEquals(
+            arrayOf("text/*", "application/octet-stream"),
+            request.getStringArrayExtra(Intent.EXTRA_MIME_TYPES)
+        )
         respond(uri)
         compose.onNodeWithText(app.getString(R.string.singbox_add_menu_file)).assertDoesNotExist()
     }

@@ -119,8 +119,16 @@ class SettingsScreenNavigationFlowTest {
 
     @Test
     fun engineTrafficAndSecurityChangesRoundTripThroughTheRepository() {
-        render(expert.copy(manualEngine = null, trafficMode = TrafficMode.TUN, ipv6Enabled = false,
-            autoStart = false, killswitchEnabled = false, alwaysOnBannerDismissed = false))
+        render(
+            expert.copy(
+                manualEngine = null,
+                trafficMode = TrafficMode.TUN,
+                ipv6Enabled = false,
+                autoStart = false,
+                killswitchEnabled = false,
+                alwaysOnBannerDismissed = false
+            )
+        )
         row(SettingsTestTags.TRAFFIC_MODE_PROXY).performClick()
         row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
         row(SettingsTestTags.TRAFFIC_MODE_TUN).performClick()
@@ -140,8 +148,17 @@ class SettingsScreenNavigationFlowTest {
         val context = ApplicationProvider.getApplicationContext<Application>()
         rule.onNodeWithText(context.getString(R.string.settings_always_on_banner_title))
             .performScrollTo().assertIsDisplayed()
-        assertEquals(expert.copy(manualEngine = null, trafficMode = TrafficMode.TUN, ipv6Enabled = true,
-            autoStart = true, killswitchEnabled = true, alwaysOnBannerDismissed = false), repository.current)
+        assertEquals(
+            expert.copy(
+                manualEngine = null,
+                trafficMode = TrafficMode.TUN,
+                ipv6Enabled = true,
+                autoStart = true,
+                killswitchEnabled = true,
+                alwaysOnBannerDismissed = false
+            ),
+            repository.current
+        )
     }
 
     @Test
@@ -269,11 +286,21 @@ class SettingsScreenNavigationFlowTest {
         val current get() = checkNotNull(state.value)
         override val settings: Flow<SettingsModel> = state.filterNotNull()
         override suspend fun setSplitMode(mode: SplitTunnelMode) = Unit
-        override suspend fun setIpv6Enabled(enabled: Boolean) { state.value = current.copy(ipv6Enabled = enabled) }
-        override suspend fun setAutoStart(enabled: Boolean) { state.value = current.copy(autoStart = enabled) }
-        override suspend fun setTrafficMode(mode: TrafficMode) { state.value = current.copy(trafficMode = mode) }
-        override suspend fun setManualEngine(engine: EngineId?) { state.value = current.copy(manualEngine = engine) }
-        override suspend fun setAppMode(mode: AppMode) { state.value = current.copy(appMode = mode) }
+        override suspend fun setIpv6Enabled(enabled: Boolean) {
+            state.value = current.copy(ipv6Enabled = enabled)
+        }
+        override suspend fun setAutoStart(enabled: Boolean) {
+            state.value = current.copy(autoStart = enabled)
+        }
+        override suspend fun setTrafficMode(mode: TrafficMode) {
+            state.value = current.copy(trafficMode = mode)
+        }
+        override suspend fun setManualEngine(engine: EngineId?) {
+            state.value = current.copy(manualEngine = engine)
+        }
+        override suspend fun setAppMode(mode: AppMode) {
+            state.value = current.copy(appMode = mode)
+        }
         override suspend fun setKillswitchEnabled(enabled: Boolean) {
             state.value = current.copy(killswitchEnabled = enabled)
         }

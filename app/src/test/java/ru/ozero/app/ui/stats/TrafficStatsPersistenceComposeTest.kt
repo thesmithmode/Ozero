@@ -92,7 +92,8 @@ class TrafficStatsPersistenceComposeTest {
     private fun awaitRows(vararg rows: SessionStatsEntity) {
         compose.waitUntil(10_000) {
             compose.waitForIdle()
-            model.sessions.value == rows.toList() && model.summary.value.sessionCount == rows.size &&
+            model.sessions.value == rows.toList() &&
+                model.summary.value.sessionCount == rows.size &&
                 model.summary.value.totalRx == rows.sumOf { it.rxBytes } &&
                 model.summary.value.totalTx == rows.sumOf { it.txBytes }
         }
@@ -126,7 +127,8 @@ class TrafficStatsPersistenceComposeTest {
         awaitRows(first)
         assertTotals(1, 1024, 256)
         compose.onNodeWithTag("engine_filter_BYEDPI").assertDoesNotExist()
-        compose.onNode(hasText(label(R.string.stats_traffic_all_engines)) and !hasTestTag("tf_all")).assertDoesNotExist()
+        compose.onNode(hasText(label(R.string.stats_traffic_all_engines)) and !hasTestTag("tf_all"))
+            .assertDoesNotExist()
         click("tf_all")
         awaitRows(first, second, old)
         assertTotals(3, 13312, 2816)
@@ -140,7 +142,8 @@ class TrafficStatsPersistenceComposeTest {
         compose.onNode(hasText(label(R.string.stats_traffic_all_engines)) and !hasTestTag("tf_all")).assertIsDisplayed()
         click("engine_filter_legacy")
         awaitRows(first)
-        compose.onNode(hasText(label(R.string.stats_traffic_all_engines)) and !hasTestTag("tf_all")).assertDoesNotExist()
+        compose.onNode(hasText(label(R.string.stats_traffic_all_engines)) and !hasTestTag("tf_all"))
+            .assertDoesNotExist()
         click("tf_week")
         awaitRows(first, second)
         assertTrue(model.engineFilter.value.isEmpty())

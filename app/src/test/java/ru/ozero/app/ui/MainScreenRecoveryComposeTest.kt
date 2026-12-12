@@ -248,7 +248,12 @@ class MainScreenRecoveryComposeTest {
     private fun checkTimeframeRow() {
         state.value = initial.copy(tunnelState = TunnelState.Idle, isConnected = false, powerState = PowerDiscState.Off)
         renderExpert()
-        val periods = listOf(R.string.chart_tf_1min, R.string.chart_tf_5min, R.string.chart_tf_30min, R.string.chart_tf_1h)
+        val periods = listOf(
+            R.string.chart_tf_1min,
+            R.string.chart_tf_5min,
+            R.string.chart_tf_30min,
+            R.string.chart_tf_1h
+        )
         val chart = tag(MainScreenTestTags.TRAFFIC_CHART).getUnclippedBoundsInRoot()
         val buttons = periods.map { text(it).assertIsDisplayed().getUnclippedBoundsInRoot() }
         assertTrue(buttons.first().left >= chart.left)
