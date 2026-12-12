@@ -2,8 +2,12 @@ package ru.ozero.engineurnetwork
 
 import com.bringyour.sdk.AccountWallet
 import com.bringyour.sdk.AccountWalletsList
+import com.bringyour.sdk.AccountWalletsListener
 import com.bringyour.sdk.Id
+import com.bringyour.sdk.Sub
 import com.bringyour.sdk.WalletViewController
+import io.mockk.every
+import io.mockk.spyk
 import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
@@ -17,6 +21,27 @@ class UrnetworkPayoutWalletSetupTest {
     private val controller = WalletViewController()
     private val id = Id()
     private val registered = AccountWalletsList(null, AccountWallet(null, Id()), AccountWallet(" target ", id))
+
+    @Test
+    fun `a confirmed wallet stays usable when the SDK omits or fails to close its observer`() = runTest {
+        for (missing in listOf(true, false)) {
+            val wallet = spyk(WalletViewController())
+            val updates = mutableListOf<Id>()
+            var closes = 0
+            wallet.wallets = registered
+            wallet.onUpdate = { updates += it }
+            every<Sub?> { wallet.addAccountWalletsListener(any()) } answers {
+                firstArg<AccountWalletsListener>().accountWalletsChanged()
+                if (missing) null else Sub {
+                    closes++
+                    error("observer closed")
+                }
+            }
+            assertTrue(setup.configure(wallet, "target"))
+            assertEquals(listOf(id), updates)
+            assertEquals(if (missing) 0 else 1, closes)
+        }
+    }
 
     @Test
     fun `blank address skips registration and cached match survives a fetch timeout`() = runTest {
