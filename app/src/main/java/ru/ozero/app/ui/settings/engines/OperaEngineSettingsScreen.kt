@@ -49,8 +49,8 @@ fun OperaEngineSettingsScreen(
 ) {
     val model by viewModel.settings.collectAsStateWithLifecycle()
     val serverState by viewModel.servers.collectAsStateWithLifecycle()
-    LaunchedEffect(model.operaRegion) {
-        viewModel.checkServers(model.operaRegion)
+    LaunchedEffect(model.operaRegion, serverState.region) {
+        if (serverState.region != model.operaRegion) viewModel.checkServers(model.operaRegion)
     }
     Scaffold(
         topBar = {
