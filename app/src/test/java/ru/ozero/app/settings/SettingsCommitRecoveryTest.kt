@@ -137,4 +137,16 @@ class SettingsCommitRecoveryTest {
             assertEquals(1, model.engineAutoPriority.count { it == EngineId.WARP })
         }
     }
+
+    @Test
+    fun operaConsentRestoresMissingEngineWithoutReorderingExplicitChoices() = runTest {
+        store.data.value = preferencesOf(
+            SettingsKeys.OPERA_AUTO_ENABLED to true,
+            SettingsKeys.ENGINE_AUTO_PRIORITY to "FPTN,WARP",
+        )
+        val priority = reopen().settings.first().engineAutoPriority
+        assertEquals(listOf(EngineId.FPTN, EngineId.WARP), priority.take(2))
+        assertEquals(1, priority.count { it == EngineId.OPERA })
+        assertFalse(EngineId.TGWSS in priority)
+    }
 }
