@@ -686,30 +686,41 @@ class SingboxEngine @Inject constructor(
     }
 
     private suspend fun probeInternal(): ProbeResult {
-        val p = proxy ?: return ProbeResult.Failure("sing-box process is not connected")
-        val port = activeSocksPort.takeIf { it > 0 }
-            ?: return ProbeResult.Failure("sing-box SOCKS probe port is not active")
+        // A restart can reuse both the Binder and the port. Snapshot the generation while
+        // start/stop are excluded, then release the mutex before IPC or socket operations.
+        val generation: Long
+        val p: ISingboxEngineProcess
+        val port: Int
+        lifecycleMutex.withLock {
+            generation = lifecycleGeneration.get()
+            p = proxy ?: return ProbeResult.Failure("sing-box process is not connected")
+            port = activeSocksPort.takeIf { it > 0 }
+                ?: return ProbeResult.Failure("sing-box SOCKS probe port is not active")
+        }
         PersistentLoggers.debug(TAG, "probe start port=$port chainMode=$chainMode")
         val runtimeRunning = runCatching { p.runtimeRunning() }.getOrElse {
-            clearRuntimeState()
             logConfigException("runtime health check", it)
-            return ProbeResult.Failure("sing-box runtime health check failed")
+            return failLocalProbe(generation, "sing-box runtime health check failed")
         }
-        if (!runtimeRunning) {
-            clearRuntimeState()
-            return ProbeResult.Failure("sing-box runtime is not running")
-        }
+        if (!runtimeRunning) return failLocalProbe(generation, "sing-box runtime is not running")
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
         if (!localSocksReadiness.handshake(port)) {
-            clearRuntimeState()
-            return ProbeResult.Failure("sing-box SOCKS5 listener is unavailable")
+            return failLocalProbe(generation, "sing-box SOCKS5 listener is unavailable")
         }
-        return when (val result = routedProbe.probe(port)) {
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
+        return probeRoute(generation, port)
+    }
+
+    private suspend fun probeRoute(generation: Long, port: Int): ProbeResult {
+        val result = routedProbe.probe(port)
+        if (!isCurrentLifecycle(generation)) return ProbeResult.Failure("stale sing-box probe")
+        return when (result) {
             is RoutedProbeResult.Success -> ProbeResult.Success(latencyMs = result.latencyMs)
             is RoutedProbeResult.Failure -> {
                 PersistentLoggers.warn(
                     TAG,
                     "probe failed: reason=${result.reason} port=$port " +
-                        "chainMode=$chainMode runtimeRunning=$runtimeRunning",
+                        "chainMode=$chainMode runtimeRunning=true",
                 )
                 ProbeResult.Failure(
                     result.reason.probeFailureMessage(),
@@ -718,6 +729,13 @@ class SingboxEngine @Inject constructor(
             }
         }
     }
+
+    private suspend fun failLocalProbe(generation: Long, reason: String): ProbeResult.Failure =
+        lifecycleMutex.withLock {
+            if (!isCurrentLifecycle(generation)) return@withLock ProbeResult.Failure("stale sing-box probe")
+            clearRuntimeState()
+            ProbeResult.Failure(reason)
+        }
 
     override suspend fun awaitReady(): EnginePlugin.ReadyResult {
         val generation = lifecycleGeneration.get()
