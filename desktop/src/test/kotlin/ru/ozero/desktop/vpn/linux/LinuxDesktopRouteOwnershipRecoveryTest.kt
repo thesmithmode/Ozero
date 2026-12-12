@@ -1,6 +1,11 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -9,6 +14,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopEngineSessionVerifier
+import ru.ozero.desktop.DesktopEngineSwitch
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
@@ -119,6 +127,78 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         }
     }
 
+    @Test
+    fun `standalone ByeDPI cannot be replaced while its verification is pending`() = runTest {
+        val session = Session()
+        session.runtime.use { runtime ->
+            val switch = DesktopEngineSwitch()
+            val owners = listOf(
+                DesktopEngineSwitch.Session({ runtime.state }, { runtime.cancelConnect() }, { runtime.stop() }),
+            )
+            val ready = CompletableDeferred<Unit>()
+            val verify = CompletableDeferred<Unit>()
+            val first = async {
+                switch.connect("BYEDPI", owners) {
+                    assertEquals(State.ACTIVE_UNVERIFIED, runtime.connect("byedpi", "{}"))
+                    ready.complete(Unit)
+                    verify.await()
+                    val accepted = DesktopEngineSessionVerifier.markVerified(
+                        attemptedEngineId = "BYEDPI",
+                        activePolicyEngineId = null,
+                        expectedPolicyEngineId = null,
+                        markPolicyRuntime = { error("Unexpected policy session") },
+                        markWarp = { error("Unexpected WARP session") },
+                        markFptn = { error("Unexpected FPTN session") },
+                        markByeDpi = runtime::markVerified,
+                        markUrNetwork = { error("Unexpected URnetwork session") },
+                    )
+                    assertTrue(accepted)
+                    DesktopEngineStartOutcome.Started
+                }
+            }
+            ready.await()
+            val duplicate = switch.connect("BYEDPI", owners) { error("Overlapping ByeDPI start") }
+            assertEquals(DesktopEngineStartOutcome.Rejected, duplicate)
+            val replacement = async {
+                switch.connect("WARP", owners) {
+                    assertEquals(State.STOPPED, runtime.state)
+                    assertTrue(runtime.startupCleanupComplete)
+                    DesktopEngineStartOutcome.Started
+                }
+            }
+            kotlinx.coroutines.yield()
+            assertFalse(replacement.isCompleted)
+            assertEquals(State.ACTIVE_UNVERIFIED, runtime.state)
+            verify.complete(Unit)
+            assertEquals(DesktopEngineStartOutcome.Started, first.await())
+            assertEquals(DesktopEngineStartOutcome.Started, replacement.await())
+            assertEquals(1, session.tunnelStops)
+        }
+    }
+
+    @Test
+    fun `standalone verification returns without waiting for blocked route cleanup`() {
+        val session = Session()
+        val closing = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        session.runtime.use { runtime ->
+            runtime.connect("byedpi", "{}")
+            session.beforeRouteClose = {
+                closing.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            val stop = CompletableFuture.supplyAsync { runtime.stop() }
+            try {
+                assertTrue(closing.await(5, TimeUnit.SECONDS))
+                assertEquals(State.STOPPING, runtime.state)
+                assertFalse(CompletableFuture.supplyAsync(runtime::markVerified).get(3, TimeUnit.SECONDS))
+            } finally {
+                release.countDown()
+            }
+            assertEquals(State.STOPPED, stop.get(5, TimeUnit.SECONDS))
+        }
+    }
+
     private class Session {
         init {
             assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
@@ -127,6 +207,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
 
         val plans = mutableListOf<RoutePlan>()
         var failRouteCleanup = false
+        var beforeRouteClose: () -> Unit = {}
         val routeFailure = IllegalStateException("route owner still busy")
         var engineFailure: Throwable? = null
         var engineStops = 0
@@ -137,7 +218,10 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
                 routeConfigurator = object : RouteConfigurator {
                     override fun activate(plan: RoutePlan): AutoCloseable {
                         plans += plan
-                        return AutoCloseable { if (failRouteCleanup) throw routeFailure }
+                        return AutoCloseable {
+                            beforeRouteClose()
+                            if (failRouteCleanup) throw routeFailure
+                        }
                     }
                 },
                 runtimeIdentityProvider = {
@@ -156,9 +240,9 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
                     }
                 }
             },
-            engineFactory = {
+            engineFactory = { engineId ->
                 object : DesktopProxyEngine, AutoCloseable {
-                    override val id = "fptn"
+                    override val id = engineId
                     override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 10801) {}
                     override fun close() {
                         engineStops++

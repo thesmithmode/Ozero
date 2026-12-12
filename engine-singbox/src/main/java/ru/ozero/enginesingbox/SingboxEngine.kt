@@ -393,7 +393,7 @@ class SingboxEngine @Inject constructor(
         return startProxyMode(config, configUpstream)
     }
 
-    @Suppress("ReturnCount", "LongMethod")
+    @Suppress("ReturnCount")
     private suspend fun startProxyMode(
         config: EngineConfig.Singbox,
         upstream: ConfigBuilder.Upstream?,
@@ -502,6 +502,15 @@ class SingboxEngine @Inject constructor(
             return it
         }
 
+        return startProxyRuntime(json, generation, port, proxyAutoSelect)
+    }
+
+    private fun startProxyRuntime(
+        json: String,
+        generation: Long,
+        port: Int,
+        proxyAutoSelect: Boolean,
+    ): StartResult {
         val p = proxy ?: return StartResult.Failure("SingboxEngineService not connected for chain mode")
         val attemptedOwnerId = newRuntimeOwnerId()
         var runtimeStartAttempted = false
