@@ -131,6 +131,41 @@ void InitializationAllocationFailures() {
   assert(false && "session creation never recovered");
 }
 
+void InputAllocationFailures() {
+  const std::string host(253, 'h'), sni(253, 's'), fingerprint(128, 'f');
+  const std::string username(16384, 'u'), password(16384, 'p');
+  for (bool valid_address : {false, true}) {
+    auto config = Config();
+    if (!valid_address) {
+      config.server_host = host.data();
+      config.server_host_size = host.size();
+    }
+    config.sni = sni.data();
+    config.sni_size = sni.size();
+    config.md5_fingerprint = fingerprint.data();
+    config.md5_fingerprint_size = fingerprint.size();
+    config.username = username.data();
+    config.username_size = username.size();
+    config.password = password.data();
+    config.password_size = password.size();
+    for (int position = 0; ; ++position) {
+      assert(position < 100);
+      fixture::allocations_before_failure = position;
+      assert(!fptn_host_session_create(&config, &error));
+      const bool failed = fixture::allocations_before_failure < 0;
+      fixture::allocations_before_failure = -1;
+      if (!failed) {
+        assert(position >= 4);
+        assert(error.code == (valid_address ? FPTN_HOST_ERROR_AUTHENTICATION_FAILED
+                                             : FPTN_HOST_ERROR_RESOLVE_FAILED));
+        break;
+      }
+      assert(error.code == FPTN_HOST_ERROR_INTERNAL);
+      assert(std::string(error.message) == "FPTN host session initialization failed");
+    }
+  }
+}
+
 void MonitorCreationFailure() {
   scenario = "monitor_failure";
   auto* session = Create();
@@ -310,6 +345,7 @@ int main() {
   Lifecycle();
   StopBeforeStart();
   InitializationAllocationFailures();
+  InputAllocationFailures();
   MonitorCreationFailure();
   MonitorExitDuringStop();
   LateRegistration();

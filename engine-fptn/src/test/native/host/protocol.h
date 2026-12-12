@@ -16,6 +16,7 @@
 
 namespace fixture {
 inline int fail_config_allocation = -1;
+inline int fail_sni_allocation = -1;
 inline thread_local int allocations_left = -1;
 inline bool allocation_failed = false;
 inline std::function<void()> before_validation;
@@ -32,6 +33,10 @@ inline bool init(std::string name) {
 inline std::binary_semaphore invalid_ip{0};
 template<class... Args>
 void log(std::string message, Args&&...) {
+  if (fixture::fail_sni_allocation >= 0) {
+    fixture::allocations_left = fixture::fail_sni_allocation;
+    fixture::fail_sni_allocation = -1;
+  }
   if (message == "Invalid server IP address") invalid_ip.release();
 }
 }
@@ -119,6 +124,7 @@ struct ApiClient {
     path = handle;
     payload = body;
     content_type = type;
+    if (throw_download) throw std::runtime_error("download");
     timeout = seconds;
     return response;
   }

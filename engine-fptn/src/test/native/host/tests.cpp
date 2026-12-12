@@ -1,6 +1,7 @@
 #include "jnienv/jnienv.h"
 #include "censorship_strategy.h"
 #include "wrappers/utils/utils.h"
+#include "wrappers/wrapper_https_client/wrapper_https_client.h"
 #include "wrappers/wrapper_websocket_client/wrapper_websocket_client.h"
 
 extern "C" std::chrono::steady_clock::time_point __real__ZNSt6chrono3_V212steady_clock3nowEv();
@@ -9,8 +10,7 @@ extern "C" std::chrono::steady_clock::time_point __wrap__ZNSt6chrono3_V212steady
       fptn::protocol::connection::strategies::offset;
 }
 
-// Limit the allocation fault to the reconnect worker between address
-// validation and Start. The JNI caller and error handling remain usable.
+// Each thread can fail one allocation without affecting cleanup or the next request.
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __wrap__Znwm(std::size_t size) {
   if (fixture::allocations_left >= 0 && fixture::allocations_left-- == 0) {
@@ -97,6 +97,61 @@ void expectResponse(jobject result, int status, std::string body, std::string er
   assert(env.locals == 0);
 }
 
+void testLoggerRetry() {
+  auto fails = [](auto create) {
+    fixture::allocation_failed = false;
+    fixture::allocations_left = 0;
+    try {
+      create();
+      assert(false && "logger allocation unexpectedly succeeded");
+    } catch (const std::bad_alloc&) {
+      assert(fixture::allocation_failed && !fptn::logger::initializations);
+      assert(!env.weak && !env.borrowed);
+    }
+  };
+  fails([] { HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); });
+  fails([] { SNI(Create)(&env, nullptr, &host, 443, &fingerprint, &mode); });
+  fails([] {
+    WS(CreateV2)(&env, &env.receiver, &host, 443, &host, &host, &name, &name,
+                 &fingerprint, &name, &mode, nullptr);
+  });
+  assert(fptn::wrapper::init_logger() && fptn::logger::initializations == 1);
+}
+
+void testHttpTransportFailures() {
+  auto create = [] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); };
+  api::fail_constructor = true;
+  try {
+    create();
+    assert(false && "constructor failure was lost");
+  } catch (const std::runtime_error& error) {
+    assert(std::string(error.what()) == "client unavailable");
+    assert(!env.borrowed && !env.locals);
+  }
+  api::fail_constructor = false;
+  auto handle = create();
+  assert(handle);
+  Object path{"/example"}, body{"[]"};
+  api::response = {201, "done", ""};
+  for (bool post : {false, true}) {
+    auto request = [&] {
+      return post ? HTTP(Post)(&env, nullptr, handle, &path, &body, 5)
+                  : HTTP(Get)(&env, nullptr, handle, &path, 5);
+    };
+    api::throw_download = true;
+    try {
+      request();
+      assert(false && "transport exception was lost");
+    } catch (const std::runtime_error& error) {
+      assert(std::string(error.what()) == "download");
+      assert(!env.locals && !env.borrowed);
+    }
+    api::throw_download = false;
+    expectResponse(request(), 201, "done", "");
+  }
+  HTTP(Destroy)(&env, nullptr, handle);
+}
+
 void testHttp() {
   Object path{"/example"}, body{"[]"};
   auto handle = HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode);
@@ -164,6 +219,66 @@ void testSni() {
   SNI(Destroy)(&env, nullptr, handle);
   SNI(Destroy)(&env, nullptr, 0);
   api::throw_download = false;
+}
+
+void testSniAllocationFailures() {
+  Object server{"long-server-name.example.invalid"}, digest{std::string(32, 'f')};
+  auto handle = SNI(Create)(&env, nullptr, &server, 443, &digest, &mode);
+  auto check = [&] { return SNI(CheckSni)(&env, nullptr, handle, &name); };
+  for (auto status : {200, 503}) {
+    for (bool handshake : {false, true}) {
+      api::handshake = handshake;
+      api::response = {status, std::string(128, 'x'), ""};
+      bool expected = handshake && status == 200;
+      for (int position = 0; ; ++position) {
+        assert(position < 64);
+        fixture::allocation_failed = false;
+        fixture::fail_sni_allocation = position;
+        const bool success = check();
+        fixture::allocations_left = -1;
+        assert(!env.borrowed && success == (expected && !fixture::allocation_failed));
+        if (!fixture::allocation_failed) break;
+        assert(check() == expected && !env.borrowed);
+        assert(api::endpoint.host == server.text && api::endpoint.fingerprint == digest.text);
+      }
+    }
+  }
+  SNI(Destroy)(&env, nullptr, handle);
+  handle = SNI(Create)(&env, nullptr, &host, 443, nullptr, &mode);
+  api::response = {200, "", ""};
+  assert(check() && api::endpoint.fingerprint.empty());
+  SNI(Destroy)(&env, nullptr, handle);
+}
+
+void testHttpAllocationFailures() {
+  const std::string path(128, 'p'), body(1024, 'b');
+  api::response = {202, std::string(512, 'x'), std::string(64, 'e')};
+  fptn::wrapper::WrapperHttpsClient client(&env, nullptr, host.text, 443, name.text,
+                                         fingerprint.text, Mode::kSni);
+  for (bool post : {false, true}) {
+    auto request = [&] { return post ? client.Post(path, body, 15) : client.Get(path, 15); };
+    auto verify = [&](const api::Response& response) {
+      assert(response.code == 202 && response.body == api::response.body);
+      assert(response.errmsg == api::response.errmsg && api::path == path && api::timeout == 15);
+      if (post) assert(api::payload == body && api::content_type == "application/json");
+    };
+    for (int position = 0; ; ++position) {
+      assert(position < 32);
+      fixture::allocation_failed = false;
+      fixture::allocations_left = position;
+      try {
+        const auto response = request();
+        fixture::allocations_left = -1;
+        assert(!fixture::allocation_failed && position > 0);
+        verify(response);
+        break;
+      } catch (const std::bad_alloc&) {
+        fixture::allocations_left = -1;
+        assert(fixture::allocation_failed);
+        verify(request());
+      }
+    }
+  }
 }
 
 jlong socketHandle(std::string strategy, jstring address = &host) {
@@ -517,8 +632,12 @@ int main() {
   assert(JNI_OnLoad(&vm, nullptr) == JNI_VERSION_1_6);
   testVm();
   testModes();
+  testLoggerRetry();
+  testHttpTransportFailures();
   testHttp();
   testSni();
+  testSniAllocationFailures();
+  testHttpAllocationFailures();
   testSockets();
   testUnavailableCallbacks();
   testRestartAndPendingSend();
