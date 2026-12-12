@@ -509,3 +509,112 @@ class AggregateTest(unittest.TestCase):
         info = coverage.run_cli(cli, "execinfo", str(execution))
         self.assertRegex(info, r"2 of\s+2\s+Equivalent")
         self.assertNotRegex(info, r"2 of\s+2\s+(Changed|Reordered|NonFinal)")
+
+    def test_artifacts_require_matching_run_and_sha_including_original_desktop_inputs(self):
+        missing = []
+        self.assertIsNone(coverage.verify_origins(self.root, missing))
+        self.assertTrue(any("coverage-python" in issue for issue in missing))
+        self.assertTrue(any("linux-origin" in issue for issue in missing))
+        sha = "1" * 40
+        origin = f"429 {sha}"
+        markers = list(coverage.origin_paths(self.root))
+        self.assertEqual(len(markers), 10 + len(coverage.WINDOWS_SHARDS))
+        for marker in markers:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_bytes((origin + "\r\n").encode())
+        missing = []
+        self.assertEqual(coverage.verify_origins(self.root, missing), ("429", sha))
+        self.assertFalse(missing)
+        for marker in markers:
+            with self.subTest(path=marker):
+                for invalid in ("", "429 unknown", "429 " + "2" * 40, "430 " + sha, origin + "\n" + origin):
+                    marker.write_text(invalid)
+                    missing = []
+                    self.assertIsNone(coverage.verify_origins(self.root, missing))
+                    self.assertTrue(missing)
+                marker.write_text(origin)
+        for expected in [("430", sha), ("429", "2" * 40)]:
+            missing = []
+            self.assertIsNone(coverage.verify_origins(self.root, missing, expected))
+            self.assertTrue(any("expected" in issue for issue in missing))
+
+    def test_execution_inventory_rejects_missing_empty_or_unplanned_inputs(self):
+        for artifact, paths in coverage.execution_inventory().items():
+            for path in paths:
+                target = self.root / artifact / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"exec")
+        missing = []
+        coverage.verify_execution_inventory(self.root, missing)
+        self.assertFalse(missing)
+        (self.root / "coverage-android/app/build/jacoco/testDebugUnitTest.exec").unlink()
+        (self.root / "coverage-desktop/shared-routing-ui/build/jacoco/jvmTest.exec").write_bytes(b"")
+        (self.root / "coverage-desktop/old.exec").write_bytes(b"stale")
+        coverage.verify_execution_inventory(self.root, missing)
+        for target in ("app/build/jacoco", "shared-routing-ui", "old.exec"):
+            self.assertTrue(any(target in issue for issue in missing), missing)
+
+    def test_method_on_already_covered_line_cannot_disappear_or_change_signature(self):
+        source, merged = self.root / "source.xml", self.root / "merged.xml"
+        template = """<report><package name="p"><class name="p/C">
+          <method name="first" desc="()V" line="4"><counter type="LINE" covered="1" missed="0"/></method>
+          {method}<counter type="LINE" covered="1" missed="0"/></class>
+          <sourcefile name="C.kt"><line nr="4" ci="2" cb="0" mb="0"/></sourcefile></package></report>"""
+        method = ('<method name="second$Ozero_Desktop" desc="(I)V" line="4">'
+                  '<counter type="LINE" covered="0" missed="1"/></method>')
+        source.write_text(template.format(method=method))
+        for replacement in ("", method.replace("(I)V", "(J)V"), method.replace('line="4"', 'line="7"'),
+                            method.replace("second", "third"), method.replace("second", "first").replace("(I)V", "()V")):
+            merged.write_text(template.format(method=replacement))
+            missing = []
+            coverage.verify_jacoco_reports([source], merged, missing)
+            self.assertTrue(missing, replacement)
+        merged.write_text(template.format(method=method.replace("$Ozero_Desktop", "$singbox_config_debug")))
+        missing = []
+        coverage.verify_jacoco_reports([source], merged, missing)
+        self.assertFalse(missing)
+
+    def test_unreported_shared_variant_with_an_extra_unexecuted_method_fails_closed(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        source = self.root / "example/src/main/java/api/Shared.java"
+        source.parent.mkdir(parents=True)
+        for group, method in (("android", ""), ("desktop", "int absent() { return 7; }")):
+            source.write_text("package api; class Shared { int first() { return 4; } " + method + " }")
+            dest = self.root / f"coverage-{group}/example/build/classes/java/main"
+            dest.mkdir(parents=True)
+            subprocess.run(["javac", "-g", "-d", str(dest), str(source)], check=True)
+        execution = self.root / "empty.exec"
+        execution.touch()
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        coverage.additional_production_classes(self.root, sources, set(), cli, execution, self.root, missing)
+        self.assertTrue(any("absent" in issue and "api/Shared" in issue for issue in missing), missing)
+
+    def test_workflow_preserves_origin_locations_for_aggregate_and_desktop_inputs(self):
+        workflow = Path(".github/workflows/coverage-only.yml").read_text()
+        uploads = {}
+        for step in workflow.split("      - name: Record coverage run and commit\n")[1:]:
+            command, upload = step.split("      - name: Upload ", 1)
+            upload = upload.split("          if-no-files-found:", 1)[0]
+            artifact = re.search(r"^          name: (.+)$", upload, re.MULTILINE).group(1)
+            stamp = re.search(r'printf .+ "\$GITHUB_RUN_ID" "\$GITHUB_SHA" > "(.+)"', command).group(1)
+            stamp = stamp.replace("$RUNNER_TEMP", "${{ runner.temp }}")
+            self.assertIn("            " + stamp + "\n", upload)
+            uploads[artifact] = stamp
+        expected = {
+            "coverage-android": "coverage-origin.txt",
+            "coverage-gfvpn": "coverage-origin.txt",
+            "coverage-python": "coverage-origin.txt",
+            "coverage-go": "coverage-origin.txt",
+            "coverage-powershell": "${{ runner.temp }}/coverage-origin.txt",
+            "coverage-native": "coverage-native/coverage-origin.txt",
+            "coverage-fptn-${{ matrix.platform }}": "${{ runner.temp }}/fptn/coverage-origin.txt",
+            "coverage-desktop": "coverage-origin.txt",
+            "desktop-jacoco-linux": "desktop/build/jacoco/linux-origin.txt",
+            "desktop-jacoco-windows-${{ matrix.shard }}": "desktop/build/jacoco/coverage-origin.txt",
+        }
+        self.assertEqual(uploads, expected)
+        self.assertIn('install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"', workflow)
+        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', workflow)

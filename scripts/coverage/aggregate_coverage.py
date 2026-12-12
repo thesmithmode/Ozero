@@ -95,6 +95,60 @@ def run_cli(cli: Path, *args: str) -> str:
     return result.stdout
 
 
+def origin_paths(root: Path):
+    for group in ("android", "gfvpn", "desktop", "python", "go", "powershell", "native", *FPTN_ROOTS):
+        yield root / f"coverage-{group}" / "coverage-origin.txt"
+    desktop = root / "coverage-desktop/desktop/build/jacoco"
+    yield desktop / "linux-origin.txt"
+    for shard in WINDOWS_SHARDS:
+        yield desktop / "windows" / shard / "coverage-origin.txt"
+
+
+def verify_origins(root: Path, missing: list[str], expected: tuple[str, str] | None = None) -> tuple[str, str] | None:
+    initial = len(missing)
+    for marker in origin_paths(root):
+        try:
+            content = marker.read_bytes().strip()
+        except OSError as exc:
+            missing.append(f"Coverage origin missing: {marker.relative_to(root)} ({exc.strerror})")
+            continue
+        if not re.fullmatch(rb"[1-9][0-9]* [0-9a-f]{40}", content):
+            missing.append(f"Invalid coverage run ID/SHA: {marker.relative_to(root)}")
+            continue
+        run_id, sha = content.decode("ascii").split()
+        if expected is None:
+            expected = (run_id, sha)
+        elif expected != (run_id, sha):
+            missing.append(f"{marker.relative_to(root)}: expected run/SHA {expected}, found {(run_id, sha)}")
+    return expected if len(missing) == initial else None
+
+
+def execution_inventory() -> dict[str, set[str]]:
+    android = {
+        f"{module}/build/jacoco/" + ("test.exec" if module == "shared-warp-settings" else "testDebugUnitTest.exec")
+        for module in ANDROID_MODULES
+    }
+    desktop = {"desktop/build/jacoco/test.exec", "shared-routing-ui/build/jacoco/jvmTest.exec"}
+    desktop.update(f"desktop/build/jacoco/windows/{shard}/test.exec" for shard in WINDOWS_SHARDS)
+    return {
+        "coverage-android": android,
+        "coverage-gfvpn": {"engine-gfvpn/build/jacoco/testDebugUnitTest.exec"},
+        "coverage-desktop": desktop,
+    }
+
+
+def verify_execution_inventory(root: Path, missing: list[str]) -> None:
+    for artifact, required in execution_inventory().items():
+        found = {p.relative_to(root / artifact).as_posix() for p in exec_files(root, artifact)}
+        for path in sorted(required):
+            target = root / artifact / path
+            if not target.is_file() or not target.stat().st_size:
+                missing.append(f"JaCoCo missing or empty execution data: {artifact}/{path}")
+        for path in sorted(found - required):
+            if artifact != "coverage-android" or path != "buildSrc/build/jacoco/test.exec":
+                missing.append(f"JaCoCo unexpected execution data: {artifact}/{path}")
+
+
 def collect_reports(root: Path) -> tuple[list[tuple[str, Path]], list[str]]:
     reports: list[tuple[str, Path]] = []
     missing: list[str] = []
@@ -296,10 +350,22 @@ def production_hits(
     return hits
 
 
+def method_metrics(cls):
+    for method in cls.findall("method"):
+        name = re.sub(r"\$(singbox_config_debug|Ozero_Desktop)$", "", method.attrib["name"])
+        for counter in method.findall("counter"):
+            kind = counter.attrib["type"]
+            if kind in ("LINE", "BRANCH"):
+                covered = int(counter.attrib["covered"])
+                key = (cls.attrib["name"], name, method.attrib["desc"], method.get("line"), kind)
+                yield key, (covered, covered + int(counter.attrib["missed"]))
+
+
 def verify_jacoco_reports(reports: list[Path], merged: Path, missing: list[str]) -> None:
     def metrics(path):
         root = ET.parse(path).getroot()
         for cls in root.findall(".//class"):
+            yield from method_metrics(cls)
             for counter in cls.findall("counter"):
                 kind = counter.attrib["type"]
                 if kind in ("LINE", "BRANCH"):
@@ -313,11 +379,16 @@ def verify_jacoco_reports(reports: list[Path], merged: Path, missing: list[str])
                     covered = int(line.attrib["cb"])
                     yield (*key, "BRANCH"), (covered, covered + int(line.attrib["mb"]))
 
-    actual = dict(metrics(merged))
+    actual = {}
+    for key, counts in metrics(merged):
+        if key in actual:
+            missing.append(f"JaCoCo ambiguous merged metric at {key}")
+        actual[key] = counts
     for report in reports:
         for key, (hits, total) in metrics(report):
             merged_hits, merged_total = actual.get(key, (-1, -1))
-            if merged_hits < hits or merged_total < total or (len(key) == 2 and merged_total != total):
+            exact_total = len(key) in (2, 5)
+            if merged_hits < hits or merged_total < total or (exact_total and merged_total != total):
                 missing.append(f"JaCoCo merged coverage inconsistent with {report} at {key}")
                 break
 
@@ -465,6 +536,41 @@ def verify_production_sources(sources: dict[str, Path], report: Path, missing: l
             missing.append(f"JaCoCo missing executable production source: {sources[key]}")
 
 
+def verify_variant_methods(
+    duplicates: dict[Path, list[Path]], sources: dict[str, Path], cli: Path,
+    execution: Path, work: Path, missing: list[str],
+) -> None:
+    inventories = {}
+    for index in range(max(map(len, duplicates.values()), default=0)):
+        directory = work / f"variant-{index}"
+        for relative, variants in duplicates.items():
+            if index < len(variants):
+                target = directory / relative
+                target.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copyfile(variants[index], target)
+        report = create_merged_jacoco_report(cli, execution, directory, [], work / f"variant-{index}.xml", missing)
+        if report is None:
+            missing.append(f"JaCoCo variant {index} method inventory unavailable")
+            continue
+        for cls in ET.parse(report).getroot().findall(".//class"):
+            name = cls.attrib["name"]
+            source = (name.rpartition("/")[0] + "/" + cls.get("sourcefilename", "")).lstrip("/")
+            if source not in sources:
+                continue
+            relative = Path(name + ".class")
+            if relative not in duplicates:
+                missing.append(f"JaCoCo variant class has unexpected internal name: {name}")
+                continue
+            inventories.setdefault(relative, {})[index] = {(key, total) for key, (_, total) in method_metrics(cls)}
+    for relative, variants in inventories.items():
+        first = variants.get(0, set())
+        for index in range(1, len(duplicates[relative])):
+            mismatch = first ^ variants.get(index, set())
+            if mismatch:
+                detail = min(map(str, mismatch))
+                missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
+
+
 def additional_production_classes(
     root: Path, sources: dict[str, Path], known: set[str], cli: Path,
     execution: Path, work: Path, missing: list[str],
@@ -474,15 +580,21 @@ def additional_production_classes(
     # irrespective of whether any of its probes ran. Staging later validates IDs
     # across all platform variants before the single merged report is generated.
     directory = work / "unreported"
+    first = {}
+    duplicates = {}
     for base in class_roots(root):
         for path in base.rglob("*.class"):
             relative = path.relative_to(base)
+            original = first.setdefault(relative, path)
+            if original != path and original.read_bytes() != path.read_bytes():
+                duplicates.setdefault(relative, [original]).append(path)
             if relative.with_suffix("").as_posix() in known:
                 continue
             target = directory / relative
             if not target.exists():
                 target.parent.mkdir(parents=True, exist_ok=True)
                 shutil.copyfile(path, target)
+    verify_variant_methods(duplicates, sources, cli, execution, work, missing)
     if not directory.exists():
         return set()
     report = create_merged_jacoco_report(cli, execution, directory, [], work / "unreported.xml", missing)
@@ -786,6 +898,11 @@ def main() -> int:
     root = args.artifact_root
     repo = Path.cwd()
     reports, missing = collect_reports(root)
+    expected = None
+    if "GITHUB_RUN_ID" in os.environ or "GITHUB_SHA" in os.environ:
+        expected = (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", ""))
+    origin = verify_origins(root, missing, expected)
+    verify_execution_inventory(root, missing)
     all_classes = set()
     grouped_classes: dict[str, set[str]] = defaultdict(set)
     covered_classes: dict[str, set[str]] = defaultdict(set)
@@ -804,6 +921,8 @@ def main() -> int:
             native_reports[group].append(report)
         else:
             classes, measured, covered = jacoco_classes(report)
+            if not measured:
+                missing.append(f"JaCoCo report has no measured production classes: {report.relative_to(root)}")
             all_classes.update(classes)
             grouped_classes[group].update(measured)
             covered_classes[group].update(covered)
@@ -939,8 +1058,9 @@ def main() -> int:
             missing.append(f"{group} coverage could not be reconciled: {exc}")
 
     print("WHOLE-REPOSITORY COVERAGE")
-    print(f"Measured SHA: {os.environ.get('GITHUB_SHA', 'unknown')}")
-    print(f"Same-run report artifacts discovered: {len(reports)}")
+    print(f"Measured run ID: {origin[0] if origin else 'unverified'}")
+    print(f"Measured SHA: {origin[1] if origin else 'unverified'}")
+    print(f"Reports discovered: {len(reports)}")
     print("Measured report groups:")
     for group, report in reports:
         print(f"  {group}: {report.relative_to(root)}")
