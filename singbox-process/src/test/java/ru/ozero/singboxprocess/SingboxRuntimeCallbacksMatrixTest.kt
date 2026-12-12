@@ -17,6 +17,19 @@ import kotlin.test.assertTrue
 class SingboxRuntimeCallbacksMatrixTest {
 
     @Test
+    fun `failed certificate conversion drops the entire incomplete trust snapshot`() {
+        val loader = SingboxRuntime::class.java.getDeclaredMethod("loadSystemCertificatePem")
+        loader.isAccessible = true
+        mockkStatic(Base64::class) {
+            every { Base64.encodeToString(any<ByteArray>(), Base64.NO_WRAP) } throws
+                IllegalArgumentException("encoding failed")
+            val anchors = loader.invoke(SingboxRuntime) as List<*>
+            assertTrue(anchors.isEmpty())
+            io.mockk.verify(exactly = 1) { Base64.encodeToString(any<ByteArray>(), Base64.NO_WRAP) }
+        }
+    }
+
+    @Test
     fun `every unprotected descriptor fails but only the first failure reaches diagnostics`() {
         val context = mockk<Context>()
         val connectivity = mockk<ConnectivityManager>()

@@ -64,6 +64,7 @@ class SingboxEngineServiceSessionTest {
     fun cleanup() {
         try {
             CommandServer.onLoad = null
+            CommandServer.onCloseService = null
             CommandServer.failures.clear()
             runBlocking { SingboxRuntime.stop() }
         } finally {
@@ -72,6 +73,64 @@ class SingboxEngineServiceSessionTest {
             Dispatchers.resetMain()
             unmockkStatic(SystemClock::class, Process::class, ParcelFileDescriptor::class)
         }
+    }
+
+    @Test
+    fun `a native start returning after the watchdog cannot report success`() {
+        val expired = CountDownLatch(1)
+        val terminate = CountDownLatch(1)
+        every { SystemClock.sleep(15_000L) } answers {
+            expired.await(5, TimeUnit.SECONDS)
+            Unit
+        }
+        every { Process.killProcess(271) } answers { terminate.countDown() }
+        CommandServer.onLoad = {
+            expired.countDown()
+            check(terminate.await(5, TimeUnit.SECONDS))
+        }
+        val failure = assertFailsWith<IllegalStateException> { api.startProxyMode(62, "late", protector) }
+        assertEquals("native start watchdog expired", failure.message)
+        assertFalse(api.runtimeRunning())
+        assertEquals(1, CommandServer.calls.count { it == "closeService" })
+        verify(exactly = 1) { Process.killProcess(271) }
+    }
+
+    @Test
+    fun `watchdog and a delayed stop failure request termination only once`() {
+        val expired = CountDownLatch(1)
+        val terminate = CountDownLatch(1)
+        every { SystemClock.sleep(4_000L) } answers {
+            expired.await(5, TimeUnit.SECONDS)
+            Unit
+        }
+        every { Process.killProcess(271) } answers { terminate.countDown() }
+        api.startProxyMode(63, "active", protector)
+        CommandServer.onCloseService = {
+            expired.countDown()
+            check(terminate.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException()
+        }
+        assertFalse(api.stopAndWait(63, 4_000))
+        assertTrue(api.runtimeRunning())
+        CommandServer.onCloseService = null
+        assertTrue(api.stopAndWait(63, 3_000))
+        assertFalse(api.runtimeRunning())
+        verify(exactly = 1) { Process.killProcess(271) }
+    }
+
+    @Test
+    fun `native failures without messages roll back both configuration stages and permit retry`() {
+        for (stage in listOf("check", "load")) {
+            val failure = IllegalArgumentException()
+            CommandServer.failures["$stage:broken"] = failure
+            val thrown = assertFailsWith<IllegalArgumentException> { api.startProxyMode(65, "broken", protector) }
+            assertSame(failure, thrown)
+            assertFalse(api.runtimeRunning())
+        }
+        api.startProxyMode(66, "fresh", protector)
+        assertTrue(api.runtimeRunning())
+        assertTrue(api.stopAndWait(66, 3_000))
+        verify(exactly = 0) { Process.killProcess(any()) }
     }
 
     @Test

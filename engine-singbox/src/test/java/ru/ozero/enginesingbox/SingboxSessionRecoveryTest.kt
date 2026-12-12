@@ -18,6 +18,8 @@ import io.mockk.mockkStatic
 import io.mockk.unmockkStatic
 import io.mockk.verify
 import java.util.concurrent.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.test.runTest
@@ -27,6 +29,8 @@ import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.ExitNodeStrategy
+import ru.ozero.enginescore.PersistentLogger
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.StartResult
 import ru.ozero.enginescore.TunAttachResult
 import ru.ozero.enginescore.Upstream
@@ -441,6 +445,111 @@ class SingboxSessionRecoveryTest {
         engine.stop()
         assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
         verify(atLeast = 1) { context.unbindService(connections.single()) }
+    }
+
+    @Test
+    fun `stats subscribed before binding wait for the first available process sample`() = runTest {
+        val sample = async(start = CoroutineStart.UNDISPATCHED) { engine.stats().first() }
+        assertFalse(sample.isCompleted)
+        verify(exactly = 0) { process.getStats() }
+        every { process.getStats() } returns SingboxStats(available = true, txTotal = 37, rxTotal = 49)
+        assertIs<StartResult.Success>(engine.start(config(proxy = true), Upstream.None))
+        val stats = withTimeout(5_000) { sample.await() }
+        assertEquals(37L, stats.bytesOut)
+        assertEquals(49L, stats.bytesIn)
+        engine.stop()
+    }
+
+    @Test
+    fun `auto selection publishes the TUN only after attachment and closes both descriptors`() = runTest {
+        val selected = config().copy(
+            profileId = SingboxEngine.SELECTED_AUTO,
+            autoSelectBeanBlobs = listOf(blob("one.example"), blob("two.example")),
+            autoSelectProfileIds = listOf(21L, 22L),
+        )
+        val descriptors = List(2) { mockk<ParcelFileDescriptor>(relaxUnitFun = true) }
+        val payloads = mutableListOf<String>()
+        every { process.startWithConfig(any(), descriptors[0], capture(payloads), any()) } returns Unit
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(41) } returns descriptors[0]
+            every { ParcelFileDescriptor.adoptFd(41) } returns descriptors[1]
+            assertIs<StartResult.Success>(engine.start(selected, Upstream.None))
+            assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+            assertEquals(TunAttachResult.Success, engine.attachTun(41))
+            assertIs<ExitNodeStrategy.ViaSocks>(engine.exitNodeStrategy(0))
+            descriptors.forEach { descriptor -> verify(exactly = 1) { descriptor.close() } }
+        }
+        val outbounds = JSONObject(payloads.single()).getJSONArray("outbounds")
+        assertEquals(2, outbounds.getJSONObject(0).getJSONArray("outbounds").length())
+        assertEquals("one.example", outbounds.getJSONObject(1).getString("server"))
+        assertEquals("two.example", outbounds.getJSONObject(2).getString("server"))
+        engine.stop()
+    }
+
+    @Test
+    fun `losing the binder between the health reply and publication rolls back the remote owner`() = runTest {
+        val logger = mockk<PersistentLogger>(relaxed = true)
+        val previous = PersistentLoggers.instance
+        val descriptor = mockk<ParcelFileDescriptor>(relaxUnitFun = true)
+        val owners = mutableListOf<Long>()
+        every { process.startWithConfig(capture(owners), descriptor, any(), any()) } returns Unit
+        every { logger.debug(any(), match { it.startsWith("attachTun AIDL returned") }) } answers {
+            deaths.single().binderDied()
+        }
+        try {
+            PersistentLoggers.instance = logger
+            mockkStatic(ParcelFileDescriptor::class) {
+                every { ParcelFileDescriptor.fromFd(77) } returns descriptor
+                assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+                assertEquals(TunAttachResult.Failure("stale sing-box attach"), engine.attachTun(77))
+                assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
+                verify(exactly = 1) { process.stopAndWait(owners.single(), any()) }
+                verify(exactly = 1) { descriptor.close() }
+                verify(exactly = 0) { ParcelFileDescriptor.adoptFd(77) }
+            }
+        } finally {
+            PersistentLoggers.instance = previous
+            engine.stop()
+        }
+    }
+
+    @Test
+    fun `a failed bind cannot resurrect an abandoned connection during a retry`() = runTest {
+        val abandoned = mutableListOf<ServiceConnection>()
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            abandoned += secondArg<ServiceConnection>()
+            throw SecurityException("service permission")
+        }
+        assertFailsWith<SecurityException> { engine.start(config(), Upstream.None) }
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            abandoned.single().onServiceConnected(component, binder)
+            secondArg<ServiceConnection>().onServiceConnected(component, binder)
+            true
+        }
+        assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+        verify(exactly = 1) { context.unbindService(abandoned.single()) }
+        assertEquals(1, deaths.size)
+        engine.stop()
+    }
+
+    @Test
+    fun `a timed out bind ignores a late callback and accepts the next generation`() = runTest {
+        every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+            connections += secondArg<ServiceConnection>()
+            if (connections.size > 1) connections.last().onServiceConnected(component, binder)
+            true
+        }
+        val failure = assertIs<StartResult.Failure>(engine.start(config(), Upstream.None))
+        assertTrue(failure.reason.contains("bind timeout"))
+        val expired = connections.single()
+        verify(exactly = 1) { context.unbindService(expired) }
+        expired.onServiceConnected(component, binder)
+        assertTrue(deaths.isEmpty())
+        assertIs<StartResult.Success>(engine.start(config(), Upstream.None))
+        expired.onBindingDied(component)
+        assertEquals(1, deaths.size)
+        engine.stop()
+        verify(exactly = 1) { context.unbindService(connections.last()) }
     }
 
     private fun config(proxy: Boolean = false) =
