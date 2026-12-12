@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOf
@@ -46,14 +47,14 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
     private val balanceRepository: UrnetworkBalanceRepository,
 ) : ViewModel() {
 
+    private fun usesUrnetwork(state: TunnelState): Boolean = when (state) {
+        is TunnelState.Connecting -> state.engineId == EngineId.URNETWORK
+        is TunnelState.Connected -> state.engineId == EngineId.URNETWORK
+        else -> false
+    }
+
     val isUrnetworkActive: StateFlow<Boolean> = tunnelController.state
-        .map { s ->
-            when (s) {
-                is TunnelState.Connecting -> s.engineId == EngineId.URNETWORK
-                is TunnelState.Connected -> s.engineId == EngineId.URNETWORK
-                else -> false
-            }
-        }
+        .map(::usesUrnetwork)
         .distinctUntilChanged()
         .stateIn(viewModelScope, SharingStarted.Eagerly, false)
 
@@ -110,7 +111,7 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
     fun selectProvideNetworkMode(value: UrnetworkProvideNetworkMode) {
         viewModelScope.launch {
             configStore.setProvideNetworkMode(value)
-            if (isUrnetworkActive.value) {
+            if (usesUrnetwork(tunnelController.state.value)) {
                 runCatching { bridge.setProvideNetworkMode(value) }
             }
         }
@@ -119,27 +120,29 @@ class UrnetworkEngineSettingsViewModel @Inject constructor(
     fun selectWindowType(value: UrnetworkWindowType) {
         viewModelScope.launch {
             configStore.setWindowType(value)
-            if (isUrnetworkActive.value) {
-                runCatching { bridge.applyPerformanceProfile(value, fixedIpSize.value, allowDirect.value) }
-            }
+            applyCurrentProfile()
         }
     }
 
     fun toggleFixedIpSize(value: Boolean) {
         viewModelScope.launch {
             configStore.setFixedIpSize(value)
-            if (isUrnetworkActive.value) {
-                runCatching { bridge.applyPerformanceProfile(windowType.value, value, allowDirect.value) }
-            }
+            applyCurrentProfile()
         }
     }
 
     fun toggleAllowDirect(value: Boolean) {
         viewModelScope.launch {
             configStore.setAllowDirect(value)
-            if (isUrnetworkActive.value) {
-                runCatching { bridge.applyPerformanceProfile(windowType.value, fixedIpSize.value, value) }
-            }
+            applyCurrentProfile()
+        }
+    }
+
+    private suspend fun applyCurrentProfile() {
+        if (!usesUrnetwork(tunnelController.state.value)) return
+        val current = configStore.config().first()
+        if (usesUrnetwork(tunnelController.state.value)) {
+            runCatching { bridge.applyPerformanceProfile(current.windowType, current.fixedIpSize, current.allowDirect) }
         }
     }
 
