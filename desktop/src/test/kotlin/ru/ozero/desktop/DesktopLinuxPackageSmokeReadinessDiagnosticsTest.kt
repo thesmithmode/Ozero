@@ -33,7 +33,9 @@ class DesktopLinuxPackageSmokeReadinessDiagnosticsTest {
             val processes = mutableListOf<Process>()
             try {
                 val failure = assertThrows(IllegalStateException::class.java) {
-                    DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(store) { path, fixture, _ ->
+                    DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(
+                        store,
+                    ) { path, fixture, _ ->
                         LinuxHelperSessionBrokerClient(
                             // The smoke harness records these arguments and only starts its own sleep fixture.
                             launchBroker = {

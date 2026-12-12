@@ -31,6 +31,14 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
+internal typealias SmokeBrokerClientFactory = (
+    Path,
+    Path,
+    MutableList<List<String>>,
+    AtomicReference<Process?>,
+    CountDownLatch,
+) -> LinuxHelperSessionBrokerClient
+
 /** Installed-package smoke for runtime dispatch, failed-start completion, and diagnostic redaction. */
 internal object DesktopLinuxPackageSmoke {
     fun run(
@@ -265,7 +273,8 @@ internal object DesktopLinuxPackageSmoke {
             }
             override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long) =
                 client.start(leaseId, payload, timeoutMillis)
-            override fun cancelPendingSmokeStart(uid: Long) = this@DesktopLinuxPackageSmoke.cancelPendingSmokeStart(client, uid)
+            override fun cancelPendingSmokeStart(uid: Long) =
+                this@DesktopLinuxPackageSmoke.cancelPendingSmokeStart(client, uid)
             override fun verifySingleProductionLaunch(helperPath: Path) {
                 check(launches.get() == 1) { "Network operations launched more than one helper broker" }
                 check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath.toString(), "session")) {
@@ -610,13 +619,7 @@ internal object DesktopLinuxPackageSmoke {
         pkexecPath: Path,
         helperPath: Path,
         uid: Long,
-        clientFactory: ((
-            Path,
-            Path,
-            MutableList<List<String>>,
-            AtomicReference<Process?>,
-            CountDownLatch,
-        ) -> LinuxHelperSessionBrokerClient)? = null,
+        clientFactory: SmokeBrokerClientFactory? = null,
     ) {
         val commands = mutableListOf<List<String>>()
         val process = AtomicReference<Process?>()

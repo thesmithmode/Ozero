@@ -142,17 +142,19 @@ class DesktopSettingsWriteRecoveryTest {
                             ),
                             registrationInProgress = false, registrationProgress = null,
                             registrationCurrent = 0, registrationTotal = 0, cooldownRemainingMs = 0,
-                            onGenerate = {}, onCancelGenerate = {}, onImport = {}, onConnect = {},
-                            onDisconnect = {}, onCreateCopy = {}, onSelect = {}, onRename = { _, _ -> },
-                            onEdit = { draft ->
-                                val next = editDesktopWarpProfile(profiles.single(), draft)
-                                if (next != null) {
-                                    DesktopWarpProfileStore(file).save(listOf(next))
-                                    profiles = DesktopWarpProfileStore(file).load()
-                                }
-                                next != null
-                            },
-                            onDelete = {},
+                            actions = WarpProfileActions(
+                                onGenerate = {}, onCancelGenerate = {}, onImport = {}, onConnect = {},
+                                onDisconnect = {}, onCreateCopy = {}, onSelect = {}, onRename = { _, _ -> },
+                                onEdit = { draft ->
+                                    val next = editDesktopWarpProfile(profiles.single(), draft)
+                                    if (next != null) {
+                                        DesktopWarpProfileStore(file).save(listOf(next))
+                                        profiles = DesktopWarpProfileStore(file).load()
+                                    }
+                                    next != null
+                                },
+                                onDelete = {},
+                            ),
                         )
                     }
                 }

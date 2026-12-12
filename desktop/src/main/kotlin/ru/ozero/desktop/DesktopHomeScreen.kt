@@ -94,60 +94,26 @@ internal fun HomePage(
     val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
-    val activeProxyEndpoint = connection.activeProxyEndpoint
-    val connectionIpMetadata = connection.ipMetadata
     val warpSnapshot = model.session.warpSnapshot
     val appMode = model.controls.appMode
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val supportedEngineIds = model.controls.supportedEngineIds
     val selectedEngineAvailable = model.controls.selectedEngineAvailable
-    val selectedEngineSupported = model.controls.selectedEngineSupported
     val engineIdsNeedingConfiguration = model.controls.engineIdsNeedingConfiguration
-    val autoConnectAtLaunch = model.autoConnectAtLaunch
-    val onAutoConnectHandled = actions.onAutoConnectHandled
-    val onAutoConnectUnavailable = actions.onAutoConnectUnavailable
     val onManualEngineSelect = actions.onManualEngineSelect
     val otherSessionActive = model.session.otherSession.active
     val otherSessionLabel = model.session.otherSession.label
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
-    val showCancelConnect = model.showCancelConnect
-    val onCancelConnect = actions.onCancelConnect
     val onConnect = actions.onConnect
-    val onDisconnect = actions.onDisconnect
-    val onDisconnectOther = actions.onDisconnectOther
-    val liveTraffic = model.session.liveTraffic
     val showSwitchEngine = model.controls.showSwitchEngine
-    val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
-    val latestOnConnect by rememberUpdatedState(onConnect)
-    LaunchedEffect(autoConnectAtLaunch) {
-        if (!autoConnectAtLaunch) return@LaunchedEffect
-        repeat(40) {
-            if (latestEngineAvailability) {
-                onAutoConnectHandled()
-                latestOnConnect()
-                return@LaunchedEffect
-            }
-            delay(250)
-        }
-        onAutoConnectHandled()
-        onAutoConnectUnavailable()
-    }
+    HomeAutoConnect(model.autoConnectAtLaunch, selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
-    val operationPending = connectionSnapshot.operationPending
-    val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
         val largeText = LocalDensity.current.fontScale > 1f
         val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
-        val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
-        val powerDiscState = if (!otherSessionActive) {
-            connectionSnapshot.powerDiscState()
-        } else {
-            otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
-        }
         val expert = appMode == DesktopAppMode.EXPERT
         val inset = OzeroDesktopTokens.MainHorizontalPadding
         Column(
@@ -180,21 +146,7 @@ internal fun HomePage(
                     warpSnapshot,
                 )
             }
-            DesktopPowerDisc(
-                state = powerDiscState,
-                enabled = powerDiscEnabled,
-                willDisconnect = !idle || otherSessionActive,
-                willCancel = showCancelConnect,
-                onClick = {
-                    when {
-                        showCancelConnect -> onCancelConnect()
-                        otherSessionActive && idle -> onDisconnectOther()
-                        idle -> onConnect()
-                        else -> onDisconnect()
-                    }
-                },
-                diameter = if (compact) 204.dp else OzeroDesktopTokens.PowerDiscDiameter,
-            )
+            HomePowerControl(model, actions, compact, idle)
             HomeConnectionControls(
                 profileError = profileError,
                 connectionError = connectionSnapshot.errorMessage,
@@ -210,18 +162,121 @@ internal fun HomePage(
                 onSwitchEngine = onConnect.takeIf { showSwitchEngine },
                 reserveErrorSpace = !compact && expert && idle && !otherSessionActive,
             ) {
-                if (connectionIpMetadata != null) {
-                    DesktopIpInfoCard(connectionIpMetadata.info, Modifier.padding(horizontal = inset))
-                }
-                if (activeProxyEndpoint != null) {
-                    DesktopProxyEndpointCard(
-                        activeProxyEndpoint,
-                        Modifier.padding(horizontal = if (expert) inset else inset * 2),
-                    )
-                }
-                if (expert) {
-                    DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset), compact = compact)
-                }
+                HomeStatusCards(model.session, expert, compact)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeAutoConnect(
+    autoConnectAtLaunch: Boolean,
+    selectedEngineAvailable: Boolean,
+    actions: DesktopHomePageActions,
+) {
+    val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
+    val latestOnConnect by rememberUpdatedState(actions.onConnect)
+    LaunchedEffect(autoConnectAtLaunch) {
+        if (!autoConnectAtLaunch) return@LaunchedEffect
+        repeat(40) {
+            if (latestEngineAvailability) {
+                actions.onAutoConnectHandled()
+                latestOnConnect()
+                return@LaunchedEffect
+            }
+            delay(250)
+        }
+        actions.onAutoConnectHandled()
+        actions.onAutoConnectUnavailable()
+    }
+}
+
+@Composable
+private fun HomePowerControl(
+    model: DesktopHomePageModel,
+    actions: DesktopHomePageActions,
+    compact: Boolean,
+    idle: Boolean,
+) {
+    val connectionSnapshot = model.session.connection.snapshot
+    val otherSessionActive = model.session.otherSession.active
+    val otherSessionState = model.session.otherSession.state
+    val otherSessionOperationPending = model.session.otherSession.operationPending
+    val selectedEngineAvailable = model.controls.selectedEngineAvailable
+    val selectedEngineSupported = model.controls.selectedEngineSupported
+    val showCancelConnect = model.showCancelConnect
+    val onCancelConnect = actions.onCancelConnect
+    val onDisconnect = actions.onDisconnect
+    val onDisconnectOther = actions.onDisconnectOther
+    val onConnect = actions.onConnect
+    val operationPending = connectionSnapshot.operationPending
+    val idlePowerAvailable = !operationPending && !otherSessionOperationPending
+    val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
+    val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
+    val powerDiscState = if (!otherSessionActive) {
+        connectionSnapshot.powerDiscState()
+    } else {
+        otherSessionState.toDesktopPowerDiscState(otherSessionOperationPending)
+    }
+    DesktopPowerDisc(
+        state = powerDiscState,
+        enabled = powerDiscEnabled,
+        willDisconnect = !idle || otherSessionActive,
+        willCancel = showCancelConnect,
+        onClick = {
+            when {
+                showCancelConnect -> onCancelConnect()
+                otherSessionActive && idle -> onDisconnectOther()
+                idle -> onConnect()
+                else -> onDisconnect()
+            }
+        },
+        diameter = if (compact) 204.dp else OzeroDesktopTokens.PowerDiscDiameter,
+    )
+}
+
+@Composable
+private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, compact: Boolean) {
+    val inset = OzeroDesktopTokens.MainHorizontalPadding
+    val connectionIpMetadata = session.connection.ipMetadata
+    val activeProxyEndpoint = session.connection.activeProxyEndpoint
+    val liveTraffic = session.liveTraffic
+    if (connectionIpMetadata != null) {
+        DesktopIpInfoCard(connectionIpMetadata.info, Modifier.padding(horizontal = inset))
+    }
+    if (activeProxyEndpoint != null) {
+        DesktopProxyEndpointCard(
+            activeProxyEndpoint,
+            Modifier.padding(horizontal = if (expert) inset else inset * 2),
+        )
+    }
+    if (expert) {
+        DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset), compact = compact)
+    }
+}
+
+@Composable
+private fun HomeErrorSlot(
+    reserveErrorSpace: Boolean,
+    visibleErrors: List<String>,
+    onShowDetails: () -> Unit,
+    onDismiss: (String) -> Unit,
+) {
+    if (reserveErrorSpace || visibleErrors.isNotEmpty()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
+                .heightIn(min = 104.dp)
+                .testTag(HOME_ERROR_SLOT_TEST_TAG),
+        ) {
+            visibleErrors.firstOrNull()?.let { error ->
+                HomeErrorCard(
+                    message = error,
+                    errorCount = visibleErrors.size,
+                    onShowDetails = onShowDetails,
+                    onDismiss = { onDismiss(error) },
+                )
             }
         }
     }
@@ -351,8 +406,16 @@ private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text("Тип: SOCKS5", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
-                    Text("Хост: ${endpoint.host}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
-                    Text("Порт: ${endpoint.port}", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
+                    Text(
+                        "Хост: ${endpoint.host}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OzeroDesktopPalette.Text,
+                    )
+                    Text(
+                        "Порт: ${endpoint.port}",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OzeroDesktopPalette.Text,
+                    )
                 }
                 TextButton(onClick = { clipboardManager.setText(AnnotatedString(address)) }) {
                     Text("Копировать адрес")
@@ -593,24 +656,12 @@ private fun HomeConnectionControls(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (reserveErrorSpace || visibleErrors.isNotEmpty()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
-                    .heightIn(min = 104.dp)
-                    .testTag(HOME_ERROR_SLOT_TEST_TAG),
-            ) {
-                visibleErrors.firstOrNull()?.let { error ->
-                    HomeErrorCard(
-                        message = error,
-                        errorCount = visibleErrors.size,
-                        onShowDetails = { errorDetails = visibleErrors },
-                        onDismiss = { dismissedErrors = dismissedErrors + error },
-                    )
-                }
-            }
-        }
+        HomeErrorSlot(
+            reserveErrorSpace = reserveErrorSpace,
+            visibleErrors = visibleErrors,
+            onShowDetails = { errorDetails = visibleErrors },
+            onDismiss = { dismissedErrors = dismissedErrors + it },
+        )
         statusCards()
         if (appMode == DesktopAppMode.EXPERT) {
             DesktopEngineChipsRow(

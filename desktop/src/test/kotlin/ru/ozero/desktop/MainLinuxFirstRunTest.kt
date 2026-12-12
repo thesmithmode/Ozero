@@ -84,7 +84,11 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
                 lateinit var data: CompositionData
                 setContent {
                     data = currentComposer.compositionData
-                    fixture.Content(initialOnboarding = onboarding, warpRuntimeSupport = support, settingsScrollState = scroll)
+                    fixture.Content(
+                        initialOnboarding = onboarding,
+                        warpRuntimeSupport = support,
+                        settingsScrollState = scroll,
+                    )
                 }
                 settle()
                 runOnIdle {
@@ -115,7 +119,9 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             click(onNode(hasText("Подробнее", substring = true) and hasClickAction()))
             onNode(hasTestTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG) and hasText("offline helper", substring = true))
                 .assertExists()
-            onNode(hasTestTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG) and hasText("Настройки → URnetwork", substring = true))
+            onNode(
+                hasTestTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG) and hasText("Настройки → URnetwork", substring = true),
+            )
                 .assertExists()
             click("Закрыть")
             click("Настройки")
@@ -164,7 +170,9 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             repeat(2) { attempt ->
                 click(onNodeWithContentDescription("Подключить VPN"))
                 awaitState {
-                    fixture.logStore.readRecent().count { "Не удалось подключиться: $leaseFailure" in it } > attempt
+                    fixture.logStore.readRecent().count {
+                        "Не удалось подключиться: $leaseFailure" in it
+                    } > attempt
                 }
                 settle()
                 onNodeWithContentDescription("Подключить VPN").assertExists()

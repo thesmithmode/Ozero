@@ -30,15 +30,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             "Installed Linux VPN smoke is available only on Linux"
         }
         check(dependencies.helperAvailable) { "Installed Linux network helper is unavailable" }
-        val links = dependencies.ip("-o", "link", "show")
-        val ipv4Preflight = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
-        val ipv6Preflight = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
-        validateLoopbackOnlyNetworkNamespace(
-            linksExitCode = links.exitCode,
-            linksOutput = links.stdout,
-            ipv4RouteExitCode = ipv4Preflight.exitCode,
-            ipv6RouteExitCode = ipv6Preflight.exitCode,
-        )
+        requireLoopbackOnlyNetworkNamespace(dependencies)
         reportStage("loopback-namespace-validated")
         val pkexecAuthorized = dependencies.pkexecAuthorizationAvailable()
         reportStage(if (pkexecAuthorized) "pkexec-authorization-available" else "pkexec-authorization-unavailable")
@@ -152,6 +144,18 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK")
     }
 
+    private fun requireLoopbackOnlyNetworkNamespace(dependencies: RunDependencies) {
+        val links = dependencies.ip("-o", "link", "show")
+        val ipv4Preflight = dependencies.ip("-4", "route", "get", TEST_DESTINATION)
+        val ipv6Preflight = dependencies.ip("-6", "route", "get", TEST_DESTINATION_IPV6)
+        validateLoopbackOnlyNetworkNamespace(
+            linksExitCode = links.exitCode,
+            linksOutput = links.stdout,
+            ipv4RouteExitCode = ipv4Preflight.exitCode,
+            ipv6RouteExitCode = ipv6Preflight.exitCode,
+        )
+    }
+
     internal interface RunDependencies {
         val osName: String
         val helperAvailable: Boolean
@@ -202,7 +206,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 override fun connect() = connection.connectWithOutcome(profile).get(75, TimeUnit.SECONDS)
                 override fun snapshot() = connection.snapshot()
                 override fun awaitHelperDiagnostic() = helperDiagnostics.await()
-                override fun activeTunnelInterface() = this@InstalledLinuxVpnLifecycleSmoke.activeTunnelInterface()
+                override fun activeTunnelInterface() = this@RealRunDependencies.activeTunnelInterface()
                 override fun requestThroughTunnel(destination: String, addressFamily: String) =
                     this@InstalledLinuxVpnLifecycleSmoke.requestThroughTunnel(destination, addressFamily)
                 override fun verifyDns(destination: String) = InstalledDnsProbe.verify(destination)
@@ -228,6 +232,49 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 override fun awaitHelperExit() = helperProcess.get()?.waitFor(5, TimeUnit.SECONDS) == true
             }
         }
+
+        private fun socksProfile(upstreamPort: Int): String =
+            """
+                {
+                  "inbounds": [{"type": "socks", "tag": "ozero-smoke-in", "listen": "127.0.0.1", "listen_port": 1080}],
+                  "outbounds": [
+                    {
+                      "type": "socks",
+                      "tag": "ozero-smoke-upstream",
+                      "server": "127.0.0.1",
+                      "server_port": $upstreamPort
+                    }
+                  ],
+                  "route": {"final": "ozero-smoke-upstream"}
+                }
+            """.trimIndent()
+
+        private fun probePkexecAuthorization(): Boolean = runCatching {
+            val probe = ProcessBuilder(
+                "/usr/bin/pkexec",
+                "--disable-internal-agent",
+                "/usr/bin/true",
+            ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            if (!probe.waitFor(5, TimeUnit.SECONDS)) {
+                probe.destroyForcibly()
+                probe.waitFor(2, TimeUnit.SECONDS)
+                false
+            } else {
+                probe.exitValue() == 0
+            }
+        }.getOrDefault(false)
+
+        private fun runIp(vararg arguments: String): CommandResult {
+            val process = ProcessBuilder("/usr/sbin/ip", *arguments).redirectErrorStream(true).start()
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.waitFor(10, TimeUnit.SECONDS)) { "Isolated ip inspection did not finish" }
+            return CommandResult(process.exitValue(), output)
+        }
+
+        private fun activeTunnelInterface(): String {
+            val links = runIp("-o", "link", "show").requireSuccess()
+            return findActiveTunnelInterface(links)
+        }
     }
 
     private fun reportStage(stage: String) {
@@ -241,22 +288,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             ?.takeIf { it == "ROUTING_POLICY_UNVERIFIED" }
             ?.let { "OZERO_INSTALLED_VPN_CODE $it" }
     }
-
-    private fun socksProfile(upstreamPort: Int): String =
-        """
-            {
-              "inbounds": [{"type": "socks", "tag": "ozero-smoke-in", "listen": "127.0.0.1", "listen_port": 1080}],
-              "outbounds": [
-                {
-                  "type": "socks",
-                  "tag": "ozero-smoke-upstream",
-                  "server": "127.0.0.1",
-                  "server_port": $upstreamPort
-                }
-              ],
-              "route": {"final": "ozero-smoke-upstream"}
-            }
-        """.trimIndent()
 
     private fun createInstalledBrokerClient(
         helperProcess: AtomicReference<Process?>,
@@ -329,33 +360,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
     }
 
-    private fun probePkexecAuthorization(): Boolean = runCatching {
-        val probe = ProcessBuilder(
-            "/usr/bin/pkexec",
-            "--disable-internal-agent",
-            "/usr/bin/true",
-        ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
-        if (!probe.waitFor(5, TimeUnit.SECONDS)) {
-            probe.destroyForcibly()
-            probe.waitFor(2, TimeUnit.SECONDS)
-            false
-        } else {
-            probe.exitValue() == 0
-        }
-    }.getOrDefault(false)
-
-    private fun requireLoopbackOnlyNetworkNamespace() {
-        val links = runIp("-o", "link", "show")
-        val ipv4Route = runIp("-4", "route", "get", TEST_DESTINATION)
-        val ipv6Route = runIp("-6", "route", "get", TEST_DESTINATION_IPV6)
-        validateLoopbackOnlyNetworkNamespace(
-            linksExitCode = links.exitCode,
-            linksOutput = links.stdout,
-            ipv4RouteExitCode = ipv4Route.exitCode,
-            ipv6RouteExitCode = ipv6Route.exitCode,
-        )
-    }
-
     internal fun validateLoopbackOnlyNetworkNamespace(
         linksExitCode: Int,
         linksOutput: String,
@@ -386,21 +390,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
     )
 
-    private fun runIp(vararg arguments: String): CommandResult {
-        val process = ProcessBuilder("/usr/sbin/ip", *arguments).redirectErrorStream(true).start()
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        check(process.waitFor(10, TimeUnit.SECONDS)) { "Isolated ip inspection did not finish" }
-        return CommandResult(process.exitValue(), output)
-    }
-
     private fun CommandResult.requireSuccess(): String {
         check(exitCode == 0) { "Isolated ip inspection failed: ${stdout.take(500)}" }
         return stdout
-    }
-
-    private fun activeTunnelInterface(): String {
-        val links = runIp("-o", "link", "show").requireSuccess()
-        return findActiveTunnelInterface(links)
     }
 
     internal fun findActiveTunnelInterface(links: String): String {

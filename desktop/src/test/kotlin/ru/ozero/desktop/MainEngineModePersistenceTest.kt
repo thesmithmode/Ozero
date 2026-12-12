@@ -153,7 +153,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `MASQUE removal cancellation and failed cleanup preserve keys before confirmed retry clears only the profile`() {
+    fun `MASQUE cancel and cleanup failure keep keys until confirmed retry clears only the profile`() {
         val store = DesktopMasqueProfileStore()
         val profile = MasqueProfile.parse(
             """{"private_key":"synthetic-private-key","endpoint_pub_key":"synthetic-public-key",""" +

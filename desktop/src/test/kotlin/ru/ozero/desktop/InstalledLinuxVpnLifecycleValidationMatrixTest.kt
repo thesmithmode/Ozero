@@ -82,8 +82,11 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(
             snapshotProvider = {
                 reads++
-                if (reads == 1) snapshot(DesktopVpnController.State.STOPPING, operationPending = true)
-                else stopped
+                if (reads == 1) {
+                    snapshot(DesktopVpnController.State.STOPPING, operationPending = true)
+                } else {
+                    stopped
+                }
             },
             timeoutMillis = 50,
             sleep = {},
@@ -210,8 +213,16 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
     fun `run failure matrix cleans up resources and disconnects only after successful connect`() {
         val cases = listOf(
             FailureCase("direct probe", { directResponse = "wrong" }, expectedDisconnects = 0),
-            FailureCase("connect result", { connectOutcomes += DesktopEngineStartOutcome.Failed(true, "failed") }, expectedDisconnects = 0),
-            FailureCase("rejected connect result", { connectOutcomes += DesktopEngineStartOutcome.Rejected }, expectedDisconnects = 0),
+            FailureCase(
+                "connect result",
+                { connectOutcomes += DesktopEngineStartOutcome.Failed(true, "failed") },
+                expectedDisconnects = 0,
+            ),
+            FailureCase(
+                "rejected connect result",
+                { connectOutcomes += DesktopEngineStartOutcome.Rejected },
+                expectedDisconnects = 0,
+            ),
             FailureCase(
                 "typed failed connect result",
                 {
@@ -224,18 +235,30 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
                 },
                 expectedDisconnects = 0,
             ),
-            FailureCase("active snapshot", { activeState = DesktopVpnController.State.FAILED }, expectedDisconnects = 1),
+            FailureCase(
+                "active snapshot",
+                { activeState = DesktopVpnController.State.FAILED },
+                expectedDisconnects = 1,
+            ),
             FailureCase("missing tunnel route", { badIpv4TunnelRoute = true }, expectedDisconnects = 1),
             FailureCase("missing IPv6 tunnel route", { badIpv6TunnelRoute = true }, expectedDisconnects = 1),
             FailureCase("IPv4 marker", { badIpv4Marker = true }, expectedDisconnects = 1),
             FailureCase("IPv6 marker", { badIpv6Marker = true }, expectedDisconnects = 1),
             FailureCase("DNS probe", { failureAt = "dns" }, expectedDisconnects = 1),
             FailureCase("disconnect waiter", { failureAt = "await-disconnect" }, expectedDisconnects = 2),
-            FailureCase("network snapshot restore", { changedSnapshotWhenDisconnected = true }, expectedDisconnects = 1),
+            FailureCase(
+                "network snapshot restore",
+                { changedSnapshotWhenDisconnected = true },
+                expectedDisconnects = 1,
+            ),
             FailureCase("IPv4 route cleanup", { leaveIpv4Route = true }, expectedDisconnects = 1),
             FailureCase("IPv6 route cleanup", { leaveIpv6Route = true }, expectedDisconnects = 1),
             FailureCase("tunnel cleanup", { leaveTunnel = true }, expectedDisconnects = 1),
-            FailureCase("direct probe after disconnect", { directResponseAfterDisconnect = "wrong" }, expectedDisconnects = 1),
+            FailureCase(
+                "direct probe after disconnect",
+                { directResponseAfterDisconnect = "wrong" },
+                expectedDisconnects = 1,
+            ),
             FailureCase("upstream completion", { failureAt = "await-requests" }, expectedDisconnects = 2),
         )
 
@@ -319,39 +342,55 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult {
             val args = arguments.toList()
             ipCalls += args
-            if (args == listOf("-o", "link", "show")) return result(linksExitCode, links)
-            if (args == listOf("-4", "route", "get", "203.0.113.7")) {
-                if (!session.connected && session.connectCount == 0) return result(ipv4PreflightExitCode, "")
-                if (!session.connected) return result(if (session.leaveIpv4Route) 0 else 2, "")
-                return if (session.badIpv4TunnelRoute) result(2, "unrouted") else result(0, "203.0.113.7 dev ozero-test")
+            return when {
+                args == listOf("-o", "link", "show") -> result(linksExitCode, links)
+                args == listOf("-4", "route", "get", "203.0.113.7") -> tunnelRoute(
+                    ipv4PreflightExitCode,
+                    session.leaveIpv4Route,
+                    session.badIpv4TunnelRoute,
+                    "203.0.113.7",
+                )
+                args == listOf("-6", "route", "get", "2001:db8::7") -> tunnelRoute(
+                    ipv6PreflightExitCode,
+                    session.leaveIpv6Route,
+                    session.badIpv6TunnelRoute,
+                    "2001:db8::7",
+                )
+                args == listOf("link", "show", "dev", "ozero-test") ->
+                    result(if (session.connected || session.leaveTunnel) 0 else 2, "")
+                args.firstOrNull() == "-j" -> networkSnapshot(args)
+                args.take(2) == listOf("-4", "-j") || args.take(2) == listOf("-6", "-j") -> networkSnapshot(args)
+                args.firstOrNull() == "-4" && args.contains("route") -> remainingRoute(session.leaveIpv4Route)
+                args.firstOrNull() == "-6" && args.contains("route") -> remainingRoute(session.leaveIpv6Route)
+                else -> result(0, "")
             }
-            if (args == listOf("-6", "route", "get", "2001:db8::7")) {
-                if (!session.connected && session.connectCount == 0) return result(ipv6PreflightExitCode, "")
-                if (!session.connected) return result(if (session.leaveIpv6Route) 0 else 2, "")
-                return if (session.badIpv6TunnelRoute) result(2, "unrouted") else result(0, "2001:db8::7 dev ozero-test")
-            }
-            if (args == listOf("link", "show", "dev", "ozero-test")) {
-                return result(if (session.connected || session.leaveTunnel) 0 else 2, "")
-            }
-            if (args.firstOrNull() == "-j") {
-                val changed = (changedFinalSnapshot && session.awaitHelperExitCount > 0) ||
-                    (session.changedSnapshotWhenDisconnected && session.connectCount > 0 && !session.connected)
-                return result(snapshotExitCode, if (changed) "changed" else snapshotKey(args))
-            }
-            if (args.take(2) == listOf("-4", "-j") || args.take(2) == listOf("-6", "-j")) {
-                val changed = (changedFinalSnapshot && session.awaitHelperExitCount > 0) ||
-                    (session.changedSnapshotWhenDisconnected && session.connectCount > 0 && !session.connected)
-                return result(snapshotExitCode, if (changed) "changed" else snapshotKey(args))
-            }
-            if (args.firstOrNull() == "-4" && args.contains("route") && session.leaveIpv4Route) return result(0, "leftover")
-            if (args.firstOrNull() == "-6" && args.contains("route") && session.leaveIpv6Route) return result(0, "leftover")
-            if (args.firstOrNull() == "-4" && args.contains("route")) return result(2, "")
-            if (args.firstOrNull() == "-6" && args.contains("route")) return result(2, "")
-            return result(0, "")
         }
 
+        private fun tunnelRoute(
+            preflightCode: Int,
+            leftover: Boolean,
+            badRoute: Boolean,
+            address: String,
+        ) = when {
+            !session.connected && session.connectCount == 0 -> result(preflightCode, "")
+            !session.connected -> result(if (leftover) 0 else 2, "")
+            badRoute -> result(2, "unrouted")
+            else -> result(0, "$address dev ozero-test")
+        }
+
+        private fun networkSnapshot(args: List<String>): InstalledLinuxVpnLifecycleSmoke.CommandResult {
+            val changed = (changedFinalSnapshot && session.awaitHelperExitCount > 0) ||
+                (session.changedSnapshotWhenDisconnected && session.connectCount > 0 && !session.connected)
+            return result(snapshotExitCode, if (changed) "changed" else snapshotKey(args))
+        }
+
+        private fun remainingRoute(leftover: Boolean) = if (leftover) result(0, "leftover") else result(2, "")
+
         override fun pkexecAuthorizationAvailable() = authorizationAvailable
-        override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
+        override fun openSession(
+            initialNetwork: List<String>,
+            pkexecAuthorized: Boolean,
+        ): InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
             opened = true
             openedAuthorized = pkexecAuthorized
             return session
@@ -361,7 +400,9 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         private fun result(code: Int, output: String) = InstalledLinuxVpnLifecycleSmoke.CommandResult(code, output)
     }
 
-    private class FakeLifecycleSession(private val dependencies: FakeRunDependencies) : InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
+    private class FakeLifecycleSession(
+        private val dependencies: FakeRunDependencies,
+    ) : InstalledLinuxVpnLifecycleSmoke.LifecycleSession {
         var directResponse = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
         var directResponseAfterDisconnect: String? = null
         var directProbeCount = 0
@@ -414,7 +455,12 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         override fun activeTunnelInterface() = "ozero-test"
         override fun requestThroughTunnel(destination: String, addressFamily: String): String {
             markerRequests += destination to addressFamily
-            return if ((addressFamily == "ipv4" && badIpv4Marker) || (addressFamily == "ipv6" && badIpv6Marker)) "wrong marker" else "marker OZERO_INSTALLED_VPN_TUNNEL_MARKER"
+            val wrongMarker = when (addressFamily) {
+                "ipv4" -> badIpv4Marker
+                "ipv6" -> badIpv6Marker
+                else -> false
+            }
+            return if (wrongMarker) "wrong marker" else "marker OZERO_INSTALLED_VPN_TUNNEL_MARKER"
         }
         override fun verifyDns(destination: String) {
             dnsRequests += destination

@@ -9,9 +9,9 @@ import org.junit.jupiter.api.io.TempDirFactory
 internal class DesktopSkikoFixture : TempDirFactory.Standard() {
     override fun createTempDirectory(element: AnnotatedElementContext, context: ExtensionContext): Path {
         val type = context.requiredTestClass
+        val appTest = type.simpleName.startsWith("DesktopApp") || type.simpleName.startsWith("OzeroDesktopApp")
         if (type.packageName == javaClass.packageName &&
-            (type.simpleName.startsWith("DesktopApp") || type.simpleName.startsWith("OzeroDesktopApp") ||
-                MainOrchestrationFixture::class.java.isAssignableFrom(type))
+            (appTest || MainOrchestrationFixture::class.java.isAssignableFrom(type))
         ) {
             preload()
         }
@@ -27,8 +27,11 @@ internal class DesktopSkikoFixture : TempDirFactory.Standard() {
             try {
                 Library.load()
             } finally {
-                if (previous == null) System.clearProperty("skiko.data.path")
-                else System.setProperty("skiko.data.path", previous)
+                if (previous == null) {
+                    System.clearProperty("skiko.data.path")
+                } else {
+                    System.setProperty("skiko.data.path", previous)
+                }
             }
         }
     }

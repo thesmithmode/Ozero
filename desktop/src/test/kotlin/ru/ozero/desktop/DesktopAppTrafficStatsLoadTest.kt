@@ -103,5 +103,4 @@ class DesktopAppTrafficStatsLoadTest {
             .performScrollToNode(hasText(text, substring = true))
         waitForIdle()
     }
-
 }

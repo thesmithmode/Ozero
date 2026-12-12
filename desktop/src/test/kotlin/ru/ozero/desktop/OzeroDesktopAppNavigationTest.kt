@@ -228,7 +228,9 @@ class OzeroDesktopAppNavigationTest {
 
     @Test
     fun `available WARP service allows selecting the engine from home`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX"))
+        DesktopPreferencesStore().save(
+            DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX"),
+        )
         withApp(warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)) {
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertIsEnabled().performClick()
             settle()

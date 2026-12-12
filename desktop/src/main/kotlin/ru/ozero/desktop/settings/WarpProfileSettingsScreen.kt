@@ -82,6 +82,28 @@ internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
     )
 }
 
+internal data class WarpProfileActions(
+    val onGenerate: () -> Unit,
+    val onCancelGenerate: () -> Unit,
+    val onImport: () -> Unit,
+    val onConnect: () -> Unit,
+    val onDisconnect: () -> Unit,
+    val onCreateCopy: () -> Unit,
+    val onSelect: (String) -> Unit,
+    val onRename: (String, String) -> Unit,
+    val onEdit: (WarpEditDraft) -> Boolean,
+    val onDelete: (String) -> Unit,
+)
+
+private class WarpProfileDialogs {
+    var renameTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
+    var renameValue by mutableStateOf("")
+    var editDraft by mutableStateOf<WarpEditDraft?>(null)
+    var editError by mutableStateOf<String?>(null)
+    var deleteTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
+    var infoDialogVisible by mutableStateOf(false)
+}
+
 @Composable
 internal fun WarpProfileSettingsScreen(
     runtimeSupport: DesktopWarpRuntimeSupport,
@@ -96,16 +118,7 @@ internal fun WarpProfileSettingsScreen(
     registrationCurrent: Int,
     registrationTotal: Int,
     cooldownRemainingMs: Long,
-    onGenerate: () -> Unit,
-    onCancelGenerate: () -> Unit,
-    onImport: () -> Unit,
-    onConnect: () -> Unit,
-    onDisconnect: () -> Unit,
-    onCreateCopy: () -> Unit,
-    onSelect: (String) -> Unit,
-    onRename: (String, String) -> Unit,
-    onEdit: (WarpEditDraft) -> Boolean,
-    onDelete: (String) -> Unit,
+    actions: WarpProfileActions,
 ) {
     val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
     val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
@@ -115,12 +128,7 @@ internal fun WarpProfileSettingsScreen(
     val canConnect = runtimeSupport.canConnect && selectedSlot != null && canManageProfiles
     val canDisconnect = !connectionSnapshot.operationPending && !noSession
     val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
-    var renameTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
-    var renameValue by remember { mutableStateOf("") }
-    var editDraft by remember { mutableStateOf<WarpEditDraft?>(null) }
-    var editError by remember { mutableStateOf<String?>(null) }
-    var deleteTarget by remember { mutableStateOf<DesktopWarpProfileSlot?>(null) }
-    var infoDialogVisible by remember { mutableStateOf(false) }
+    val dialogs = remember { WarpProfileDialogs() }
 
     Column(
         modifier = modifier
@@ -138,70 +146,21 @@ internal fun WarpProfileSettingsScreen(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        val generationControls: @Composable () -> Unit = {
-            if (cooldownRemainingMs > 0L) {
-                Text(
-                    text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (registrationInProgress) {
-                WarpRegistrationProgressCard(
-                    progress = registrationProgress,
-                    current = registrationCurrent,
-                    total = registrationTotal,
-                    onCancel = onCancelGenerate,
-                )
-            } else {
-                WarpGenerationActions(
-                    empty = profiles.isEmpty(),
-                    canGenerate = cooldownRemainingMs == 0L,
-                    canImport = canManageProfiles,
-                    onGenerate = onGenerate,
-                    onImport = onImport,
-                )
-            }
-        }
-        if (profiles.isEmpty()) {
-            Card(modifier = Modifier.fillMaxWidth()) {
-                Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp),
-                ) {
-                    Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
-                    generationControls()
-                }
-            }
-        } else {
-            Text(
-                text = "Профили",
-                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroDesktopPalette.Text,
-            )
-            profiles.forEach { slot ->
-                WarpProfileSlotCard(
-                    slot = slot,
-                    selected = slot.id == selectedSlot?.id,
-                    selectionEnabled = canManageProfiles,
-                    onSelect = { onSelect(slot.id) },
-                    onRename = {
-                        renameValue = slot.name
-                        renameTarget = slot
-                    },
-                    onEdit = {
-                        editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
-                        editError = null
-                    },
-                    onDelete = { deleteTarget = slot },
-                    actionsEnabled = canManageProfiles,
-                )
-            }
-            generationControls()
-        }
+        WarpProfileList(
+            profiles = profiles,
+            selectedSlot = selectedSlot,
+            canManageProfiles = canManageProfiles,
+            cooldownRemainingMs = cooldownRemainingMs,
+            registrationInProgress = registrationInProgress,
+            registrationProgress = registrationProgress,
+            registrationCurrent = registrationCurrent,
+            registrationTotal = registrationTotal,
+            actions = actions,
+            dialogs = dialogs,
+        )
         WarpRuntimeCard(runtimeSupport, connectionSnapshot)
         OutlinedButton(
-            onClick = { infoDialogVisible = true },
+            onClick = { dialogs.infoDialogVisible = true },
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(20.dp),
             colors = desktopSurfaceOutlinedButtonColors(),
@@ -209,45 +168,11 @@ internal fun WarpProfileSettingsScreen(
             Text("Информация о WARP")
         }
 
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(
-                onClick = onConnect,
-                enabled = canConnect,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-            ) {
-                Text(
-                    if (connectionSnapshot.state ==
-                        DesktopWarpConnection.State.STARTING
-                    ) {
-                        "Подключение…"
-                    } else {
-                        "Подключить"
-                    }
-                )
-            }
-            OutlinedButton(
-                onClick = onDisconnect,
-                enabled = canDisconnect,
-                modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(20.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-            ) {
-                Text(
-                    if (connectionSnapshot.state ==
-                        DesktopWarpConnection.State.STOPPING
-                    ) {
-                        "Отключение…"
-                    } else {
-                        "Отключить"
-                    }
-                )
-            }
-        }
+        WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
 
         if (profiles.isNotEmpty()) {
             OutlinedButton(
-                onClick = onCreateCopy,
+                onClick = actions.onCreateCopy,
                 enabled = selectedSlot != null && canManageProfiles,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(20.dp),
@@ -259,44 +184,180 @@ internal fun WarpProfileSettingsScreen(
         }
     }
 
-    renameTarget?.let { target ->
+    WarpProfileDialogContent(dialogs, canManageProfiles, actions)
+    if (dialogs.infoDialogVisible) {
+        WarpInfoLinksDialog(
+            canOpenLinks = infoLinkEnvironment.canOpenLinks,
+            onDismiss = { dialogs.infoDialogVisible = false },
+            onOpenLink = infoLinkEnvironment.openLink,
+        )
+    }
+}
+
+@Composable
+private fun WarpProfileList(
+    profiles: List<DesktopWarpProfileSlot>,
+    selectedSlot: DesktopWarpProfileSlot?,
+    canManageProfiles: Boolean,
+    cooldownRemainingMs: Long,
+    registrationInProgress: Boolean,
+    registrationProgress: String?,
+    registrationCurrent: Int,
+    registrationTotal: Int,
+    actions: WarpProfileActions,
+    dialogs: WarpProfileDialogs,
+) {
+    val generationControls: @Composable () -> Unit = {
+        if (cooldownRemainingMs > 0L) {
+            Text(
+                text = "Следующая генерация через ${formatWarpCooldown(cooldownRemainingMs)}",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+        if (registrationInProgress) {
+            WarpRegistrationProgressCard(
+                progress = registrationProgress,
+                current = registrationCurrent,
+                total = registrationTotal,
+                onCancel = actions.onCancelGenerate,
+            )
+        } else {
+            WarpGenerationActions(
+                empty = profiles.isEmpty(),
+                canGenerate = cooldownRemainingMs == 0L,
+                canImport = canManageProfiles,
+                onGenerate = actions.onGenerate,
+                onImport = actions.onImport,
+            )
+        }
+    }
+    if (profiles.isEmpty()) {
+        Card(modifier = Modifier.fillMaxWidth()) {
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
+                generationControls()
+            }
+        }
+    } else {
+        Text(
+            text = "Профили",
+            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+            color = OzeroDesktopPalette.Text,
+        )
+        profiles.forEach { slot ->
+            WarpProfileSlotCard(
+                slot = slot,
+                selected = slot.id == selectedSlot?.id,
+                selectionEnabled = canManageProfiles,
+                onSelect = { actions.onSelect(slot.id) },
+                onRename = {
+                    dialogs.renameValue = slot.name
+                    dialogs.renameTarget = slot
+                },
+                onEdit = {
+                    dialogs.editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
+                    dialogs.editError = null
+                },
+                onDelete = { dialogs.deleteTarget = slot },
+                actionsEnabled = canManageProfiles,
+            )
+        }
+        generationControls()
+    }
+}
+
+@Composable
+private fun WarpConnectionButtons(
+    connectionSnapshot: DesktopWarpConnection.Snapshot,
+    canConnect: Boolean,
+    canDisconnect: Boolean,
+    actions: WarpProfileActions,
+) {
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        Button(
+            onClick = actions.onConnect,
+            enabled = canConnect,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(20.dp),
+        ) {
+            Text(
+                if (connectionSnapshot.state ==
+                    DesktopWarpConnection.State.STARTING
+                ) {
+                    "Подключение…"
+                } else {
+                    "Подключить"
+                }
+            )
+        }
+        OutlinedButton(
+            onClick = actions.onDisconnect,
+            enabled = canDisconnect,
+            modifier = Modifier.weight(1f),
+            shape = RoundedCornerShape(20.dp),
+            colors = desktopSurfaceOutlinedButtonColors(),
+        ) {
+            Text(
+                if (connectionSnapshot.state ==
+                    DesktopWarpConnection.State.STOPPING
+                ) {
+                    "Отключение…"
+                } else {
+                    "Отключить"
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun WarpProfileDialogContent(
+    dialogs: WarpProfileDialogs,
+    canManageProfiles: Boolean,
+    actions: WarpProfileActions,
+) {
+    dialogs.renameTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { renameTarget = null },
+            onDismissRequest = { dialogs.renameTarget = null },
             title = { Text("Переименовать профиль") },
             text = {
                 OutlinedTextField(
-                    value = renameValue,
-                    onValueChange = { renameValue = it.take(64) },
+                    value = dialogs.renameValue,
+                    onValueChange = { dialogs.renameValue = it.take(64) },
                     singleLine = true,
                     label = { Text("Название") },
                 )
             },
             confirmButton = {
                 TextButton(
-                    enabled = renameValue.isNotBlank(),
+                    enabled = dialogs.renameValue.isNotBlank(),
                     onClick = {
-                        onRename(target.id, renameValue)
-                        renameTarget = null
+                        actions.onRename(target.id, dialogs.renameValue)
+                        dialogs.renameTarget = null
                     },
                 ) {
                     Text("Сохранить")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) { Text("Отмена") }
+                TextButton(onClick = { dialogs.renameTarget = null }) { Text("Отмена") }
             },
         )
     }
 
-    editDraft?.let { draft ->
-        Dialog(onDismissRequest = { editDraft = null }, properties = DialogProperties()) {
+    dialogs.editDraft?.let { draft ->
+        Dialog(onDismissRequest = { dialogs.editDraft = null }, properties = DialogProperties()) {
             Surface(shape = RoundedCornerShape(20.dp)) {
                 Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        WarpActionIcon("Отмена", Icons.AutoMirrored.Filled.ArrowBack, true) { editDraft = null }
+                        WarpActionIcon("Отмена", Icons.AutoMirrored.Filled.ArrowBack, true) { dialogs.editDraft = null }
                         Text(
                             text = "Редактировать конфиг",
                             modifier = Modifier.weight(1f),
@@ -305,16 +366,16 @@ internal fun WarpProfileSettingsScreen(
                         TextButton(
                             enabled = canManageProfiles,
                             onClick = {
-                                if (onEdit(draft)) {
-                                    editDraft = null
-                                    editError = null
+                                if (actions.onEdit(draft)) {
+                                    dialogs.editDraft = null
+                                    dialogs.editError = null
                                 } else {
-                                    editError = "Проверьте значения и сохранение профиля."
+                                    dialogs.editError = "Проверьте значения и сохранение профиля."
                                 }
                             },
                         ) { Text("Сохранить") }
                     }
-                    editError?.let {
+                    dialogs.editError?.let {
                         Text(
                             it,
                             style = MaterialTheme.typography.bodySmall,
@@ -322,38 +383,30 @@ internal fun WarpProfileSettingsScreen(
                             modifier = Modifier.padding(horizontal = 20.dp),
                         )
                     }
-                    WarpDraftFields(draft) { editDraft = it }
+                    WarpDraftFields(draft) { dialogs.editDraft = it }
                 }
             }
         }
     }
 
-    deleteTarget?.let { target ->
+    dialogs.deleteTarget?.let { target ->
         AlertDialog(
-            onDismissRequest = { deleteTarget = null },
+            onDismissRequest = { dialogs.deleteTarget = null },
             title = { Text("Удалить профиль?") },
             text = { Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.") },
             confirmButton = {
                 TextButton(
                     onClick = {
-                        onDelete(target.id)
-                        deleteTarget = null
+                        actions.onDelete(target.id)
+                        dialogs.deleteTarget = null
                     },
                 ) {
                     Text("Удалить")
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleteTarget = null }) { Text("Отмена") }
+                TextButton(onClick = { dialogs.deleteTarget = null }) { Text("Отмена") }
             },
-        )
-    }
-
-    if (infoDialogVisible) {
-        WarpInfoLinksDialog(
-            canOpenLinks = infoLinkEnvironment.canOpenLinks,
-            onDismiss = { infoDialogVisible = false },
-            onOpenLink = infoLinkEnvironment.openLink,
         )
     }
 }

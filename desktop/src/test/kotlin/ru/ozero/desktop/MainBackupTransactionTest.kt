@@ -178,7 +178,11 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
                 }
                 val actual = DesktopPreferencesStore().load()
                 assertEquals(engine, actual.lastEngineId)
-                if (selected == cached) assertEquals(cached, actual.selectedServerId) else assertNull(actual.selectedServerId)
+                if (selected == cached) {
+                    assertEquals(cached, actual.selectedServerId)
+                } else {
+                    assertNull(actual.selectedServerId)
+                }
             }
         }
         assertEquals(cases.size, dialogs.passwords.size)
