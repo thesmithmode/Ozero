@@ -167,7 +167,10 @@ class DesktopAppBackupRestoreMatrixTest {
                 onNodeWithTag("power_disc").assertIsDisplayed()
             }
         }
-        assertEquals(archived.copy(autoConnect = false, urNetworkTermsAccepted = false), DesktopPreferencesStore().load())
+        assertEquals(
+            archived.copy(autoConnect = false, urNetworkTermsAccepted = false),
+            DesktopPreferencesStore().load(),
+        )
         assertTrue(launcher.suppliedPassword!!.all { it == '\u0000' })
     }
 
@@ -185,7 +188,10 @@ class DesktopAppBackupRestoreMatrixTest {
         waitForButton(tag).performSemanticsAction(SemanticsActions.OnClick)
     }
 
-    private fun openBackupScreen(launcher: FakeBackupDialogLauncher, action: androidx.compose.ui.test.ComposeUiTest.() -> Unit) {
+    private fun openBackupScreen(
+        launcher: FakeBackupDialogLauncher,
+        action: androidx.compose.ui.test.ComposeUiTest.() -> Unit,
+    ) {
         DesktopAppTestFixture(home, backupDialogLauncher = launcher).use { fixture ->
             fixture.navigationState.openHomeDestination(SettingsDestination.Backup)
             runComposeUiTest {

@@ -2,10 +2,22 @@ package ru.ozero.app.ui.strategy
 
 import android.content.Context
 import androidx.lifecycle.viewModelScope
-import io.mockk.*
-import kotlinx.coroutines.*
-import kotlinx.coroutines.test.*
-import org.junit.jupiter.api.*
+import io.mockk.coEvery
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
 import ru.ozero.commonvpn.TunnelController
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.StartResult
@@ -28,12 +40,23 @@ class StrategyScanRecoveryPathsTest {
         every { domains.getActiveDomains(any()) } returns listOf("a.example", "b.example")
         every { context.startForegroundService(any()) } throws SecurityException("denied")
         vm = StrategyTestViewModel(
-            context, mockk(), mockk<StrategyAssetSource> {
+            context,
+            mockk(),
+            mockk<StrategyAssetSource> {
                 every { loadStrategies() } returns listOf("first", "second")
-            }, results, mockk<StrategyTestSettingsStore> {
+            },
+            results,
+            mockk<StrategyTestSettingsStore> {
                 every { load() } returns StrategyTestSettings(evolutionMode = false, timeoutSeconds = 1)
-            }, domains, mockk(relaxed = true), engine, { _, _ -> error("unexpected probe") },
-            TunnelController(), mockk(), mockk(), mockk(relaxed = true),
+            },
+            domains,
+            mockk(relaxed = true),
+            engine,
+            { _, _ -> error("unexpected probe") },
+            TunnelController(),
+            mockk(),
+            mockk(),
+            mockk(relaxed = true),
         ).apply { ioDispatcher = dispatcher }
     }
 

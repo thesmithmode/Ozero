@@ -64,7 +64,9 @@ class DefaultInterfaceMonitorCallbacksTest {
             )
         }
         every { capabilities.hasTransport(any()) } returns false
-        every { connectivity.registerBestMatchingNetworkCallback(any(), capture(callbackSlot), any<Handler>()) } just runs
+        every {
+            connectivity.registerBestMatchingNetworkCallback(any(), capture(callbackSlot), any<Handler>())
+        } just runs
         every { connectivity.requestNetwork(any(), capture(callbackSlot), any<Handler>()) } just runs
         every { connectivity.registerDefaultNetworkCallback(capture(callbackSlot), any<Handler>()) } just runs
         every { connectivity.registerDefaultNetworkCallback(capture(callbackSlot)) } just runs

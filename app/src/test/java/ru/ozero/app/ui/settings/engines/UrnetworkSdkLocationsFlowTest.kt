@@ -38,7 +38,10 @@ import kotlin.test.assertTrue
 @Implements(LocationsViewController::class, isInAndroidSdk = false, callThroughByDefault = false)
 class LocationsControllerShadow {
     companion object {
-        @JvmStatic @Implementation fun __staticInitializer__() = Unit
+        @JvmStatic
+        @JvmName("__staticInitializer__")
+        @Implementation
+        fun initializeSdkClass() = Unit
     }
 
     val calls = mutableListOf<String>()
@@ -80,45 +83,78 @@ class LocationsControllerShadow {
 @Implements(FilteredLocations::class, isInAndroidSdk = false, callThroughByDefault = false)
 class FilteredResultsShadow {
     companion object {
-        @JvmStatic @Implementation fun __staticInitializer__() = Unit
+        @JvmStatic
+        @JvmName("__staticInitializer__")
+        @Implementation
+        fun initializeSdkClass() = Unit
     }
 
     var items: ConnectLocationList? = null
 
-    @Implementation fun getCountries() = items
-    @Implementation fun getRegions() = items
-    @Implementation fun getCities() = items
-    @Implementation fun getBestMatches() = items
+    @Implementation
+    fun getCountries() = items
+
+    @Implementation
+    fun getRegions() = items
+
+    @Implementation
+    fun getCities() = items
+
+    @Implementation
+    fun getBestMatches() = items
 }
 
 @Implements(ConnectLocationList::class, isInAndroidSdk = false, callThroughByDefault = false)
 class LocationListShadow {
     companion object {
-        @JvmStatic @Implementation fun __staticInitializer__() = Unit
+        @JvmStatic
+        @JvmName("__staticInitializer__")
+        @Implementation
+        fun initializeSdkClass() = Unit
     }
 
     val items = mutableListOf<ConnectLocation?>()
 
-    @Implementation fun len() = items.size.toLong()
-    @Implementation fun get(index: Long) = items[index.toInt()]
+    @Implementation
+    fun len() = items.size.toLong()
+
+    @Implementation
+    fun get(index: Long) = items[index.toInt()]
 }
 
 @Implements(ConnectLocation::class, isInAndroidSdk = false, callThroughByDefault = false)
 class LocationRowShadow {
     companion object {
-        @JvmStatic @Implementation fun __staticInitializer__() = Unit
+        @JvmStatic
+        @JvmName("__staticInitializer__")
+        @Implementation
+        fun initializeSdkClass() = Unit
     }
 
     var label: String? = null
     var fallback: String? = null
     var code: String? = null
+    var providers = 4
+    var regionName = "region"
+    var cityName = "city"
 
-    @Implementation fun getName() = label
-    @Implementation fun getCountry() = fallback
-    @Implementation fun getCountryCode() = code
-    @Implementation fun getProviderCount() = 4
-    @Implementation fun getRegion() = "region"
-    @Implementation fun getCity() = "city"
+    @Implementation
+    fun getName() = label
+
+    @Implementation
+    fun getCountry() = fallback
+
+    @Implementation
+    fun getCountryCode() = code
+
+    @Implementation
+    fun getProviderCount() = providers
+
+    @Implementation
+    fun getRegion() = regionName
+
+    @Implementation
+    fun getCity() = cityName
 
     @Implementation
     fun getStable(): Boolean {

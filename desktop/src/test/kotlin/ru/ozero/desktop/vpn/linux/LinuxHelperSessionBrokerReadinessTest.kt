@@ -35,7 +35,10 @@ class LinuxHelperSessionBrokerReadinessTest {
     fun `orphan stop rejects nonpositive request timeout before launching broker`() {
         var launches = 0
         val client = LinuxHelperSessionBrokerClient(
-            launchBroker = { launches++; error("Invalid timeout must precede launch") },
+            launchBroker = {
+                launches++
+                error("Invalid timeout must precede launch")
+            },
             expectedUid = { 1000L },
         )
         try {

@@ -1,0 +1,240 @@
+package ru.ozero.desktop
+
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotSame
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
+import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+
+@Timeout(30)
+internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
+    private val events = CopyOnWriteArrayList<String>()
+    private val success = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.3", null, null, null))
+    private fun runtime() = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) {
+        desktopPolicyRuntimeFakeRunner(home.resolve("policy"), events)
+    }
+
+    private fun start(
+        runtime: DesktopPolicyRuntime,
+        failFirstClose: Boolean = false,
+    ): DesktopPolicyRuntime.PolicySession {
+        val target = DesktopPolicyRuntimeTestTarget("singbox", 24001, events, failFirstClose = failFirstClose)
+        val started = runtime.startTargets(
+            listOf(target),
+            bypassLan = false,
+            dnsServerAddress = "192.0.2.53",
+        ).get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopProxyConnection.StartOutcome.Started, started)
+        return checkNotNull(runtime.currentPolicySession)
+    }
+
+    private suspend fun finish(runtime: DesktopPolicyRuntime, probe: DesktopPolicyProbe) =
+        finalizeDesktopPolicyStart(
+            runtime = runtime,
+            expectedPolicyEngineId = "singbox",
+            probe = probe,
+            advance = { session, result -> runtime.markVerified(session, result) },
+            disconnect = { session ->
+                disconnectDesktopStartupOwner(runtime, session, "SINGBOX", "singbox", DesktopEngineSwitch(), emptyMap())
+            },
+            onActive = { events += "active" },
+        )
+
+    @Test
+    fun `clean profile Auto skips unaccepted URnetwork and never treats standalone ByeDPI as an external route`() {
+        val preferences = DesktopUserPreferences()
+        val readiness = DesktopEngineReadiness(warpSupported = true, byeDpiSupported = true, urNetworkSupported = true)
+        val local = DesktopVpnController.State.VERIFIED
+        runtime().use { runtime ->
+            DesktopAutoConnectCoordinator().use { coordinator ->
+                val result = coordinator.connect(
+                    priority = preferences.engineAutoPriority,
+                    eligible = {
+                        readiness.isAvailable(it) && (it != "URNETWORK" || preferences.urNetworkTermsAccepted)
+                    },
+                    allowFallback = true,
+                    start = { engine ->
+                        events += engine
+                        when (engine) {
+                            "WARP" -> CompletableFuture.completedFuture(
+                                DesktopEngineStartOutcome.Failed(true, "offline"),
+                            )
+                            "BYEDPI" -> localStart(runtime)
+                            else -> error("Unexpected engine $engine")
+                        }
+                    },
+                ).get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopAutoConnectCoordinator.Result.Connected("BYEDPI"), result)
+                assertEquals(listOf("WARP", "BYEDPI", "byedpi", "local"), events)
+                assertEquals(DesktopHomeAccess.Local, desktopHomeAccess(runtime.snapshot(), local, true, null))
+            }
+        }
+    }
+
+    private fun localStart(runtime: DesktopPolicyRuntime): CompletableFuture<DesktopEngineStartOutcome> =
+        startStandaloneByeDpi(
+            capabilities = ByeDpiDesktopCapabilities(true, true, true, "offline"),
+            settings = DesktopByeDpiSettings(),
+            bypassLan = false,
+            connectRuntime = { id, _, _, _ ->
+                events += id
+                DesktopVpnController.State.ACTIVE_UNVERIFIED
+            },
+            startupCleanupComplete = { true },
+            failure = { null },
+        ).thenApply { started ->
+            assertEquals(DesktopEngineStartOutcome.Started, started)
+            runBlocking {
+                finalizeDesktopPolicyStart(
+                    runtime = runtime,
+                    expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt("BYEDPI"),
+                    probe = DesktopPolicyProbe { error("Standalone ByeDPI must not run a policy probe") },
+                    advance = { session, proof -> session == null && proof == null },
+                    disconnect = { error("Unexpected cleanup") },
+                    onActive = { proof ->
+                        assertNull(proof)
+                        events += "local"
+                    },
+                )
+            }
+        }
+
+    @Test
+    fun `probe sees applied policy and resolver even if saved settings change during startup`() = runBlocking {
+        runtime().use { runtime ->
+            val owner = start(runtime)
+            val store = DesktopRoutingPolicyStore()
+            val original = store.load()
+            store.save(original.copy(defaultAction = DesktopRoutingAction.BLOCK))
+            val outcome = finish(runtime) { session ->
+                assertSame(owner, session)
+                assertEquals(original, session.policy)
+                assertEquals("192.0.2.53", session.dnsServerAddress)
+                assertEquals("singbox", session.engineId)
+                success
+            }
+            assertEquals(DesktopEngineStartOutcome.Started, outcome)
+            assertEquals(success, owner.probeResult)
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
+    fun `late results cannot mark or stop a later session of the same engine`() = runBlocking {
+        runtime().use { runtime ->
+            val old = start(runtime)
+            assertTrue(runtime.disconnect().await())
+            val current = start(runtime)
+            assertNotSame(old, current)
+            assertFalse(runtime.markVerified(old, success))
+            assertFalse(runtime.disconnectSession(old).await())
+            assertSame(current, runtime.currentPolicySession)
+            assertNull(current.probeResult)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+            val failure = finish(runtime) { throw java.io.IOException("metadata offline") }
+            assertEquals(DesktopEngineStartOutcome.Started, failure)
+            assertTrue(current.probeResult is LinuxPolicyProbeResult.Unavailable)
+        }
+    }
+
+    @Test
+    fun `disconnect waits for cancelled probe cleanup before releasing the protected route`() = runBlocking {
+        runtime().use { runtime ->
+            start(runtime)
+            val running = CompletableDeferred<Unit>()
+            val stopping = CompletableDeferred<Unit>()
+            val release = CompletableDeferred<Unit>()
+            val pending = async {
+                finish(runtime) {
+                    try {
+                        running.complete(Unit)
+                        awaitCancellation()
+                    } finally {
+                        withContext(NonCancellable) {
+                            stopping.complete(Unit)
+                            release.await()
+                            events += "probe:closed"
+                        }
+                    }
+                }
+            }
+            val stopped = try {
+                withTimeout(5_000) { running.await() }
+                runtime.disconnect().also {
+                    withTimeout(5_000) { stopping.await() }
+                    assertFalse(it.isDone)
+                    assertFalse("routes:close" in events)
+                }
+            } finally {
+                release.complete(Unit)
+            }
+            assertTrue(stopped.await())
+            assertEquals(DesktopEngineStartOutcome.Cancelled, pending.await())
+            assertTrue("probe:closed" in events)
+            assertTrue(events.indexOf("probe:closed") < events.indexOf("routes:close"))
+            assertFalse("active" in events)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `Auto retries an unreachable route only when its cleanup succeeds`(cleanupFailed: Boolean) = runBlocking {
+        runtime().use { runtime ->
+            start(runtime, failFirstClose = cleanupFailed)
+            val outcome = finish(runtime) { LinuxPolicyProbeResult.Failed("Сбой DNS") }
+            assertTrue(outcome is DesktopEngineStartOutcome.Failed)
+            assertFalse("active" in events)
+            val engines = mutableListOf<String>()
+            DesktopAutoConnectCoordinator().use { coordinator ->
+                val result = coordinator.connect(
+                    priority = listOf("SINGBOX", "URNETWORK"),
+                    eligible = { true },
+                    allowFallback = true,
+                    start = { engine ->
+                        engines += engine
+                        CompletableFuture.completedFuture(
+                            if (engine == "SINGBOX") outcome else DesktopEngineStartOutcome.Started,
+                        )
+                    },
+                ).get(5, TimeUnit.SECONDS)
+                if (cleanupFailed) {
+                    assertEquals(DesktopAutoConnectCoordinator.Result.Blocked("SINGBOX", "Сбой DNS"), result)
+                    assertEquals(listOf("SINGBOX"), engines)
+                } else {
+                    assertEquals(DesktopAutoConnectCoordinator.Result.Connected("URNETWORK"), result)
+                    assertEquals(listOf("SINGBOX", "URNETWORK"), engines)
+                }
+            }
+        }
+    }
+}

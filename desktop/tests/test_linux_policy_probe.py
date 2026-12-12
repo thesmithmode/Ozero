@@ -1,0 +1,196 @@
+import io
+import json
+import pathlib
+import runpy
+import socket
+import ssl
+import subprocess
+import sys
+import unittest
+from contextlib import redirect_stdout
+from unittest.mock import call, patch
+
+
+PROBE = pathlib.Path(__file__).resolve().parents[1] / "src/main/resources/linux_policy_probe.py"
+TUN = "ozero-sbox"
+SOURCE = "10.89.0.1"
+ALIAS = "Ozero sing-box 76f8388f-317b-447c-9a9c-145e14858478"
+PREFIX = "Link 15 (ozero-sbox): "
+DNS = "1.1.1.1"
+FAKE = "198.18.0.9"
+HOSTS = ["ipapi.co", "ifconfig.co"]
+
+
+def response(payload, status=200):
+    body = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+    return io.BytesIO(f"HTTP/1.1 {status} Result\r\nContent-Length: {len(body)}\r\n\r\n".encode() + body)
+
+
+class LinuxPolicyProbeTest(unittest.TestCase):
+    def setUp(self):
+        self.alias = ALIAS
+        self.resolv = "nameserver 127.0.0.53\n"
+        self.domains = f"Global:\nLink 2 (eth0): lan\n{PREFIX}~."
+        self.dns = PREFIX + DNS
+        self.routes = {DNS: TUN, FAKE: TUN}
+        self.prefsrc = SOURCE
+        self.hosts = HOSTS
+        self.index = self.mock("socket.if_nametoindex", return_value=15)
+        self.lookup = self.mock("socket.getaddrinfo", return_value=[(2, 1, 6, "", (FAKE, 443))])
+        self.socket = self.mock("socket.socket")
+        self.raw = self.socket.return_value.__enter__.return_value
+        self.context = self.mock("ssl.create_default_context").return_value
+        self.context.cert_store_stats.return_value = {"x509_ca": 12}
+        self.stream = self.context.wrap_socket.return_value.__enter__.return_value
+        self.stream.makefile.return_value = response({
+            "ip": "8.8.8.8", "country_code": "gb", "country_name": "UK", "city": "London", "ignored": "private",
+        })
+        self.commands = self.mock("subprocess.check_output", side_effect=self.query)
+        self.mock("pathlib.Path.read_text", autospec=True, side_effect=self.read)
+
+    def mock(self, name, **options):
+        manager = patch(name, **options)
+        self.addCleanup(manager.stop)
+        return manager.start()
+
+    def read(self, path):
+        return {"/sys/class/net/ozero-sbox/ifalias": self.alias, "/etc/resolv.conf": self.resolv}[str(path)]
+
+    def query(self, command, **options):
+        self.assertEqual(options, {"timeout": 1, "stderr": subprocess.DEVNULL, "text": True})
+        if command == ("/usr/bin/resolvectl", "domain"):
+            return self.domains
+        if command == ("/usr/bin/resolvectl", "dns", TUN):
+            return self.dns
+        self.assertEqual(command[:-1], ("/usr/sbin/ip", "-j", "-4", "route", "get"))
+        return json.dumps([{"dev": self.routes[command[-1]], "prefsrc": self.prefsrc}])
+
+    def probe(self, status):
+        output = io.StringIO()
+        argv = [str(PROBE), TUN, SOURCE, "198.18.0.0/15", DNS, *self.hosts]
+        with patch.object(sys, "argv", argv), redirect_stdout(output), self.assertRaises(SystemExit) as exited:
+            runpy.run_path(str(PROBE), run_name="__main__")
+        self.assertEqual(exited.exception.code, 0)
+        data = json.loads(output.getvalue())
+        self.assertEqual(data.pop("status"), status)
+        if status != "ok":
+            self.assertEqual(data, {})
+        return data
+
+    def test_https_is_bound_before_connect_and_uses_only_validated_metadata(self):
+        self.resolv = "nameserver 127.0.0.54\n"
+        self.assertEqual(self.probe("ok"), {
+            "ip": "8.8.8.8", "country": "UK", "countryCode": "GB", "city": "London",
+        })
+        self.lookup.assert_called_once_with("ipapi.co.", 443, socket.AF_INET, socket.SOCK_STREAM)
+        self.assertEqual(self.raw.method_calls, [
+            call.settimeout(3),
+            call.setsockopt(socket.SOL_SOCKET, socket.SO_BINDTODEVICE, b"ozero-sbox\0"),
+            call.bind((SOURCE, 0)),
+            call.connect((FAKE, 443)),
+        ])
+        self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname=HOSTS[0])
+        self.assertIn(b"GET /json/ HTTP/1.1\r\nHost: ipapi.co\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_redirect_is_not_followed_and_second_service_is_pinned(self):
+        self.stream.makefile.side_effect = [
+            io.BytesIO(b"HTTP/1.1 302 Found\r\nLocation: https://untrusted.invalid/\r\n\r\n"),
+            response({"ip": "2606:4700:4700::1111", "country": "US", "city": "bad\nline"}),
+        ]
+        self.assertEqual(self.probe("ok"), {
+            "ip": "2606:4700:4700::1111", "country": "US", "countryCode": "", "city": "",
+        })
+        self.assertEqual([args.args[0] for args in self.lookup.call_args_list], [host + "." for host in HOSTS])
+        self.assertIn(b"GET /json HTTP/1.1\r\nHost: ifconfig.co\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_missing_tool_ca_or_untrusted_endpoint_does_not_issue_dns(self):
+        self.hosts = ["unexpected.invalid"]
+        self.probe("unavailable")
+        self.hosts = HOSTS
+        self.commands.side_effect = FileNotFoundError()
+        self.probe("unavailable")
+        self.context.cert_store_stats.return_value = {"x509_ca": 0}
+        self.probe("unavailable")
+        self.lookup.assert_not_called()
+
+    def test_foreign_or_missing_tunnel_never_uses_default_route(self):
+        self.alias = "other tunnel"
+        self.probe("route")
+        self.index.side_effect = OSError()
+        self.probe("route")
+        self.lookup.assert_not_called()
+
+    def test_ambiguous_resolver_or_foreign_domains_do_not_leak_dns(self):
+        self.resolv = "nameserver 127.0.0.53\nnameserver 192.0.2.1"
+        self.probe("unavailable")
+        self.resolv = "nameserver 127.0.0.53"
+        for other in ("~.", "~co", "ipapi.co"):
+            self.domains = f"{PREFIX}~.\nLink 7 (foreign): {other}"
+            self.probe("unavailable")
+        self.lookup.assert_not_called()
+
+    def test_wrong_resolver_or_missing_catchall_fails_before_dns(self):
+        self.dns = PREFIX + "192.0.2.1"
+        self.probe("dns")
+        self.dns = PREFIX + DNS
+        self.domains = PREFIX + "lan"
+        self.probe("dns")
+        self.lookup.assert_not_called()
+
+    def test_wrong_resolver_route_and_wrong_source_fail_before_dns(self):
+        self.routes[DNS] = "eth0"
+        self.probe("route")
+        self.routes[DNS] = TUN
+        self.prefsrc = "10.0.0.9"
+        self.probe("route")
+        self.lookup.assert_not_called()
+
+    def test_real_dns_address_or_repeated_resolution_failure_never_connects(self):
+        self.lookup.return_value = [(2, 1, 6, "", ("8.8.8.8", 443))]
+        self.probe("unavailable")
+        self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "temporary failure")
+        self.probe("dns")
+        self.socket.assert_not_called()
+
+    def test_split_or_negative_dns_results_do_not_break_local_tunnels(self):
+        self.lookup.side_effect = socket.gaierror(socket.EAI_NONAME, "not found")
+        self.probe("unavailable")
+        self.hosts = HOSTS[1:]
+        self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "temporary failure")
+        self.probe("unavailable")
+        self.socket.assert_not_called()
+
+    def test_stale_pre_tunnel_answer_is_skipped_before_trying_another_service(self):
+        self.lookup.side_effect = [
+            [(2, 1, 6, "", ("8.8.8.8", 443))],
+            [(2, 1, 6, "", (FAKE, 443))],
+        ]
+        self.probe("ok")
+        self.raw.connect.assert_called_once_with((FAKE, 443))
+        self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname=HOSTS[1])
+
+    def test_foreign_https_route_and_replaced_lease_block_connect(self):
+        self.routes[FAKE] = "eth0"
+        self.probe("route")
+        self.routes[FAKE] = TUN
+        self.index.side_effect = [15, 16]
+        self.probe("route")
+        self.socket.assert_not_called()
+
+    def test_replaced_tunnel_after_https_cannot_pass_verification(self):
+        self.index.side_effect = [15, 15, 16]
+        self.probe("route")
+
+    def test_missing_bind_permission_never_retries_unbound(self):
+        self.raw.setsockopt.side_effect = PermissionError()
+        self.probe("unavailable")
+        self.socket.assert_called_once()
+        self.raw.connect.assert_not_called()
+
+    def test_tls_failure_and_nonpublic_or_oversized_responses_are_inconclusive(self):
+        self.hosts = HOSTS[:1]
+        for body in ({"ip": "10.1.1.1"}, {"ip": 10}, {"ip": "224.1.1.1"}, b"not-json", b"a" * 16385):
+            self.stream.makefile.return_value = response(body)
+            self.probe("unavailable")
+        self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
+        self.probe("unavailable")

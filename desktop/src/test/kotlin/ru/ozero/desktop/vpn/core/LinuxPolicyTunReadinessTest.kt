@@ -1,0 +1,202 @@
+package ru.ozero.desktop.vpn.core
+
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.DesktopIpInfo
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+
+class LinuxPolicyTunReadinessTest {
+    private val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+
+    @Test
+    fun `probe uses the packaged program pinned tunnel resolver and existing metadata services`() = runBlocking {
+        val probe = LinuxPolicyTunReadiness(launch = { command ->
+            assertEquals(listOf("/usr/bin/python3", "-I", "-S", "-B", "-c"), command.take(5))
+            val program = requireNotNull(javaClass.getResourceAsStream("/linux_policy_probe.py"))
+            assertEquals(program.bufferedReader().use { it.readText() }, command[5])
+            assertEquals(
+                listOf("ozero-sbox", "10.89.0.1", "198.18.0.0/15", "9.9.9.9", "ipapi.co", "ifconfig.co"),
+                command.drop(6),
+            )
+            ProbeProcess("""{"status":"ok","ip":"8.8.8.8","country":"US","countryCode":"US","city":"New York"}""")
+        })
+        val result = probe.verify(policy, "warp", "9.9.9.9")
+        assertFalse(result.toString().contains("8.8.8.8"))
+        assertFalse(result.toString().contains("New York"))
+        assertEquals(
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", "US", "US", "New York")),
+            result,
+        )
+    }
+
+    @Test
+    fun `direct block different engine or ambiguous IP routing never launches a probe`() = runBlocking {
+        val probe = LinuxPolicyTunReadiness(launch = { error("must not resolve or connect") })
+        val excluded = listOf(
+            policy.copy(defaultAction = DesktopRoutingAction.DIRECT),
+            policy.copy(defaultAction = DesktopRoutingAction.BLOCK),
+            policy.copy(defaultEngineId = "fptn"),
+            policy.copy(rules = listOf(rule().copy(domainSuffixes = listOf("co")))),
+            policy.copy(rules = listOf(rule().copy(ipCidrs = listOf("0.0.0.0/0")))),
+            policy.copy(rules = listOf(rule().copy(processNames = listOf("python3")))),
+            policy.copy(
+                rules = listOf(
+                    rule().copy(matchMode = DesktopRoutingMatchMode.ALL, domainSuffixes = listOf("co")),
+                ),
+            ),
+            policy.copy(
+                rules = listOf(
+                    rule().copy(matchMode = DesktopRoutingMatchMode.ALL, ipCidrs = listOf("0.0.0.0/0")),
+                ),
+            ),
+            policy.copy(
+                rules = listOf(
+                    rule().copy(
+                        matchMode = DesktopRoutingMatchMode.ANY,
+                        domains = listOf("other.example"),
+                        processPaths = listOf("/usr/bin/python3"),
+                    ),
+                ),
+            ),
+        )
+        for (excludedPolicy in excluded) {
+            assertTrue(probe.verify(excludedPolicy, "warp") is LinuxPolicyProbeResult.Unavailable)
+        }
+    }
+
+    @Test
+    fun `policy engine identifiers retain the same case sensitivity as the outbound map`() = runBlocking {
+        val pinned = policy.copy(defaultEngineId = "Warp")
+        val probe = LinuxPolicyTunReadiness(launch = { ProbeProcess("""{"status":"ok","ip":"8.8.8.8"}""") })
+        assertTrue(probe.verify(pinned, "warp") is LinuxPolicyProbeResult.Unavailable)
+        assertTrue(probe.verify(pinned, "Warp") is LinuxPolicyProbeResult.Verified)
+    }
+
+    @Test
+    fun `only endpoints routed to the active engine may be contacted`() = runBlocking {
+        val probe = LinuxPolicyTunReadiness(launch = { command ->
+            assertEquals(listOf("ifconfig.co"), command.drop(10))
+            ProbeProcess("""{"status":"ok","ip":"8.8.8.8"}""")
+        })
+        for (action in DesktopRoutingAction.entries) {
+            val excluded = rule().copy(
+                action = action,
+                engineId = if (action == DesktopRoutingAction.ENGINE) "fptn" else null,
+                domains = listOf("ipapi.co"),
+            )
+            val disabled = rule().copy(id = "disabled", enabled = false, domains = listOf("ifconfig.co"))
+            val active = rule().copy(id = "active", action = DesktopRoutingAction.ENGINE, engineId = "warp")
+            val split = policy.copy(rules = listOf(excluded, disabled, active))
+            assertEquals(
+                LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null)),
+                probe.verify(split, "warp"),
+            )
+        }
+    }
+
+    @Test
+    fun `missing program permissions malformed results and service errors never confirm a session`() = runBlocking {
+        val launches = listOf<() -> Process>(
+            { throw IOException("private config") },
+            { throw SecurityException("private config") },
+            { ProbeProcess("private config") },
+            { ProbeProcess("x".repeat(4097)) },
+            { ProbeProcess("""{"status":"ok"}""") },
+            { ProbeProcess("""{"status":"unavailable"}""") },
+            { ProbeProcess("""{"status":"ok","ip":"8.8.8.8"}""", exit = 1) },
+        )
+        launches.forEach { launch ->
+            val probe = LinuxPolicyTunReadiness(launch = { launch() })
+            val result = probe.verify(policy, "warp")
+            assertTrue(result is LinuxPolicyProbeResult.Unavailable)
+            assertFalse(result.toString().contains("private config"))
+        }
+    }
+
+    @Test
+    fun `explicit system DNS and route failures stay distinct from service outages`() = runBlocking {
+        for ((status, message) in mapOf("dns" to "DNS", "route" to "маршрут")) {
+            val probe = LinuxPolicyTunReadiness(launch = { ProbeProcess("""{"status":"$status"}""") })
+            val result = probe.verify(policy, "warp")
+            assertTrue(result is LinuxPolicyProbeResult.Failed)
+            assertTrue(result.toString().contains(message))
+        }
+    }
+
+    @Test
+    fun `cancellation terminates the in-flight child without publishing an outcome`() = runBlocking {
+        val child = ProbeProcess("", blocked = true)
+        val probe = LinuxPolicyTunReadiness(launch = { child })
+        val attempt = async { probe.verify(policy, "warp") }
+        withTimeout(3_000) {
+            child.waiting.await()
+            attempt.cancelAndJoin()
+        }
+        assertTrue(attempt.isCancelled)
+        assertFalse(child.isAlive)
+        assertTrue(child.destroyed)
+    }
+
+    @Test
+    fun `deadline stops a blocked child and leaves the next attempt usable`() = runBlocking {
+        val child = ProbeProcess("", blocked = true)
+        val probe = LinuxPolicyTunReadiness(launch = { child }, timeoutMillis = 500)
+        val result = withTimeout(3_000) { probe.verify(policy, "warp") }
+        assertTrue(result is LinuxPolicyProbeResult.Unavailable)
+        assertTrue(child.destroyed)
+        val retry = LinuxPolicyTunReadiness(launch = { ProbeProcess("""{"status":"ok","ip":"8.8.8.8"}""") })
+        assertTrue(retry.verify(policy, "warp") is LinuxPolicyProbeResult.Verified)
+    }
+
+    private fun rule() = DesktopRoutingRule(
+        id = "rule",
+        priority = 1,
+        enabled = true,
+        action = DesktopRoutingAction.DIRECT,
+        domains = listOf("other.example"),
+        matchMode = DesktopRoutingMatchMode.ANY,
+    )
+
+    private class ProbeProcess(
+        response: String,
+        private val exit: Int = 0,
+        blocked: Boolean = false,
+    ) : Process() {
+        private val output = response.byteInputStream()
+        private val release = CountDownLatch(if (blocked) 1 else 0)
+        val waiting = CompletableDeferred<Unit>()
+        var destroyed = false
+            private set
+
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream() = output
+        override fun getErrorStream() = "".byteInputStream()
+        override fun exitValue() = exit
+        override fun waitFor() = exit
+        override fun isAlive() = release.count > 0
+
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            waiting.complete(Unit)
+            return release.await(timeout, unit)
+        }
+
+        override fun destroy() {
+            destroyed = true
+            release.countDown()
+        }
+    }
+}

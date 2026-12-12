@@ -49,7 +49,7 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
             scope = scope,
             exceptionHandler = exceptionHandler,
             state = tunnelController.state,
-            restart = ::restartVpnIfRunning,
+            restart = { reason -> restartFromObserver(RestartRequest(reason, null)) },
         )
         val settingsObserver = EngineSettingsRestartObserver(
             settingsFlow = settingsRepository.settings,
@@ -58,12 +58,21 @@ class RuntimeConfigRestartCoordinator @Inject constructor(
                 val auto = snapshot.engineAutoPriority?.let {
                     AutoRestart(it, snapshot.trafficMode == TrafficMode.PROXY)
                 }
-                restartVpnIfRunning(RestartRequest(snapshot.restartReason(), snapshot.manualEngine, auto))
+                restartFromObserver(RestartRequest(snapshot.restartReason(), snapshot.manualEngine, auto))
             },
         )
         scope.launch(exceptionHandler) {
             settingsObserver.triggers.collect { trigger -> settingsObserver.handle(trigger) }
         }
+    }
+
+    private suspend fun restartFromObserver(request: RestartRequest): Boolean = try {
+        restartVpnIfRunning(request)
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (denied: IllegalStateException) {
+        AppLogger.w(TAG, "Runtime restart unavailable: ${denied.javaClass.simpleName}")
+        false
     }
 
     internal suspend fun restartVpnIfRunning(reason: String): Boolean =

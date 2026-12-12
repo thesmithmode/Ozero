@@ -13,6 +13,15 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 class LinuxHelperSessionBrokerResponseEnvelopeTest {
     @Test
     fun `malformed helper response envelopes fail pending start without unsafe retry IPC`() {
+        verifyMalformedResponses(awaitExitBeforeFlush = false)
+    }
+
+    @Test
+    fun `protocol failure survives shutdown closing the writer during flush`() {
+        verifyMalformedResponses(awaitExitBeforeFlush = true)
+    }
+
+    private fun verifyMalformedResponses(awaitExitBeforeFlush: Boolean) {
         val malformedResponses = listOf(
             InvalidResponse("invalid request identity") { _ ->
                 JSONObject().put("requestId", "invalid").put("ok", true).put("result", JSONObject())
@@ -69,15 +78,16 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             },
         )
 
-        malformedResponses.forEach { malformed ->
-            val process = FakeBrokerProcess(responseOverride = { request ->
-                malformed.create(request.getString("requestId"))
-            })
+        malformedResponses.forEachIndexed { index, malformed ->
+            val process = FakeBrokerProcess(
+                responseOverride = { request -> malformed.create(request.getString("requestId")) },
+                awaitExitBeforeFlush = awaitExitBeforeFlush,
+            )
             val client = LinuxHelperSessionBrokerClient(
                 launchBroker = { process },
                 expectedUid = { 1000L },
                 startupTimeoutMillis = 2_000,
-                defaultRequestTimeoutMillis = 2_000,
+                defaultRequestTimeoutMillis = if (awaitExitBeforeFlush) 10_000 else 2_000,
                 shutdownTimeoutMillis = 100,
             )
 
@@ -86,12 +96,17 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
                     client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
                 }
 
-                assertTrue(failure.message.orEmpty().contains(malformed.expectedMessage))
+                assertTrue(failure.message.orEmpty().contains(malformed.expectedMessage)) {
+                    "Envelope $index expected '${malformed.expectedMessage}', got '${failure.message}'"
+                }
+                assertFalse(failure.helperDidNotRun)
                 assertFalse(failure.message.orEmpty().contains("private response data"))
                 assertEquals(1, process.requestCount.get())
             } finally {
                 client.close()
             }
+            assertEquals(1, process.destroyCalls.get())
+            assertFalse(process.isAlive)
         }
     }
 

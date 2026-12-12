@@ -122,48 +122,7 @@ class DesktopSettingsScreenBranchMatrixTest {
     fun `sing-box screen covers subscription diagnostics busy modes and saved profile states`() = runComposeUiTest {
         val mainProfileJson = profileJson(listOf("main-1.example", "main-2.example"))
         val mainProfile = SingboxDesktopProfile.parse(mainProfileJson)
-        val secondaryJson = profileJson(listOf("chain.example"))
-        val errorCodes = listOf(
-            "tls_certificate",
-            "timeout",
-            "dns",
-            "http",
-            "no_profiles",
-            "body_too_large",
-            "invalid_url",
-            "future_code",
-        )
-        val groups = listOf(
-            DesktopSubscriptionGroup(
-                id = "chain-source",
-                name = "Chain source",
-                url = "https://chain.example/sub",
-                lastUpdated = 1_700_000_000_000,
-                lastAttemptAt = 1_700_000_060_000,
-                serverCount = 2,
-                bytesUsed = 2L * 1024L * 1024L,
-                expiryDate = 1_800_000_000,
-                userOrder = 0,
-                profiles = listOf(
-                    DesktopSubscriptionProfile("main-profile", "Main profile", mainProfileJson),
-                    DesktopSubscriptionProfile("chain-profile", "Chain profile", secondaryJson),
-                ),
-            ),
-        ) + errorCodes.mapIndexed { index, code ->
-            DesktopSubscriptionGroup(
-                id = "source-$code",
-                name = "Source $code",
-                url = "https://$code.example/sub",
-                allowInsecureTls = code == "future_code",
-                lastUpdated = if (code == "no_profiles") 0 else 1_700_000_000_000,
-                lastAttemptAt = 1_700_000_060_000,
-                lastRefreshErrorCode = code,
-                serverCount = if (code == "no_profiles") 0 else 1,
-                bytesRemaining = if (code == "timeout") 4L * 1024L * 1024L else 0,
-                expiryDate = if (code == "invalid_url") 0 else 1_800_000_000,
-                userOrder = index + 1,
-            )
-        }
+        val groups = diagnosticSubscriptions(mainProfileJson)
 
         val events = mutableListOf<String>()
         var selectedProfileId by mutableStateOf<String?>(null)
@@ -184,17 +143,23 @@ class DesktopSettingsScreenBranchMatrixTest {
                             disconnecting = false,
                             errorMessage = null,
                         ),
-                        subscriptions = groups,
-                        subscriptionStoreAvailable = true,
-                        refreshingSubscriptionId = busyGroupId,
-                        subscriptionError = "Global subscription diagnostic",
-                        selectedSubscriptionProfileId = selectedProfileId,
-                        chainProfileIds = listOf("chain-profile"),
-                        onChainProfileToggle = { id, enabled -> events += "chain:$id:$enabled" },
-                        onRefreshSubscription = { events += "refresh:$it" },
-                        onRefreshAllSubscriptions = { events += "refresh-all" },
-                        onAllowInsecureTlsRetry = { events += "insecure:$it" },
-                        onDisableInsecureTls = { events += "secure:$it" },
+                        subscriptionState = SingboxSubscriptionState(
+                            subscriptions = groups,
+                            subscriptionStoreAvailable = true,
+                            refreshingSubscriptionId = busyGroupId,
+                            subscriptionError = "Global subscription diagnostic",
+                        ),
+                        selection = SingboxSubscriptionSelection(
+                            selectedSubscriptionProfileId = selectedProfileId,
+                            chainProfileIds = listOf("chain-profile"),
+                            onChainProfileToggle = { id, enabled -> events += "chain:$id:$enabled" },
+                        ),
+                        subscriptionActions = SingboxSubscriptionActions(
+                            onRefreshSubscription = { events += "refresh:$it" },
+                            onRefreshAllSubscriptions = { events += "refresh-all" },
+                            onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                            onDisableInsecureTls = { events += "secure:$it" },
+                        ),
                         onImport = { events += "import" },
                         onSaveSelection = { events += "save" },
                     )
@@ -303,16 +268,18 @@ class DesktopSettingsScreenBranchMatrixTest {
                         registrationCurrent = 0,
                         registrationTotal = 0,
                         cooldownRemainingMs = 0,
-                        onGenerate = {},
-                        onCancelGenerate = {},
-                        onImport = {},
-                        onConnect = {},
-                        onDisconnect = { disconnectCalls += "disconnect" },
-                        onCreateCopy = {},
-                        onSelect = {},
-                        onRename = { _, _ -> },
-                        onEdit = { false },
-                        onDelete = {},
+                        actions = WarpProfileActions(
+                            onGenerate = {},
+                            onCancelGenerate = {},
+                            onImport = {},
+                            onConnect = {},
+                            onDisconnect = { disconnectCalls += "disconnect" },
+                            onCreateCopy = {},
+                            onSelect = {},
+                            onRename = { _, _ -> },
+                            onEdit = { false },
+                            onDelete = {},
+                        ),
                     )
                 }
             }
@@ -328,6 +295,51 @@ class DesktopSettingsScreenBranchMatrixTest {
         onNodeWithText("Connection diagnostic").assertIsDisplayed()
         onNodeWithText("Import fallback").assertDoesNotExist()
         assertTrue(disconnectCalls.isNotEmpty())
+    }
+
+    private fun diagnosticSubscriptions(mainProfileJson: String): List<DesktopSubscriptionGroup> {
+        val secondaryJson = profileJson(listOf("chain.example"))
+        val errorCodes = listOf(
+            "tls_certificate",
+            "timeout",
+            "dns",
+            "http",
+            "no_profiles",
+            "body_too_large",
+            "invalid_url",
+            "future_code",
+        )
+        return listOf(
+            DesktopSubscriptionGroup(
+                id = "chain-source",
+                name = "Chain source",
+                url = "https://chain.example/sub",
+                lastUpdated = 1_700_000_000_000,
+                lastAttemptAt = 1_700_000_060_000,
+                serverCount = 2,
+                bytesUsed = 2L * 1024L * 1024L,
+                expiryDate = 1_800_000_000,
+                userOrder = 0,
+                profiles = listOf(
+                    DesktopSubscriptionProfile("main-profile", "Main profile", mainProfileJson),
+                    DesktopSubscriptionProfile("chain-profile", "Chain profile", secondaryJson),
+                ),
+            ),
+        ) + errorCodes.mapIndexed { index, code ->
+            DesktopSubscriptionGroup(
+                id = "source-$code",
+                name = "Source $code",
+                url = "https://$code.example/sub",
+                allowInsecureTls = code == "future_code",
+                lastUpdated = if (code == "no_profiles") 0 else 1_700_000_000_000,
+                lastAttemptAt = 1_700_000_060_000,
+                lastRefreshErrorCode = code,
+                serverCount = if (code == "no_profiles") 0 else 1,
+                bytesRemaining = if (code == "timeout") 4L * 1024L * 1024L else 0,
+                expiryDate = if (code == "invalid_url") 0 else 1_800_000_000,
+                userOrder = index + 1,
+            )
+        }
     }
 
     private fun profileJson(hosts: List<String>): String {

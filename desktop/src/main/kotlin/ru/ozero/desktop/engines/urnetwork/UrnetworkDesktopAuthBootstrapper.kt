@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import com.sun.jna.Pointer
 import java.io.ByteArrayOutputStream
 import java.io.DataOutputStream
 import java.nio.ByteBuffer
@@ -14,9 +15,10 @@ import java.security.Signature
 import java.security.spec.PKCS8EncodedKeySpec
 import java.security.spec.X509EncodedKeySpec
 import java.util.Base64
-import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeoutException
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 import com.sun.jna.ptr.PointerByReference
@@ -25,6 +27,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private val nativeApi: UrnetworkNativeApi,
     private val storageDirectory: Path,
     private val appVersion: String,
+    private val authTimeoutMillis: Long = TimeUnit.SECONDS.toMillis(AUTH_TIMEOUT_SECONDS),
     private val randomName: () -> String = ::newNetworkName,
 ) {
     fun bootstrap(termsAccepted: Boolean): BootstrapResult {
@@ -87,8 +90,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
 
     private fun requestWalletChallenge(api: Long, address: String): String {
         val request = JSONObject().put("wallet_address", address).put("blockchain", WALLET_BLOCKCHAIN)
-        val response = callAuth { callback ->
-            nativeApi.urnet_api_auth_wallet_challenge(api, request.toString(), callback, null)
+        val response = callAuth { callback, context ->
+            nativeApi.urnet_api_auth_wallet_challenge(api, request.toString(), callback, context)
         }
         val payload = JSONObject(response)
         check(payload.optJSONObject("error") == null) { "URnetwork wallet challenge was rejected" }
@@ -126,12 +129,12 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private fun createGuestNetwork(api: Long): String {
-        val createResult = callAuth { callback ->
+        val createResult = callAuth { callback, context ->
             nativeApi.urnet_api_network_create(
                 api,
                 JSONObject().put("terms", true).put("guest_mode", true).toString(),
                 callback,
-                null,
+                context,
             )
         }
         val create = JSONObject(createResult)
@@ -142,12 +145,12 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private fun loginWallet(api: Long, walletAuth: JSONObject): String? {
-        val loginResult = callAuth { callback ->
+        val loginResult = callAuth { callback, context ->
             nativeApi.urnet_api_auth_login(
                 api,
                 JSONObject().put("wallet_auth", walletAuth).toString(),
                 callback,
-                null,
+                context,
             )
         }
         val login = JSONObject(loginResult)
@@ -158,7 +161,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private fun createWalletNetwork(api: Long, walletAuth: JSONObject): String {
-        val createResult = callAuth { callback ->
+        val createResult = callAuth { callback, context ->
             nativeApi.urnet_api_network_create(
                 api,
                 JSONObject()
@@ -167,7 +170,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
                     .put("wallet_auth", walletAuth)
                     .toString(),
                 callback,
-                null,
+                context,
             )
         }
         val create = JSONObject(createResult)
@@ -200,35 +203,26 @@ internal class UrnetworkDesktopAuthBootstrapper(
             ?: throw IllegalStateException("URnetwork client authentication returned no credential")
     }
 
-    private fun callAuth(invoke: (UrnetworkNativeApi.AuthCallback) -> Unit): String {
-        val result = AtomicReference<String?>()
-        val failure = AtomicReference<String?>()
-        val complete = CountDownLatch(1)
-        val callbackRef = AtomicReference<UrnetworkNativeApi.AuthCallback>()
-        val callback = UrnetworkNativeApi.AuthCallback { _, json, error ->
-            result.set(json)
-            failure.set(error)
-            complete.countDown()
-            PENDING_CALLBACKS.remove(callbackRef.get())
+    private fun callAuth(invoke: (UrnetworkNativeApi.AuthCallback, Pointer) -> Unit): String {
+        val token = NEXT_TOKEN.incrementAndGet()
+        val response = CompletableFuture<AuthResponse>()
+        PENDING[token] = response
+        val reply = try {
+            invoke(AUTH_CALLBACK, Pointer.createConstant(token))
+            response.get(authTimeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (timeout: TimeoutException) {
+            throw IllegalStateException("URnetwork authentication timed out", timeout)
+        } finally {
+            PENDING.remove(token)
         }
-        callbackRef.set(callback)
-        PENDING_CALLBACKS.add(callback)
-        try {
-            invoke(callback)
-        } catch (failure: Throwable) {
-            PENDING_CALLBACKS.remove(callback)
-            throw failure
+        check(reply.error == null) {
+            "URnetwork authentication request failed: ${reply.error.orEmpty().trim().take(MAX_ERROR_DETAIL)}"
         }
-        if (!complete.await(AUTH_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-            PENDING_CALLBACKS.remove(callback)
-            throw IllegalStateException("URnetwork authentication timed out")
-        }
-        check(failure.get() == null) {
-            "URnetwork authentication request failed: ${failure.get().orEmpty().trim().take(MAX_ERROR_DETAIL)}"
-        }
-        return result.get()?.takeIf(String::isNotBlank)
+        return reply.json?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("URnetwork authentication returned no response")
     }
+
+    private data class AuthResponse(val json: String?, val error: String?)
 
     internal data class BootstrapResult(
         val managerHandle: Long,
@@ -332,7 +326,13 @@ internal class UrnetworkDesktopAuthBootstrapper(
     }
 
     private companion object {
-        val PENDING_CALLBACKS = ConcurrentHashMap.newKeySet<UrnetworkNativeApi.AuthCallback>()
+        // The SDK may call back after timeout. Keep one JNA trampoline alive and pass
+        // a unique opaque userData token, never a pointer into per-request storage.
+        val NEXT_TOKEN = AtomicLong(0x1_0000_0000L)
+        val PENDING = ConcurrentHashMap<Long, CompletableFuture<AuthResponse>>()
+        val AUTH_CALLBACK = UrnetworkNativeApi.AuthCallback { context, json, error ->
+            PENDING[Pointer.nativeValue(context)]?.complete(AuthResponse(json, error))
+        }
         const val AUTH_TIMEOUT_SECONDS = 30L
         const val MAX_ERROR_DETAIL = 200
         const val DEVICE_DESCRIPTION = "Ozero Desktop"

@@ -110,13 +110,22 @@ class WarpEngineSettingsViewModel @Inject constructor(
                 })
                 result.fold(
                     onSuccess = { registered ->
-                        val generatedName = buildNextWarpSlotName(store.slots().first())
-                        runCatching { store.addSlot(generatedName, registered.config, registered.rawIni) }
-                            .onFailure { PersistentLoggers.warn(TAG, "generated addSlot failed: ${it.message}") }
+                        val saveError = try {
+                            val generatedName = buildNextWarpSlotName(store.slots().first())
+                            store.addSlot(generatedName, registered.config, registered.rawIni)
+                            null
+                        } catch (ce: CancellationException) {
+                            throw ce
+                        } catch (_: WarpConfigDuplicateException) {
+                            R.string.warp_duplicate_hint
+                        } catch (e: Exception) {
+                            PersistentLoggers.warn(TAG, "generated addSlot failed: ${e.javaClass.simpleName}")
+                            R.string.warp_save_error_hint
+                        }
                         _uiState.value = _uiState.value.copy(
                             isRegistering = false,
                             errorMessage = null,
-                            errorMessageRes = null,
+                            errorMessageRes = saveError,
                             progressMirror = null,
                         )
                     },

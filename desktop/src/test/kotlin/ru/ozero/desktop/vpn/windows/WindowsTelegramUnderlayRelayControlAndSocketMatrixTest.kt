@@ -7,9 +7,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetAddress
-import java.net.InetSocketAddress
 import java.net.ServerSocket
-import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
@@ -31,7 +29,7 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
 
     @Test
     fun `flow parser denies malformed IDs endpoints and tuple fields without opening permits`() {
-        val fixture = SessionFixture(temp)
+        val fixture = sessionFixture(temp)
         fixture.session.initialize()
         fixture.consumeInitializeRequest()
         val cases = listOf(
@@ -56,7 +54,7 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
 
     @Test
     fun `duplicate flow ID with a different tuple releases only the rejected permit`() {
-        val fixture = SessionFixture(temp)
+        val fixture = sessionFixture(temp)
         fixture.session.initialize()
         fixture.consumeInitializeRequest()
 
@@ -74,7 +72,7 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
 
     @Test
     fun `socket factory rejects non Telegram destinations local bindings and a closed relay`() {
-        val fixture = SessionFixture(temp)
+        val fixture = sessionFixture(temp)
         fixture.session.initialize()
         fixture.consumeInitializeRequest()
         val factory = fixture.session.socketFactory()
@@ -120,7 +118,7 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
 
             val serverCompleted = CountDownLatch(1)
             val serverFailure = AtomicInteger()
-            val serverThread = Thread {
+            Thread {
                 try {
                     server.accept().use { client ->
                         val input = DataInputStream(client.getInputStream())
@@ -164,7 +162,10 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
                 } finally {
                     serverCompleted.countDown()
                 }
-            }.apply { isDaemon = true; start() }
+            }.apply {
+                isDaemon = true
+                start()
+            }
 
             try {
                 val socket = session.socketFactory().createSocket("149.154.175.50", 443)
@@ -215,7 +216,7 @@ class WindowsTelegramUnderlayRelayControlAndSocketMatrixTest {
     private fun flowEvent(id: Long, localPort: Int) =
         "FLOW $id $INTERFACE_INDEX 192.168.10.20 $localPort 149.154.175.50 443"
 
-    private fun SessionFixture(
+    private fun sessionFixture(
         parent: Path,
         port: Int = 43_210,
         token: ByteArray = ByteArray(32) { 7 },

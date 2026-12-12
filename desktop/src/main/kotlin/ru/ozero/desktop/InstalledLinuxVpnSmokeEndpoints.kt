@@ -5,6 +5,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.ProtocolException
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketTimeoutException
@@ -256,7 +257,17 @@ internal fun requestInstalledHttpMarker(
 }
 
 internal fun readInstalledHttpMarker(input: InputStream, reportStage: (String) -> Unit = {}): String {
-    val headers = readHttpHeaders(input).split("\r\n")
+    val first = input.read()
+    if (first < 0) throw IOException("The smoke HTTP stream closed before its response")
+    return try {
+        parseInstalledHttpMarker(input, first, reportStage)
+    } catch (failure: IOException) {
+        throw ProtocolException("Incomplete smoke HTTP response").apply { initCause(failure) }
+    }
+}
+
+private fun parseInstalledHttpMarker(input: InputStream, first: Int, reportStage: (String) -> Unit): String {
+    val headers = readHttpHeaders(input, first).split("\r\n")
     reportStage("http-response-headers-received")
     check(headers.first() == "HTTP/1.1 200 OK") { "The smoke HTTP response did not return 200" }
     reportStage("http-response-status-verified")
@@ -270,11 +281,11 @@ internal fun readInstalledHttpMarker(input: InputStream, reportStage: (String) -
     return body.toString(StandardCharsets.US_ASCII)
 }
 
-private fun readHttpHeaders(input: InputStream): String {
+private fun readHttpHeaders(input: InputStream, first: Int = input.read()): String {
     val bytes = ByteArrayOutputStream()
     val tail = ByteArray(4)
     while (bytes.size() < 16_384) {
-        val value = input.read()
+        val value = if (bytes.size() == 0) first else input.read()
         if (value < 0) throw IOException("The smoke HTTP stream closed before its headers ended")
         bytes.write(value)
         System.arraycopy(tail, 1, tail, 0, 3)

@@ -95,12 +95,18 @@ class EngineDraftRecoveryComposeTest {
         click("byedpi_ui_tls_record_at_sni")
         click("byedpi_ui_tls_record_split")
         tag("byedpi_ui_tls_record_position").assertDoesNotExist()
-        val expected = fake.copy(oobChar = "x", tlsRecordSplitPosition = -7, tlsRecordSplitAtSni = !fake.tlsRecordSplitAtSni)
+        val expected = fake.copy(
+            oobChar = "x",
+            tlsRecordSplitPosition = -7,
+            tlsRecordSplitAtSni = !fake.tlsRecordSplitAtSni,
+        )
         rule.runOnIdle { assertEquals(expected, state.value) }
     }
 
     private fun token(): String {
-        val json = """{"username":"fixture","password":"test","servers":[{"name":"Sample","host":"node.example","port":443}]}"""
+        val json =
+            """{"username":"fixture","password":"test","servers":[""" +
+                """{"name":"Sample","host":"node.example","port":443}]}"""
         return "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray())
     }
 
@@ -214,7 +220,10 @@ class EngineDraftRecoveryComposeTest {
             model.onDeployClick("node.example", 22, "operator", match { it.contentEquals("sample".toCharArray()) })
         }
         fields[3].assertTextContains("")
-        flow.value = flow.value.copy(deployState = MasterDnsDeployState.Connecting, deployLog = (1..13).map { "line $it" })
+        flow.value = flow.value.copy(
+            deployState = MasterDnsDeployState.Connecting,
+            deployLog = (1..13).map { "line $it" },
+        )
         listOf(
             R.string.masterdns_deploy_host_label,
             R.string.masterdns_deploy_port_label,
@@ -254,9 +263,13 @@ class EngineDraftRecoveryComposeTest {
             text(resource).assertExists()
         }
         flow.value = flow.value.copy(deployState = MasterDnsDeployState.Error("port_53_busy|udp 53"))
-        rule.onNodeWithText(rule.activity.getString(R.string.masterdns_deploy_error_port_busy_details, "udp 53")).assertExists()
+        rule.onNodeWithText(
+            rule.activity.getString(R.string.masterdns_deploy_error_port_busy_details, "udp 53"),
+        ).assertExists()
         flow.value = flow.value.copy(deployState = MasterDnsDeployState.Error("unknown code"))
-        rule.onNodeWithText(rule.activity.getString(R.string.masterdns_deploy_error_generic, "unknown code")).assertExists()
+        rule.onNodeWithText(
+            rule.activity.getString(R.string.masterdns_deploy_error_generic, "unknown code"),
+        ).assertExists()
         text(R.string.masterdns_deploy_retry_button).performClick()
         text(R.string.masterdns_deploy_retry_button).assertDoesNotExist()
         text(R.string.masterdns_deploy_button).assertIsEnabled()

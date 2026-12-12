@@ -111,7 +111,11 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     @Test
     fun `follows bounded redirects and disconnects each replaced connection`() = runTest {
         val first = FakeConnection(URL(BASE), status = 302, location = "/next")
-        val second = FakeConnection(URL("https://mirror.example/next"), status = 307, location = "https://other.example/final")
+        val second = FakeConnection(
+            URL("https://mirror.example/next"),
+            status = 307,
+            location = "https://other.example/final",
+        )
         val final = FakeConnection(URL("https://other.example/final"), response = "ok".toByteArray())
         val queue = ArrayDeque(listOf(first, second, final))
         val result = UrlConnectionWarpRegistrationTransport { queue.removeFirst() }
@@ -127,9 +131,21 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     fun `redirect failures cover missing invalid and excessive targets`() = runTest {
         val cases = listOf(
             Case("missing location", FakeConnection(URL(BASE), status = 301), "did not include a target"),
-            Case("insecure target", FakeConnection(URL(BASE), status = 302, location = "http://evil.example/x"), "insecure or invalid"),
-            Case("credential target", FakeConnection(URL(BASE), status = 303, location = "https://user@evil.example/x"), "insecure or invalid"),
-            Case("fragment target", FakeConnection(URL(BASE), status = 308, location = "https://evil.example/x#fragment"), "insecure or invalid"),
+            Case(
+                "insecure target",
+                FakeConnection(URL(BASE), status = 302, location = "http://evil.example/x"),
+                "insecure or invalid",
+            ),
+            Case(
+                "credential target",
+                FakeConnection(URL(BASE), status = 303, location = "https://user@evil.example/x"),
+                "insecure or invalid",
+            ),
+            Case(
+                "fragment target",
+                FakeConnection(URL(BASE), status = 308, location = "https://evil.example/x#fragment"),
+                "insecure or invalid",
+            ),
         )
         cases.forEach { case ->
             val result = transport(case.connection).postJson(BASE, "{}", "agent")
@@ -179,17 +195,17 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
         var disconnectCount = 0
 
         override fun getOutputStream(): java.io.OutputStream = object : ByteArrayOutputStream() {
-                override fun write(b: ByteArray, off: Int, len: Int) {
-                    outputFailure?.let { throw it }
-                    super.write(b, off, len)
-                    written.write(b, off, len)
-                }
-
-                override fun close() {
-                    outputClosed = true
-                    super.close()
-                }
+            override fun write(b: ByteArray, off: Int, len: Int) {
+                outputFailure?.let { throw it }
+                super.write(b, off, len)
+                written.write(b, off, len)
             }
+
+            override fun close() {
+                outputClosed = true
+                super.close()
+            }
+        }
 
         override fun getInputStream(): InputStream {
             inputOpened = true
@@ -213,7 +229,9 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
             else -> null
         }
 
-        override fun disconnect() { disconnectCount++ }
+        override fun disconnect() {
+            disconnectCount++
+        }
         override fun usingProxy() = false
         override fun connect() = Unit
     }

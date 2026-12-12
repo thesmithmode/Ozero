@@ -54,7 +54,9 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
             awaitMessage("Проверьте токен и выбранный сервер FPTN.")
             click("Отключить FPTN")
             awaitMessage("Подключить FPTN")
-            awaitState { fptn.snapshot().state == DesktopVpnController.State.STOPPED && !fptn.snapshot().operationPending }
+            awaitState {
+                fptn.snapshot().state == DesktopVpnController.State.STOPPED && !fptn.snapshot().operationPending
+            }
             settle()
             onNodeWithText("Подключить FPTN").assertIsEnabled()
         }

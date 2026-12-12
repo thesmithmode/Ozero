@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import com.sun.jna.Memory
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import org.junit.jupiter.api.Assertions.assertEquals

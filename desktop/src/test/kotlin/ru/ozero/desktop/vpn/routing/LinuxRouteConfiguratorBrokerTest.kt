@@ -13,6 +13,38 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxRouteConfiguratorBrokerTest {
     @Test
+    fun `only Linux policy LAN bypass requests FakeIP protection including IPv4-only connections`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            for (ipv6 in listOf(false, true)) {
+                val plan = routePlan().copy(
+                    addresses = RoutePlan.SINGBOX_TUN_ADDRESSES.take(if (ipv6) 2 else 1),
+                    tunnelRoutes = DesktopLanRoutePolicy.tunnelRoutes(ipv6),
+                    bypassLan = true,
+                    dnsServers = listOf("1.1.1.1"),
+                )
+                configurator.activate(plan).close()
+                configurator.activate(plan.copy(interfaceName = "ozero-fptn", bridgeRouteTables = emptyList())).close()
+            }
+            configurator.activate(routePlan()).close()
+            val requests = requests(process)
+            val starts = requests.filter { it.getString("operation") == "start" }.map { it.getJSONObject("payload") }
+            assertEquals(listOf(true, false, true, false, false), starts.map { it.has("policyFakeIpV6") })
+            for (start in starts.filter { it.has("policyFakeIpV6") }) {
+                assertEquals(true, start.get("policyFakeIpV6"))
+                assertEquals(listOf("1.1.1.1"), jsonValues(start, "dnsServers"))
+                assertEquals("ozero-sbox", start.getString("interfaceName"))
+            }
+            requests.chunked(2).forEach { (start, stop) ->
+                assertEquals("stop", stop.getString("operation"))
+                assertEquals(start.getString("leaseId"), stop.getString("leaseId"))
+            }
+        }
+    }
+
+    @Test
     fun `route lease serializes the full helper plan and stops its exact lease`() {
         assumeLinux()
         val process = FakeBrokerProcess()

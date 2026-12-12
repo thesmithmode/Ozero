@@ -200,31 +200,31 @@ fptn_host_session* fptn_host_session_create(
     return nullptr;
   }
 
-  std::string host;
-  std::string sni;
-  std::string fingerprint;
-  std::string username;
-  std::string password;
-  SensitiveStringWiper username_wiper(&username);
-  SensitiveStringWiper password_wiper(&password);
-  std::string interface_name;
-  if (!CopyInput(config->server_host, config->server_host_size, kMaxHostLength,
-          false, &host) ||
-      !CopyInput(config->sni, config->sni_size, kMaxHostLength, true, &sni) ||
-      !CopyInput(config->md5_fingerprint, config->md5_fingerprint_size,
-          kMaxFingerprintLength, true, &fingerprint) ||
-      !CopyInput(config->username, config->username_size, kMaxCredentialLength,
-          false, &username) ||
-      !CopyInput(config->password, config->password_size, kMaxCredentialLength,
-          false, &password) ||
-      !CopyInput(config->interface_name, config->interface_name_size,
-          kMaxInterfaceNameLength, true, &interface_name)) {
-    SetError(error, FPTN_HOST_ERROR_INVALID_ARGUMENT,
-        "FPTN host configuration contains an invalid field");
-    return nullptr;
-  }
-
   try {
+    std::string host;
+    std::string sni;
+    std::string fingerprint;
+    std::string username;
+    std::string password;
+    SensitiveStringWiper username_wiper(&username);
+    SensitiveStringWiper password_wiper(&password);
+    std::string interface_name;
+    if (!CopyInput(config->server_host, config->server_host_size, kMaxHostLength,
+            false, &host) ||
+        !CopyInput(config->sni, config->sni_size, kMaxHostLength, true, &sni) ||
+        !CopyInput(config->md5_fingerprint, config->md5_fingerprint_size,
+            kMaxFingerprintLength, true, &fingerprint) ||
+        !CopyInput(config->username, config->username_size, kMaxCredentialLength,
+            false, &username) ||
+        !CopyInput(config->password, config->password_size, kMaxCredentialLength,
+            false, &password) ||
+        !CopyInput(config->interface_name, config->interface_name_size,
+            kMaxInterfaceNameLength, true, &interface_name)) {
+      SetError(error, FPTN_HOST_ERROR_INVALID_ARGUMENT,
+          "FPTN host configuration contains an invalid field");
+      return nullptr;
+    }
+
     auto session = std::make_unique<fptn_host_session>();
     session->mtu =
         config->mtu == 0U ? kDefaultMtu : static_cast<std::uint32_t>(config->mtu);

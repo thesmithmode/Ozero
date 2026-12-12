@@ -9,13 +9,23 @@ def planned_route_operations(plan):
     for route in plan["tunnelRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
+    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+    if fake_ip and "2000::/3" in plan["tunnelRoutes"]:
+        operations.append({"kind": "tunnel_route", "family": 6, "value": str(fake_ip)})
     for route in plan["bypassRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     if plan.get("bypassLan"):
         for route in lan_bypass_networks(plan["tunnelRoutes"]):
             parsed = ipaddress.ip_network(route)
-            operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+            # A main-table bypass takes priority over the tunnel. Keep the rest of
+            # the ULA space local. With IPv6 off the existing unreachable guard
+            # covers cached FakeIP addresses instead of forwarding them to the LAN.
+            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
+                for remaining in parsed.address_exclude(fake_ip):
+                    operations.append({"kind": "bypass_rule", "family": 6, "value": str(remaining)})
+            else:
+                operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     for family in FAMILIES:
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:
@@ -56,7 +66,8 @@ def validate_route_state(value, lease_id):
     tunnel_uuid = validate_uuid(tunnel_uuid)
     if tunnel_uuid == lease_id:
         raise HelperError("The route lease state is invalid")
-    plan = validate_routes_request(value["plan"])
+    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
+    plan = validate_routes_request(value["plan"], restoring=True)
     expected = planned_route_operations(plan)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:

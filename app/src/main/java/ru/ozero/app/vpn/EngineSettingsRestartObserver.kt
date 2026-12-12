@@ -87,14 +87,11 @@ class EngineSettingsRestartObserver(
         val snapshot = trigger.snapshot
         val state = vpnStateProvider()
         if (state is TunnelState.Connected) {
-            val unchangedOperaDns = state.engineId == EngineId.OPERA && trigger.onlyCustomDnsChanged()
-            if (
-                unchangedOperaDns ||
-                (snapshot.targetEngine() == state.engineId && snapshot.sameRuntimeFor(state.engineId, trigger.previous))
-            ) {
+            val sameSelection = snapshot.targetEngine() == state.engineId || trigger.keepsAutoCandidate(state.engineId)
+            if (sameSelection && snapshot.sameRuntimeFor(state.engineId, trigger.previous)) {
                 PersistentLoggers.debug(
                     TAG,
-                    "settings snapshot ignored while connected: engine toggle returned to ${state.engineId}",
+                    "settings snapshot ignored while connected: runtime unchanged for ${state.engineId}",
                 )
                 return
             }
@@ -126,6 +123,11 @@ class EngineSettingsRestartObserver(
         startupAcceptedSnapshot = null
         onRestartConnected(snapshot)
     }
+
+    private fun Trigger.keepsAutoCandidate(engine: EngineId): Boolean =
+        snapshot.manualEngine == null && previous.manualEngine == null &&
+            snapshot.engineAutoPriority == previous.engineAutoPriority &&
+            engine in snapshot.engineAutoPriority.orEmpty()
 
     private fun Trigger.onlyCustomDnsChanged(): Boolean =
         previous.copy(customDnsServers = snapshot.customDnsServers) == snapshot

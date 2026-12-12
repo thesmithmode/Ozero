@@ -62,10 +62,15 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
         val target = DesktopPolicyRuntimeTestTarget(engine, 24001, events)
         val fixture = DesktopAppTestFixture(home, policyRuntime = runtime)
         val destination = if (engine == "masterdns") SettingsDestination.MasterDns else null
-        assertTrue(runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS) is DesktopProxyConnection.StartOutcome.Started)
+        val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+        assertTrue(outcome is DesktopProxyConnection.StartOutcome.Started)
         assertTrue(runtime.markVerified())
         app(destination, fixture) {
-            if (destination != null) click("Отключить MasterDNS") else click(onNodeWithContentDescription("Отключить VPN"))
+            if (destination != null) {
+                click("Отключить MasterDNS")
+            } else {
+                click(onNodeWithContentDescription("Отключить VPN"))
+            }
             awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
             assertEquals(1, target.closeCount.get())
             assertEquals(1, events.count { it == "routes:close" })

@@ -8,8 +8,11 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.engineopera.OperaProxyServer
 import ru.ozero.engineopera.OperaProxyServerCatalog
 import ru.ozero.engineopera.OperaRegion
@@ -33,15 +36,26 @@ class OperaEngineSettingsViewModel @Inject constructor(
     private val _servers = MutableStateFlow(ServerListState())
     val servers = _servers.asStateFlow()
     private var serverListJob: Job? = null
+    private val regionWrites = Mutex()
 
     fun setAutoEnabled(enabled: Boolean) {
         viewModelScope.launch { repository.setOperaAutoEnabled(enabled) }
     }
 
     fun selectRegion(region: String) {
-        serverListJob?.cancel()
-        _servers.value = ServerListState()
-        viewModelScope.launch { repository.setOperaRegion(region) }
+        viewModelScope.launch {
+            // Check the committed region after any earlier tap has finished writing.
+            regionWrites.withLock {
+                val current = repository.settings.first().operaRegion
+                val listed = _servers.value.region ?: current
+                if (region == current && region == listed) return@withLock
+                repository.setOperaRegion(region)
+                if (_servers.value.region != region) {
+                    serverListJob?.cancel()
+                    _servers.value = ServerListState()
+                }
+            }
+        }
     }
 
     fun selectServer(selection: String) {

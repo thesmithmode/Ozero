@@ -20,7 +20,6 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -142,12 +141,4 @@ class DesktopAppSplitTunnelSaveRecoveryTest {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
-
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
-        mainClock.advanceTimeBy(100)
-        assertTrue(scrollState.maxValue > 0)
-        scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
-        mainClock.advanceTimeBy(100)
-    }
-
 }

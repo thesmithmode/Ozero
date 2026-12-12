@@ -122,9 +122,12 @@ class SingboxBinderRoundTripTest {
         val client = ISingboxEngineProcess.Stub.asInterface(remote)
         val guard = ISingboxProtector.Stub.asInterface(remote)
 
-        assertSame(failure, assertFailsWith<IllegalStateException> {
-            client.startWithConfig(7, socket, "config", protector)
-        })
+        assertSame(
+            failure,
+            assertFailsWith<IllegalStateException> {
+                client.startWithConfig(7, socket, "config", protector)
+            },
+        )
         assertSame(failure, assertFailsWith<IllegalStateException> { guard.protect(socket) })
 
         verify(exactly = 2) { socket.writeToParcel(request.parcel, 0) }

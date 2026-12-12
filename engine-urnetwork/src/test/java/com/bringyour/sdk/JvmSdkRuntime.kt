@@ -29,7 +29,7 @@ class NetworkSpace {
 
 class LoginViewController
 
-class NetworkSpaceKey(val host: String, val env: String)
+data class NetworkSpaceKey(val host: String, val env: String)
 class NetworkSpaceValues {
     var envSecret: String? = null
     var bundled = false
@@ -44,10 +44,16 @@ class NetworkSpaceValues {
 class NetworkSpaceManager {
     var activeNetworkSpace: NetworkSpace? = null
     val values = NetworkSpaceValues()
-    fun getNetworkSpace(key: NetworkSpaceKey): NetworkSpace? = activeNetworkSpace
+    private var activeKey: NetworkSpaceKey? = null
+
+    fun getNetworkSpace(key: NetworkSpaceKey): NetworkSpace? =
+        activeNetworkSpace?.takeIf { activeKey == null || activeKey == key }
+
     fun updateNetworkSpace(key: NetworkSpaceKey, update: NetworkSpaceUpdate): NetworkSpace {
+        val space = getNetworkSpace(key) ?: NetworkSpace()
         update.update(values)
-        return activeNetworkSpace ?: NetworkSpace()
+        activeKey = key
+        return space
     }
 }
 
@@ -64,11 +70,17 @@ class IoLoop(val fd: Int, private val done: IoLoopDoneCallback) : Sub {
 @Suppress("UNUSED_PARAMETER")
 object Sdk {
     @JvmStatic fun nanoPointsToPoints(value: Long) = kotlin.math.round(value / 1_000_000.0)
+
     @JvmStatic fun newNetworkSpaceManager(path: String) = NetworkSpaceManager()
+
     @JvmStatic fun newNetworkSpaceKey(host: String, env: String) = NetworkSpaceKey(host, env)
-    @JvmStatic fun newLoginViewController(api: Api?): LoginViewController? = null
+
+    @JvmStatic fun newLoginViewController(api: Api?): LoginViewController? = api?.let { LoginViewController() }
+
     @JvmStatic fun setLogDir(path: String) = Unit
+
     @JvmStatic fun setMemoryLimit(bytes: Long) = Unit
+
     @JvmStatic fun freeMemory() = Unit
 
     @JvmStatic

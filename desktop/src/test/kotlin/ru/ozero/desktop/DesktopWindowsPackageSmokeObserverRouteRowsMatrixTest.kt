@@ -66,7 +66,7 @@ class DesktopWindowsPackageSmokeObserverRouteRowsMatrixTest {
     @Test
     fun `registry snapshot distinguishes absent and installed tunnel services`() {
         val tunnelName = "ozeroABC123456"
-        val expectedService = "AmneziaWGTunnel\$${tunnelName}"
+        val expectedService = "AmneziaWGTunnel\$$tunnelName"
 
         val absentDirectory = observerDirectory()
         val absent = withObserverRows(absentDirectory, emptyList()) {

@@ -52,7 +52,8 @@ PYTHON_MODULES = (
     "desktop/linux/helper-src/process_request_validation.py",
     "desktop/linux/helper-src/warp_validation.py",
 )
-PYTHON_TARGETS = (CORE, *PYTHON_MODULES)
+POLICY_PROBE = "desktop/src/main/resources/linux_policy_probe.py"
+PYTHON_TARGETS = (CORE, *PYTHON_MODULES, POLICY_PROBE)
 GO_TARGETS = (
     "desktop/scripts/native/masque/ready-hook/main.go",
     "desktop/windows/tgwss-underlay/main_windows.go",
@@ -672,7 +673,7 @@ def helper_mapping(repo: Path) -> dict[int, tuple[str, int]]:
 
 
 def python_source(filename: str) -> str:
-    for source in (HELPER, *PYTHON_MODULES):
+    for source in (HELPER, *PYTHON_MODULES, POLICY_PROBE):
         if Path(filename.replace("\\", "/")).match(source):
             return source
     raise ValueError(f"unexpected Python coverage path {filename}")
@@ -765,9 +766,11 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
             canonical[key] = hit, outcomes
             seen[source].add(key)
 
-    if files or set(seen) != {HELPER, *PYTHON_MODULES}:
+    if files or set(seen) != {HELPER, *PYTHON_MODULES, POLICY_PROBE}:
         raise ValueError("incomplete Python coverage files")
     for key in canonical:
+        if key[0] == POLICY_PROBE:
+            continue
         if key not in seen[HELPER] or (key[0] != CORE and key not in seen[key[0]]):
             raise ValueError(f"generated and direct Python statements disagree at {key}")
     for key, (hit, outcomes) in canonical.items():

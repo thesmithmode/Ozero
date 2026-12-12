@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -39,6 +40,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.DesktopLogExport
+import ru.ozero.desktop.settings.DesktopLogEntry
 import ru.ozero.desktop.settings.DesktopLogEntryRow
 import ru.ozero.desktop.settings.DesktopLogFilter
 
@@ -99,47 +101,11 @@ internal fun DesktopLogsScreen(
             displayLevelLabels = true,
             onSelect = { selectedLevel = it },
         )
-        Card(
+        DesktopLogList(
+            filteredEntries = filteredEntries,
+            listState = listState,
             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp),
-            shape = RoundedCornerShape(12.dp),
-            colors = CardDefaults.cardColors(
-                containerColor = if (OzeroDesktopPalette === DesktopPalette.Dark) {
-                    Color(0xFF04091A)
-                } else {
-                    OzeroDesktopPalette.Ink2
-                },
-            ),
-            border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
-        ) {
-            if (filteredEntries.isEmpty()) {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    Text(
-                        "Нет событий для выбранных фильтров.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroDesktopPalette.Text3,
-                        fontFamily = FontFamily.Monospace,
-                    )
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.fillMaxSize(),
-                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp),
-                ) {
-                    itemsIndexed(filteredEntries, key = { index, item ->
-                        "${item.timestamp}-$index-${item.component}"
-                    }) { _, entry ->
-                        DesktopLogEntryRow(
-                            timestamp = entry.timestamp,
-                            component = entry.component,
-                            level = entry.level,
-                            message = entry.message,
-                        )
-                    }
-                }
-            }
-        }
+        )
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -189,6 +155,55 @@ internal fun DesktopLogsScreen(
                 TextButton(onClick = { showClearConfirmation = false }) { Text("Отмена") }
             },
         )
+    }
+}
+
+@Composable
+private fun DesktopLogList(
+    filteredEntries: List<DesktopLogEntry>,
+    listState: LazyListState,
+    modifier: Modifier,
+) {
+    Card(
+        modifier = modifier,
+        shape = RoundedCornerShape(12.dp),
+        colors = CardDefaults.cardColors(
+            containerColor = if (OzeroDesktopPalette === DesktopPalette.Dark) {
+                Color(0xFF04091A)
+            } else {
+                OzeroDesktopPalette.Ink2
+            },
+        ),
+        border = BorderStroke(1.dp, OzeroDesktopPalette.GlassEdge),
+    ) {
+        if (filteredEntries.isEmpty()) {
+            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Text(
+                    "Нет событий для выбранных фильтров.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text3,
+                    fontFamily = FontFamily.Monospace,
+                )
+            }
+        } else {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier.fillMaxSize(),
+                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 8.dp),
+                verticalArrangement = Arrangement.spacedBy(1.dp),
+            ) {
+                itemsIndexed(filteredEntries, key = { index, item ->
+                    "${item.timestamp}-$index-${item.component}"
+                }) { _, entry ->
+                    DesktopLogEntryRow(
+                        timestamp = entry.timestamp,
+                        component = entry.component,
+                        level = entry.level,
+                        message = entry.message,
+                    )
+                }
+            }
+        }
     }
 }
 

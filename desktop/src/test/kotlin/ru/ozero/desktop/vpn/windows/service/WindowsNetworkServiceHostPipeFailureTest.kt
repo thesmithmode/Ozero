@@ -70,7 +70,10 @@ class WindowsNetworkServiceHostPipeFailureTest {
             releaseOwner = { throw IllegalStateException("release failed") },
             recordFailure = { category, failure -> events += "failure:$category:${failure.message}" },
             traceClosed = { events += "trace-closed" },
-            disconnect = { events += "disconnect"; error("disconnect failed") },
+            disconnect = {
+                events += "disconnect"
+                error("disconnect failed")
+            },
             closeHandle = { events += "close" },
             clearActivePipe = { events += "clear-active" },
         )
@@ -113,9 +116,15 @@ class WindowsNetworkServiceHostPipeFailureTest {
             caller = null,
             releaseOwner = { events += "release:${it.processId}" },
             recordFailure = { category, failure -> events += "failure:$category:${failure.message}" },
-            traceClosed = { events += "trace-closed"; error("trace failed") },
+            traceClosed = {
+                events += "trace-closed"
+                error("trace failed")
+            },
             disconnect = { events += "disconnect" },
-            closeHandle = { events += "close"; error("close failed") },
+            closeHandle = {
+                events += "close"
+                error("close failed")
+            },
             clearActivePipe = { events += "clear-active" },
         )
 

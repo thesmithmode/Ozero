@@ -164,13 +164,19 @@ class DesktopSettingsArchiveFlowTest {
                                     state = DesktopVpnController.State.STOPPED, operationPending = false,
                                     disconnecting = false, errorMessage = null,
                                 ),
-                                subscriptions = groups, subscriptionStoreAvailable = available,
-                                refreshingSubscriptionId = refreshing,
-                                onEditSubscription = { id, name, url ->
-                                    edits++
-                                    store.save(groups.map { if (it.id == id) it.copy(name = name, url = url) else it })
-                                    groups = DesktopSubscriptionStore(file).load()
-                                },
+                                subscriptionState = SingboxSubscriptionState(
+                                    subscriptions = groups, subscriptionStoreAvailable = available,
+                                    refreshingSubscriptionId = refreshing,
+                                ),
+                                subscriptionActions = SingboxSubscriptionActions(
+                                    onEditSubscription = { id, name, url ->
+                                        edits++
+                                        store.save(
+                                            groups.map { if (it.id == id) it.copy(name = name, url = url) else it },
+                                        )
+                                        groups = DesktopSubscriptionStore(file).load()
+                                    },
+                                ),
                                 onImport = {}, onSaveSelection = {},
                             )
                         }

@@ -83,7 +83,9 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
         )
         when (engine) {
             "SINGBOX" -> DesktopSubscriptionStore().save(listOf(group))
-            "MASTERDNS" -> DesktopMasterDnsConfigStore().save(DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53")))
+            "MASTERDNS" -> DesktopMasterDnsConfigStore().save(
+                DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53")),
+            )
             "MASQUE" -> saveLocalMasqueProfile()
         }
         DesktopPreferencesStore().save(settings)
@@ -91,7 +93,12 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
         assertTrue(runtime.stopAndClose())
         app(fixture = DesktopAppTestFixture(home, policyRuntime = runtime)) { fixture ->
             onNodeWithContentDescription("Подключить VPN").performSemanticsAction(SemanticsActions.OnClick)
-            awaitState { fixture.logStore.readRecent().any { "Не удалось подключиться" in it || "Протокол не запустился: состояние сеанса изменилось." in it } }
+            awaitState {
+                fixture.logStore.readRecent().any {
+                    "Не удалось подключиться" in it ||
+                        "Протокол не запустился: состояние сеанса изменилось." in it
+                }
+            }
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
             assertTrue(runtime.snapshot().liveEngineIds.isEmpty())
             assertEquals(settings, DesktopPreferencesStore().load())

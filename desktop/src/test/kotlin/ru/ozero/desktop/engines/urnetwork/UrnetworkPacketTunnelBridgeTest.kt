@@ -110,6 +110,54 @@ class UrnetworkPacketTunnelBridgeTest {
         }
     }
 
+    @Test
+    fun `transient backpressure retries only the blocked packet and preserves batch order`() {
+        val port = EchoPacketBatchPort()
+        val tunnel = InMemoryPacketTunnel()
+        val attempts = mutableListOf<Int>()
+        val device = object : PacketTunnelDevice by tunnel {
+            override fun writePacket(packet: ByteArray) {
+                attempts += packet.single().toInt()
+                when (attempts.size) {
+                    2 -> throw java.io.IOException("TUN", RuntimeException(com.sun.jna.LastErrorException(11)))
+                    3 -> throw ru.ozero.desktop.vpn.windows.WintunException("ring full", 111)
+                }
+                tunnel.writePacket(packet)
+            }
+        }
+        UrnetworkPacketTunnelBridge(device, port).use {
+            val failure = it.start()
+            port.deliver(byteArrayOf(1), byteArrayOf(2), byteArrayOf(3))
+            assertEquals(listOf(1, 2, 2, 2, 3), attempts)
+            assertEquals(listOf(1, 2, 3), tunnel.receivedPackets.map { bytes -> bytes.single().toInt() })
+            assertFalse(failure.isDone)
+        }
+    }
+
+    @Test
+    fun `persistent congestion is bounded and permanent write failures are never retried`() {
+        for (code in listOf(111, 5)) {
+            val port = EchoPacketBatchPort()
+            val error = ru.ozero.desktop.vpn.windows.WintunException("write failed", code)
+            var attempts = 0
+            val device = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+                override fun writePacket(packet: ByteArray) {
+                    attempts++
+                    throw error
+                }
+            }
+            UrnetworkPacketTunnelBridge(device, port).use {
+                val failure = it.start()
+                port.deliver(byteArrayOf(1), byteArrayOf(2))
+                assertEquals(error, failure.get(1, TimeUnit.SECONDS))
+                assertTrue(if (code == 111) attempts in 2..10 else attempts == 1)
+                val before = attempts
+                port.deliver(byteArrayOf(3))
+                assertEquals(before, attempts)
+            }
+        }
+    }
+
     private class InMemoryPacketTunnel : PacketTunnelDevice {
         override val name: String = "test"
         val sentPackets = LinkedBlockingQueue<ByteArray>()
@@ -156,8 +204,8 @@ class UrnetworkPacketTunnelBridgeTest {
             }
         }
 
-        fun deliver(packet: ByteArray) {
-            listener?.invoke(UrnetworkPacketBatchCodec.encode(listOf(packet)))
+        fun deliver(vararg packets: ByteArray) {
+            listener?.invoke(UrnetworkPacketBatchCodec.encode(packets.toList()))
         }
     }
 }
