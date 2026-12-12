@@ -22,6 +22,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertPositionInRootIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -66,6 +67,7 @@ class DesktopDockTest {
 
         assertLabels("Главная", "Серверы", "Трафик", "Настройки")
         onNodeWithText("Серверы").assertIsSelected()
+        onNodeWithContentDescription("Разделение трафика").assertIsDisplayed()
         onNodeWithText("Трафик").performClick()
         scale.value = 1.3f
         assertLabels("Главная", "Серверы", "Трафик", "Настройки")

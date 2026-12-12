@@ -101,8 +101,8 @@ internal fun DesktopOnboardingScreen(
             when (SetupPage.entries[index]) {
                 SetupPage.Intro -> SetupExplanation(
                     "Зачем Ozero",
-                    "Ozero помогает выбрать маршрут для интернет-трафика. Обфускация работает локально " +
-                        "на вашем устройстве или через публичную инфраструктуру третьих лиц.",
+                    "Ozero помогает выбрать маршрут для трафика. Обфускация работает " +
+                        "на устройстве или через публичную инфраструктуру третьих лиц.",
                 )
                 SetupPage.Backup -> SetupBackup(importBusy, importMessage, onImport)
                 SetupPage.Permissions -> SetupExplanation(

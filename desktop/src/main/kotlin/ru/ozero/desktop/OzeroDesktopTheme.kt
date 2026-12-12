@@ -204,7 +204,7 @@ internal object DesktopPalette {
 internal object OzeroDesktopTokens {
     val MainHorizontalPadding: Dp = 16.dp
     val MainTopSpacing: Dp = 20.dp
-    val MainBottomSpacing: Dp = 8.dp
+    val MainBottomSpacing: Dp = 16.dp
     val PowerDiscDiameter: Dp = 256.dp
     val PowerDiscInset: Dp = 22.dp
     val DockRadius: Dp = 28.dp

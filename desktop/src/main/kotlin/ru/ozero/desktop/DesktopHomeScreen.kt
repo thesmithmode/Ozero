@@ -15,6 +15,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -62,6 +64,7 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
@@ -70,6 +73,7 @@ import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -136,7 +140,8 @@ internal fun HomePage(
     val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
-        val compact = maxWidth < 360.dp || fullHeight < 720.dp || LocalDensity.current.fontScale > 1f
+        val largeText = LocalDensity.current.fontScale > 1f
+        val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
         val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
         val powerDiscState = if (!otherSessionActive) {
             connectionSnapshot.powerDiscState()
@@ -153,7 +158,8 @@ internal fun HomePage(
                 .padding(top = if (compact) 8.dp else 0.dp, bottom = 8.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = if (compact) {
-                Arrangement.spacedBy(8.dp, Alignment.CenterVertically)
+                // Keep the expert controls stable as traffic and error cards appear.
+                Arrangement.spacedBy(8.dp, if (expert || largeText) Alignment.Top else Alignment.CenterVertically)
             } else {
                 Arrangement.SpaceBetween
             },
@@ -209,7 +215,9 @@ internal fun HomePage(
                         Modifier.padding(horizontal = if (expert) inset else inset * 2),
                     )
                 }
-                if (expert) DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset))
+                if (expert) {
+                    DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset), compact = compact)
+                }
             }
         }
     }
@@ -373,9 +381,10 @@ private fun HomeDesktopConnectionStatus(
         otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
         else -> "Подключение…"
     }
+    val singboxLabel = DesktopEngineOption.SINGBOX.name
     val engine = otherSessionLabel ?: when {
-        snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "sing-box · проверка подключения…"
-        snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending -> "sing-box"
+        snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "$singboxLabel · проверка подключения…"
+        snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending -> singboxLabel
         else -> null
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -387,12 +396,14 @@ private fun HomeDesktopConnectionStatus(
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
                     text = title,
+                    textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = OzeroDesktopPalette.Text,
                 )
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
+                        textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall,
                         color = OzeroDesktopPalette.Text3,
                     )
@@ -583,7 +594,7 @@ private fun HomeConnectionControls(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
-                    .height(104.dp)
+                    .heightIn(min = 104.dp)
                     .testTag(HOME_ERROR_SLOT_TEST_TAG),
             ) {
                 visibleErrors.firstOrNull()?.let { error ->
@@ -667,6 +678,7 @@ private fun HomeConnectionControls(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun HomeErrorCard(
     message: String,
@@ -675,28 +687,27 @@ private fun HomeErrorCard(
     onDismiss: () -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().height(104.dp),
+        modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
         colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
         shape = RoundedCornerShape(20.dp),
         border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
     ) {
         Column(
-            modifier = Modifier.fillMaxSize().padding(horizontal = 8.dp, vertical = 4.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
         ) {
-            Row(
+            FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically,
             ) {
                 TextButton(
                     onClick = onShowDetails,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
                     Text(if (errorCount > 1) "Подробнее ($errorCount)" else "Подробнее")
                 }
                 TextButton(
                     onClick = onDismiss,
-                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
                     Text("Скрыть")
                 }

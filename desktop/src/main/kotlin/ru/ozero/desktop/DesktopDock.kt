@@ -24,6 +24,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -124,6 +125,7 @@ private fun DesktopDockRow(
                     .semantics {
                         role = Role.Tab
                         selected = isSelected
+                        if (shortLabels && tab == DesktopTab.SplitTunnel) contentDescription = tab.screenTitle
                     }
                     .padding(
                         vertical = OzeroDesktopTokens.DockButtonVerticalPadding,

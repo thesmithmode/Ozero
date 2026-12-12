@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -47,6 +48,14 @@ class DesktopHomeScreenTest {
     )
 
     @Test
+    fun `compact expert home keeps power and engine controls visible from the top`() = runComposeUiTest {
+        setContent { home(compact = true, appMode = DesktopAppMode.EXPERT) }
+        onNodeWithText("Отключено").assertTopPositionInRootIsEqualTo(8.dp)
+        onNodeWithTag("power_disc").assertTopPositionInRootIsEqualTo(48.dp)
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test
     fun `compact simple home balances space around the idle controls`() = runComposeUiTest {
         setContent { home(compact = true) }
         val state = onNodeWithText("Отключено").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
@@ -61,6 +70,7 @@ class DesktopHomeScreenTest {
             homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null))
         }
 
+        onNodeWithText("SINGBOX").assertIsDisplayed()
         onNodeWithText("IP не определён").assertExists()
         onNodeWithText("IP-адрес").assertExists()
     }
@@ -290,7 +300,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Проверка подключения…").assertIsDisplayed()
-        onNodeWithText("sing-box · проверка подключения…").assertIsDisplayed()
+        onNodeWithText("SINGBOX · проверка подключения…").assertIsDisplayed()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, disconnectCount)
