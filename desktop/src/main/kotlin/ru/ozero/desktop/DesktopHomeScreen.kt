@@ -155,7 +155,11 @@ internal fun HomePage(
                 .fillMaxSize()
                 .verticalScroll(homeScrollState)
                 .heightIn(min = maxHeight)
-                .padding(top = if (compact) 8.dp else 0.dp, bottom = 8.dp),
+                .padding(
+                    top = if (compact) 8.dp else 0.dp,
+                    // The engine scrollbar already provides the lower inset above the dock.
+                    bottom = if (expert && !compact) 0.dp else 8.dp,
+                ),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = if (compact) {
                 // Keep the expert controls stable as traffic and error cards appear.
