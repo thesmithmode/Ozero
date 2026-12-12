@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.compositionLocalOf
+import java.io.File
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 
 /** Missing screen states are remembered by the app, independently of tab visibility. */
@@ -18,6 +19,8 @@ internal data class DesktopAppUiOverrides(
     val trafficStatsListState: LazyListState? = null,
     val navigationState: DesktopAppNavigationState? = null,
     val backupDialogLauncher: DesktopBackupDialogLauncher = SystemDesktopBackupDialogLauncher,
+    val chooseSingboxProfileFile: () -> File? = ::chooseSingboxProfileFile,
+    val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
 )

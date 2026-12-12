@@ -901,17 +901,18 @@ internal fun OzeroDesktopApp(
     var lastTrafficCheckpointAt by remember { mutableStateOf(0L) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
-    val profileId = remember(profile, subscriptionGroups) {
-        profile?.sourceJson?.let { source ->
-            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
-                .firstOrNull { it.profileJson == source }
-                ?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
-        } ?: profile?.desktopSelectionId()
-    }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
         userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
     }
     val selectedSubscriptionProfileId = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+    val profileId = remember(profile, subscriptionGroups, selectedSubscriptionProfileId) {
+        profile?.sourceJson?.let { source ->
+            val matches = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .filter { it.profileJson == source }
+            val selected = matches.firstOrNull { it.id == selectedSubscriptionProfileId } ?: matches.firstOrNull()
+            selected?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+        } ?: profile?.desktopSelectionId()
+    }
     val desktopGfVpnServers = remember { desktopGfVpnServerOptions() }
     val savedDesktopServerId = userPreferences.selectedServerId?.takeIf { selectedId ->
         userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
@@ -1124,9 +1125,8 @@ internal fun OzeroDesktopApp(
     }
 
     val importSingboxProfile = {
-        val selectedFile = chooseSingboxProfileFile()
+        val selectedFile = ui.chooseSingboxProfileFile()
         if (selectedFile != null) {
-            profile = null
             singboxImportError = null
             profileSaveError = null
             try {
@@ -1420,6 +1420,7 @@ internal fun OzeroDesktopApp(
                     runCatching { preferencesStore.save(updatedPreferences) }
                         .onSuccess {
                             profile = selectedProfile
+                            singboxImportError = null
                             userPreferences = updatedPreferences
                             profileSaveError = null
                         }
@@ -1470,7 +1471,7 @@ internal fun OzeroDesktopApp(
         }
     }
     val importWarpProfile = {
-        val selectedFile = chooseWarpProfileFile()
+        val selectedFile = ui.chooseWarpProfileFile()
         if (selectedFile != null) {
             warpProfileError = null
             if (!selectedFile.name.endsWith(".conf", ignoreCase = true)) {
@@ -4060,6 +4061,7 @@ internal fun OzeroDesktopApp(
                                 ),
                                 onSelectImportedProfile = { importedProfile ->
                                     profile = importedProfile
+                                    singboxImportError = null
                                     profileError = null
                                     profileSaveError = null
                                     subscriptionError = null
@@ -4469,7 +4471,7 @@ private fun chooseFptnTokenFile(): File? {
     return File(directory, selected)
 }
 
-private fun chooseSingboxProfileFile(): File? {
+internal fun chooseSingboxProfileFile(): File? {
     val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
         filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
     }
@@ -4509,7 +4511,7 @@ private fun chooseDesktopLogExportFile(): File? {
     return File(directory, selected)
 }
 
-private fun chooseWarpProfileFile(): File? {
+internal fun chooseWarpProfileFile(): File? {
     val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
         filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
     }
