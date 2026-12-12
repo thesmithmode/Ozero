@@ -5,6 +5,7 @@ import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,74 +29,66 @@ class BackupViewModel @Inject constructor(
 
     private var pendingImport: AppBackupData? = null
 
-    fun export(context: Context, uri: Uri, categories: Set<BackupCategory>) {
+    private var operationId = 0L
+
+    private fun <T> runOperation(
+        name: String,
+        action: suspend () -> T,
+        onSuccess: (T) -> BackupUiState,
+    ) {
+        val id = ++operationId
+        pendingImport = null
+        _uiState.value = BackupUiState.InProgress
         viewModelScope.launch {
-            _uiState.value = BackupUiState.InProgress
-            runCatching {
-                val data = backupManager.export(categories)
-                val bytes = AppBackupSerializer.serializeEncrypted(data)
-                context.contentResolver.openOutputStream(uri)?.use { stream ->
-                    stream.write(bytes)
-                } ?: throw IOException("Cannot open output stream for $uri")
-            }.fold(
-                onSuccess = { _uiState.value = BackupUiState.ExportSuccess },
-                onFailure = { e ->
-                    PersistentLoggers.error(TAG, "export failed: ${e.message}")
-                    _uiState.value = BackupUiState.Error(e.message ?: "Unknown error")
-                },
-            )
+            if (id != operationId) return@launch
+            val result = runCatching { action() }
+            if (id != operationId) return@launch
+            _uiState.value = result.fold(onSuccess) { error ->
+                if (error is CancellationException) {
+                    _uiState.value = BackupUiState.Idle
+                    throw error
+                }
+                PersistentLoggers.error(TAG, "$name failed: ${error.javaClass.simpleName}")
+                BackupUiState.Error(error.message ?: "Unknown error")
+            }
         }
     }
 
+    fun export(context: Context, uri: Uri, categories: Set<BackupCategory>) {
+        runOperation("export", {
+            val data = backupManager.export(categories)
+            val bytes = AppBackupSerializer.serializeEncrypted(data)
+            context.contentResolver.openOutputStream(uri)?.use { stream ->
+                stream.write(bytes)
+            } ?: throw IOException("Cannot open output stream for $uri")
+        }) { BackupUiState.ExportSuccess }
+    }
+
     fun beginImport(context: Context, uri: Uri) {
-        viewModelScope.launch {
-            _uiState.value = BackupUiState.InProgress
-            runCatching {
-                val bytes = context.contentResolver.openInputStream(uri)?.use {
-                    it.readBytesBounded(MAX_IMPORT_BYTES)
-                }
-                    ?: throw IOException("Cannot open input stream for $uri")
-                AppBackupSerializer.deserializeAuto(bytes)
-            }.fold(
-                onSuccess = { data ->
-                    pendingImport = data
-                    _uiState.value = BackupUiState.PendingImport(BackupCategory.availableIn(data))
-                },
-                onFailure = { e ->
-                    PersistentLoggers.error(TAG, "import parse failed: ${e.message}")
-                    _uiState.value = BackupUiState.Error(e.message ?: "Unknown error")
-                },
-            )
+        runOperation("import parse", {
+            val bytes = context.contentResolver.openInputStream(uri)?.use {
+                it.readBytesBounded(MAX_IMPORT_BYTES)
+            } ?: throw IOException("Cannot open input stream for $uri")
+            AppBackupSerializer.deserializeAuto(bytes)
+        }) { data ->
+            pendingImport = data
+            BackupUiState.PendingImport(BackupCategory.availableIn(data))
         }
     }
 
     fun confirmImport(categories: Set<BackupCategory>) {
         val data = pendingImport ?: return
-        viewModelScope.launch {
-            _uiState.value = BackupUiState.InProgress
-            runCatching {
-                backupManager.import(data, categories)
-            }.fold(
-                onSuccess = {
-                    pendingImport = null
-                    _uiState.value = BackupUiState.ImportSuccess
-                },
-                onFailure = { e ->
-                    PersistentLoggers.error(TAG, "import failed: ${e.message}")
-                    pendingImport = null
-                    _uiState.value = BackupUiState.Error(e.message ?: "Unknown error")
-                },
-            )
-        }
+        runOperation("import", { backupManager.import(data, categories) }) { BackupUiState.ImportSuccess }
     }
 
     fun cancelImport() {
+        operationId++
         pendingImport = null
         _uiState.value = BackupUiState.Idle
     }
 
     fun dismissResult() {
-        _uiState.value = BackupUiState.Idle
+        cancelImport()
     }
 
     internal companion object {
