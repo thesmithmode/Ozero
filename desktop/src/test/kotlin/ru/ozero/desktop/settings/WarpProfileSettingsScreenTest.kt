@@ -35,6 +35,7 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
@@ -88,6 +89,7 @@ class WarpProfileSettingsScreenTest {
         val current: Int = 0,
         val total: Int = 0,
         val cooldownMs: Long = 0L,
+        val sessionStatus: String? = null,
     )
 
     private fun ComposeUiTest.render(
@@ -101,6 +103,7 @@ class WarpProfileSettingsScreenTest {
         setContent {
             Box(Modifier.size(900.dp, 1400.dp)) {
                 CompositionLocalProvider(
+                    LocalDesktopSessionStatus provides state.sessionStatus,
                     LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
                         canOpenLinks = canOpenInfoLinks,
                         openLink = openInfoLink ?: { uri ->
@@ -491,6 +494,28 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Получаем конфиг WARP с зеркал… (до 90 секунд)").assertIsDisplayed()
         click("Отменить генерацию")
         assertEquals(listOf("cancel"), calls.events)
+    }
+
+    @Test
+    fun `confirmed WARP handshake does not override unavailable internet verification`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("linux", "Linux", ipv6 = false)
+        val state = State(
+            profiles = listOf(profile),
+            selected = profile.id,
+            snapshot = stopped.copy(
+                state = DesktopWarpConnection.State.VERIFIED,
+                peerHandshakeConfirmed = true,
+                sessionPresent = true,
+            ),
+            sessionStatus = "Доступ в интернет не подтверждён",
+        )
+        val update = render(state, calls)
+        onNodeWithText("Состояние: Доступ в интернет не подтверждён, handshake подтверждён").assertIsDisplayed()
+        onNodeWithText("Состояние: подключён", substring = true).assertDoesNotExist()
+        onNodeWithText("Отключить").assertIsEnabled()
+        update(state.copy(sessionStatus = "Интернет проверен при запуске"))
+        onNodeWithText("Состояние: Интернет проверен при запуске, handshake подтверждён").assertIsDisplayed()
     }
 
     @Test

@@ -16,6 +16,7 @@ internal data class DesktopMasterDnsConnectionPresentation(
 
 internal fun desktopMasterDnsConnectionPresentation(
     state: DesktopVpnController.State,
+    sessionStatus: String? = null,
 ): DesktopMasterDnsConnectionPresentation = when (state) {
     DesktopVpnController.State.STOPPED -> DesktopMasterDnsConnectionPresentation(
         status = "Отключено",
@@ -33,7 +34,7 @@ internal fun desktopMasterDnsConnectionPresentation(
         actionLabel = "Отключить MasterDNS",
     )
     DesktopVpnController.State.VERIFIED -> DesktopMasterDnsConnectionPresentation(
-        status = "Подключено; внешний трафик проверен",
+        status = sessionStatus ?: "Подключено; внешний трафик проверен",
         action = DesktopMasterDnsConnectionAction.DISCONNECT,
         actionLabel = "Отключить MasterDNS",
     )
