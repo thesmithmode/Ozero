@@ -54,10 +54,12 @@ class ConfigInputBoundaryTest {
             "-bad.example", "bad-.example", "bad_name.example", "[2001:db8::1]",
         )
         for (candidate in invalid + "a".repeat(63)) {
-            val tls = outbound(profile().apply {
-                security = "tls"
-                host = candidate
-            }).getJSONObject("tls")
+            val tls = outbound(
+                profile().apply {
+                    security = "tls"
+                    host = candidate
+                },
+            ).getJSONObject("tls")
             assertEquals(if (candidate in invalid) "edge.example" else candidate, tls.getString("server_name"))
         }
     }
@@ -114,12 +116,14 @@ class ConfigInputBoundaryTest {
 
     @Test
     fun `empty optional fields and explicit none omit transport tls encoding and flow`() {
-        val result = outbound(profile().apply {
-            type = ""
-            security = ""
-            packetEncoding = ""
-            flow = " NONE "
-        })
+        val result = outbound(
+            profile().apply {
+                type = ""
+                security = ""
+                packetEncoding = ""
+                flow = " NONE "
+            },
+        )
         for (key in listOf("transport", "tls", "packet_encoding", "flow")) {
             assertFalse(result.has(key), key)
         }

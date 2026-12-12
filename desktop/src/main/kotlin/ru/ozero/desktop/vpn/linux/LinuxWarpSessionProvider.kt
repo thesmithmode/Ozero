@@ -50,6 +50,7 @@ internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
                 leaseId,
                 serializeRequest(configIni, routePlan, dnsServers),
                 START_TIMEOUT_SECONDS * 1_000,
+                onCleanupFailed = ::retainPendingCleanup,
             )
             if (lease.ready.ready != READY_LINE) {
                 throw IOException("Linux WARP helper returned invalid readiness metadata.")
@@ -59,7 +60,7 @@ internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
                 runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure { cleanupFailure ->
-                    synchronized(pendingCleanupLock) { pendingCleanupLeaseIds += leaseId }
+                    retainPendingCleanup(leaseId)
                     failure.addSuppressed(cleanupFailure)
                 }
             }
@@ -90,6 +91,10 @@ internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
 
     private fun jsonArray(values: List<String>): org.json.JSONArray =
         org.json.JSONArray().also { array -> values.forEach(array::put) }
+
+    private fun retainPendingCleanup(leaseId: String) {
+        synchronized(pendingCleanupLock) { pendingCleanupLeaseIds += leaseId }
+    }
 
     private fun stopLease(leaseId: String) {
         LinuxHelperSessionBroker.stop(leaseId, CANCEL_TIMEOUT_MILLIS)

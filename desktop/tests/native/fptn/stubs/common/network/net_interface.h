@@ -14,6 +14,8 @@ struct TunInterface {
     int ipv6_netmask;
   };
   Config config;
-  explicit TunInterface(Config input) : config(std::move(input)) {}
+  explicit TunInterface(Config input) : config(std::move(input)) {
+    if (fixture::scenario == "interface_throw") throw std::runtime_error("interface");
+  }
 };
 }

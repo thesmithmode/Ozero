@@ -284,7 +284,10 @@ class OperaEngineTest {
             assertEquals(StartResult.Success(12000), plugin.start(EngineConfig.Opera(), Upstream.None))
             assertEquals(TunAttachResult.Success, plugin.attachTun(42))
             assertTrue(plugin.stats().first().connectedSince > 0L)
-            assertEquals(ProbeResult.Failure("Opera routed DNS unavailable: IOException", cause = outage), plugin.probe())
+            assertEquals(
+                ProbeResult.Failure("Opera routed DNS unavailable: IOException", cause = outage),
+                plugin.probe(),
+            )
             process.alive = false
             assertEquals(ProbeResult.Failure("opera process unavailable"), plugin.probe())
             assertEquals(2, probes)

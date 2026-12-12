@@ -23,8 +23,14 @@ class GfVpnEngineLifecycleGateTest {
         val configFailure = engine.start(EngineConfig.Warp, Upstream.None)
         val upstreamFailure = engine.start(EngineConfig.GfVpn, Upstream.Socks5("127.0.0.1", 1080))
 
-        assertEquals("gfVPN requires standalone VPN mode", (configFailure as ru.ozero.enginescore.StartResult.Failure).reason)
-        assertEquals("gfVPN requires standalone VPN mode", (upstreamFailure as ru.ozero.enginescore.StartResult.Failure).reason)
+        assertEquals(
+            "gfVPN requires standalone VPN mode",
+            (configFailure as ru.ozero.enginescore.StartResult.Failure).reason,
+        )
+        assertEquals(
+            "gfVPN requires standalone VPN mode",
+            (upstreamFailure as ru.ozero.enginescore.StartResult.Failure).reason,
+        )
         assertNull(engine.buildProxyConfig(null))
         assertEquals(8500, engine.tunSpec().mtu)
     }

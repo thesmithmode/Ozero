@@ -152,7 +152,17 @@ internal class UrnetworkDesktopConnection(
             "URnetwork full-tunnel session must stop before preparing an egress target"
         }
         verified = false
-        return hostAdapter.prepareEgressTarget(termsAccepted).also { egressTarget = it }
+        failureMessage = null
+        diagnosticFailure = null
+        return try {
+            hostAdapter.prepareEgressTarget(termsAccepted).also { egressTarget = it }
+        } catch (failure: Throwable) {
+            pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
+            diagnosticFailure = failure
+            failureMessage = failure.message ?: "URnetwork egress preparation failed"
+            state.set(if (pendingStartupCleanup == null) State.STOPPED else State.FAILED)
+            throw failure
+        }
     }
 
     fun startupCleanupComplete() = pendingStartupCleanup == null

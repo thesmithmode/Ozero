@@ -102,19 +102,24 @@ class WarpBinderBoundaryTest {
             endpoint.v6 = if (v6) descriptor(6) else null
             descriptor(17).use { input ->
                 val result = assertNotNull(remote.turnOnAndGetSockets(input, "wg", "ini", "dir"))
-                result.socketV4.use { four ->
-                    result.socketV6.use { six ->
-                        assertEquals(0, result.handle)
-                        assertEquals(if (v4) 4L else null, four?.statSize)
-                        assertEquals(if (v6) 6L else null, six?.statSize)
-                        assertEquals(if (mask == 0) 0 else Parcelable.CONTENTS_FILE_DESCRIPTOR, result.describeContents())
-                    }
-                }
+                assertCombinedSockets(result, v4, v6, mask)
             }
             assertNotNull(endpoint.received).use { assertEquals(17L, it.statSize) }
             assertEquals("combined:wg:ini:dir", endpoint.events.last())
         }
         assertNull(remote.turnOnAndGetSockets(null, "missing", "", ""))
+    }
+
+    private fun assertCombinedSockets(result: WarpTurnOnResult, v4: Boolean, v6: Boolean, mask: Int) {
+        result.socketV4.use { four ->
+            result.socketV6.use { six ->
+                assertEquals(0, result.handle)
+                assertEquals(if (v4) 4L else null, four?.statSize)
+                assertEquals(if (v6) 6L else null, six?.statSize)
+                val expectedContents = if (mask == 0) 0 else Parcelable.CONTENTS_FILE_DESCRIPTOR
+                assertEquals(expectedContents, result.describeContents())
+            }
+        }
     }
 
     @Test
@@ -162,13 +167,21 @@ class WarpBinderBoundaryTest {
         override fun socketV4Fd(handle: Int) = if (handle == 0) v4 else null
         override fun socketV6Fd(handle: Int) = if (handle == 0) v6 else null
         override fun version() = "test-version"
-        override fun turnOff(handle: Int) { events += "off:$handle" }
+        override fun turnOff(handle: Int) {
+            events += "off:$handle"
+        }
         override fun startProxy(name: String, iniConfig: String, uapiPath: String, port: Int): Int {
             events += "proxy:$name:$iniConfig:$uapiPath:$port"
             return 0
         }
-        override fun resetProxyGlobals() { events += "reset" }
-        override fun stopProxy() { events += "stop" }
-        override fun forceTerminate() { events += "terminate" }
+        override fun resetProxyGlobals() {
+            events += "reset"
+        }
+        override fun stopProxy() {
+            events += "stop"
+        }
+        override fun forceTerminate() {
+            events += "terminate"
+        }
     }
 }

@@ -596,32 +596,41 @@ class DataStoreWarpConfigSlotStoreTest {
 
         val restored = store.slots().first()
         assertEquals(
-            listOf(WarpConfig.DEFAULT_DOH_PROVIDER, WarpConfig.DEFAULT_DOH_PROVIDER, DoHProvider.SYSTEM, DoHProvider.GOOGLE_8888),
+            listOf(
+                WarpConfig.DEFAULT_DOH_PROVIDER,
+                WarpConfig.DEFAULT_DOH_PROVIDER,
+                DoHProvider.SYSTEM,
+                DoHProvider.GOOGLE_8888,
+            ),
             restored.map { it.config.doHProvider },
         )
-        assertEquals(listOf(AwgParams.VANILLA, AwgParams.VANILLA, AwgParams.VANILLA, AwgParams()), restored.map { it.config.awgParams })
+        assertEquals(
+            listOf(AwgParams.VANILLA, AwgParams.VANILLA, AwgParams.VANILLA, AwgParams()),
+            restored.map { it.config.awgParams },
+        )
         assertEquals(params, restored.map { it.rawIniOverride })
     }
 
     @Test
-    fun `mutations without stored slots do not manufacture a profile and last deletion permits fresh activation`() = runTest {
-        for (mutate in listOf<suspend (DataStoreWarpConfigSlotStore) -> Unit>(
-            { it.rename("absent", "Renamed") },
-            { it.updateSlot("absent", "Updated", sample) },
-            { it.setActive("absent") },
-            { it.delete("absent") },
-        )) {
-            val store = newStore()
-            mutate(store)
-            assertTrue(store.slots().first().isEmpty())
-            val first = store.addSlot("First", sample, rawIni = "")
-            assertNull(store.activeSlot().first()?.rawIniOverride)
-            store.delete(first)
-            assertNull(store.activeSlot().first())
-            val second = store.addSlot("Second", sample)
-            assertEquals(second, store.activeSlot().first()?.id)
+    fun `mutations without stored slots do not manufacture a profile and last deletion permits fresh activation`() =
+        runTest {
+            for (mutate in listOf<suspend (DataStoreWarpConfigSlotStore) -> Unit>(
+                { it.rename("absent", "Renamed") },
+                { it.updateSlot("absent", "Updated", sample) },
+                { it.setActive("absent") },
+                { it.delete("absent") },
+            )) {
+                val store = newStore()
+                mutate(store)
+                assertTrue(store.slots().first().isEmpty())
+                val first = store.addSlot("First", sample, rawIni = "")
+                assertNull(store.activeSlot().first()?.rawIniOverride)
+                store.delete(first)
+                assertNull(store.activeSlot().first())
+                val second = store.addSlot("Second", sample)
+                assertEquals(second, store.activeSlot().first()?.id)
+            }
         }
-    }
 
     @Test
     fun `migration respects completion by a second writer during legacy lookup`() = runTest {

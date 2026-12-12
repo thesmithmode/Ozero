@@ -163,9 +163,11 @@ class FptnAuthLifecycleEdgesTest {
         val request: suspend () -> Any = {
             authenticate("authenticateCandidates", data.servers, data, "SNI", "", Long.MAX_VALUE, 10)
         }
-        request.startCoroutine(Continuation(EmptyCoroutineContext) { result ->
-            result.fold(finished::complete, finished::completeExceptionally)
-        })
+        request.startCoroutine(
+            Continuation(EmptyCoroutineContext) { result ->
+                result.fold(finished::complete, finished::completeExceptionally)
+            },
+        )
         val result = withTimeout(10000L) { finished.await() }
         assertAuthFailure(result, FptnEngine.FPTN_TOKEN_REJECTED)
         verify(exactly = 1) { https.nativeDestroy(15L) }

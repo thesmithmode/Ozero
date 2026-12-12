@@ -65,23 +65,25 @@ class GfVpnEngineBindingTest {
         originalAbis = Build.SUPPORTED_64_BIT_ABIS
         ShadowBuild.setSupported64BitAbis(arrayOf("arm64-v8a"))
         val archive = GfVpnBundledSdkArchiveTest.archive(folder.newFile(), 1, 1)
-        val remote = Messenger(Handler(Looper.getMainLooper()) { request ->
-            operations += request.what
-            if (request.what == GfVpnProcessService.START) starts += Bundle(request.data)
-            if (!hold && request.what != GfVpnProcessService.ABORT) {
-                val response = Message.obtain(null, GfVpnProcessService.RESULT)
-                response.data = Bundle().apply {
-                    putInt("requestId", request.arg1)
-                    putBoolean("ok", !reject)
-                    putString("error", "start: IOException")
-                    putInt("port", 1080)
-                    putString("username", "user")
-                    putString("password", "pass")
+        val remote = Messenger(
+            Handler(Looper.getMainLooper()) { request ->
+                operations += request.what
+                if (request.what == GfVpnProcessService.START) starts += Bundle(request.data)
+                if (!hold && request.what != GfVpnProcessService.ABORT) {
+                    val response = Message.obtain(null, GfVpnProcessService.RESULT)
+                    response.data = Bundle().apply {
+                        putInt("requestId", request.arg1)
+                        putBoolean("ok", !reject)
+                        putString("error", "start: IOException")
+                        putInt("port", 1080)
+                        putString("username", "user")
+                        putString("password", "pass")
+                    }
+                    request.replyTo.send(response)
                 }
-                request.replyTo.send(response)
-            }
-            true
-        })
+                true
+            },
+        )
         context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
             override fun getApplicationContext(): Context = this
             override fun getAssets(): AssetManager = archive

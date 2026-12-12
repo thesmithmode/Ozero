@@ -1,26 +1,110 @@
 package ru.ozero.enginesingbox
 
-import kotlinx.coroutines.test.runTest
-import org.junit.jupiter.api.Test
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.EOFException
+import java.io.IOException
+import java.net.ConnectException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.net.URL
+import java.net.UnknownHostException
 import java.nio.charset.StandardCharsets
+import java.security.cert.CertificateException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.net.ssl.HandshakeCompletedListener
+import javax.net.ssl.SSLException
+import javax.net.ssl.SSLHandshakeException
 import javax.net.ssl.SSLSession
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
 
 class SingboxHttp204RoutedProbeTest {
+
+    @Test
+    fun `TLS setup failures preserve the most specific cause without leaking endpoint or exception text`() {
+        val cases = listOf(
+            IOException("private", UnknownHostException("private")) to RoutedProbeResult.Reason.DNS,
+            SSLHandshakeException("private").apply { initCause(CertificateException()) } to
+                RoutedProbeResult.Reason.TLS_CERTIFICATE,
+            SocketTimeoutException() to RoutedProbeResult.Reason.TIMEOUT,
+            EOFException() to RoutedProbeResult.Reason.REMOTE_CLOSED,
+            IOException("EOF") to RoutedProbeResult.Reason.REMOTE_CLOSED,
+            SocketException("reset") to RoutedProbeResult.Reason.REMOTE_CLOSED,
+            SocketException("closed") to RoutedProbeResult.Reason.REMOTE_CLOSED,
+            IOException("broken pipe") to RoutedProbeResult.Reason.REMOTE_CLOSED,
+            SocketException("SOCKS reply") to RoutedProbeResult.Reason.SOCKS_REPLY,
+            SocketException("proxy connect") to RoutedProbeResult.Reason.SOCKS_REPLY,
+            SocketException("proxy unavailable") to RoutedProbeResult.Reason.IO,
+            SocketException() to RoutedProbeResult.Reason.IO,
+            ConnectException("private") to RoutedProbeResult.Reason.CONNECT,
+            SSLHandshakeException("private") to RoutedProbeResult.Reason.TLS_HANDSHAKE,
+            SSLException("private") to RoutedProbeResult.Reason.TLS,
+            IOException("private") to RoutedProbeResult.Reason.IO,
+            IllegalStateException("private") to RoutedProbeResult.Reason.IO,
+        )
+        SocksHttpServer(204, "No Content", acceptPlainHttps = true).use { server ->
+            for ((error, expected) in cases) {
+                val probe = SingboxHttp204RoutedProbe(
+                    probeUrl = URL("https://gstatic.example/generate_204"),
+                    fallbackProbeUrls = emptyList(),
+                    sslSocketFactory = TestSslSocketFactory(AtomicBoolean(), error),
+                )
+                val result = assertIs<RoutedProbeResult.Failure>(
+                    probe.probeUntil(server.port, System.nanoTime() + 3_000_000_000L),
+                )
+                assertEquals(expected, result.reason, error.toString())
+                val detail = result.safeDetail.orEmpty()
+                assertTrue("sampleEndpoint=gstatic" in detail)
+                assertFalse("private" in detail || "gstatic.example" in detail)
+            }
+        }
+    }
+
+    @Test
+    fun `hostname rejection precedes the request and a valid retry uses the explicit HTTPS port`() {
+        SocksHttpServer(204, "No Content", acceptPlainHttps = true).use { server ->
+            var trusted = false
+            val probe = SingboxHttp204RoutedProbe(
+                probeUrl = URL("https://cloudflare.example:8443/generate_204"),
+                fallbackProbeUrls = emptyList(),
+                sslSocketFactory = TestSslSocketFactory(AtomicBoolean()),
+                hostnameVerifier = { host, _ -> trusted && host == "cloudflare.example" },
+            )
+            val failure = assertIs<RoutedProbeResult.Failure>(
+                probe.probeUntil(server.port, System.nanoTime() + 3_000_000_000L),
+            )
+            assertEquals(RoutedProbeResult.Reason.TLS_CERTIFICATE, failure.reason)
+            assertTrue("sampleEndpoint=cloudflare" in failure.safeDetail.orEmpty())
+            assertTrue(server.requestText.isEmpty())
+            trusted = true
+            assertTrue(probe.probeLatencyMsUntil(server.port, System.nanoTime() + 3_000_000_000L) > 0)
+            assertTrue("Host: cloudflare.example:8443" in server.requestText)
+            assertEquals(listOf(8443, 8443), server.destinationPorts)
+        }
+    }
+
+    @Test
+    fun `deadline reached immediately after SOCKS readiness records no attempted endpoint`() {
+        var clock = 0L
+        SocksHttpServer(204, "No Content").use { server ->
+            val probe = SingboxHttp204RoutedProbe(nanoTime = { clock.also { clock += 2_000_000_000L } })
+            val result = probe.probeUntil(server.port, 1_000_000_000L)
+            assertEquals(RoutedProbeResult.Failure(RoutedProbeResult.Reason.TIMEOUT), result)
+            assertTrue(server.destinationPorts.isEmpty())
+        }
+    }
 
     @Test
     fun `dominant failure wins over last endpoint failure`() {
@@ -483,12 +567,15 @@ class SingboxHttp204RoutedProbeTest {
 
     private class TestSslSocketFactory(
         private val handshakeCalled: AtomicBoolean,
+        private val failure: Throwable? = null,
     ) : SSLSocketFactory() {
         override fun getDefaultCipherSuites(): Array<String> = emptyArray()
         override fun getSupportedCipherSuites(): Array<String> = emptyArray()
 
-        override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket =
-            TestSslSocket(socket, handshakeCalled)
+        override fun createSocket(socket: Socket, host: String, port: Int, autoClose: Boolean): Socket {
+            failure?.let { throw it }
+            return TestSslSocket(socket, handshakeCalled)
+        }
 
         override fun createSocket(host: String, port: Int): Socket = error("unused")
         override fun createSocket(host: String, port: Int, localHost: InetAddress, localPort: Int): Socket =

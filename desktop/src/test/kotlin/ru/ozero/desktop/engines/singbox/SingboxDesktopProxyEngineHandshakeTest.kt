@@ -8,6 +8,7 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -60,6 +61,59 @@ class SingboxDesktopProxyEngineHandshakeTest {
                 assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
             } finally {
                 engine.close()
+            }
+        }
+    }
+
+    @Test
+    fun `closing an exited session cannot stop its healthy replacement on the same port`() {
+        EphemeralSocksServer(byteArrayOf(5, 0)).use { server ->
+            val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+            val original = ControlledProcess()
+            val replacement = ControlledProcess()
+            val children = listOf(original, replacement).iterator()
+            val executable = Files.writeString(temporaryDirectory.resolve("sing-box"), "fixture")
+            executable.toFile().setExecutable(true)
+            SingboxDesktopProxyEngine(
+                executable,
+                privateDirectory,
+                server.port,
+                processStarter = { builder ->
+                    if ("check" in builder.command()) ExitedProcess(0) else children.next()
+                },
+            ).use { engine ->
+                val first = engine.start("{}")
+                original.destroy()
+                assertEquals(0, requireNotNull(first.onExit).toCompletableFuture().get(5, TimeUnit.SECONDS))
+                assertFalse(first.isAlive())
+                val second = engine.start("{}")
+                first.close()
+                assertTrue(replacement.isAlive)
+                assertTrue(second.isAlive())
+                assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+                second.close()
+                assertFalse(replacement.isAlive)
+                assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+            }
+        }
+    }
+
+    @Test
+    fun `exit after readiness rejects publication even while the exit callback is pending`() {
+        EphemeralSocksServer(byteArrayOf(5, 0)).use { server ->
+            val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
+            val delayedExit = CompletableFuture<Process>()
+            val child = object : ControlledProcess() {
+                override fun onExit(): CompletableFuture<Process> {
+                    destroy()
+                    return delayedExit
+                }
+            }
+            engine(privateDirectory, server.port, child).use { engine ->
+                val failure = assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+                assertTrue(failure.message.orEmpty().contains("exited before session publication"))
+                assertFalse(Files.list(privateDirectory).use { it.findAny().isPresent })
+                delayedExit.complete(child)
             }
         }
     }
@@ -120,7 +174,7 @@ class SingboxDesktopProxyEngineHandshakeTest {
         }
     }
 
-    private class ControlledProcess : Process() {
+    private open class ControlledProcess : Process() {
         private val finished = CountDownLatch(1)
 
         @Volatile private var alive = true

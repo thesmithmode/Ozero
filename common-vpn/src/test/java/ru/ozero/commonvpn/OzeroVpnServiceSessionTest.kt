@@ -55,9 +55,10 @@ class OzeroVpnServiceSessionTest {
                 override fun serviceComponentBuilder() = object : ServiceComponentBuilder {
                     override fun service(service: Service): ServiceComponentBuilder = this
 
-                    override fun build(): ServiceComponent = object : ServiceComponent, OzeroVpnService_GeneratedInjector {
-                        override fun injectOzeroVpnService(service: OzeroVpnService) = inject(service)
-                    }
+                    override fun build(): ServiceComponent =
+                        object : ServiceComponent, OzeroVpnService_GeneratedInjector {
+                            override fun injectOzeroVpnService(service: OzeroVpnService) = inject(service)
+                        }
                 }
             }
     }
@@ -83,7 +84,9 @@ class OzeroVpnServiceSessionTest {
             service.healthMonitor = HealthMonitor(probe = { _, _, _ -> 1L })
             service.tunnelGateway = object : HevTunnelGateway {
                 override fun start(config: HevTunnelConfig): Int = error("proxy must not open a TUN")
-                override fun stop() { gatewayStops.incrementAndGet() }
+                override fun stop() {
+                    gatewayStops.incrementAndGet()
+                }
             }
         }
         val lifecycle = Robolectric.buildService(OzeroVpnService::class.java).create()
@@ -188,7 +191,9 @@ class OzeroVpnServiceSessionTest {
             return StartResult.Success(2080)
         }
 
-        override suspend fun stop() { stops.incrementAndGet() }
+        override suspend fun stop() {
+            stops.incrementAndGet()
+        }
         override suspend fun probe() = ProbeResult.Success(1)
         override fun stats() = emptyFlow<EngineStats>()
     }

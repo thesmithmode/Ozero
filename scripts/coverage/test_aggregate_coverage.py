@@ -1,0 +1,620 @@
+import fnmatch
+import gzip
+import json
+import os
+import subprocess
+import re
+import tempfile
+import unittest
+from unittest.mock import patch
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from pathlib import Path
+
+from scripts.coverage import aggregate_coverage as coverage
+from scripts.coverage import windows_thread_dump
+
+
+class AggregateTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.xml = ET.Element("coverage")
+        self.files = {}
+        self.lines = defaultdict(list)
+        self.branches = defaultdict(list)
+
+    def add_source(self, path, numbers, arcs):
+        container = ET.SubElement(ET.SubElement(self.xml, "class", filename=path), "lines")
+        for number in numbers:
+            line = ET.SubElement(container, "line", number=str(number), hits="1")
+            if arcs and number == arcs[0][0]:
+                line.set("condition-coverage", "50% (1/2)")
+        self.files[path] = {
+            "executed_lines": numbers,
+            "missing_lines": [],
+            "executed_branches": arcs[:1],
+            "missing_branches": arcs[1:],
+            "summary": {
+                "num_statements": len(numbers),
+                "covered_lines": len(numbers),
+                "missing_lines": 0,
+                "num_branches": len(arcs),
+                "covered_branches": len(arcs[:1]),
+                "missing_branches": len(arcs[1:]),
+            },
+        }
+
+    def make_reports(self):
+        mapping = coverage.helper_mapping(Path.cwd())
+        inverse = {key: n for n, key in mapping.items()}
+        module = coverage.PYTHON_MODULES[0]
+        start = inverse[module, 3]
+        generated = [start, start + 1, start + 4, inverse[coverage.CORE, 1]]
+        self.add_source(module, [3, 4, 7], [(3, 4), (3, 7)])
+        for path in coverage.PYTHON_MODULES[1:]:
+            self.add_source(path, [2], [])
+            generated.append(inverse[path, 2])
+        self.add_source(coverage.HELPER, generated, [(start, start + 4), (start, start + 1)])
+
+    def aggregate(self):
+        report = self.root / "coverage.xml"
+        ET.ElementTree(self.xml).write(report)
+        payload = {"meta": {"branch_coverage": True}, "files": self.files}
+        report.with_suffix(".json").write_text(json.dumps(payload))
+        return coverage.add_python_lines(report, self.lines, self.branches)
+
+    def test_complementary_arcs_and_lines_count_once(self):
+        self.make_reports()
+        self.assertEqual(self.aggregate(), set(coverage.PYTHON_TARGETS))
+        self.assertEqual(len(self.lines), 9)
+        self.assertTrue(all(value == [True] for value in self.lines.values()))
+        self.assertEqual(self.branches, {(coverage.PYTHON_MODULES[0], 3): [(2, 2)]})
+
+    def test_differing_branch_destinations_fail_closed(self):
+        self.make_reports()
+        self.files[coverage.PYTHON_MODULES[0]]["missing_branches"] = [(3, 8)]
+        with self.assertRaisesRegex(ValueError, "incompatible"):
+            self.aggregate()
+        self.assertFalse(self.lines)
+
+    def test_duplicate_arcs_fail_closed(self):
+        self.make_reports()
+        self.files[coverage.PYTHON_MODULES[0]]["missing_branches"] = [(3, 4)]
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            self.aggregate()
+
+    def test_xml_and_json_disagree(self):
+        self.make_reports()
+        self.xml.find(".//line").set("hits", "0")
+        with self.assertRaisesRegex(ValueError, "disagree"):
+            self.aggregate()
+
+    def test_incomplete_platforms(self):
+        windows = self.root / "coverage-desktop/desktop/build/jacoco/windows"
+        for shard in coverage.WINDOWS_SHARDS:
+            (windows / shard).mkdir(parents=True)
+            (windows / shard / "test.exec").write_bytes(b"data")
+            (windows / shard / "completed.txt").write_bytes(shard.encode("ascii") + b"\r\n")
+        _, missing = coverage.collect_reports(self.root)
+        self.assertFalse(any("Windows Desktop" in item for item in missing))
+        for group in coverage.FPTN_ROOTS:
+            self.assertTrue(any(group in item for item in missing))
+        (windows / "desktop-app/completed.txt").unlink()
+        (windows / "home-error-card/completed.txt").write_text("desktop-app")
+        (windows / "remaining-tests/test.exec").write_bytes(b"")
+        _, missing = coverage.collect_reports(self.root)
+        for incomplete in ("desktop-app", "remaining-tests", "home-error-card"):
+            self.assertTrue(any(f"Windows Desktop {incomplete}:" in item for item in missing))
+
+    def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
+        workflow = Path(".github/workflows/coverage-only.yml").read_text()
+        job = workflow.split("  windows-tests:", 1)[1].split("  linux-tests:", 1)[0]
+        shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+        self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+        groups = coverage.WINDOWS_SHARDS
+        self.assertEqual([name for name, pattern in groups.items() if not pattern], ["remaining-tests"])
+        patterns = {name: pattern for name, pattern in groups.items() if pattern}
+        samples = {
+            "ru.ozero.desktop.DesktopAppMasqueTransportPersistenceTest": "desktop-app",
+            "ru.ozero.desktop.DesktopAppOperaSettingsPersistenceTest": "desktop-app",
+            "ru.ozero.desktop.DesktopAppSubscriptionLoadTest": "desktop-app",
+            "ru.ozero.desktop.settings.DesktopAppSettingsTest": "remaining-tests",
+            "ru.ozero.singboxfmt.ParserTest": "remaining-tests",
+            "ru.ozero.desktop.DesktopHomeErrorCardTest": "home-error-card",
+            "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest": "warp-profile-settings",
+            "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest": "singbox-profile-settings",
+        }
+        for cls, expected in samples.items():
+            selected = [k for k, v in patterns.items() if fnmatch.fnmatchcase(cls, v)]
+            self.assertEqual(selected or ["remaining-tests"], [expected], cls)
+
+    def test_thread_dump_retains_only_stack_frames_and_states_of_gradle_test_workers(self):
+        workers = (
+            "10 org.gradle.launcher.daemon.bootstrap.GradleDaemon 8.9\n"
+            "11 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 1'\n"
+            "12 example.Main Gradle Test Executor 1\n"
+            "13 worker.org.gradle.process.internal.worker.GradleWorkerMain 'Gradle Test Executor 2'\n"
+        )
+        dump = (
+            '"private thread name" #1\n'
+            "   java.lang.Thread.State: WAITING (parking)\n"
+            "\tat java.base@17.0.2/java.lang.Object.wait(Native Method)\n"
+            "\tat ru.ozero.desktop.Sample$1.run(Sample.kt:20)\n"
+            "\tat invalid.data(/private/path/File.kt:12)\n"
+            "private payload\n"
+        )
+        report = self.root / "threads.txt"
+        with patch.object(windows_thread_dump, "jcmd", side_effect=[workers, dump]) as command:
+            windows_thread_dump.capture(report, {"11", "12"})
+        command.assert_called_with("11", "Thread.print")
+        output = report.read_text()
+        self.assertIn("WAITING", output)
+        self.assertIn("Object.wait(Native Method)", output)
+        self.assertIn("Sample.kt:20", output)
+        self.assertNotIn("private", output)
+
+    def test_failed_thread_dump_does_not_log_command_or_child_output(self):
+        report = self.root / "threads.txt"
+        with patch.object(windows_thread_dump, "jcmd", side_effect=OSError("private command")):
+            windows_thread_dump.capture(report, {"11", "12"})
+        self.assertEqual(report.read_text().strip(), "Thread dump unavailable: OSError")
+
+    def test_go_requires_both_sources_and_complete_branch_pairs(self):
+        report = self.root / "go.json"
+        files = [
+            {"path": path, "lines": {"6": True}, "branches": {"6:5:true": True, "6:5:false": False}}
+            for path in coverage.GO_TARGETS
+        ]
+        report.write_text(json.dumps({"files": files[:1]}))
+        with self.assertRaisesRegex(ValueError, "missing Go"):
+            coverage.add_go_lines(report, self.lines, self.branches)
+        report.write_text(json.dumps({"files": files}))
+        coverage.add_go_lines(report, self.lines, self.branches)
+        self.assertEqual(len(self.lines), 2)
+        self.assertEqual(self.branches[coverage.GO_TARGETS[0], 6], [(1, 2)])
+        del files[0]["branches"]["6:5:false"]
+        report.write_text(json.dumps({"files": files}))
+        with self.assertRaisesRegex(ValueError, "incomplete Go"):
+            coverage.add_go_lines(report, self.lines, self.branches)
+
+    def test_powershell_requires_staged_scripts_and_complete_decisions(self):
+        report = self.root / "coverage-powershell/powershell.json"
+        report.parent.mkdir()
+        _, missing = coverage.collect_reports(self.root)
+        self.assertTrue(any("PowerShell" in message for message in missing))
+        staging = Path("desktop/windows/Stage-ServicePackage.ps1").read_text()
+        staged = {
+            "desktop/windows/" + line.split("'")[1] for line in staging.splitlines()
+            if line.startswith("Copy-Item ") and line.split("'")[1].endswith((".ps1", ".psm1"))
+        }
+        self.assertEqual(staged, set(coverage.POWERSHELL_TARGETS))
+        files = [
+            {"path": path, "lines": {"8": True}, "branches": {
+                "8:2:condition:true": True, "8:2:condition:false": False,
+                "8:6:foreach:item": True, "8:6:foreach:complete": True,
+            }} for path in sorted(staged)
+        ]
+
+        def load(entries):
+            report.write_text(json.dumps({"files": entries}))
+            coverage.add_powershell_lines(report, self.lines, self.branches)
+
+        with self.assertRaisesRegex(ValueError, "missing PowerShell"):
+            load(files[:-1])
+        with self.assertRaisesRegex(ValueError, "duplicate"):
+            load(files + files[:1])
+        for invalid in ({"8:2:condition:true": True}, {"8:2:foreach:item": False},
+                        {"8:2:case": True}, {"8:2:condition:false": 1}, {}):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                load([*files[:-1], dict(files[-1], branches=invalid)])
+        self.assertFalse(self.lines)
+        self.assertFalse(self.branches)
+        load(files)
+        self.assertIn(("powershell", report), coverage.collect_reports(self.root)[0])
+        self.assertEqual(len(self.lines), 4)
+        self.assertEqual(self.branches, {(path, 8): [(3, 4)] for path in staged})
+
+    def gcov(self, name, source, counts):
+        report = self.root / f"{name}.gcov.json.gz"
+        item = {
+            "line_number": 12, "function_name": "fn", "count": sum(counts),
+            "branches": [
+                {"count": value, "throw": False, "fallthrough": index == 0}
+                for index, value in enumerate(counts)
+            ],
+        }
+        with gzip.open(report, "wt") as stream:
+            json.dump({"files": [{"file": source, "lines": [item]}]}, stream)
+        return report
+
+    def test_gcov_inline_hits_union_and_ignore_test_sources(self):
+        source = "engine-fptn/src/main/cpp/src/censorship_strategy.h"
+        reports = [
+            self.gcov("first", "/checkout/" + source, [1, 0]),
+            self.gcov("second", source, [0, 1]),
+            self.gcov("test", "test-" + source, [1, 1]),
+        ]
+        measured = coverage.add_gcov_lines(reports, self.lines, self.branches, {source})
+        self.assertEqual(measured, {source})
+        self.assertEqual(self.lines, {(source, 12): [True]})
+        self.assertEqual(self.branches, {(source, 12): [(2, 2)]})
+
+    def test_gcov_inconsistent_or_invalid_reports_fail_closed(self):
+        source = "desktop/scripts/native/fptn/overlay/fptn_host_api.cpp"
+        first = self.gcov("first", source, [0, 1])
+        for counts in ([1], [], [-1, 1], [True, 1]):
+            with self.subTest(counts=counts), self.assertRaises(ValueError):
+                second = self.gcov("second", source, counts)
+                coverage.add_gcov_lines([first, second], self.lines, self.branches, {source})
+        self.assertFalse(self.lines)
+
+    def test_fptn_requires_all_production_sources_and_branch_reports(self):
+        for group, root in coverage.FPTN_ROOTS.items():
+            sources = sorted(root.rglob("*.cpp"))
+            self.assertEqual(len(sources), 7 if group == "fptn-android" else 2)
+            reports = [self.gcov(path.stem, str(path), [0, 1]) for path in sources]
+            with self.assertRaisesRegex(ValueError, sources[-1].name):
+                coverage.add_native_reports(group, reports[:-1], defaultdict(list), defaultdict(list))
+            if group == "fptn-android":
+                with self.assertRaisesRegex(ValueError, "censorship_strategy.h"):
+                    coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
+                for name in coverage.FPTN_INLINE_HEADERS:
+                    reports.append(self.gcov(name, str(next(root.rglob(name))), [0, 1]))
+            coverage.add_native_reports(group, reports, self.lines, self.branches)
+            self.gcov(sources[0].stem, str(sources[0]), [])
+            with self.assertRaisesRegex(ValueError, "missing gcov branch"):
+                coverage.add_native_reports(group, reports, defaultdict(list), defaultdict(list))
+
+    def test_exact_threshold_and_empty_denominators(self):
+        lines = {i: [i < 19] for i in range(20)}
+        branches = {1: [(19, 20)]}
+        self.assertEqual(coverage.check_totals(lines, branches), 0)
+        self.assertEqual(coverage.check_totals(lines, {1: [(94999, 100000)]}), 1)
+        self.assertEqual(coverage.check_totals(lines, {}), 1)
+        lines[0] = [False]
+        self.assertEqual(coverage.check_totals(lines, branches), 1)
+
+    def test_jacoco_source_inventory_uses_packages_and_detects_missing_executable_bodies(self):
+        src = self.root / "example/src/main/kotlin/moved"
+        src.mkdir(parents=True)
+        for name, body in {
+            "Contract.kt": 'interface Contract { fun load(): Int }',
+            "Marker.kt": 'typealias Marker = String\nconst val HELP = "fun load() = 0"',
+            "Simple.java": 'interface Simple { int get(); /* int value() { return 1; } */ }',
+            "Logic.kt": 'interface Logic { fun value(): Int = 42 }',
+            "Real.java": 'class Real { int read() { return 1; } }',
+            "New.kt": 'fun compute(value: Int) = value * 2',
+        }.items():
+            (src / name).write_text("package actual.pkg;\n" + body)
+        tests = self.root / "example/src/test/java"
+        tests.mkdir(parents=True)
+        (tests / "Test.kt").write_text("fun test() = true")
+        report = self.root / "report.xml"
+        report.write_text(
+            '<report><package name="actual/pkg"><sourcefile name="Logic.kt"/>'
+            '<sourcefile name="Real.java"><line nr="2" ci="0"/></sourcefile></package></report>'
+        )
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        self.assertEqual(len(sources), 6)
+        self.assertEqual(sources["actual/pkg/Real.java"], src / "Real.java")
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertEqual(len(missing), 2)
+        self.assertIn("Logic.kt", missing[0])
+        self.assertIn("New.kt", missing[1])
+
+        duplicate = self.root / "other/src/commonMain/kotlin/New.kt"
+        duplicate.parent.mkdir(parents=True)
+        duplicate.write_text("package actual.pkg\nfun other() = false")
+        coverage.production_sources(self.root, missing)
+        self.assertIn("Ambiguous JaCoCo source actual/pkg/New.kt", missing[-1])
+
+    def test_jacoco_recovers_unexecuted_implementation_once_and_filters_bridge(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        source = self.root / "example/src/main/java/api/Routes.java"
+        source.parent.mkdir(parents=True)
+        source.write_text(
+            "package api;\n"
+            "public interface Routes<T> {\n"
+            "  T select(boolean fast);\n"
+            "  final class DefaultImpls implements Routes<String> {\n"
+            "    public String select(boolean fast) { return fast ? \"fast\" : \"slow\"; }\n"
+            "  }\n"
+            "}\n"
+        )
+        generated = self.root / "Generated.java"
+        generated.write_text("package api; class Generated { int value() { return 2; } }")
+        for group in ("android", "desktop"):
+            classes = self.root / f"coverage-{group}/example/build/classes/java/main"
+            classes.mkdir(parents=True)
+            subprocess.run(["javac", "-g", "-d", str(classes), str(source), str(generated)], check=True)
+        execution = self.root / "empty.exec"
+        execution.touch()
+        missing = []
+        known = {"api/Routes"}
+        sources = coverage.production_sources(self.root, missing)
+        recovered = coverage.additional_production_classes(
+            self.root, sources, known, cli, execution, self.root, missing,
+        )
+        self.assertEqual(recovered, {"api/Routes$DefaultImpls"})
+        staged = self.root / "staged"
+        coverage.stage_production_classes(self.root, known | recovered, {}, staged, missing)
+        report = coverage.create_merged_jacoco_report(
+            cli, execution, staged, [], self.root / "merged.xml", missing,
+        )
+        coverage.verify_production_sources(sources, report, missing)
+        self.assertFalse(missing)
+        self.assertEqual(coverage.jacoco_classes(report), (known | recovered, recovered, set()))
+        coverage.add_jacoco_lines(report, self.lines, self.branches)
+        self.assertEqual(self.branches[("api/Routes.java", 5)], [(0, 2)])
+        methods = ET.parse(report).findall(".//class/method[@name='select']")
+        self.assertEqual([m.get("desc") for m in methods], ["(Z)Ljava/lang/String;"])
+
+    def test_jacoco_stages_only_executed_variant_and_rejects_lost_hits(self):
+        for group in ("android", "desktop"):
+            file = self.root / f"coverage-{group}/build/classes/kotlin/main/pkg/Foo.class"
+            file.parent.mkdir(parents=True)
+            file.write_bytes(group.encode() if group == "android" else b"123456789")
+        self.assertEqual(coverage.jacoco_id(file), "46a5a9388a5beffe")
+        output = self.root / "staged"
+        missing = []
+        for ids in (set(), {"46a5a9388a5beffe"}):
+            coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
+            self.assertFalse(missing)
+        self.assertEqual((output / "pkg/Foo.class").read_bytes(), file.read_bytes())
+        for ids in ({"bad"}, {"bad", "46a5a9388a5beffe"}):
+            missing = []
+            coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
+            self.assertIn("incompatible", missing[0])
+
+    @patch.object(coverage, "run_cli")
+    def test_jacoco_checks_raw_production_hits_per_platform(self, cli):
+        cli.side_effect = [
+            "1111111111111111  1 of 10 pkg/Foo\n2222222222222222 0 of 10 pkg/Foo",
+            "3333333333333333  2 of  5 pkg/Test",
+            "4444444444444444  2 of  5 pkg/Foo",
+        ]
+        inputs = [(label, Path(label), {"pkg/Foo"}) for label in ("Linux", "Windows", "Android")]
+        missing = []
+        hits = coverage.production_hits(Path("cli"), inputs, missing)
+        self.assertEqual(hits, {"pkg/Foo": {"1111111111111111", "4444444444444444"}})
+        self.assertEqual(missing, ["JaCoCo Windows: no production hits"])
+
+    def test_jacoco_javac_unit_test_cannot_supply_a_missing_production_class(self):
+        base = self.root / "coverage-gfvpn/module/build/intermediates/javac"
+        for variant in ("debug", "debugUnitTest"):
+            (base / variant / "compile/classes").mkdir(parents=True)
+        (base / "debugUnitTest/compile/classes/Entry.class").write_bytes(b"test")
+        missing = []
+        coverage.stage_production_classes(self.root, {"Entry"}, {}, self.root / "out", missing)
+        self.assertIn("Production class file missing", missing[0])
+        self.assertFalse((self.root / "out/Entry.class").exists())
+
+    @patch.object(coverage, "exec_class_ids")
+    def test_jacoco_verifies_shadow_origin_and_keeps_unexecuted_original(self, inspect):
+        name = "hev/htproxy/TProxyService"
+        _, shadow_id, suffix, directory = coverage.GFVPN_SHADOWS[name]
+        test = "ru/ozero/enginegfvpn/GfVpnTunNativeBoundaryTest"
+        shadow = f"{test}${suffix}"
+        test_dir = self.root / ("coverage-gfvpn/engine-gfvpn/build/intermediates/javac/"
+                                "debugUnitTest/compileDebugUnitTestJavaWithJavac/classes")
+
+        def fixture(base, cls):
+            path = base / (cls + ".class")
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(cls.encode())
+            return coverage.jacoco_id(path)
+
+        original = fixture(self.root / directory, name)
+        other = "pkg/Other"
+        records = {test: {fixture(test_dir, test)}, shadow: {fixture(test_dir, shadow)},
+                   name: {shadow_id}, other: {fixture(self.root / directory, other)}}
+        with patch.dict(coverage.GFVPN_SHADOWS, {name: (original, shadow_id, suffix, directory)}):
+            for case in ("shadow", "both", "foreign", "unknown", "wrong_test", "wrong_shadow",
+                         "wrong_original", "no_real_hits"):
+                with self.subTest(case=case):
+                    ids = {key: value.copy() for key, value in records.items()}
+                    if case == "both":
+                        ids[name].add(original)
+                    if case == "unknown":
+                        ids[name].add("0000000000000001")
+                    if case == "wrong_test":
+                        ids.pop(test)
+                    if case == "wrong_shadow":
+                        ids[shadow] = {"0000000000000002"}
+                    if case == "no_real_hits":
+                        ids.pop(other)
+                    if case == "wrong_original":
+                        (self.root / directory / (name + ".class")).write_bytes(b"rebuilt")
+                    else:
+                        fixture(self.root / directory, name)
+                    inspect.return_value = ids
+                    label = "Android" if case == "foreign" else "GFVPN"
+                    missing, raw = [], {}
+                    hits = coverage.production_hits(
+                        Path("cli"), [(label, Path("input"), {name, other})], missing,
+                        root=self.root, raw=raw, measured={name, other},
+                    )
+                    self.assertIn(shadow_id, raw[name])
+                    out = self.root / case
+                    incompatible = coverage.stage_production_classes(self.root, {name}, hits, out, missing)
+                    if case in ("shadow", "both", "no_real_hits"):
+                        self.assertEqual(hits.get(name, set()), {original} if case == "both" else set())
+                        self.assertEqual(coverage.jacoco_id(out / (name + ".class")), original)
+                        self.assertFalse(incompatible)
+                        self.assertEqual(missing, ["JaCoCo GFVPN: no production hits"]
+                                         if case == "no_real_hits" else [])
+                    else:
+                        self.assertEqual(incompatible, {name})
+                        self.assertIn("incompatible", missing[0])
+
+    def test_jacoco_rejects_missing_lines_and_lost_branches_with_same_class_names(self):
+        source = self.root / "source.xml"
+        merged = self.root / "merged.xml"
+        xml = """<report><package name="pkg"><class name="pkg/Foo">
+            <counter type="LINE" missed="0" covered="1"/></class>
+            <sourcefile name="Foo.kt"><line nr="2" ci="3" cb="1" mb="1"/></sourcefile>
+            </package></report>"""
+        source.write_text(xml)
+        for before, after in [('nr="2"', 'nr="3"'), ('cb="1"', 'cb="0"'), ('covered="1"', 'covered="0"')]:
+            merged.write_text(xml.replace(before, after))
+            missing = []
+            coverage.verify_jacoco_reports([source], merged, missing)
+            self.assertTrue(missing)
+        merged.write_text(xml.replace('cb="1" mb="1"', 'cb="2" mb="0"'))
+        missing = []
+        coverage.verify_jacoco_reports([source], merged, missing)
+        self.assertFalse(missing)
+
+    def test_jacoco_class_without_line_or_branch_denominator_does_not_require_ids(self):
+        report = self.root / "source.xml"
+        report.write_text("""<report><package name="pkg">
+            <class name="A"><counter type="LINE" missed="0" covered="1"/></class>
+            <class name="B"><counter type="BRANCH" missed="1" covered="0"/></class>
+            <class name="C"><counter type="INSTRUCTION" missed="0" covered="1"/></class>
+            </package></report>""")
+        self.assertEqual(coverage.jacoco_classes(report), ({"A", "B", "C"}, {"A", "B"}, {"A"}))
+
+    def test_jacoco_hilt_transformed_class_is_staged_by_id(self):
+        module = self.root / "coverage-android/app/build"
+        transformed = module / "intermediates/classes/debug/transformDebugClassesWithAsm/dirs"
+        for root, content in ((transformed, b"hilt"), (module / "tmp/kotlin-classes/debug", b"raw")):
+            root.mkdir(parents=True)
+            (root / "Entry.class").write_bytes(content)
+        missing = []
+        hits = {"Entry": {coverage.jacoco_id(transformed / "Entry.class")}}
+        coverage.stage_production_classes(self.root, {"Entry"}, hits, self.root / "out", missing)
+        self.assertFalse(missing)
+        self.assertEqual((self.root / "out/Entry.class").read_bytes(), b"hilt")
+
+    def test_jacoco_unions_only_identical_method_and_probe_order(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        fixture = Path(__file__).with_name("JacocoVariantFixture.java")
+        subprocess.run(["java", "-cp", str(cli), str(fixture), str(self.root)], check=True)
+        variants = {
+            name: (self.root / f"{name}.android", self.root / f"{name}.desktop")
+            for name in ("Equivalent", "Reordered", "Changed", "NonFinal")
+        }
+        execution = self.root / "variants.exec"
+        missing = []
+        merged = coverage.merge_jacoco_variants(cli, execution, variants, missing)
+        self.assertFalse(missing)
+        self.assertEqual(merged, {"Equivalent"})
+        info = coverage.run_cli(cli, "execinfo", str(execution))
+        self.assertRegex(info, r"2 of\s+2\s+Equivalent")
+        self.assertNotRegex(info, r"2 of\s+2\s+(Changed|Reordered|NonFinal)")
+
+    def test_artifacts_require_matching_run_and_sha_including_original_desktop_inputs(self):
+        missing = []
+        self.assertIsNone(coverage.verify_origins(self.root, missing))
+        self.assertTrue(any("coverage-python" in issue for issue in missing))
+        self.assertTrue(any("linux-origin" in issue for issue in missing))
+        sha = "1" * 40
+        origin = f"429 {sha}"
+        markers = list(coverage.origin_paths(self.root))
+        self.assertEqual(len(markers), 10 + len(coverage.WINDOWS_SHARDS))
+        for marker in markers:
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            marker.write_bytes((origin + "\r\n").encode())
+        missing = []
+        self.assertEqual(coverage.verify_origins(self.root, missing), ("429", sha))
+        self.assertFalse(missing)
+        for marker in markers:
+            with self.subTest(path=marker):
+                for invalid in ("", "429 unknown", "429 " + "2" * 40, "430 " + sha, origin + "\n" + origin):
+                    marker.write_text(invalid)
+                    missing = []
+                    self.assertIsNone(coverage.verify_origins(self.root, missing))
+                    self.assertTrue(missing)
+                marker.write_text(origin)
+        for expected in [("430", sha), ("429", "2" * 40)]:
+            missing = []
+            self.assertIsNone(coverage.verify_origins(self.root, missing, expected))
+            self.assertTrue(any("expected" in issue for issue in missing))
+
+    def test_execution_inventory_rejects_missing_empty_or_unplanned_inputs(self):
+        for artifact, paths in coverage.execution_inventory().items():
+            for path in paths:
+                target = self.root / artifact / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_bytes(b"exec")
+        missing = []
+        coverage.verify_execution_inventory(self.root, missing)
+        self.assertFalse(missing)
+        (self.root / "coverage-android/app/build/jacoco/testDebugUnitTest.exec").unlink()
+        (self.root / "coverage-desktop/shared-routing-ui/build/jacoco/jvmTest.exec").write_bytes(b"")
+        (self.root / "coverage-desktop/old.exec").write_bytes(b"stale")
+        coverage.verify_execution_inventory(self.root, missing)
+        for target in ("app/build/jacoco", "shared-routing-ui", "old.exec"):
+            self.assertTrue(any(target in issue for issue in missing), missing)
+
+    def test_method_on_already_covered_line_cannot_disappear_or_change_signature(self):
+        source, merged = self.root / "source.xml", self.root / "merged.xml"
+        template = """<report><package name="p"><class name="p/C">
+          <method name="first" desc="()V" line="4"><counter type="LINE" covered="1" missed="0"/></method>
+          {method}<counter type="LINE" covered="1" missed="0"/></class>
+          <sourcefile name="C.kt"><line nr="4" ci="2" cb="0" mb="0"/></sourcefile></package></report>"""
+        method = ('<method name="second$Ozero_Desktop" desc="(I)V" line="4">'
+                  '<counter type="LINE" covered="0" missed="1"/></method>')
+        source.write_text(template.format(method=method))
+        for replacement in ("", method.replace("(I)V", "(J)V"), method.replace('line="4"', 'line="7"'),
+                            method.replace("second", "third"), method.replace("second", "first").replace("(I)V", "()V")):
+            merged.write_text(template.format(method=replacement))
+            missing = []
+            coverage.verify_jacoco_reports([source], merged, missing)
+            self.assertTrue(missing, replacement)
+        merged.write_text(template.format(method=method.replace("$Ozero_Desktop", "$singbox_config_debug")))
+        missing = []
+        coverage.verify_jacoco_reports([source], merged, missing)
+        self.assertFalse(missing)
+
+    def test_unreported_shared_variant_with_an_extra_unexecuted_method_fails_closed(self):
+        cli = Path(os.environ.get("JACOCO_CLI", "/tmp/jacococli.jar"))
+        if not cli.is_file():
+            self.skipTest("JaCoCo CLI unavailable")
+        source = self.root / "example/src/main/java/api/Shared.java"
+        source.parent.mkdir(parents=True)
+        for group, method in (("android", ""), ("desktop", "int absent() { return 7; }")):
+            source.write_text("package api; class Shared { int first() { return 4; } " + method + " }")
+            dest = self.root / f"coverage-{group}/example/build/classes/java/main"
+            dest.mkdir(parents=True)
+            subprocess.run(["javac", "-g", "-d", str(dest), str(source)], check=True)
+        execution = self.root / "empty.exec"
+        execution.touch()
+        missing = []
+        sources = coverage.production_sources(self.root, missing)
+        coverage.additional_production_classes(self.root, sources, set(), cli, execution, self.root, missing)
+        self.assertTrue(any("absent" in issue and "api/Shared" in issue for issue in missing), missing)
+
+    def test_workflow_preserves_origin_locations_for_aggregate_and_desktop_inputs(self):
+        workflow = Path(".github/workflows/coverage-only.yml").read_text()
+        uploads = {}
+        for step in workflow.split("      - name: Record coverage run and commit\n")[1:]:
+            command, upload = step.split("      - name: Upload ", 1)
+            upload = upload.split("          if-no-files-found:", 1)[0]
+            artifact = re.search(r"^          name: (.+)$", upload, re.MULTILINE).group(1)
+            stamp = re.search(r'printf .+ "\$GITHUB_RUN_ID" "\$GITHUB_SHA" > "(.+)"', command).group(1)
+            stamp = stamp.replace("$RUNNER_TEMP", "${{ runner.temp }}")
+            self.assertIn("            " + stamp + "\n", upload)
+            uploads[artifact] = stamp
+        expected = {
+            "coverage-android": "coverage-origin.txt",
+            "coverage-gfvpn": "coverage-origin.txt",
+            "coverage-python": "coverage-origin.txt",
+            "coverage-go": "coverage-origin.txt",
+            "coverage-powershell": "${{ runner.temp }}/coverage-origin.txt",
+            "coverage-native": "coverage-native/coverage-origin.txt",
+            "coverage-fptn-${{ matrix.platform }}": "${{ runner.temp }}/fptn/coverage-origin.txt",
+            "coverage-desktop": "coverage-origin.txt",
+            "desktop-jacoco-linux": "desktop/build/jacoco/linux-origin.txt",
+            "desktop-jacoco-windows-${{ matrix.shard }}": "desktop/build/jacoco/coverage-origin.txt",
+        }
+        self.assertEqual(uploads, expected)
+        self.assertIn('install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"', workflow)
+        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', workflow)

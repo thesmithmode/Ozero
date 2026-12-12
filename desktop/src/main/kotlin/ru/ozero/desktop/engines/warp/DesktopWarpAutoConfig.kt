@@ -6,12 +6,13 @@ import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.selects.select
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
+import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginewarp.WarpConfig
 import java.io.ByteArrayOutputStream
 import java.io.IOException
@@ -20,6 +21,9 @@ import java.net.URI
 import java.net.URL
 import java.util.Base64
 import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.coroutines.CoroutineContext
+import kotlin.coroutines.resume
 
 internal data class RegisteredDesktopWarpConfig(
     val profile: DesktopWarpProfile,
@@ -124,6 +128,7 @@ internal class DesktopWarpAutoConfig(
         }
         validateCloudflarePeer(parsed.config)
         validateFullTunnelRoutes(parsed.config)
+        validateRuntimeSettings(parsed.config)
         Result.success(RegisteredDesktopWarpConfig(profile = parsed, rawIni = rawIni))
     } catch (failure: Exception) {
         Result.failure(failure)
@@ -168,6 +173,21 @@ internal class DesktopWarpAutoConfig(
         return if (index >= 0) text.substring(index) else null
     }
 
+    private fun validateRuntimeSettings(config: WarpConfig) {
+        if (!WIREGUARD_KEY.matches(config.privateKey)) {
+            throw IOException("WARP mirror returned an invalid private key")
+        }
+        if (config.mtu !in RoutePlan.MIN_MTU..RoutePlan.MAX_MTU ||
+            config.keepaliveSeconds !in 0..MAX_KEEPALIVE_SECONDS
+        ) {
+            throw IOException("WARP mirror returned invalid tunnel parameters")
+        }
+        val dnsServers = config.dnsServers.map { RouteInputs.ip(it).literal }.distinct()
+        if (dnsServers.size !in 1..RoutePlan.MAX_DNS_SERVERS) {
+            throw IOException("WARP mirror returned an unsupported number of DNS servers")
+        }
+    }
+
     private fun validateCloudflarePeer(config: WarpConfig) {
         if (config.peerPublicKey != CLOUDFLARE_WARP_PEER_PUBKEY) {
             throw IOException("WARP mirror returned an unexpected Cloudflare peer key")
@@ -205,6 +225,8 @@ internal class DesktopWarpAutoConfig(
         const val DEFAULT_TOTAL_BUDGET_MS = 90_000L
         const val PER_MIRROR_TIMEOUT_MS = 12_000L
         const val MAX_RESPONSE_BYTES = 512 * 1024
+        private val WIREGUARD_KEY = Regex("[A-Za-z0-9+/]{43}=")
+        private const val MAX_KEEPALIVE_SECONDS = 65_535
         private const val MAX_MIRRORS = 128
         private const val MAX_CONCURRENCY = 16
         private const val MAX_TOTAL_BUDGET_MS = 120_000L
@@ -278,24 +300,37 @@ internal class DesktopWarpAutoConfig(
 internal class UrlConnectionWarpRegistrationTransport(
     private val openConnection: (URL) -> HttpURLConnection = { it.openConnection() as HttpURLConnection },
 ) : DesktopWarpRegistrationTransport {
-    override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> {
-        val job = currentCoroutineContext().job
-        return withContext(Dispatchers.IO) {
-            runCatching { postJsonBlocking(url, body, userAgent, job) }
+    override suspend fun postJson(url: String, body: String, userAgent: String): Result<String> =
+        suspendCancellableCoroutine { continuation ->
+            val active = AtomicReference<HttpURLConnection?>()
+            val context = continuation.context
+            continuation.invokeOnCancellation {
+                active.getAndSet(null)?.let { connection ->
+                    Dispatchers.IO.dispatch(context) { runCatching { connection.disconnect() } }
+                }
+            }
+            Dispatchers.IO.dispatch(context) {
+                continuation.resume(runCatching { postJsonBlocking(url, body, userAgent, context, active) })
+            }
         }
-    }
 
-    private fun postJsonBlocking(url: String, body: String, userAgent: String, job: kotlinx.coroutines.Job): String {
+    private fun postJsonBlocking(
+        url: String,
+        body: String,
+        userAgent: String,
+        context: CoroutineContext,
+        active: AtomicReference<HttpURLConnection?>,
+    ): String {
         var target = URI(url)
         require(target.scheme.equals("https", ignoreCase = true) && !target.host.isNullOrBlank()) {
             "WARP registration requires an HTTPS mirror"
         }
-        var activeConnection: HttpURLConnection? = null
-        val cancellation = job.invokeOnCompletion { activeConnection?.disconnect() }
         try {
             for (redirectCount in 0..MAX_REDIRECTS) {
+                context.ensureActive()
                 val connection = openConnection(URL(target.toASCIIString()))
-                activeConnection = connection
+                active.set(connection)
+                context.ensureActive()
                 connection.requestMethod = "POST"
                 connection.connectTimeout = DEFAULT_TIMEOUT_MS
                 connection.readTimeout = DEFAULT_TIMEOUT_MS
@@ -304,6 +339,7 @@ internal class UrlConnectionWarpRegistrationTransport(
                 connection.setRequestProperty("Content-Type", "application/json")
                 connection.setRequestProperty("Accept", "application/json")
                 connection.setRequestProperty("User-Agent", userAgent)
+                context.ensureActive()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = connection.responseCode
                 if (code in REDIRECT_CODES) {
@@ -318,7 +354,7 @@ internal class UrlConnectionWarpRegistrationTransport(
                     ) {
                         throw IOException("WARP mirror redirected to an insecure or invalid target")
                     }
-                    connection.disconnect()
+                    active.getAndSet(null)?.disconnect()
                     continue
                 }
                 if (code !in 200..299) throw IOException("WARP mirror returned HTTP $code")
@@ -330,6 +366,7 @@ internal class UrlConnectionWarpRegistrationTransport(
                     val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
                     var total = 0
                     while (true) {
+                        context.ensureActive()
                         val count = input.read(buffer)
                         if (count < 0) break
                         total += count
@@ -343,8 +380,7 @@ internal class UrlConnectionWarpRegistrationTransport(
             }
             throw IOException("WARP mirror redirect did not produce a response")
         } finally {
-            cancellation.dispose()
-            activeConnection?.disconnect()
+            active.getAndSet(null)?.disconnect()
         }
     }
 

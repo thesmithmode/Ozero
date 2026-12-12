@@ -153,7 +153,9 @@ class UrnetworkSharedTrafficRecoveryTest {
             check(!failWrite)
             records += cumulativeUnpaidBytes
         }
-        override fun clear() { days = emptyList() }
+        override fun clear() {
+            days = emptyList()
+        }
     }
 
     private class Bridge : UrnetworkSdkBridge {

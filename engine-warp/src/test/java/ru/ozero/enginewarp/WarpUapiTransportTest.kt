@@ -107,7 +107,10 @@ class WarpUapiTransportTest {
         assertTrue(root.resolve("wireguard").createNewFile())
         val diagnostic = WarpSocketDiagnostics.listSocketCandidates(root.path)
         assertTrue(diagnostic.endsWith("; [sockets/]={empty}; [wireguard/]={empty}"))
-        assertEquals(setOf("sockets", "wireguard"), diagnostic.substringAfter("={").substringBefore('}').split(',').toSet())
+        assertEquals(
+            setOf("sockets", "wireguard"),
+            diagnostic.substringAfter("={").substringBefore('}').split(',').toSet(),
+        )
     }
 
     @Test

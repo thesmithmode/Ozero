@@ -32,10 +32,12 @@ class GfVpnRuntimeResponseGuardTest {
             boundConnection = connection
             true
         }
-        val remote = Messenger(android.os.Handler(Looper.getMainLooper()) { request ->
-            replies = request.replyTo
-            true
-        })
+        val remote = Messenger(
+            android.os.Handler(Looper.getMainLooper()) { request ->
+                replies = request.replyTo
+                true
+            },
+        )
         val runtime = GfVpnRuntime(context)
         val start = runtime.start("RU", "client-test")
         shadowOf(Looper.getMainLooper()).idle()

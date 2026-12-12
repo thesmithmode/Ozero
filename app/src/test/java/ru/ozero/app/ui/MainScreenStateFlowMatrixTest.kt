@@ -2,9 +2,11 @@ package ru.ozero.app.ui
 
 import android.app.Application
 import android.content.Context
+import androidx.compose.ui.test.assertContentDescriptionEquals
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.junit4.StateRestorationTester
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onAllNodesWithText
@@ -67,13 +69,15 @@ class MainScreenStateFlowMatrixTest {
         every { viewModel.speedHistory } returns MutableStateFlow(emptyList<SpeedSample>())
         every { viewModel.ipInfo } returns MutableStateFlow(IpInfoState.Idle)
         every { viewModel.killswitchActive } returns MutableStateFlow(false)
-        every { viewModel.powerDiscState } returns MutableStateFlow(PowerDiscState.Off)
+        val power = MutableStateFlow(PowerDiscState.Off)
+        every { viewModel.powerDiscState } returns power
 
         var connectClicks = 0
         var settingsOpens = 0
         var splitTunnelOpens = 0
         val openedEngineParams = mutableListOf<EngineId?>()
-        composeRule.setContent {
+        val restoration = StateRestorationTester(composeRule)
+        restoration.setContent {
             OzeroTheme {
                 MainScreen(
                     viewModel = viewModel,
@@ -110,6 +114,7 @@ class MainScreenStateFlowMatrixTest {
         composeRule.runOnIdle {
             tunnel.value = TunnelState.Connected(EngineId.URNETWORK, socksPort = 1080)
             peerSearch.value = 25
+            power.value = PowerDiscState.Connected
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_urnetwork_searching)).assertIsDisplayed()
@@ -119,6 +124,7 @@ class MainScreenStateFlowMatrixTest {
 
         composeRule.runOnIdle {
             switching.value = SwitchingTransition(EngineId.URNETWORK, EngineId.OPERA)
+            power.value = PowerDiscState.Switching
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_switching)).assertIsDisplayed()
@@ -127,6 +133,7 @@ class MainScreenStateFlowMatrixTest {
             switching.value = null
             tunnel.value = TunnelState.Connecting(EngineId.OPERA)
             reconnecting.value = true
+            power.value = PowerDiscState.Connecting
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_reconnecting)).assertIsDisplayed()
@@ -135,6 +142,7 @@ class MainScreenStateFlowMatrixTest {
             tunnel.value = TunnelState.Connected(EngineId.URNETWORK, socksPort = 1080)
             reconnecting.value = false
             peerCount.value = 4
+            power.value = PowerDiscState.Connected
         }
         composeRule.waitForIdle()
         composeRule.onNodeWithText(context.getString(R.string.main_status_connected)).assertIsDisplayed()
@@ -144,5 +152,26 @@ class MainScreenStateFlowMatrixTest {
         composeRule
             .onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25))
             .assertCountEquals(0)
+
+        assertRestoredDock(restoration, context, mode, openedEngineParams)
+        assertEquals(1, connectClicks)
+    }
+
+    private fun assertRestoredDock(
+        restoration: StateRestorationTester,
+        context: Context,
+        mode: MutableStateFlow<AppMode>,
+        openedEngineParams: List<EngineId?>,
+    ) {
+        restoration.emulateSavedInstanceStateRestore()
+        composeRule.onNodeWithTag("power_disc")
+            .assertContentDescriptionEquals(context.getString(R.string.a11y_disconnect_button))
+        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").performClick()
+        assertEquals(listOf<EngineId?>(EngineId.OPERA, EngineId.URNETWORK), openedEngineParams)
+        composeRule.runOnIdle { mode.value = AppMode.SIMPLE }
+        composeRule.waitForIdle()
+        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT)
+            .assertTextEquals(context.getString(R.string.urnetwork_peer_count_label, 4))
     }
 }

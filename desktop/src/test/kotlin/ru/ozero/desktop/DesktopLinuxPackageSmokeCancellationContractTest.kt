@@ -126,4 +126,23 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
         defaultRequestTimeoutMillis = 2_000,
         shutdownTimeoutMillis = 2_000,
     )
+
+    @Test
+    fun `closed client cannot report a successful concurrent cancellation or reopen the broker`() {
+        val launches = AtomicInteger()
+        val closed = client {
+            launches.incrementAndGet()
+            error("A closed client must not launch a process")
+        }
+        closed.close()
+
+        val cancel = DesktopLinuxPackageSmoke::class.java.getDeclaredMethod(
+            "cancelPendingSmokeStart",
+            LinuxHelperSessionBrokerClient::class.java,
+            Long::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        assertEquals(false, cancel.invoke(DesktopLinuxPackageSmoke, closed, 1000L))
+        assertEquals(0, launches.get())
+        assertFalse(closed.cancelPendingStarts(setOf("tgwss-underlay")))
+    }
 }

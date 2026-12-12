@@ -143,6 +143,7 @@ internal class UrnetworkDesktopSdkSession private constructor(
             appVersion: String,
             termsAccepted: Boolean,
         ): UrnetworkDesktopSdkSession {
+            require(termsAccepted) { "URnetwork terms must be accepted before loading the SDK" }
             val loaded = UrnetworkNativeLibrary.load(storageDirectory.toAbsolutePath().toString())
             val api = loaded.api
             val bootstrap = UrnetworkDesktopAuthBootstrapper(api, storageDirectory, appVersion)
@@ -178,13 +179,16 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 val port = NativePacketBatchPort(api, device)
                 val activeBridge = UrnetworkPacketTunnelBridge(tunnel, port)
                 bridge = activeBridge
-                val pumpFailure = activeBridge.start()
+                // GetConnected means a destination was selected. A provider may still be pending.
+                val providerReady = AtomicBoolean(false)
+                val pumpFailure = activeBridge.start(providerReady::get)
                 api.urnet_connect_view_controller_connect_best_available(controller)
                 val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(START_TIMEOUT_SECONDS)
                 while (System.nanoTime() < deadline) {
                     pumpFailure.getNow(null)?.let { throw IllegalStateException("URnetwork packet path failed", it) }
-                    if (api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()) {
+                    if (hasConnectedProvider(api, controller)) {
                         check(activeBridge.isHealthy()) { "URnetwork packet bridge is not ready" }
+                        providerReady.set(true)
                         return UrnetworkDesktopSdkSession(
                             api,
                             bootstrap,
@@ -227,6 +231,15 @@ internal class UrnetworkDesktopSdkSession private constructor(
                 }
                 throw failure
             }
+        }
+
+        private fun hasConnectedProvider(api: UrnetworkNativeApi, controller: Long): Boolean {
+            val status = UrnetworkNativeLibrary.takeString(
+                api,
+                api.urnet_connect_view_controller_get_connection_status(controller),
+            )
+            check(status != "CONNECT_FAILED") { "URnetwork could not establish a provider connection" }
+            return status == "CONNECTED" && api.urnet_connect_view_controller_get_connected(controller) != 0.toByte()
         }
 
         private const val DEVICE_DESCRIPTION = "Ozero Desktop"

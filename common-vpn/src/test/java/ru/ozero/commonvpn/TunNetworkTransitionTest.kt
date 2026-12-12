@@ -93,7 +93,8 @@ class TunNetworkTransitionTest {
 
     @Test
     fun proxyDoesNotPinNetworksAndFallsBackToSelfWhenAllowedAppWasUninstalled() {
-        every { builder.addAllowedApplication("removed") } throws android.content.pm.PackageManager.NameNotFoundException()
+        every { builder.addAllowedApplication("removed") } throws
+            android.content.pm.PackageManager.NameNotFoundException()
         every { builder.addAllowedApplication("ru.ozero.test") } returns builder
         val split = SplitTunnelConfig(mode = SplitTunnelMode.ALLOWLIST, allowlist = setOf("removed"))
         helper.buildTunBuilder(split, ipv6Enabled = false, customDnsServers = spec.dnsServers)

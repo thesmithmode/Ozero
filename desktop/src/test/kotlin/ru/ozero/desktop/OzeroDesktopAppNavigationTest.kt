@@ -30,7 +30,10 @@ import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -41,7 +44,10 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
+import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -154,6 +160,70 @@ class OzeroDesktopAppNavigationTest {
     private fun ComposeUiTest.scrollToStart(scrollState: ScrollState) {
         runOnIdle { scrollState.dispatchRawDelta(-scrollState.value.toFloat()) }
         mainClock.advanceTimeBy(100)
+    }
+
+    @Test
+    fun `slow WARP probe leaves settings responsive and runs once across navigation`() {
+        val preferences = DesktopUserPreferences(
+            appMode = DesktopAppMode.EXPERT,
+            manualEngineId = "SINGBOX",
+            engineAutoPriority = listOf("WARP", "SINGBOX"),
+        )
+        DesktopPreferencesStore().save(preferences)
+        val calls = AtomicInteger()
+        val started = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        DesktopAppTestFixture(home).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                try {
+                    setContent {
+                        val support = rememberDesktopWarpRuntimeSupport(DesktopWarpPlatform.WINDOWS_X64) {
+                            check(!SwingUtilities.isEventDispatchThread())
+                            calls.incrementAndGet()
+                            started.countDown()
+                            check(release.await(30, TimeUnit.SECONDS))
+                            windowsWarpSupport(serviceAvailable = true)
+                        }
+                        fixture.Content(warpRuntimeSupport = support)
+                    }
+                    settle()
+                    assertTrue(started.await(5, TimeUnit.SECONDS))
+                    clickDock("Настройки")
+                    clickText("WARP")
+                    onNodeWithText("Проверяем доступность службы WARP…").assertIsDisplayed()
+                    assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
+                    assertEquals(preferences.engineAutoPriority, DesktopPreferencesStore().load().engineAutoPriority)
+                    release.countDown()
+                    waitUntil(timeoutMillis = 10_000) {
+                        mainClock.advanceTimeByFrame()
+                        onAllNodesWithText(DESKTOP_WARP_RUNTIME_TITLE).fetchSemanticsNodes().isNotEmpty()
+                    }
+                    back()
+                    back()
+                    clickDock("Настройки")
+                    clickText("WARP")
+                    onNodeWithText(DESKTOP_WARP_RUNTIME_TITLE).assertIsDisplayed()
+                    assertEquals(1, calls.get())
+                    assertEquals("SINGBOX", DesktopPreferencesStore().load().manualEngineId)
+                    assertEquals(preferences.engineAutoPriority, DesktopPreferencesStore().load().engineAutoPriority)
+                } finally {
+                    release.countDown()
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `only launch plans that use WARP wait for the broker`() {
+        val pending = windowsWarpSupport(serviceAvailable = true).copy(state = DesktopWarpRuntimeState.CHECKING)
+        val automatic = DesktopUserPreferences(autoConnect = true, engineAutoPriority = listOf("WARP", "SINGBOX"))
+        assertTrue(automatic.awaitingWarpSupport(pending))
+        assertTrue(automatic.copy(manualEngineId = "WARP").awaitingWarpSupport(pending))
+        assertTrue(!automatic.copy(manualEngineId = "SINGBOX").awaitingWarpSupport(pending))
+        assertTrue(!automatic.copy(engineAutoPriority = listOf("SINGBOX")).awaitingWarpSupport(pending))
+        assertTrue(!automatic.awaitingWarpSupport(windowsWarpSupport(serviceAvailable = true)))
+        assertTrue(!automatic.awaitingWarpSupport(windowsWarpSupport(serviceAvailable = false)))
     }
 
     @Test

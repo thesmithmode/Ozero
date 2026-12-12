@@ -1376,7 +1376,9 @@ class StartSequenceCoordinatorBehaviorTest {
             val standard = mockk<VpnService.Builder>()
             var calls = 0
             every { standard.establish() } answers {
-                if (++calls == 1) startup else {
+                if (++calls == 1) {
+                    startup
+                } else {
                     assertTrue(fixture.state.tunFdRef.get() === original)
                     replacement
                 }

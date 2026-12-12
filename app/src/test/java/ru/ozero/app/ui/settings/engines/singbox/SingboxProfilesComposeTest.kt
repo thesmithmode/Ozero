@@ -181,12 +181,23 @@ class SingboxProfilesComposeTest {
             "other" to R.string.singbox_refresh_error_unknown,
         )
         val groups = cases.mapIndexed { index, (code, _) ->
-            group.copy(id = index + 1L, name = "List $index", lastUpdated = timestamp, lastServerCount = index, lastRefreshErrorCode = code)
+            group.copy(
+                id = index + 1L,
+                name = "List $index",
+                lastUpdated = timestamp,
+                lastServerCount = index,
+                lastRefreshErrorCode = code
+            )
         }
         render(state.value.copy(groups = groups, expandedGroupId = 1, groupRefreshErrors = mapOf(1L to "dns")))
         cases.forEachIndexed { index, (_, resource) ->
             compose.onNodeWithText(
-                app.getString(R.string.singbox_group_status_error_after_update, updated, index, app.getString(resource)),
+                app.getString(
+                    R.string.singbox_group_status_error_after_update,
+                    updated,
+                    index,
+                    app.getString(resource)
+                ),
             ).assertExists()
         }
         compose.onNodeWithText(
@@ -206,7 +217,8 @@ class SingboxProfilesComposeTest {
         text(R.string.singbox_group_status_never).assertExists()
         compose.onNodeWithContentDescription(app.getString(R.string.singbox_group_refresh)).performClick()
         verify { model.onRefresh(group.id) }
-        compose.onNode(hasText(app.getString(R.string.singbox_group_ping)) and hasParent(hasText(group.name))).performClick()
+        compose.onNode(hasText(app.getString(R.string.singbox_group_ping)) and hasParent(hasText(group.name)))
+            .performClick()
         verify { model.onPing(group.id) }
         update { copy(isRefreshing = setOf(group.id)) }
         text(R.string.singbox_no_profiles_hint).assertDoesNotExist()
@@ -218,7 +230,8 @@ class SingboxProfilesComposeTest {
         update { copy(isPinging = emptySet()) }
         val delete = compose.onNodeWithTag("singbox_delete_group_${group.id}")
         delete.performClick()
-        compose.onNodeWithText(app.getString(R.string.singbox_group_delete_confirm_message, group.name)).assertIsDisplayed()
+        compose.onNodeWithText(app.getString(R.string.singbox_group_delete_confirm_message, group.name))
+            .assertIsDisplayed()
         text(R.string.singbox_cancel).performClick()
         verify(exactly = 0) { model.onDeleteGroup(any()) }
         delete.performClick()
