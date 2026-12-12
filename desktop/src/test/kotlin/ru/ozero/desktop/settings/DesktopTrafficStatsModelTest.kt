@@ -62,6 +62,30 @@ class DesktopTrafficStatsModelTest {
         assertEquals(5L, stats.chartLines.getValue("FPTN")[index])
     }
 
+    @Test
+    fun `drilldown limit preserves total session count`() {
+        val now = 2_000_000_000_000L
+        val sessions = (0..DesktopTrafficStatsModel.DRILLDOWN_LIMIT).map { index ->
+            session(
+                id = index.toString(),
+                engine = if (index % 2 == 0) "WARP" else "FPTN",
+                startedAt = now - index,
+                rx = if (index == 0) null else index.toLong(),
+                tx = if (index == 0) null else 0L,
+            ).copy(durationMs = index.toLong())
+        }
+
+        val result = DesktopTrafficStatsModel.build(
+            sessions,
+            DesktopTrafficTimeframe.ALL,
+            nowMs = now,
+        )
+
+        assertEquals(201, result.totalSessionCount)
+        assertEquals(200, result.sessions.size)
+        assertEquals("0", result.sessions.first().id)
+    }
+
     private fun session(id: String, engine: String, startedAt: Long, rx: Long?, tx: Long?) =
         DesktopTrafficSession(
             id = id,
