@@ -22,6 +22,9 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -83,6 +86,7 @@ internal class DesktopAppTestFixture(
         warpSettingsScrollState: ScrollState? = null,
         masqueSettingsScrollState: ScrollState? = null,
         initialOnboarding: Boolean = false,
+        warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
     ) {
         Box(Modifier.size(460.dp, 800.dp)) {
             OzeroDesktopApp(
@@ -104,6 +108,7 @@ internal class DesktopAppTestFixture(
                 navigationState = navigationState,
                 backupDialogLauncher = backupDialogLauncher,
                 initialOnboarding = initialOnboarding,
+                warpRuntimeSupport = warpRuntimeSupport,
                 splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
                 operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
                 warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
@@ -121,4 +126,14 @@ internal class DesktopAppTestFixture(
         fptnConnection.stopAndClose()
         urNetworkConnection.stopAndClose()
     }
+}
+
+internal fun windowsWarpSupport(serviceAvailable: Boolean): DesktopWarpRuntimeSupport {
+    val missing = if (serviceAvailable) emptyList() else listOf("The privileged Windows VPN service is not installed or unavailable")
+    return DesktopWarpRuntimeSupport(
+        state = if (serviceAvailable) DesktopWarpRuntimeState.CONNECT_READY else DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+        platform = DesktopWarpPlatform.WINDOWS_X64,
+        missingRequirements = missing,
+        connectionUnavailableReason = missing.joinToString("; "),
+    )
 }

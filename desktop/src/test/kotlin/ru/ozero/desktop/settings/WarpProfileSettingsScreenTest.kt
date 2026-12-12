@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.desktop.windowsWarpSupport
 import java.net.URI
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
@@ -39,7 +40,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.DesktopWarpSupport
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 
@@ -94,6 +94,7 @@ class WarpProfileSettingsScreenTest {
         initial: State,
         calls: Calls,
         canOpenInfoLinks: Boolean = true,
+        serviceAvailable: Boolean = true,
         openInfoLink: ((URI) -> Unit)? = null,
     ): (State) -> Unit {
         var state by mutableStateOf(initial)
@@ -107,6 +108,7 @@ class WarpProfileSettingsScreenTest {
                 ) {
                     OzeroDesktopTheme {
                         WarpProfileSettingsScreen(
+                            runtimeSupport = windowsWarpSupport(serviceAvailable),
                             profiles = state.profiles,
                             selectedProfileId = state.selected,
                             importError = state.importError,
@@ -336,13 +338,21 @@ class WarpProfileSettingsScreenTest {
         )
         update(State(listOf(profile), "only", stopped))
         val connect = onNodeWithText("Подключить")
-        if (DesktopWarpSupport.current().canConnect) {
-            connect.assertIsEnabled()
-            click("Подключить")
-            assertTrue("connect" in calls.events)
-        } else {
-            connect.assertIsNotEnabled()
-        }
+        connect.assertIsEnabled()
+        click("Подключить")
+        assertTrue("connect" in calls.events)
+    }
+
+    @Test
+    fun `missing Windows service blocks connection but keeps profile import available`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("only", "Only WARP", ipv6 = true)
+        render(State(listOf(profile), "only", stopped), calls, serviceAvailable = false)
+        onNodeWithText("Импорт профиля").assertExists()
+        onNodeWithText("• The privileged Windows VPN service is not installed or unavailable").assertExists()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        click("Импорт из файла .conf")
+        assertEquals(listOf("import"), calls.events)
     }
 
     @Test
@@ -363,6 +373,7 @@ class WarpProfileSettingsScreenTest {
                 OzeroDesktopTheme {
                     densityScale = LocalDensity.current.density
                     WarpProfileSettingsScreen(
+                        runtimeSupport = windowsWarpSupport(serviceAvailable = true),
                         profiles = listOf(profile),
                         selectedProfileId = profile.id,
                         importError = null,
