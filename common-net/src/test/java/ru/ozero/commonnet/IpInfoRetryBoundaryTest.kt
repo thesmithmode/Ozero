@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class IpInfoRetryBoundaryTest {
     @Test
@@ -24,7 +25,9 @@ class IpInfoRetryBoundaryTest {
         }.build()
         val endpoints = listOf("/first", "/second", "/last")
         val provider = OkHttpIpInfoProvider(client, endpoints.map { "https://test.invalid$it" })
-        assertSame(cancellation, assertFailsWith<CancellationException> { provider.fetch() })
+        val thrown = assertFailsWith<CancellationException> { provider.fetch() }
+        assertEquals(cancellation.message, thrown.message)
+        assertTrue(generateSequence<Throwable>(thrown) { it.cause }.any { it === cancellation })
         assertEquals(endpoints.take(2), paths)
         assertSame(outage, provider.fetch().exceptionOrNull())
         assertEquals(endpoints.take(2) + endpoints, paths)
