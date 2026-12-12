@@ -237,6 +237,44 @@ class UrnetworkJwtBootstrapperCoverageTest {
         assertEquals(1, auth.clientCalls)
     }
 
+    @Test
+    fun savedDeviceIdentityRefreshesOnlyTheMissingClientToken() = runTest {
+        val store = InMemoryUrnetworkConfigStore()
+        store.update { it.copy(byJwt = "device-token", devicePubkey = "pub-device", deviceNetworkName = "known") }
+        val auth = RecordingAuth(client = ClientJwtResult.Success("renewed"))
+
+        val result = bootstrapper(store, auth, RecordingIdentity("pub-device")).ensureClientJwt()
+
+        assertIs<UrnetworkJwtBootstrapper.Result.Acquired>(result)
+        assertEquals(0, auth.deviceCalls)
+        assertEquals(0, auth.guestCalls)
+        assertEquals(1, auth.clientCalls)
+        assertEquals("device-token", store.byJwt().first())
+        assertEquals("renewed", store.byClientJwt().first())
+        assertEquals("known", store.deviceNetworkName().first())
+    }
+
+    @Test
+    fun missingTokensReuseTheDeviceNetworkNameUnlessItIsBlank() = runTest {
+        for ((saved, expected) in listOf("known" to "known", "  " to "n-fixed")) {
+            val store = InMemoryUrnetworkConfigStore()
+            store.update { it.copy(deviceNetworkName = saved, devicePubkey = "pub-device") }
+            val auth = RecordingAuth(
+                client = ClientJwtResult.Success("client"),
+                device = DeviceWalletJwtResult.Success("device", isNewNetwork = false),
+            )
+
+            val result = bootstrapper(store, auth, RecordingIdentity("pub-device")).ensureClientJwt()
+
+            assertIs<UrnetworkJwtBootstrapper.Result.Acquired>(result)
+            assertEquals(listOf(expected), auth.deviceNetworkNames)
+            assertEquals(expected, store.deviceNetworkName().first())
+            assertEquals("device", store.byJwt().first())
+            assertEquals("client", store.byClientJwt().first())
+            assertEquals(0, auth.guestCalls)
+        }
+    }
+
     private fun bootstrapper(
         store: UrnetworkConfigStore,
         auth: UrnetworkAuthService,
