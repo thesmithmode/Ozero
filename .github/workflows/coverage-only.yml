@@ -1,0 +1,697 @@
+name: Coverage only
+
+on:
+  push:
+    branches:
+      - pc/measure-repo-95
+
+permissions:
+  contents: read
+
+env:
+  GH_TOKEN: ${{ github.token }}
+
+jobs:
+  python-helper:
+    name: Python helper line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12.16'
+      - name: Run Linux helper tests and enforce branch coverage
+        run: |
+          set -o pipefail
+          python -m pip install coverage==7.6.12
+          test_status=0
+          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' \
+            -m unittest discover -s desktop/tests -p 'test_*.py' || test_status=$?
+          python -m coverage xml
+          python -m coverage json -o coverage.json
+          report_status=0
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' --fail-under=95 || report_status=$?
+          if [[ "$test_status" -ne 0 ]]; then
+            exit "$test_status"
+          fi
+          exit "$report_status"
+      - name: Print Python line and branch percentages from XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          report = Path("coverage.xml")
+          if report.exists():
+              totals = ET.parse(report).getroot().attrib
+              for kind, covered, valid in (
+                  ("line", "lines-covered", "lines-valid"),
+                  ("branch", "branches-covered", "branches-valid"),
+              ):
+                  count = int(totals.get(valid, "0"))
+                  seen = int(totals.get(covered, "0"))
+                  pct = 100.0 * seen / count if count else 100.0
+                  print(f"Python {kind}: {seen}/{count} ({pct:.2f}%)")
+              json_report = Path("coverage.json")
+              if json_report.exists():
+                  import json
+
+                  data = json.loads(json_report.read_text())
+                  for source, details in sorted(data.get("files", {}).items()):
+                      missing = details.get("missing_branches", [])
+                      if missing:
+                          print(f"Python missing branches in {source}: {missing}")
+          else:
+              print("coverage.xml unavailable")
+          PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
+      - name: Upload Python coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-python
+          include-hidden-files: true
+          path: |
+            .coverage
+            coverage.xml
+            coverage.json
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  native-c:
+    name: ByeDPI native C line and branch coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Run host C coverage fixtures for first-party JNI sources
+        run: bash engine-byedpi/src/test/native/run-host-coverage.sh coverage-native
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-native/coverage-origin.txt"
+      - name: Upload native C gcov JSON reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-native
+          path: |
+            coverage-native/**/*.gcov.json.gz
+            coverage-native/coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  native-fptn:
+    name: FPTN C++ host coverage (${{ matrix.platform }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: android
+            script: engine-fptn/src/test/native/host/run.sh
+          - platform: desktop
+            script: desktop/tests/native/fptn/run.sh
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - name: Install Desktop host libraries
+        if: matrix.platform == 'desktop'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev libssl-dev nlohmann-json3-dev
+      - name: Run host C++ coverage fixtures
+        run: bash "${{ matrix.script }}" "$RUNNER_TEMP/fptn"
+      - name: Record coverage run and commit
+        run: |
+          compgen -G "$RUNNER_TEMP/fptn/*.gcov.json.gz" > /dev/null
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/fptn/coverage-origin.txt"
+      - name: Upload FPTN gcov JSON reports
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-fptn-${{ matrix.platform }}
+          path: |
+            ${{ runner.temp }}/fptn/*.gcov.json.gz
+            ${{ runner.temp }}/fptn/coverage-origin.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  android:
+    name: Android module line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare URnetwork AAR
+        uses: ./.github/actions/prepare-urnetwork
+      - name: Cache Sing-box libraries
+        uses: actions/cache@v6
+        id: singbox-aar-cache
+        with:
+          path: |
+            singbox-core/libs
+            singbox-core/libs-stubs
+            singbox-core/src/main/jniLibs
+          key: singbox-libbox-1.13.12-exploded-v7-sha256-7a5fa900e73352a18d55ef7ae55427e3e60ba7208b5848ccf64ec5acdf154867
+      - name: Download and explode Sing-box AAR
+        if: steps.singbox-aar-cache.outputs.cache-hit != 'true'
+        run: |
+          set -euo pipefail
+          tmpaar=/tmp/libbox.aar
+          .github/scripts/download-libbox-aar.sh "$tmpaar" "1.13.12"
+          .github/scripts/verify-libbox-aar.sh "$tmpaar" "1.13.12"
+          mkdir -p singbox-core/libs
+          unzip -o "$tmpaar" classes.jar -d /tmp
+          cp /tmp/classes.jar singbox-core/libs/libbox.jar
+          mkdir -p singbox-core/libs-stubs /tmp/go-stubs
+          unzip -o /tmp/classes.jar 'go/*.class' -d /tmp/go-stubs 2>/dev/null || true
+          jar cf singbox-core/libs-stubs/go-stubs.jar -C /tmp/go-stubs . 2>/dev/null || true
+          python3 scripts/patch-go-seq.py singbox-core/libs-stubs/go-stubs.jar
+          zip -d singbox-core/libs/libbox.jar 'go/*.class' || true
+          mkdir -p singbox-core/src/main/jniLibs
+          unzip -o "$tmpaar" 'jni/*' -d /tmp/aar-exploded || true
+          if [[ -d /tmp/aar-exploded/jni ]]; then
+            cp -r /tmp/aar-exploded/jni/* singbox-core/src/main/jniLibs/
+          fi
+      - name: Run Android modules and enforce JaCoCo thresholds
+        run: |
+          xvfb-run -a ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
+            --no-build-cache --init-script .github/scripts/android-coverage.init.gradle \
+            :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
+            :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
+            :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
+            :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification \
+            :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification \
+            :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification \
+            :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification \
+            :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification \
+            :core-storage:testDebugUnitTest :core-storage:jacocoTestReport :core-storage:jacocoTestCoverageVerification \
+            :core-backup:testDebugUnitTest :core-backup:jacocoTestReport :core-backup:jacocoTestCoverageVerification \
+            :engines-core:testDebugUnitTest :engines-core:jacocoTestReport :engines-core:jacocoTestCoverageVerification \
+            :common-dns:testDebugUnitTest :common-dns:jacocoTestReport :common-dns:jacocoTestCoverageVerification \
+            :common-crypto:testDebugUnitTest :common-crypto:jacocoTestReport :common-crypto:jacocoTestCoverageVerification \
+            :common-net:testDebugUnitTest :common-net:jacocoTestReport :common-net:jacocoTestCoverageVerification \
+            :engine-tgwss:testDebugUnitTest :engine-tgwss:jacocoTestReport :engine-tgwss:jacocoTestCoverageVerification \
+            :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification \
+            :engine-singbox:testDebugUnitTest :engine-singbox:jacocoTestReport :engine-singbox:jacocoTestCoverageVerification \
+            :singbox-process:testDebugUnitTest :singbox-process:jacocoTestReport :singbox-process:jacocoTestCoverageVerification \
+            :singbox-core:testDebugUnitTest :singbox-core:jacocoTestReport :singbox-core:jacocoTestCoverageVerification \
+            :singbox-fmt:testDebugUnitTest :singbox-fmt:jacocoTestReport :singbox-fmt:jacocoTestCoverageVerification \
+            :singbox-config:testDebugUnitTest :singbox-config:jacocoTestReport :singbox-config:jacocoTestCoverageVerification \
+            :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification \
+            :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification \
+            :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification \
+            :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification
+      - name: Print Android line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path(".").glob("**/build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              root = ET.parse(report).getroot()
+              counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+              class_gaps = []
+              for class_node in root.findall(".//class"):
+                  class_counters = {
+                      node.attrib["type"]: node.attrib for node in class_node.findall("./counter")
+                  }
+                  line = class_counters.get("LINE", {})
+                  branch = class_counters.get("BRANCH", {})
+                  lines_missed = int(line.get("missed", "0"))
+                  branches_missed = int(branch.get("missed", "0"))
+                  if lines_missed or branches_missed:
+                      class_gaps.append((lines_missed, branches_missed, class_node.attrib["name"]))
+              for lines_missed, branches_missed, class_name in sorted(class_gaps, reverse=True)[:5]:
+                  print(
+                      f"Android class gap {class_name}: "
+                      f"lines missed {lines_missed}, branches missed {branches_missed}"
+                  )
+              if "app" in report.parts:
+                  file_gaps = []
+                  for package in root.findall(".//package"):
+                      package_name = package.attrib.get("name", "")
+                      for sourcefile in package.findall("./sourcefile"):
+                          counters = {
+                              node.attrib["type"]: node.attrib
+                              for node in sourcefile.findall("./counter")
+                          }
+                          missed = int(counters.get("BRANCH", {}).get("missed", "0"))
+                          if missed:
+                              file_name = f"{package_name}/{sourcefile.attrib['name']}"
+                              file_gaps.append((missed, file_name))
+                  print(f"Android app files with most missed branches ({report}):")
+                  for missed, file_name in sorted(file_gaps, key=lambda gap: (-gap[0], gap[1]))[:30]:
+                      print(f"  {missed}: {file_name}")
+          if not reports:
+              print("No JaCoCo XML reports found")
+          PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
+      - name: Upload Android JaCoCo and test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-android
+          path: |
+            **/build/reports/jacoco/**
+            **/build/jacoco/**
+            **/build/intermediates/javac/**/classes/**
+            **/build/intermediates/classes/debug/transformDebugClassesWithAsm/dirs/**
+            **/build/tmp/kotlin-classes/debug/**
+            **/build/classes/kotlin/main/**
+            **/build/classes/java/main/**
+            **/build/test-results/**
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  gfvpn:
+    name: GFVPN line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Run gfVPN tests and enforce JaCoCo thresholds
+        run: |
+          ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
+            --no-build-cache --init-script .github/scripts/android-coverage.init.gradle \
+            -Pozero.gfvpn.unitTestsOnly=true \
+            :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification
+      - name: Print GFVPN line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          reports = sorted(Path("engine-gfvpn").glob("build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              root = ET.parse(report).getroot()
+              counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+              class_gaps = []
+              for class_node in root.findall(".//class"):
+                  class_counters = {
+                      node.attrib["type"]: node.attrib for node in class_node.findall("./counter")
+                  }
+                  line = class_counters.get("LINE", {})
+                  branch = class_counters.get("BRANCH", {})
+                  lines_missed = int(line.get("missed", "0"))
+                  branches_missed = int(branch.get("missed", "0"))
+                  if lines_missed or branches_missed:
+                      class_gaps.append((lines_missed, branches_missed, class_node.attrib["name"]))
+              for lines_missed, branches_missed, class_name in sorted(class_gaps, reverse=True):
+                  print(
+                      f"GFVPN class gap {class_name}: "
+                      f"lines missed {lines_missed}, branches missed {branches_missed}"
+                  )
+          if not reports:
+              print("No GFVPN JaCoCo XML reports found")
+          PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
+      - name: Upload GFVPN JaCoCo and test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-gfvpn
+          path: |
+            **/engine-gfvpn/build/reports/jacoco/**
+            **/engine-gfvpn/build/jacoco/**
+            **/engine-gfvpn/build/intermediates/javac/**/classes/**
+            **/engine-gfvpn/build/tmp/kotlin-classes/debug/**
+            **/engine-gfvpn/build/classes/kotlin/main/**
+            **/engine-gfvpn/build/classes/java/main/**
+            **/engine-gfvpn/build/test-results/**
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  powershell:
+    name: Windows service scripts isolated line and branch coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      GH_TOKEN: ''
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Run mocked PowerShell service tests
+        run: pwsh -NoProfile -NonInteractive -File desktop/tests/powershell-coverage/run.ps1 -Report "$RUNNER_TEMP/powershell.json"
+      - name: Record coverage run and commit
+        run: |
+          test -s "$RUNNER_TEMP/powershell.json"
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/coverage-origin.txt"
+      - name: Upload PowerShell coverage report
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-powershell
+          path: |
+            ${{ runner.temp }}/powershell.json
+            ${{ runner.temp }}/coverage-origin.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-go:
+    name: Go helper line and branch coverage
+    runs-on: windows-2022
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version: '1.25.14'
+          cache: false
+      - name: Run Go helper coverage
+        run: go run scripts/coverage/go/main.go -out go.json
+      - name: Record coverage run and commit
+        if: always()
+        shell: bash
+        run: |
+          test -s go.json
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
+      - name: Upload Go coverage report
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-go
+          path: |
+            go.json
+            coverage-origin.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-tests:
+    name: Windows desktop tests (${{ matrix.shard }})
+    runs-on: windows-2022
+    strategy:
+      fail-fast: false
+      max-parallel: 4
+      matrix:
+        shard: [warp-profile-settings, home-error-card, singbox-profile-settings, desktop-app, remaining-tests]
+    timeout-minutes: 50
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5.6.0
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Stage sing-box Windows runtime for Desktop coverage tests
+        run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
+      - name: Run Windows desktop test shard
+        timeout-minutes: 35
+        env:
+          WINDOWS_SHARD: ${{ matrix.shard }}
+        shell: pwsh
+        run: |
+          $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
+          $env:MSYS_NO_PATHCONV = '1'
+          $gradleArgs = @('cmd.exe', '/d', '/c', 'gradlew.bat', '-p', 'desktop', 'test')
+          $gradleArgs += @('--init-script', '../.github/scripts/windows-coverage.init.gradle')
+          $gradleArgs += @('--project-prop', 'kotlin.compiler.execution.strategy=in-process', '--console=plain')
+          bash .github/scripts/gradle-retry.sh @gradleArgs 2>&1 | Tee-Object -FilePath $log
+          $gradleExit = $LASTEXITCODE
+          if ($gradleExit -ne 0) {
+            $tail = (Get-Content -LiteralPath $log -Tail 100) -join "`n"
+            if ($tail.Length -gt 6000) { $tail = $tail.Substring($tail.Length - 6000) }
+            $escaped = $tail.Replace('%', '%25').Replace("`r", '%0D').Replace("`n", '%0A')
+            Write-Output "::error title=Windows Gradle test failure::$escaped"
+            exit $gradleExit
+          }
+          if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
+            throw 'Gradle wrapper returned success without reporting a successful Windows test shard.'
+          }
+          if (-not (Get-ChildItem desktop/build/test-results/test -Filter 'TEST-*.xml' -File)) {
+            throw 'Windows test shard produced no JUnit reports.'
+          }
+          Set-Content -Path desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
+      - name: Record coverage run and commit
+        if: always()
+        shell: bash
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "desktop/build/jacoco/coverage-origin.txt"
+      - name: Upload Windows JaCoCo execution data
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: desktop-jacoco-windows-${{ matrix.shard }}
+          path: |
+            desktop/build/jacoco/test.exec
+            desktop/build/jacoco/completed.txt
+            desktop/build/jacoco/coverage-origin.txt
+          if-no-files-found: error
+          retention-days: 7
+      - name: Upload Windows JUnit reports and timeout diagnostics
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        timeout-minutes: 10
+        with:
+          name: desktop-junit-windows-${{ matrix.shard }}
+          path: |
+            desktop/build/test-results/test/TEST-*.xml
+            desktop/build/reports/tests/test/**
+            desktop/build/windows-diagnostics/**
+          if-no-files-found: error
+          retention-days: 7
+
+  linux-tests:
+    name: Linux Desktop and shared routing UI tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Stage sing-box Linux runtime for Desktop coverage tests
+        run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
+      - name: Run Linux Desktop and shared routing UI tests
+        run: |
+          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
+            test :shared-routing-ui:jvmTest
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "desktop/build/jacoco/linux-origin.txt"
+      - name: Upload Linux execution data, tested classes and test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-linux
+          path: |
+            desktop/build/jacoco/test.exec
+            shared-routing-ui/build/jacoco/jvmTest.exec
+            desktop/build/classes/**
+            shared-routing-ui/build/classes/**
+            desktop/build/test-results/**
+            shared-routing-ui/build/test-results/**
+            desktop/build/reports/tests/**
+            shared-routing-ui/build/reports/tests/**
+            desktop/build/jacoco/linux-origin.txt
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop:
+    needs: [linux-tests, windows-tests]
+    if: ${{ !cancelled() }}
+    name: Desktop Kotlin line and branch coverage >= 95%
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Restore Linux execution data, tested classes and test reports
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-jacoco-linux
+      - name: Download Windows JaCoCo execution data
+        if: ${{ !cancelled() }}
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: desktop-jacoco-windows-*
+          path: ${{ runner.temp }}/windows-jacoco
+      - name: Collect and verify Windows execution data
+        if: ${{ !cancelled() }}
+        run: |
+          status=0
+          shards=$(python3 -c 'from scripts.coverage.aggregate_coverage import WINDOWS_SHARDS; print(*WINDOWS_SHARDS)')
+          for shard in $shards; do
+            source_file="$RUNNER_TEMP/windows-jacoco/desktop-jacoco-windows-$shard/test.exec"
+            if [[ -s "$source_file" ]]; then
+              install -Dm644 "$source_file" "desktop/build/jacoco/windows/$shard/test.exec"
+            else
+              echo "::error::Missing or empty Windows JaCoCo execution data for $shard"
+              status=1
+            fi
+            origin="$(dirname "$source_file")/coverage-origin.txt"
+            if [[ -s "$origin" && "$(cat "$origin")" == "$GITHUB_RUN_ID $GITHUB_SHA" ]]; then
+              install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"
+            else
+              echo "::error::Missing or mismatched Windows coverage origin for $shard"
+              status=1
+            fi
+            marker="$(dirname "$source_file")/completed.txt"
+            if [[ -s "$marker" && "$(tr -d '\r\n' < "$marker")" == "$shard" ]]; then
+              install -Dm644 "$marker" "desktop/build/jacoco/windows/$shard/completed.txt"
+            else
+              echo "::error::Windows shard $shard did not finish successfully"
+              status=1
+            fi
+          done
+          exit "$status"
+      - name: Verify Linux execution data and tested classes
+        if: ${{ !cancelled() }}
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"
+          test -s shared-routing-ui/build/jacoco/jvmTest.exec
+          for classes in desktop/build/classes/kotlin/main shared-routing-ui/build/classes/kotlin/jvm/main; do
+            test -n "$(find "$classes" -type f -name '*.class' -print -quit)"
+          done
+      - name: Generate the combined Desktop report and enforce JaCoCo thresholds
+        if: ${{ !cancelled() }}
+        run: |
+          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
+      - name: Print Desktop line and branch percentages from JaCoCo XML
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
+          reports = sorted(Path("desktop").glob("**/build/reports/jacoco/**/jacocoTestReport.xml"))
+          for report in reports:
+              root = ET.parse(report).getroot()
+              counters = {node.attrib["type"]: node.attrib for node in root.findall("./counter")}
+              values = []
+              for kind in ("LINE", "BRANCH"):
+                  count = counters.get(kind, {})
+                  total = int(count.get("covered", "0")) + int(count.get("missed", "0"))
+                  covered = int(count.get("covered", "0"))
+                  pct = 100.0 * covered / total if total else 100.0
+                  values.append(f"{kind.lower()} {covered}/{total} ({pct:.2f}%)")
+              print(f"{report}: {', '.join(values)}")
+              file_gaps = []
+              for package in root.findall(".//package"):
+                  package_name = package.attrib.get("name", "")
+                  for sourcefile in package.findall("./sourcefile"):
+                      file_counters = {
+                          node.attrib["type"]: node.attrib
+                          for node in sourcefile.findall("./counter")
+                      }
+                      missed = int(file_counters.get("BRANCH", {}).get("missed", "0"))
+                      if missed:
+                          file_name = f"{package_name}/{sourcefile.attrib['name']}"
+                          file_gaps.append((missed, file_name))
+              print(f"Desktop files with most missed branches ({report}):")
+              for missed, file_name in sorted(file_gaps, key=lambda gap: (-gap[0], gap[1]))[:30]:
+                  print(f"  {missed}: {file_name}")
+          if not reports:
+              raise SystemExit("No Desktop JaCoCo XML reports found")
+          PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
+      - name: Upload Desktop JaCoCo and test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-desktop
+          path: |
+            desktop/**/build/reports/jacoco/**
+            desktop/**/build/jacoco/**
+            desktop/**/build/classes/**
+            shared-routing-ui/build/jacoco/**
+            shared-routing-ui/build/classes/**
+            shared-routing-ui/build/test-results/**
+            desktop/**/build/test-results/**
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
+
+  whole-repository-coverage:
+    name: Whole-repository line and branch coverage summary
+    if: always()
+    needs: [android, gfvpn, desktop, python-helper, native-c, native-fptn, windows-go, powershell]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage-artifacts
+          merge-multiple: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download JaCoCo CLI for execution-data merge
+        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.12/org.jacoco.cli-0.8.12-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+      - name: Test coverage collector
+        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage
+      - name: Print whole-repository coverage or an explicit incomplete status
+        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --jacoco-cli /tmp/jacococli.jar
