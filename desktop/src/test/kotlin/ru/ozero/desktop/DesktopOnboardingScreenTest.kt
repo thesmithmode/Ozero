@@ -32,6 +32,33 @@ class DesktopOnboardingScreenTest {
     lateinit var home: Path
 
     @Test
+    fun `intro keeps its disclosure and actions visible when the window narrows`() = runComposeUiTest {
+        val width = mutableStateOf(460.dp)
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(width.value, 640.dp)) {
+                    DesktopOnboardingScreen(DesktopAppMode.SIMPLE, false, null, {}) { true }
+                }
+            }
+        }
+        val skip = onNodeWithTag("onboarding_skip")
+        val next = onNodeWithTag("onboarding_next")
+        val disclosure = onNodeWithText("инфраструктуру третьих лиц", substring = true)
+        val wideSkip = skip.fetchSemanticsNode().boundsInRoot
+        val wideNext = next.fetchSemanticsNode().boundsInRoot
+        assertEquals(wideSkip.top, wideNext.top)
+        assertTrue(wideSkip.right < wideNext.left)
+        width.value = 340.dp
+        val narrowSkip = skip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val narrowNext = next.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(disclosure.assertIsDisplayed().fetchSemanticsNode().boundsInRoot.bottom <= narrowSkip.top)
+        assertTrue(narrowSkip.bottom < narrowNext.top)
+        assertEquals(narrowSkip.width, narrowNext.width)
+        next.performClick()
+        onNodeWithTag("onboarding_import").assertIsDisplayed()
+    }
+
+    @Test
     fun `fresh installations show setup while existing profiles and legacy preferences bypass it`() {
         for (os in listOf("Linux", "Windows")) {
             val paths = DesktopPaths(os, home, emptyMap())
