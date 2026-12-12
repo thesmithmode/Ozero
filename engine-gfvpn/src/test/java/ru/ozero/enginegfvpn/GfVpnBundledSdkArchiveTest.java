@@ -7,10 +7,12 @@ import android.os.Build;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.file.Files;
 import java.security.MessageDigest;
 import java.util.HexFormat;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
 import org.junit.After;
 import org.junit.Before;
@@ -21,6 +23,12 @@ import org.junit.runner.RunWith;
 import org.robolectric.RobolectricTestRunner;
 import org.robolectric.RuntimeEnvironment;
 import org.robolectric.annotation.Config;
+import org.robolectric.annotation.Implementation;
+import org.robolectric.annotation.Implements;
+import org.robolectric.annotation.RealObject;
+import org.robolectric.shadow.api.Shadow;
+import org.robolectric.util.ReflectionHelpers;
+import static org.robolectric.util.ReflectionHelpers.ClassParameter.from;
 import org.robolectric.shadows.ShadowBuild;
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
@@ -38,6 +46,65 @@ public class GfVpnBundledSdkArchiveTest {
         && Files.notExists(source.toPath());
     private String[] originalAbis;
     private File files;
+    @After public void closeBundle() throws IOException {
+        StreamingAsset.fixture = null;
+        if (StreamingAsset.bundle != null) {
+            StreamingAsset.bundle.close();
+            StreamingAsset.bundle = null;
+        }
+    }
+
+    // Robolectric loads a mounted asset into heap on first read. Mount only the
+    // entry names and stream their contents from the verified ZIP on demand.
+    @Implements(AssetManager.AssetInputStream.class)
+    public static class StreamingAsset {
+        private static AssetManager fixture;
+        private static ZipFile bundle;
+        @RealObject private AssetManager.AssetInputStream asset;
+        private InputStream input;
+
+        private InputStream stream() throws IOException {
+            if (fixture == null || ReflectionHelpers.getField(asset, "this$0") != fixture) return null;
+            if (input == null) {
+                byte[] key = new byte[asset.available()];
+                int count = directRead(key, 0, key.length);
+                if (count != key.length) throw new IOException("Incomplete fixture key");
+                String name = new String(key, java.nio.charset.StandardCharsets.UTF_8);
+                ZipEntry entry = bundle.getEntry(name);
+                if (entry == null) throw new java.io.FileNotFoundException(name);
+                input = bundle.getInputStream(entry);
+            }
+            return input;
+        }
+
+        private int directRead(byte[] bytes, int offset, int length) {
+            return Shadow.directlyOn(asset, AssetManager.AssetInputStream.class, "read",
+                from(byte[].class, bytes), from(int.class, offset), from(int.class, length));
+        }
+
+        @Implementation protected int read() throws IOException {
+            InputStream source = stream();
+            if (source != null) return source.read();
+            return Shadow.directlyOn(asset, AssetManager.AssetInputStream.class, "read");
+        }
+
+        @Implementation protected int read(byte[] bytes) throws IOException {
+            return read(bytes, 0, bytes.length);
+        }
+
+        @Implementation protected int read(byte[] bytes, int offset, int length) throws IOException {
+            InputStream source = stream();
+            return source == null ? directRead(bytes, offset, length) : source.read(bytes, offset, length);
+        }
+
+        @Implementation protected void close() throws IOException {
+            try {
+                if (input != null) input.close();
+            } finally {
+                Shadow.directlyOn(asset, AssetManager.AssetInputStream.class, "close");
+            }
+        }
+    }
 
     @Before public void setUp() throws Exception {
         originalAbis = Build.SUPPORTED_64_BIT_ABIS;
@@ -120,6 +187,7 @@ public class GfVpnBundledSdkArchiveTest {
         assertEquals(0, usable.list().length);
     }
 
+    @Config(shadows = StreamingAsset.class)
     @Test public void pinnedArchivePublishesReadOnlyFilesReusesCacheAndRejectsBlockedCodeCache() throws Exception {
         AssetManager assets = pinnedAssets();
         Context isolated = new ContextWrapper(RuntimeEnvironment.getApplication()) {
@@ -162,6 +230,7 @@ public class GfVpnBundledSdkArchiveTest {
         assertTrue(abandoned.isDirectory());
     }
 
+    @Config(shadows = StreamingAsset.class)
     @Test public void racingPublicationPreservesExistingTargetAndRemovesItsOwnStage() throws Exception {
         AssetManager assets = pinnedAssets();
         File target = new File(files, DIRECTORY);
@@ -202,21 +271,16 @@ public class GfVpnBundledSdkArchiveTest {
         assertEquals("5ea19579e5eb0e4e0240f9977bff5e87ebf3c804c8cfc547109326cce04abd03",
             HexFormat.of().formatHex(digest.digest()));
         File apk = folder.newFile();
-        try (java.util.zip.ZipFile bundle = new java.util.zip.ZipFile(source);
-             ZipOutputStream output = new ZipOutputStream(new FileOutputStream(apk))) {
-            output.setLevel(0);
+        try (ZipOutputStream output = new ZipOutputStream(new FileOutputStream(apk))) {
             for (String name : new String[]{"classes.dex", "libgojni.so"}) {
                 output.putNextEntry(new ZipEntry("assets/gfvpn-sdk/" + name));
-                try (java.io.InputStream input = bundle.getInputStream(bundle.getEntry(name))) {
-                    input.transferTo(output);
-                }
+                output.write(name.getBytes(java.nio.charset.StandardCharsets.UTF_8));
                 output.closeEntry();
             }
         }
-        AssetManager assets = AssetManager.class.getDeclaredConstructor().newInstance();
-        int cookie = (int) AssetManager.class.getMethod("addAssetPath", String.class)
-            .invoke(assets, apk.getAbsolutePath());
-        assertTrue(cookie > 0);
+        AssetManager assets = mount(apk);
+        StreamingAsset.bundle = new ZipFile(source);
+        StreamingAsset.fixture = assets;
         return assets;
     }
 
@@ -238,6 +302,10 @@ public class GfVpnBundledSdkArchiveTest {
             entry(zip, "libgojni.so", libBytes);
             entry(zip, "fixture", 1);
         }
+        return mount(apk);
+    }
+
+    private static AssetManager mount(File apk) throws Exception {
         AssetManager assets = AssetManager.class.getDeclaredConstructor().newInstance();
         int cookie = (int) AssetManager.class.getMethod("addAssetPath", String.class)
             .invoke(assets, apk.getAbsolutePath());

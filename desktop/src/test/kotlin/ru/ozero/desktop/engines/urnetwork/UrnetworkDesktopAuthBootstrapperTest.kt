@@ -6,8 +6,13 @@ import java.lang.reflect.Proxy
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -27,6 +32,9 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val clientResult: String? = """{"by_client_jwt":"client-jwt"}""",
         val clientError: String? = null,
     ) {
+        val challenges = mutableListOf<JSONObject>()
+        var challengeResult = """{"message_template":"Sign in to URnetwork: test challenge"}"""
+        var challengeResponse: (Int) -> String = { challengeResult }
         val loginArgs = mutableListOf<JSONObject>()
         val createArgs = mutableListOf<JSONObject>()
         val byJwts = mutableListOf<String>()
@@ -35,6 +43,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         val released = mutableListOf<Long>()
         val activeSpaces = mutableListOf<Long>()
         var freeMemoryCalls = 0
+        var connectionStatus: () -> String? = { "CONNECTED" }
 
         private fun text(value: String): Pointer = Memory(value.toByteArray().size + 1L).apply { setString(0, value) }
 
@@ -43,6 +52,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
             arrayOf(UrnetworkNativeApi::class.java),
         ) { _, method, args ->
             when (method.name) {
+                "urnet_connect_view_controller_get_connection_status" -> connectionStatus()?.let(::text)
                 "urnet_new_network_space_manager" -> managerHandle
                 "urnet_network_space_manager_update_network_space_values" -> spaceHandle
                 "urnet_network_space_get_api" -> apiHandle
@@ -58,6 +68,12 @@ class UrnetworkDesktopAuthBootstrapperTest {
                     closedManagers += args[0] as Long
                     1.toByte()
                 }
+                "urnet_api_auth_wallet_challenge" -> {
+                    challenges += JSONObject(args[1] as String)
+                    val result = challengeResponse(challenges.size)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
+                    null
+                }
                 "urnet_api_auth_login" -> {
                     loginArgs += JSONObject(args[1] as String)
                     (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, loginResult, loginError)
@@ -66,7 +82,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
                 "urnet_api_network_create" -> {
                     val create = JSONObject(args[1] as String)
                     createArgs += create
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, guestResult, null)
+                    val proof = create.optJSONObject("wallet_auth")
+                    val replay = proof != null && loginArgs.any { proof.similar(it.optJSONObject("wallet_auth")) }
+                    val result = if (replay) """{"error":{"message":"challenge already used"}}""" else guestResult
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
                     null
                 }
                 "urnet_api_set_by_jwt" -> {
@@ -98,8 +117,15 @@ class UrnetworkDesktopAuthBootstrapperTest {
         UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(termsAccepted = true)
 
         val wallet = native.loginArgs.single().getJSONObject("wallet_auth")
-        assertEquals(setOf("public_key", "message", "signature", "blockchain"), wallet.keySet())
-        assertEquals("ozero-auth-v1:" + wallet.getString("public_key"), wallet.getString("message"))
+        assertEquals(
+            setOf("wallet_address", "wallet_message", "wallet_signature", "blockchain"),
+            wallet.keySet(),
+        )
+        val challenge = native.challenges.single()
+        assertEquals(setOf("wallet_address", "blockchain"), challenge.keySet())
+        assertEquals("solana", challenge.getString("blockchain"))
+        assertEquals(challenge.getString("wallet_address"), wallet.getString("wallet_address"))
+        assertEquals("Sign in to URnetwork: test challenge", wallet.getString("wallet_message"))
         assertEquals("solana", wallet.getString("blockchain"))
         assertEquals(listOf("wallet-jwt"), native.byJwts)
         assertTrue(native.createArgs.isEmpty())
@@ -144,6 +170,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
         }
 
         assertEquals("URnetwork terms must be accepted before account bootstrap", error.message)
+        assertTrue(native.challenges.isEmpty())
         assertTrue(native.loginArgs.isEmpty())
         assertTrue(native.activeSpaces.isEmpty())
     }
@@ -270,8 +297,49 @@ class UrnetworkDesktopAuthBootstrapperTest {
         UrnetworkDesktopAuthBootstrapper(secondNative.api, storage, "1.0").bootstrap(termsAccepted = true)
         val secondWallet = secondNative.loginArgs.single().getJSONObject("wallet_auth")
 
-        assertEquals(firstWallet.getString("public_key"), secondWallet.getString("public_key"))
-        assertEquals(firstWallet.getString("signature"), secondWallet.getString("signature"))
+        assertEquals(firstWallet.getString("wallet_address"), secondWallet.getString("wallet_address"))
+        assertEquals(firstWallet.getString("wallet_signature"), secondWallet.getString("wallet_signature"))
         assertTrue(Files.size(storage.resolve("device-keypair.bin")) > 0)
+    }
+
+    @Test
+    fun `the device signs each fresh challenge verbatim with its saved Ed25519 identity`() {
+        fun login(message: String): JSONObject {
+            val native = FakeNative(loginResult = """{"network":{"by_jwt":"wallet-jwt"}}""")
+            native.challengeResult = JSONObject().put("message_template", message).toString()
+            UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true)
+            return native.loginArgs.single().getJSONObject("wallet_auth")
+        }
+
+        val first = login("  URnetwork\nChallenge one — 1  ")
+        val second = login("URnetwork\nChallenge two")
+        assertEquals(first.getString("wallet_address"), second.getString("wallet_address"))
+        assertNotEquals(first.getString("wallet_signature"), second.getString("wallet_signature"))
+        val encoded = ByteBuffer.wrap(Files.readAllBytes(storage.resolve("device-keypair.bin")))
+        encoded.position(Int.SIZE_BYTES + encoded.int)
+        val publicBytes = ByteArray(encoded.remaining()).also(encoded::get)
+        val publicKey = KeyFactory.getInstance("Ed25519").generatePublic(X509EncodedKeySpec(publicBytes))
+        val address = UrnetworkBase58.encode(publicBytes.takeLast(32).toByteArray())
+        assertEquals(address, first.getString("wallet_address"))
+        val verifier = Signature.getInstance("Ed25519")
+        verifier.initVerify(publicKey)
+        verifier.update("  URnetwork\nChallenge one — 1  ".toByteArray(Charsets.UTF_8))
+        assertTrue(verifier.verify(Base64.getDecoder().decode(first.getString("wallet_signature"))))
+    }
+
+    @Test
+    fun `invalid challenge cannot trigger sign in or account creation`() {
+        for (result in listOf("{}", """{"message_template":" "}""", """{"error":{"message":"denied"}}""")) {
+            val native = FakeNative()
+            native.challengeResult = result
+            assertThrows(IllegalStateException::class.java) {
+                UrnetworkDesktopAuthBootstrapper(native.api, storage, "1.0").bootstrap(true)
+            }
+            assertEquals(1, native.challenges.size)
+            assertTrue(native.loginArgs.isEmpty())
+            assertTrue(native.createArgs.isEmpty())
+            assertEquals(listOf(3L, 2L, 1L), native.released)
+            assertEquals(listOf(2L, 0L), native.activeSpaces)
+        }
     }
 }

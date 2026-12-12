@@ -48,8 +48,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             check(api != 0L) { "URnetwork authentication API is unavailable" }
             val clientJwt = try {
                 val identity = DeviceIdentity.loadOrCreate(storageDirectory.resolve(IDENTITY_FILE))
-                val walletAuth = identity.walletAuth()
-                val byJwt = authenticateNetwork(api, walletAuth)
+                val byJwt = authenticateNetwork(api, identity)
                 nativeApi.urnet_api_set_by_jwt(api, byJwt)
                 acquireClientJwt(api)
             } finally {
@@ -86,16 +85,44 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
     }
 
-    /** Same order as Android: per-device wallet network first, then a guest network when wallet auth fails. */
-    private fun authenticateNetwork(api: Long, walletAuth: JSONObject): String = try {
-        authenticateWalletNetwork(api, walletAuth)
-    } catch (walletFailure: IllegalStateException) {
-        try {
-            createGuestNetwork(api)
-        } catch (guestFailure: IllegalStateException) {
-            guestFailure.addSuppressed(walletFailure)
-            throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
+    private fun requestWalletChallenge(api: Long, address: String): String {
+        val request = JSONObject().put("wallet_address", address).put("blockchain", WALLET_BLOCKCHAIN)
+        val response = callAuth { callback ->
+            nativeApi.urnet_api_auth_wallet_challenge(api, request.toString(), callback, null)
         }
+        val payload = JSONObject(response)
+        check(payload.optJSONObject("error") == null) { "URnetwork wallet challenge was rejected" }
+        // The SDK expects the exact server-issued text, including whitespace and line breaks.
+        return (payload.opt("message_template") as? String)?.takeIf(String::isNotBlank)
+            ?: throw IllegalStateException("URnetwork wallet challenge returned no message")
+    }
+
+    private fun authenticateNetwork(api: Long, identity: DeviceIdentity): String {
+        val loginMessage = requestWalletChallenge(api, identity.walletAddress)
+        val loginProof = identity.walletAuth(loginMessage)
+        try {
+            loginWallet(api, loginProof)?.let { return it }
+        } catch (failure: IllegalStateException) {
+            return retryAsGuest(api, failure)
+        }
+
+        // Login consumes its challenge even for an unbound wallet. A challenge failure
+        // must stop here before either wallet signup or the legacy guest fallback.
+        val createMessage = requestWalletChallenge(api, identity.walletAddress)
+        check(createMessage != loginMessage) { "URnetwork wallet challenge was already used" }
+        val createProof = identity.walletAuth(createMessage)
+        return try {
+            createWalletNetwork(api, createProof)
+        } catch (failure: IllegalStateException) {
+            retryAsGuest(api, failure)
+        }
+    }
+
+    private fun retryAsGuest(api: Long, walletFailure: IllegalStateException): String = try {
+        createGuestNetwork(api)
+    } catch (guestFailure: IllegalStateException) {
+        guestFailure.addSuppressed(walletFailure)
+        throw IllegalStateException("${guestFailure.message} (wallet: ${walletFailure.message})", guestFailure)
     }
 
     private fun createGuestNetwork(api: Long): String {
@@ -114,7 +141,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
             ?: throw IllegalStateException("URnetwork guest network returned no credential")
     }
 
-    private fun authenticateWalletNetwork(api: Long, walletAuth: JSONObject): String {
+    private fun loginWallet(api: Long, walletAuth: JSONObject): String? {
         val loginResult = callAuth { callback ->
             nativeApi.urnet_api_auth_login(
                 api,
@@ -127,7 +154,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
         login.optJSONObject("error")?.let { throw IllegalStateException("URnetwork wallet sign-in was rejected") }
         login.optJSONObject("network")?.optString("by_jwt")?.takeIf(String::isNotBlank)?.let { return it }
         check(login.has("wallet_auth")) { "URnetwork wallet sign-in did not return a network credential" }
+        return null
+    }
 
+    private fun createWalletNetwork(api: Long, walletAuth: JSONObject): String {
         val createResult = callAuth { callback ->
             nativeApi.urnet_api_network_create(
                 api,
@@ -209,22 +239,24 @@ internal class UrnetworkDesktopAuthBootstrapper(
     private class DeviceIdentity private constructor(
         private val keyPair: KeyPair,
     ) {
-        fun walletAuth(): JSONObject {
+        val walletAddress: String = run {
             val publicEncoded = keyPair.public.encoded
             require(publicEncoded.size >= ED25519_PUBLIC_KEY_BYTES) { "Invalid desktop Ed25519 public key" }
-            val wallet = UrnetworkBase58.encode(
+            UrnetworkBase58.encode(
                 publicEncoded.copyOfRange(publicEncoded.size - ED25519_PUBLIC_KEY_BYTES, publicEncoded.size),
             )
-            val message = WALLET_MESSAGE_PREFIX + wallet
+        }
+
+        fun walletAuth(message: String): JSONObject {
             val signature = Signature.getInstance("Ed25519").run {
                 initSign(keyPair.private)
                 update(message.toByteArray(Charsets.UTF_8))
                 Base64.getEncoder().encodeToString(sign())
             }
             return JSONObject()
-                .put("public_key", wallet)
-                .put("message", message)
-                .put("signature", signature)
+                .put("wallet_address", walletAddress)
+                .put("wallet_message", message)
+                .put("wallet_signature", signature)
                 .put("blockchain", WALLET_BLOCKCHAIN)
         }
 
@@ -306,7 +338,6 @@ internal class UrnetworkDesktopAuthBootstrapper(
         const val DEVICE_DESCRIPTION = "Ozero Desktop"
         const val DEVICE_SPEC = "desktop-x86_64"
         const val IDENTITY_FILE = "device-keypair.bin"
-        const val WALLET_MESSAGE_PREFIX = "ozero-auth-v1:"
         const val WALLET_BLOCKCHAIN = "solana"
         const val ED25519_PUBLIC_KEY_BYTES = 32
         const val MAX_KEY_BYTES = 4096

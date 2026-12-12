@@ -103,6 +103,7 @@ class DesktopWarpProfile private constructor(
 enum class DesktopWarpRuntimeState {
     CONNECT_READY,
     PROFILE_IMPORT_ONLY,
+    CHECKING,
 }
 
 enum class DesktopWarpPlatform {
@@ -121,7 +122,7 @@ data class DesktopWarpRuntimeSupport(
         get() = true
 
     val runtimeAvailable: Boolean
-        get() = missingRequirements.isEmpty()
+        get() = state != DesktopWarpRuntimeState.CHECKING && missingRequirements.isEmpty()
 
     val canConnect: Boolean
         get() = state == DesktopWarpRuntimeState.CONNECT_READY && runtimeAvailable
@@ -132,16 +133,20 @@ data class DesktopWarpRuntimeSupport(
 }
 
 object DesktopWarpSupport {
-    fun current(): DesktopWarpRuntimeSupport {
+    internal fun currentPlatform(): DesktopWarpPlatform {
         val osName = System.getProperty("os.name").orEmpty()
         val architecture = System.getProperty("os.arch").lowercase()
         val isX64 = architecture in setOf("amd64", "x86_64", "x64")
-        val platform = when {
+        return when {
             !isX64 -> DesktopWarpPlatform.UNSUPPORTED
             osName.startsWith("Linux", ignoreCase = true) -> DesktopWarpPlatform.LINUX_X64
             osName.startsWith("Windows", ignoreCase = true) -> DesktopWarpPlatform.WINDOWS_X64
             else -> DesktopWarpPlatform.UNSUPPORTED
         }
+    }
+
+    fun current(): DesktopWarpRuntimeSupport {
+        val platform = currentPlatform()
         val missing = when (platform) {
             DesktopWarpPlatform.LINUX_X64 -> linuxRequirements()
             DesktopWarpPlatform.WINDOWS_X64 -> windowsRequirements()

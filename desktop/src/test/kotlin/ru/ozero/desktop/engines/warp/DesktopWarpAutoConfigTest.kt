@@ -27,6 +27,48 @@ class DesktopWarpAutoConfigTest {
     """.trimIndent()
 
     @Test
+    fun `unusable mirror profiles never start the registration cooldown`() = runTest {
+        val privateKey = validConf.substringAfter("PrivateKey = ").substringBefore('\n')
+        val invalidProfiles = listOf(
+            validConf.replace(privateKey, "AA=="),
+            validConf.replace(privateKey, privateKey.dropLast(1)),
+            validConf.replace("MTU = 1280", "MTU = 575"),
+            validConf.replace("MTU = 1280", "MTU = 9001"),
+            validConf.replace("PersistentKeepalive = 25", "PersistentKeepalive = 65536"),
+        )
+        invalidProfiles.forEachIndexed { index, invalid ->
+            val transport = FakeTransport(responses = listOf(Result.success(invalid), Result.success(validConf)))
+            val registration = auto(transport)
+            assertTrue(registration.register().isFailure, "mirror case $index")
+            assertEquals(0L, registration.remainingCooldownMs())
+            assertEquals(validConf, registration.register().getOrThrow().rawIni)
+        }
+    }
+
+    @Test
+    fun `registration skips mirrors whose DNS would break the Linux route plan`() = runTest {
+        val numeric = validConf.replace("engage.cloudflareclient.com", "162.159.195.1")
+        val invalid = numeric.replace("1.1.1.1", "dns.invalid")
+        val excessive = numeric.replace("1.1.1.1", (1..9).joinToString(", ") { "192.0.2.$it" })
+        val transport = FakeTransport(
+            responses = listOf(invalid, excessive, numeric).map { Result.success(it) },
+        )
+        val registration = DesktopWarpAutoConfig(
+            transport = transport,
+            mirrors = (1..3).map { "https://mirror$it.example/api/warp" },
+            concurrency = 1,
+        )
+
+        val registered = registration.register().getOrThrow()
+        val resolved = DesktopWarpRoutePlanFactory.create(registered.profile.config, linux = true, egressOnly = true)
+        assertEquals(3, transport.calls.size)
+        assertEquals(numeric, registered.rawIni)
+        assertEquals("1.1.1.1", resolved.config.dnsServers.first())
+        assertEquals(listOf("162.159.195.1/32"), resolved.routePlan.bypassRoutes)
+        assertTrue(resolved.routePlan.tunnelRoutes.isEmpty())
+    }
+
+    @Test
     fun `registration parses validated full tunnel config and reports progress`() = runTest {
         val transport = FakeTransport(Result.success(validConf))
         val progress = mutableListOf<String>()

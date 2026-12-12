@@ -1,0 +1,182 @@
+package ru.ozero.singboxprocess
+
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.os.Handler
+import io.mockk.every
+import io.mockk.just
+import io.mockk.mockk
+import io.mockk.mockkConstructor
+import io.mockk.runs
+import io.mockk.unmockkConstructor
+import io.mockk.verify
+import io.nekohasekai.libbox.InterfaceUpdateListener
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertNull
+import kotlin.test.assertSame
+import kotlin.test.assertTrue
+
+class DefaultInterfaceMonitorRecoveryTest {
+    private val network = mockk<Network>()
+    private val connectivity = mockk<ConnectivityManager>(relaxed = true)
+    private val listener = mockk<InterfaceUpdateListener>(relaxed = true)
+    private val props = mockk<LinkProperties>()
+    private val callbacks = mutableListOf<ConnectivityManager.NetworkCallback>()
+    private val tasks = mutableListOf<Runnable>()
+
+    @BeforeEach
+    fun setup() {
+        mockkConstructor(Handler::class)
+        mockkConstructor(NetworkRequest.Builder::class)
+        val request = mockk<NetworkRequest>()
+        every { anyConstructed<NetworkRequest.Builder>().addCapability(any()) } answers { self as NetworkRequest.Builder }
+        every { anyConstructed<NetworkRequest.Builder>().build() } returns request
+        every { anyConstructed<Handler>().postDelayed(capture(tasks), 100L) } returns true
+        every { connectivity.requestNetwork(any(), capture(callbacks)) } just runs
+        every { connectivity.activeNetwork } returns network
+        every { connectivity.allNetworks } returns arrayOf(network)
+        val caps = mockk<NetworkCapabilities>()
+        every { caps.hasTransport(any()) } returns false
+        every { caps.hasCapability(any()) } returns true
+        every { connectivity.getNetworkCapabilities(network) } returns caps
+        every { connectivity.getLinkProperties(network) } returns props
+        every { props.interfaceName } returns null
+    }
+
+    @AfterEach
+    fun release() {
+        unmockkConstructor(Handler::class)
+        unmockkConstructor(NetworkRequest.Builder::class)
+    }
+
+    @Test
+    fun `temporary Java interface lookup failure retries an unvalidated but eligible network`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        val capabilities = mockk<NetworkCapabilities>()
+        every { capabilities.hasTransport(any()) } returns false
+        every { capabilities.hasCapability(any()) } returns true
+        every { capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) } returns false
+        every { connectivity.getNetworkCapabilities(network) } returns capabilities
+        every { props.interfaceName } returns physical.name
+        io.mockk.mockkStatic(java.net.NetworkInterface::class) {
+            every { java.net.NetworkInterface.getByName(physical.name) } throws
+                java.net.SocketException("interface not ready") andThen physical
+            monitor.start(listener)
+            verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+            tasks.single().run()
+            verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+            monitor.close(listener)
+        }
+    }
+
+    @Test
+    fun `a failed second registration and an unrelated loss preserve the active listener`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        monitor.start(listener)
+        val other = mockk<InterfaceUpdateListener>(relaxed = true)
+        every { anyConstructed<NetworkRequest.Builder>().build() } throws IllegalStateException("unavailable")
+        assertFailsWith<IllegalStateException> { monitor.start(other) }
+        every { connectivity.activeNetwork } returns null
+        every { connectivity.allNetworks } returns emptyArray()
+        callbacks.single().onLost(mockk<Network>())
+        assertSame(network, monitor.currentPhysicalNetwork())
+        verify(exactly = 2) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+        verify(exactly = 0) { other.updateDefaultInterface(any(), any(), any(), any()) }
+        monitor.close(listener)
+        assertNull(monitor.currentPhysicalNetwork())
+    }
+
+    @Test
+    fun `capability loss between selection and publication defaults to metered and congested`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        every { connectivity.allNetworks } returns emptyArray()
+        val caps = connectivity.getNetworkCapabilities(network)
+        every { connectivity.getNetworkCapabilities(network) } returns caps andThenThrows SecurityException("lost")
+        monitor.start(listener)
+        verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, true, true) }
+        assertNull(monitor.currentPhysicalNetwork())
+        monitor.close(listener)
+    }
+
+    @Test
+    fun `temporary link access denial schedules a retry that publishes the restored link`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        val physical = java.net.NetworkInterface.getNetworkInterfaces().nextElement()
+        every { props.interfaceName } returns physical.name
+        every { connectivity.getLinkProperties(network) } throws SecurityException("lost") andThen props
+        monitor.start(listener)
+        tasks.single().run()
+        verify(exactly = 1) { listener.updateDefaultInterface(physical.name, physical.index, false, false) }
+        assertSame(network, monitor.currentPhysicalNetwork())
+        monitor.close(listener)
+    }
+
+    @Test
+    fun `missing link metadata retries exactly nine times before publishing no interface`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        monitor.start(listener)
+
+        repeat(9) {
+            assertEquals(1, tasks.size)
+            verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+            tasks.removeAt(0).run()
+        }
+
+        assertTrue(tasks.isEmpty())
+        verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
+        monitor.close(listener)
+    }
+
+    @Test
+    fun `delayed retry belongs to the registration that scheduled it`() {
+        val monitor = DefaultInterfaceMonitor(connectivity)
+        monitor.start(listener)
+        val stale = tasks.removeAt(0)
+        monitor.start(listener)
+        every { connectivity.getNetworkCapabilities(network) } returns null
+
+        stale.run()
+        verify(exactly = 0) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+        tasks.single().run()
+
+        verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
+        assertEquals(2, callbacks.size)
+        every { connectivity.unregisterNetworkCallback(callbacks.last()) } throws IllegalStateException("already lost")
+        monitor.close(listener)
+        callbacks.last().onLost(network)
+        verify(exactly = 1) { listener.updateDefaultInterface(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `request construction failure removes registration and permits retry`() {
+        val failure = IllegalStateException("invalid request")
+        every { anyConstructed<NetworkRequest.Builder>().build() } throws failure
+        val monitor = DefaultInterfaceMonitor(connectivity)
+
+        val thrown = assertFailsWith<IllegalStateException> { monitor.start(listener) }
+
+        assertSame(failure, thrown.cause)
+        assertTrue(callbacks.isEmpty())
+        val request = mockk<NetworkRequest>()
+        every { anyConstructed<NetworkRequest.Builder>().build() } returns request
+        every { connectivity.activeNetwork } throws SecurityException("unavailable")
+        every { connectivity.allNetworks } throws SecurityException("denied")
+        monitor.start(listener)
+        assertNull(monitor.currentPhysicalNetwork())
+        verify(exactly = 1) { listener.updateDefaultInterface("", -1, false, false) }
+        monitor.close(listener)
+        verify(exactly = 1) { connectivity.unregisterNetworkCallback(any<ConnectivityManager.NetworkCallback>()) }
+    }
+}

@@ -60,7 +60,10 @@ class MasterDnsServiceRecoveryTest {
         expectFailure(runtime.copy(socksPort = 2081, resolvers = emptyList()), "masterdns_binary_missing")
 
         val lines = files.resolve("masterdns/client_config.toml").readLines()
-        assertEquals(listOf("LISTEN_IP = \"127.0.0.1\"", "LISTEN_PORT = 2081"), lines.filter { it.startsWith("LISTEN_") })
+        assertEquals(
+            listOf("LISTEN_IP = \"127.0.0.1\"", "LISTEN_PORT = 2081"),
+            lines.filter { it.startsWith("LISTEN_") }
+        )
         assertTrue(files.resolve("masterdns/client_resolvers.txt").readText().isEmpty())
     }
 

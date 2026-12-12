@@ -91,7 +91,9 @@ class StrategyConfigurationComposeTest : StrategyScreenFixture() {
         tag(fields[1]).performTextReplacement("8")
         click("settings_save_btn")
         verify(exactly = 1) {
-            model.onSettingsChange(StrategyTestSettings(evolutionMode = false, requestsPerDomain = 9, concurrentLimit = 8))
+            model.onSettingsChange(
+                StrategyTestSettings(evolutionMode = false, requestsPerDomain = 9, concurrentLimit = 8)
+            )
         }
     }
 

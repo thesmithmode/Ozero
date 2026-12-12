@@ -551,4 +551,79 @@ class SingboxProfileSettingsScreenTest {
         click("Обновить", index = 0)
         assertTrue("refresh:error-0" in events, events.toString())
     }
+
+    @Test
+    fun `mixed import removes stale choices on failure and recovers after correction`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val update = render(Model(snapshot = stopped), events)
+        val link = "trojan://p@edge.example:443#Primary"
+        val unsupported = "vless://00000000-0000-4000-8000-000000000000@other.example:443?" +
+            "encryption=none&security=tls&sni=other.example&type=splithttp#Other"
+        fun parse(text: String) {
+            onNode(hasSetTextAction() and hasText("Ссылки серверов")).performTextReplacement(text)
+            click("Разобрать ссылки")
+        }
+
+        parse("$link\n$unsupported")
+        onNodeWithText("Primary").assertExists()
+        onNodeWithText("Пропущено серверов, не поддерживаемых desktop-версией sing-box: 1.").assertExists()
+        onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
+        update(Model(snapshot = stopped, anotherSession = true))
+        onNodeWithText("Выбрать").assertIsNotEnabled()
+        update(Model(snapshot = stopped))
+        parse(unsupported)
+        onNodeWithText("Не найдены серверы, поддерживаемые desktop-версией sing-box.").assertExists()
+        onNodeWithText("Пропущено серверов", substring = true).assertDoesNotExist()
+        onNodeWithText("Primary").assertDoesNotExist()
+        onNodeWithText("Выбрать").assertDoesNotExist()
+        parse(link)
+        onNodeWithText("Не найдены серверы", substring = true).assertDoesNotExist()
+        click("Выбрать")
+        onNodeWithText("Primary").assertDoesNotExist()
+        assertTrue(events.single().startsWith("imported:"))
+    }
+
+    @Test
+    fun `saved selection and cancelled export keep profile and subscription form intact`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val profile = SingboxDesktopProfile.parse(profileJson("saved.example"))
+        render(Model(profile = profile, profileId = "saved", savedProfileId = "saved", snapshot = stopped), events)
+        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        onNode(hasSetTextAction() and hasText("Название")).performTextReplacement(" Personal ")
+        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement("   ")
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        click("Экспортировать JSON-профиль")
+        onNodeWithText("JSON-файл содержит адреса серверов", substring = true).assertExists()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        onNodeWithText("Выбрать файл").assertDoesNotExist()
+        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        assertTrue(events.isEmpty())
+        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(" https://sub.example/feed ")
+        click("Добавить подписку")
+        assertEquals(listOf("add:Personal:https://sub.example/feed"), events)
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `remove confirmation follows store availability and a disappearing subscription`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val source = group("one", "Personal", 0, errorCode = "tls_certificate", insecure = true)
+        val model = Model(snapshot = stopped, subscriptions = listOf(source))
+        val update = render(model, events)
+        onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
+        click("Удалить")
+        onNodeWithText("Удалить подписку?").assertExists()
+        update(model.copy(storeAvailable = false))
+        onAllNodesWithText("Удалить")[1].assertIsNotEnabled()
+        update(model.copy(subscriptions = emptyList()))
+        onNodeWithText("Источник больше не доступен.").assertExists()
+        onNodeWithText("Удалить").assertIsNotEnabled()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        update(model)
+        onNodeWithText("Удалить подписку?").assertDoesNotExist()
+        onNodeWithText("Удалить").assertIsEnabled()
+        assertTrue(events.isEmpty())
+    }
 }

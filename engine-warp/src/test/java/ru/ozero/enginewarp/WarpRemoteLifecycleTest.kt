@@ -179,12 +179,15 @@ class WarpRemoteLifecycleTest {
         runtime.close()
         assertEquals("disconnected", runtime.version())
     }
+
     @Test
     @Config(sdk = [24])
     fun legacyServiceStartAndRepeatedCloseUseOnlyOneBinding() {
         assertEquals(0, start())
         verify(exactly = 1) {
-            context.startService(match { it.component == component && it.action == WarpEngineServiceActions.START_SESSION })
+            context.startService(
+                match { it.component == component && it.action == WarpEngineServiceActions.START_SESSION },
+            )
         }
         runtime.close()
         runtime.close()
@@ -244,7 +247,6 @@ class WarpRemoteLifecycleTest {
         assertEquals(1, connections.size)
         runtime.close()
     }
-
 
     @Test
     fun silentBindingTimesOutAndRetryOwnsOnlyTheFreshConnection() {

@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"go/ast"
@@ -216,9 +217,15 @@ func measure(path string) (coverage, error) {
 	cmd.Env = append(os.Environ(), "GOWORK=off", "GO111MODULE=on")
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
-	if err := cmd.Run(); err != nil {
-		return empty, err
-	}
+	// The recorder flushes each probe before returning, even when a test
+	// subsequently fails. Keep those hits for diagnosis only.
+	testErr := cmd.Run()
+	hits, err := readHits(dir, report)
+	return hits, errors.Join(testErr, err)
+}
+
+func readHits(dir string, report coverage) (coverage, error) {
+	var empty coverage
 	entries, err := os.ReadDir(dir)
 	if err != nil {
 		return empty, err
@@ -232,7 +239,10 @@ func measure(path string) (coverage, error) {
 		if err != nil {
 			return empty, err
 		}
-		for _, key := range strings.Fields(string(data)) {
+		if len(data) == 0 || data[len(data)-1] != '\n' {
+			return empty, fmt.Errorf("truncated probe log %s", entry.Name())
+		}
+		for _, key := range strings.Split(string(data[:len(data)-1]), "\n") {
 			target := report.Lines
 			if strings.Contains(key, ":") {
 				target = report.Branches
@@ -245,21 +255,48 @@ func measure(path string) (coverage, error) {
 		}
 	}
 	if !found {
-		return empty, fmt.Errorf("no hits for %s", path)
+		return empty, fmt.Errorf("no hits for %s", report.Path)
 	}
 	return report, nil
 }
 
+type measurementReport struct {
+	Complete     bool              `json:"complete"`
+	Files        []coverage        `json:"files"`
+	PartialFiles []coverage        `json:"partial_files,omitempty"`
+	Failures     map[string]string `json:"failures,omitempty"`
+}
+
 func run(out string) error {
-	var files []coverage
-	for _, path := range []string{hook, underlay} {
+	return collect(out, []string{hook, underlay})
+}
+
+func collect(out string, targets []string) error {
+	report := measurementReport{Files: []coverage{}, Failures: make(map[string]string)}
+	var failures []error
+	for _, path := range targets {
 		result, err := measure(path)
 		if err != nil {
-			return fmt.Errorf("%s: %w", path, err)
+			failures = append(failures, fmt.Errorf("%s: %w", path, err))
+			report.Failures[path] = err.Error()
 		}
-		files = append(files, result)
+		if result.Path != "" {
+			report.Files = append(report.Files, result)
+		}
 	}
-	data, err := json.MarshalIndent(map[string][]coverage{"files": files}, "", "  ")
+	report.Complete = len(failures) == 0
+	if !report.Complete {
+		// Even readers unaware of "complete" must reject partial data.
+		report.PartialFiles, report.Files = report.Files, []coverage{}
+	}
+	if err := writeReport(out, report); err != nil {
+		failures = append(failures, fmt.Errorf("write coverage report: %w", err))
+	}
+	return errors.Join(failures...)
+}
+
+func writeReport(out string, report measurementReport) error {
+	data, err := json.MarshalIndent(report, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -184,7 +184,12 @@ class StrategyScanComposeTest : StrategyScreenFixture() {
         compose.onNodeWithText("active candidate").assertIsDisplayed()
         assertProgress(0f)
         update {
-            evolution.value = evaluating.copy(generation = 5, stagnationCount = 2, evaluatingIndex = 3, evaluatingTotal = 4)
+            evolution.value = evaluating.copy(
+                generation = 5,
+                stagnationCount = 2,
+                evaluatingIndex = 3,
+                evaluatingTotal = 4
+            )
         }
         text(R.string.evolution_phase_generation_fmt, 5, 12).assertIsDisplayed()
         text(R.string.evolution_stagnating).assertIsDisplayed()

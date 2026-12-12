@@ -2,6 +2,23 @@
 #include "censorship_strategy.h"
 #include "wrappers/utils/utils.h"
 
+extern "C" std::chrono::steady_clock::time_point __real__ZNSt6chrono3_V212steady_clock3nowEv();
+extern "C" std::chrono::steady_clock::time_point __wrap__ZNSt6chrono3_V212steady_clock3nowEv() {
+  return __real__ZNSt6chrono3_V212steady_clock3nowEv() +
+      fptn::protocol::connection::strategies::offset;
+}
+
+// Limit the allocation fault to the reconnect worker between address
+// validation and Start. The JNI caller and error handling remain usable.
+extern "C" void* __real__Znwm(std::size_t);
+extern "C" void* __wrap__Znwm(std::size_t size) {
+  if (fixture::allocations_left >= 0 && fixture::allocations_left-- == 0) {
+    fixture::allocation_failed = true;
+    throw std::bad_alloc();
+  }
+  return __real__Znwm(size);
+}
+
 #define HTTP(method) Java_ru_ozero_enginefptn_FptnNativeHttpsClient_native##method
 #define SNI(method) Java_ru_ozero_enginefptn_FptnNativeSniChecker_native##method
 #define WS(method) Java_ru_ozero_enginefptn_FptnNativeWebSocket_native##method
@@ -110,6 +127,12 @@ void testSni() {
   auto handle = SNI(Create)(&env, nullptr, &host, 8443, &fingerprint, &mode);
   assert(handle && api::endpoint.strategy == Mode::kTlsObfuscator);
   auto check = [&] { return SNI(CheckSni)(&env, nullptr, handle, &name); };
+  api::fail_constructor = true;
+  assert(!check() && !env.borrowed);
+  api::fail_constructor = false;
+  api::fail_handshake = true;
+  assert(!check() && !env.borrowed);
+  api::fail_handshake = false;
   api::handshake = false;
   auto before = api::downloads;
   assert(!check() && api::downloads == before);
@@ -125,6 +148,7 @@ void testSni() {
   assert(!check());
   SNI(Destroy)(&env, nullptr, handle);
   SNI(Destroy)(&env, nullptr, 0);
+  api::throw_download = false;
 }
 
 jlong socketHandle(std::string strategy, jstring address = &host) {
@@ -301,6 +325,77 @@ void testFactoryFailures() {
   transport::fail_factory = false;
 }
 
+void testConfigAllocationRecovery() {
+  const auto originalName = name.text;
+  const auto originalFingerprint = fingerprint.text;
+  name.text = "long-name-for-config.example.invalid";
+  fingerprint.text = "0123456789abcdef0123456789abcdef";
+  for (int position = 0; position < 32; ++position) {
+    fixture::fail_config_allocation = position;
+    fixture::allocation_failed = false;
+    transport::attempts = 0;
+    auto handle = socketHandle("");
+    assert(transport::started.try_acquire_for(3s));
+    // The failed construction is retried and only a complete client starts.
+    assert(transport::attempts == 1 && WS(IsStarted)(&env, nullptr, handle));
+    assert(transport::config.common.sni == name.text);
+    assert(transport::config.common.md5_fingerprint == fingerprint.text);
+    WS(Destroy)(&env, nullptr, handle);
+    assert(!env.weak && !env.borrowed && !env.failed.try_acquire());
+    if (!fixture::allocation_failed) {
+      assert(position >= 2);
+      name.text = originalName;
+      fingerprint.text = originalFingerprint;
+      return;
+    }
+  }
+  assert(false && "config never completed without an allocation fault");
+}
+
+void testReconnectWindow() {
+  transport::attempts = 0;
+  transport::expire_window = true;
+  auto handle = socketHandle("");
+  // The first failure is outside the window. A fresh budget permits the
+  // second failure and one more attempt, which connects.
+  assert(transport::started.try_acquire_for(3s));
+  assert(transport::attempts == 3 && WS(IsStarted)(&env, nullptr, handle));
+  assert(WS(Stop)(&env, nullptr, handle));
+  WS(Destroy)(&env, nullptr, handle);
+  transport::expire_window = false;
+  assert(!env.weak && !env.failed.try_acquire());
+
+  transport::null_factory = true;
+  handle = socketHandle("");
+  assert(env.failed.try_acquire_for(3s));
+  assert(transport::attempts == 3);
+  assert(!WS(IsStarted)(&env, nullptr, handle));
+  WS(Destroy)(&env, nullptr, handle);
+  transport::null_factory = false;
+}
+
+void testFailureDeliveryUnavailable() {
+  transport::retry = true;
+  for (std::string fault : {"vm", "class", "onFailureImpl"}) {
+    std::promise<void> exited;
+    auto done = exited.get_future();
+    transport::worker_exited = &exited;
+    transport::attempts = 0;
+    env.fail = fault;
+    if (fault == "vm") vm.status = -1;
+    auto handle = socketHandle("");
+    assert(done.wait_for(3s) == std::future_status::ready);
+    assert(!env.failed.try_acquire() && transport::attempts == 2);
+    assert(!WS(IsStarted)(&env, nullptr, handle));
+    vm.status = JNI_OK;
+    env.fail.clear();
+    WS(Destroy)(&env, nullptr, handle);
+    transport::worker_exited = nullptr;
+    assert(!env.weak && !env.locals && !env.pending);
+  }
+  transport::retry = false;
+}
+
 void testFailures() {
   Object invalid{"invalid"};
   auto handle = socketHandle("", &invalid);
@@ -329,6 +424,9 @@ int main() {
   testUnavailableCallbacks();
   testRestartAndPendingSend();
   testFactoryFailures();
+  testConfigAllocationRecovery();
+  testReconnectWindow();
+  testFailureDeliveryUnavailable();
   testFailures();
   assert(fptn::logger::initializations == 1);
   assert(!env.locals && !env.globals && !env.weak && !env.borrowed && !env.pending);

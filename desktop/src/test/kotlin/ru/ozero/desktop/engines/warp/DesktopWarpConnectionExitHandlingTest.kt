@@ -5,10 +5,55 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopWarpConnectionExitHandlingTest {
+    @Test
+    fun `helper exit before publication retains cleanup without restarting traffic sampling`() {
+        val session = RecordingSession()
+        val failure = IllegalStateException("helper exited after READY")
+        val exit = CompletableFuture.failedFuture<Int>(failure)
+        DesktopWarpConnection().use { connection ->
+            connection.startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = session,
+                    interfaceName = "ozero-test",
+                    peerHandshakeConfirmed = true,
+                    onExit = exit,
+                )
+            }
+
+            val attempt = connection.connect(profile(), "Primary").get(5, TimeUnit.SECONDS)
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
+            val task = DesktopWarpConnection::class.java.getDeclaredField("trafficTask").apply { isAccessible = true }
+            assertNull(task.get(connection))
+            assertEquals(failure, snapshot.diagnosticFailure)
+            assertFalse(snapshot.operationPending)
+            assertFalse(snapshot.peerHandshakeConfirmed)
+            assertFalse(connection.markVerified())
+            assertTrue(snapshot.sessionPresent)
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.NotStarted,
+                connection.connect(profile(), "Retry").get(1, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
+            assertEquals(1, session.closeCalls.get())
+
+            connection.startupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(session = RecordingSession())
+            }
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Retry").get(5, TimeUnit.SECONDS),
+            )
+        }
+    }
+
     @Test
     fun `zero exit is still unexpected and retains the session until disconnect`() {
         val exit = CompletableFuture<Int>()

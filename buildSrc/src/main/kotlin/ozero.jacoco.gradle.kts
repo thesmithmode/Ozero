@@ -46,6 +46,32 @@ val excludedClasses = listOf(
 )
 
 if (isAndroid) {
+    val compiledRoots = listOf(
+        layout.buildDirectory.dir("intermediates/javac/debug/compileDebugJavaWithJavac/classes"),
+        layout.buildDirectory.dir("tmp/kotlin-classes/debug"),
+    )
+    val transformedRoot = layout.buildDirectory.dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
+    // Hilt rewrites entry points before unit tests. Only substitute files from the original production set.
+    val compiledClasses = files(compiledRoots).asFileTree.matching {
+        exclude { !it.isDirectory && transformedRoot.get().file(it.path).asFile.isFile }
+    }
+    val transformedClasses = files(transformedRoot).asFileTree.matching {
+        exclude { entry -> !entry.isDirectory && compiledRoots.none { it.get().file(entry.path).asFile.isFile } }
+    }
+    val androidMainClassDirectories = files(compiledClasses, transformedClasses).asFileTree.matching {
+        exclude(excludedClasses)
+    }
+
+    val androidProjectPath = project.path
+
+    fun requireAndroidMainClasses() {
+        val classFiles = androidMainClassDirectories.matching { include("**/*.class") }.files
+        check(classFiles.isNotEmpty()) {
+            "JaCoCo found no debug main class files in ${androidMainClassDirectories.files}; " +
+                "refusing to report or verify empty coverage for $androidProjectPath"
+        }
+    }
+
     tasks.withType<Test>().configureEach {
         extensions.configure<JacocoTaskExtension> {
             isIncludeNoLocationClasses = true
@@ -53,7 +79,7 @@ if (isAndroid) {
         }
     }
 
-    val thresholds = coverageThresholdsFor(project.path)
+    val thresholds = coverageThresholdsFor(androidProjectPath)
     tasks.register<JacocoReport>("jacocoTestReport") {
         group = "verification"
         description = "Generate JaCoCo code coverage report"
@@ -63,12 +89,10 @@ if (isAndroid) {
         sourceDirectories.setFrom(
             layout.projectDirectory.files("src/main/java", "src/main/kotlin")
         )
-        classDirectories.setFrom(
-            layout.buildDirectory
-                .dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
-                .map { it.asFileTree.matching { exclude(excludedClasses) } }
-        )
+        classDirectories.setFrom(androidMainClassDirectories)
         executionData.setFrom(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+
+        doFirst { requireAndroidMainClasses() }
 
         reports {
             html.required.set(true)
@@ -85,12 +109,10 @@ if (isAndroid) {
         sourceDirectories.setFrom(
             layout.projectDirectory.files("src/main/java", "src/main/kotlin")
         )
-        classDirectories.setFrom(
-            layout.buildDirectory
-                .dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs")
-                .map { it.asFileTree.matching { exclude(excludedClasses) } }
-        )
+        classDirectories.setFrom(androidMainClassDirectories)
         executionData.setFrom(layout.buildDirectory.file("jacoco/testDebugUnitTest.exec"))
+
+        doFirst { requireAndroidMainClasses() }
 
         violationRules {
             rule {

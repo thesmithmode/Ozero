@@ -20,6 +20,9 @@ import kotlinx.coroutines.test.runTest
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Test
 import ru.ozero.enginesingbox.ISingboxEngineProcess
+import ru.ozero.enginescore.VpnSocketProtector
+import ru.ozero.enginescore.VpnSocketProtectorHolder
+import ru.ozero.enginesingbox.ISingboxProtector
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -394,6 +397,101 @@ class OperaTunBridgeImplTest {
             assertFalse(bridge.isRunning())
         } finally {
             unmockkStatic(ParcelFileDescriptor::class)
+        }
+    }
+
+    @Test
+    fun `early disconnect binding death and dead binder unbind without duplicating descriptors`() = runTest {
+        val f = Fixture()
+        val bridge = OperaTunBridgeImpl(f.context)
+        val callbacks = listOf<(ServiceConnection) -> Unit>(
+            { it.onServiceDisconnected(f.name) },
+            { it.onBindingDied(f.name) },
+            { it.onServiceConnected(f.name, f.binder) },
+        )
+        every { f.binder.isBinderAlive } returns false
+        every { f.context.unbindService(any()) } throws IllegalArgumentException("already unbound")
+        for (callback in callbacks) {
+            every { f.context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+                callback(secondArg())
+                true
+            }
+            assertFalse(bridge.start(42, "{}"))
+            assertFalse(bridge.isRunning())
+        }
+        verify(exactly = 3) { f.context.unbindService(any()) }
+        verify(exactly = 0) { f.remote.startWithConfig(any(), any(), any(), any()) }
+    }
+
+    @Test
+    fun `native start exception cleans up abandoned owner even when stop also fails`() = runBlocking {
+        val f = Fixture()
+        val owner = slot<Long>()
+        every { f.remote.startWithConfig(capture(owner), any(), any(), any()) } throws IllegalStateException("start")
+        every { f.remote.stopAndWait(any(), any()) } throws IllegalStateException("stop")
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(42) } returns f.fd
+            val bridge = OperaTunBridgeImpl(f.context)
+            assertFalse(bridge.start(42, "{}"))
+            assertFalse(bridge.isRunning())
+            verify(exactly = 1) { f.fd.close() }
+            verify(exactly = 1) { f.remote.stopAndWait(owner.captured, 3000L) }
+            verify(exactly = 1) { f.context.unbindService(any()) }
+        }
+    }
+
+    @Test
+    fun `protector closes transferred socket and negative stop acknowledgment still releases binding`() = runBlocking {
+        val f = Fixture()
+        val callback = slot<ISingboxProtector>()
+        every { f.remote.startWithConfig(any(), f.fd, "{}", capture(callback)) } returns Unit
+        every { f.remote.stopAndWait(any(), any()) } returns false
+        val socket = mockk<ParcelFileDescriptor>(relaxUnitFun = true)
+        every { socket.fd } returns 55
+        val protector = VpnSocketProtector { it == 55 }
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(42) } returns f.fd
+            val bridge = OperaTunBridgeImpl(f.context)
+            VpnSocketProtectorHolder.bind(protector)
+            try {
+                assertTrue(bridge.start(42, "{}"))
+                assertTrue(callback.captured.protect(socket))
+                verify(exactly = 1) { socket.close() }
+            } finally {
+                VpnSocketProtectorHolder.unbind(protector)
+                bridge.stop()
+            }
+            assertFalse(bridge.isRunning())
+            verify(exactly = 1) { f.context.unbindService(any()) }
+        }
+    }
+
+    @Test
+    fun `replacement waits for old owner when stop RPC is blocked`() = runBlocking {
+        val f = Fixture()
+        val release = CountDownLatch(1)
+        val finished = CompletableDeferred<Unit>()
+        every { f.remote.stopAndWait(any(), any()) } answers {
+            try {
+                release.await(10, TimeUnit.SECONDS)
+            } finally {
+                finished.complete(Unit)
+            }
+        }
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(42) } returns f.fd
+            val bridge = OperaTunBridgeImpl(f.context, stopRpcTimeoutMs = 100)
+            try {
+                assertTrue(bridge.start(42, "{}"))
+                assertFalse(bridge.start(43, "replacement"))
+                assertFalse(bridge.isRunning())
+            } finally {
+                release.countDown()
+                withTimeout(5000L) { finished.await() }
+                bridge.stop()
+            }
+            verify(exactly = 1) { f.context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) }
+            verify(exactly = 1) { f.context.unbindService(any()) }
         }
     }
 }

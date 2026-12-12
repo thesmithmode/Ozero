@@ -299,4 +299,36 @@ class UrnetworkLocalRecoveryTest {
         }
         assertEquals(listOf("tunnel"), events)
     }
+
+    @Test
+    fun `chosen location alone cannot start traffic until a provider is connected`() = withSdk {
+        val states = ArrayDeque(listOf("DESTINATION_SET", "CONNECTING", "CONNECTED"))
+        val observed = mutableListOf<String>()
+        auth.connectionStatus = {
+            val status = states.removeFirstOrNull() ?: "CONNECTED"
+            assertTrue(sent.isEmpty(), "packet sent before provider confirmation")
+            observed += status
+            status
+        }
+        val packet = byteArrayOf(0x45, 0, 0, 20)
+        outbound.add(packet)
+        start().use { session ->
+            assertTrue(session.isReady())
+            assertEquals(listOf("DESTINATION_SET", "CONNECTING", "CONNECTED"), observed.take(3))
+            assertArrayEquals(UrnetworkPacketBatchCodec.encode(listOf(packet)), sent.poll(3, TimeUnit.SECONDS))
+        }
+        assertEquals(listOf("tunnel", "route"), events)
+    }
+
+    @Test
+    fun `failed provider selection releases native handles before a fresh retry`() = withSdk {
+        auth.connectionStatus = { "CONNECT_FAILED" }
+        val error = assertThrows(IllegalStateException::class.java) { start().close() }
+        assertTrue(error.message.orEmpty().contains("provider"))
+        assertEquals(listOf(3L, 6L, 5L, 4L, 2L, 1L), auth.released)
+        assertEquals(listOf("tunnel"), events)
+        auth.connectionStatus = { "CONNECTED" }
+        start().use { assertTrue(it.isReady()) }
+        assertEquals(listOf("tunnel", "tunnel", "route"), events)
+    }
 }

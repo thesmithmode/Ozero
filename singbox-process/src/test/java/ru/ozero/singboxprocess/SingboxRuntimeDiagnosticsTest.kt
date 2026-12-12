@@ -17,6 +17,48 @@ class SingboxRuntimeDiagnosticsTest {
     }
 
     @Test
+    fun `native messages distinguish a failed operation from an informational keyword`() {
+        val expected = mapOf(
+            "resolve failed" to NativeFailureCategory.DNS,
+            "reality timed out" to NativeFailureCategory.TIMEOUT,
+            "certificate rejected" to NativeFailureCategory.TLS,
+            "tls dial error" to NativeFailureCategory.CONNECT,
+            "socket reset" to NativeFailureCategory.REMOTE_CLOSED,
+            "connection closed" to NativeFailureCategory.REMOTE_CLOSED,
+            "broken pipe" to NativeFailureCategory.REMOTE_CLOSED,
+            "refused" to NativeFailureCategory.CONNECT,
+            "dial failed" to NativeFailureCategory.CONNECT,
+            "no route" to NativeFailureCategory.CONNECT,
+            "route unavailable" to NativeFailureCategory.CONNECT,
+            "request failed" to null,
+            "tls handshake complete" to null,
+        )
+        expected.forEach { (message, category) -> assertEquals(category, nativeFailureCategory(message), message) }
+        for (keyword in listOf("ERROR", "TLS", "Reality", "certificate", "handshake", "DNS", "dial")) {
+            assertTrue(keyword.shouldPromoteSingboxMessage(), keyword)
+        }
+        assertEquals("tls-certificate", nativeLogCategory("tls handshake"))
+        assertEquals("remote-closed", nativeLogCategory("reality socket reset"))
+        assertEquals("connect", nativeLogCategory("request refused"))
+        assertEquals("route", nativeLogCategory("route unavailable"))
+    }
+
+    @Test
+    fun `diagnostic collector ignores unclassified messages and deduplicates normalized tags`() {
+        val emitted = mutableListOf<String>()
+        val diagnostics = NativeFailureDiagnostics(emitted::add)
+        diagnostics.recordNative("outbound=EDGE listener started")
+        diagnostics.recordNative("outbound=EDGE operation failed")
+        assertTrue(emitted.isEmpty())
+        diagnostics.recordNative("outbound=EDGE route failed " + "x".repeat(500))
+        diagnostics.recordNative("OUTBOUND edge dial refused")
+        assertEquals(1, emitted.size)
+        assertContains(emitted.single(), "outbound=edge category=CONNECT")
+        assertEquals(320, emitted.single().substringAfter("message=").length)
+        assertEquals("begin <redacted-json> end {partial", redactSingboxMessage("begin {} end {partial"))
+    }
+
+    @Test
     fun `missing ConnectivityManager fails with process specific error`() {
         val context = mockk<Context>()
         every { context.getSystemService(ConnectivityManager::class.java) } returns null

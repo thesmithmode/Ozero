@@ -113,7 +113,12 @@ class WarpProfilesComposeTest {
         verify { model.onDeleteSlot(reserve.id) }
         verify(exactly = 0) { model.onDeleteSlot(primary.id) }
 
-        update(configured.copy(slots = listOf(primary.copy(isActive = false), reserve.copy(isActive = true)), activeSlotId = reserve.id))
+        update(
+            configured.copy(
+                slots = listOf(primary.copy(isActive = false), reserve.copy(isActive = true)),
+                activeSlotId = reserve.id
+            )
+        )
         compose.onNodeWithText(primary.name).assertIsNotSelected()
         compose.onNodeWithText(reserve.name).assertIsSelected()
         update(configured.copy(slots = listOf(primary)))
@@ -131,7 +136,13 @@ class WarpProfilesComposeTest {
         tag("warp_generate_button").performClick()
         verify(exactly = 1) { model.onGenerate() }
 
-        update(WarpSettingsUiState(isRegistering = true, errorMessage = "hidden", errorMessageRes = R.string.warp_import_error))
+        update(
+            WarpSettingsUiState(
+                isRegistering = true,
+                errorMessage = "hidden",
+                errorMessageRes = R.string.warp_import_error
+            )
+        )
         text(R.string.warp_import_error).assertIsDisplayed()
         compose.onNodeWithText("hidden").assertDoesNotExist()
         text(R.string.warp_registering).assertIsDisplayed()
@@ -372,7 +383,8 @@ class WarpProfilesComposeTest {
     private fun select(id: String, radio: Boolean) {
         val row = tag(id).performScrollTo()
         if (radio) {
-            compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag(id))).performSemanticsAction(SemanticsActions.OnClick)
+            compose.onNode(hasClickAction() and hasAnyAncestor(hasTestTag(id)))
+                .performSemanticsAction(SemanticsActions.OnClick)
         } else {
             row.performSemanticsAction(SemanticsActions.OnClick)
         }

@@ -4321,9 +4321,9 @@ def apply_warp_dns(interface_name, dns_servers):
     run_resolvectl(["default-route", interface_name, "yes"])
 
 
-def apply_warp_routes(state, plan):
+def apply_warp_routes(state, plan, cancel_event=None):
     for operation in planned_route_operations(plan):
-        if STOP_REQUESTED:
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
@@ -4512,6 +4512,10 @@ def verify_warp_handshake(interface_name, process, cancel_event=None):
 
 
 def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
+    def check_cancelled():
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP startup was cancelled")
+
     if os.path.lexists(state_path(lease_id)):
         raise HelperError("A WARP lease with this ID already exists")
     for active_id in lease_files():
@@ -4548,8 +4552,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     tun_descriptor = None
     listener = None
     try:
-        if cancel_event is not None and cancel_event.is_set():
-            raise HelperError("WARP startup was cancelled")
+        check_cancelled()
         tun_descriptor = create_warp_tun(interface_name)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(socket_path)
@@ -4559,11 +4562,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         listener.listen(8)
         os.set_inheritable(tun_descriptor, True)
         process, start_ticks = start_warp_process(uid, gid, interface_name, tun_descriptor, listener)
-        if cancel_event is not None and cancel_event.is_set():
-            raise HelperError("WARP startup was cancelled")
+        # Cleanup needs both identifiers even when Stop raced process creation.
         state["pid"] = process.pid
         state["startTicks"] = start_ticks
         write_state(state)
+        check_cancelled()
         os.close(tun_descriptor)
         tun_descriptor = None
         listener.close()
@@ -4576,13 +4579,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         for address in plan["addresses"]:
             run_ip(["address", "add", address, "dev", interface_name])
         run_ip(["link", "set", "dev", interface_name, "up"])
-        if cancel_event is not None and cancel_event.is_set():
-            raise HelperError("WARP startup was cancelled")
+        check_cancelled()
         if not active_interface(interface_name):
             raise HelperError("The AmneziaWG tunnel interface did not become ready")
         def record_handoff(connection):
-            if cancel_event is not None and cancel_event.is_set():
-                raise HelperError("WARP startup was cancelled")
+            check_cancelled()
             state["handoffConnections"].append(connection)
             state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
             write_state(state)
@@ -4593,15 +4594,16 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             on_handoff=record_handoff,
         )
 
-        if cancel_event is not None and cancel_event.is_set():
-            raise HelperError("WARP startup was cancelled")
-        apply_warp_routes(state, plan)
+        check_cancelled()
+        apply_warp_routes(state, plan, cancel_event)
+        check_cancelled()
 
         if not plan["egressOnly"]:
             state["dnsApplied"] = True
             write_state(state)
             apply_warp_dns(interface_name, state["dnsServers"])
         verify_warp_handshake(interface_name, process, cancel_event)
+        check_cancelled()
         state["phase"] = "active"
         write_state(state)
         return process, start_ticks

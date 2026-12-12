@@ -177,6 +177,7 @@ class WarpEngineFailureRecoveryTest {
         coVerify(exactly = 2) { bridge.detachTun() }
         verify(exactly = 0) { bridge.forceTerminate() }
     }
+
     @Test
     fun unknownIniSectionsTriggerRestartButCommentsAndKnownFieldWhitespaceDoNot() {
         val raw = """
@@ -216,12 +217,18 @@ class WarpEngineFailureRecoveryTest {
         assertIs<StartResult.Success>(engine.start(EngineConfig.Warp))
         assertEquals(TunAttachResult.Success, engine.attachTun(44))
         coVerify(exactly = 1) {
-            bridge.attachTun(any(), 44, match {
-                "Address = 192.0.2.2/32" in it.lines() &&
-                    "DNS = 192.0.2.53" in it.lines() &&
-                    "AllowedIPs = 0.0.0.0/0" in it.lines() &&
-                    "2001:db8" !in it
-            }, any(), any())
+            bridge.attachTun(
+                any(),
+                44,
+                match {
+                    "Address = 192.0.2.2/32" in it.lines() &&
+                        "DNS = 192.0.2.53" in it.lines() &&
+                        "AllowedIPs = 0.0.0.0/0" in it.lines() &&
+                        "2001:db8" !in it
+                },
+                any(),
+                any(),
+            )
         }
         engine.stop()
         assertEquals(listOf(44), closed)
@@ -234,7 +241,9 @@ class WarpEngineFailureRecoveryTest {
             WarpConfigSlot(name = "test", config = config, endpointList = candidates),
         )
         val prober = mockk<WarpEndpointProber>()
-        coEvery { prober.probe(candidates) } returns candidates.map { WarpEndpointProber.ProbeResult(it, Long.MAX_VALUE) }
+        coEvery { prober.probe(candidates) } returns candidates.map {
+            WarpEndpointProber.ProbeResult(it, Long.MAX_VALUE)
+        }
         val engine = EngineWarp(
             auto, store, bridge, { "test" }, endpointProber = prober,
             runtimeControl = WarpRuntimeControl(pluginScope = backgroundScope, rawFdCloser = { closed.add(it) }),
@@ -349,7 +358,10 @@ class WarpEngineFailureRecoveryTest {
         var readFailures = 0
         val engine = EngineWarp(
             auto, store, bridge, { "test" },
-            handshakeChecker = { _, _ -> checking = true; false },
+            handshakeChecker = { _, _ ->
+                checking = true
+                false
+            },
             uapiStateReader = { _, _ ->
                 if (checking) {
                     readFailures++

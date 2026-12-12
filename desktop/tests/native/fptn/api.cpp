@@ -65,6 +65,9 @@ void InvalidArguments() {
   invalid([](auto& c) { c.server_port = 0; });
   invalid([](auto& c) { c.server_host = nullptr; });
   invalid([](auto& c) { c.sni_size = 254; });
+  invalid([](auto& c) { c.sni_size = 1; });
+  invalid([](auto& c) { c.interface_name = "bad\0name"; c.interface_name_size = 8; });
+  invalid([](auto& c) { c.md5_fingerprint_size = 1; });
   invalid([](auto& c) { c.md5_fingerprint_size = 129; });
   invalid([](auto& c) { c.username_size = 0; });
   invalid([](auto& c) { c.password_size = 2; });
@@ -231,7 +234,16 @@ int main() {
                     "oversize_stop_fail", "route_exit_stop_fail"}) {
     StartFailure(mode, FPTN_HOST_ERROR_STOP_FAILED);
   }
-  for (auto mode : {"retained", "stop_throw", "stop_fail"}) {
+  for (auto mode : {"status_throw", "name_throw"}) {
+    StartFailure(mode, FPTN_HOST_ERROR_INTERNAL);
+  }
+  for (auto address : {"192.0.2.2", "2001:db8::2", "192.0.2.1", "192.0.2.53", "2001:db8::53"}) {
+    for (auto prefix : {"format_throw:", "too_long:"}) {
+      const auto mode = std::string(prefix) + address;
+      StartFailure(mode, FPTN_HOST_ERROR_INTERNAL);
+    }
+  }
+  for (auto mode : {"retained", "stop_throw", "stop_fail", "cleanup_name_throw"}) {
     scenario = mode;
     auto* session = Create();
     assert(!fptn_host_session_destroy(session, &error));

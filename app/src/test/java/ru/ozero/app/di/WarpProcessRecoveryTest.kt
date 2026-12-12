@@ -157,8 +157,13 @@ class WarpProcessRecoveryTest {
 
     @Test
     fun bothRuntimeObserversIgnoreRenamesAndDetectEndpointChangesAndRemoval() = runBlocking {
-        val config = WarpConfig("private", peerPublicKey = "peer", peerEndpoint = "192.0.2.1:443",
-            interfaceAddressV4 = "192.0.2.2", interfaceAddressV6 = "2001:db8::1")
+        val config = WarpConfig(
+            "private",
+            peerPublicKey = "peer",
+            peerEndpoint = "192.0.2.1:443",
+            interfaceAddressV4 = "192.0.2.2",
+            interfaceAddressV6 = "2001:db8::1"
+        )
         val slot = WarpConfigSlot(name = "original", config = config, isActive = true)
         val store = mockk<WarpConfigSlotStore>()
         every { store.activeSlot() } returns flowOf(

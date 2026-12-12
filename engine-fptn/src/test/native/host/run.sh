@@ -16,7 +16,8 @@ done
 mapfile -d '' sources < <(find "$src" -name '*.cpp' -print0)
 flags=(-std=c++20 -pthread -I"$host" -I. -I"$src" --coverage -fprofile-update=atomic)
 g++ "${flags[@]}" -c "${sources[@]}"
-g++ "${flags[@]}" ./*.o "$host/tests.cpp" -o tests
+# Only this Linux host executable advances the reconnect worker's steady clock.
+g++ "${flags[@]}" ./*.o "$host/tests.cpp" -Wl,--wrap=_ZNSt6chrono3_V212steady_clock3nowEv,--wrap=_Znwm -o tests
 timeout 30 ./tests
 for source in "${sources[@]}"; do
   gcov --json-format --branch-probabilities -o . "$source" > /dev/null

@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.nio.file.Path
+import java.util.concurrent.CompletionStage
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -29,8 +30,7 @@ class SingboxDesktopProxyEngine(
         require(it > 0) { "Startup timeout must be positive" }
     }
 
-    @Volatile
-    private var sessionActive = false
+    private var activeExitSignal: CompletionStage<Int>? = null
 
     init {
         require(socksHost == "127.0.0.1") {
@@ -41,10 +41,9 @@ class SingboxDesktopProxyEngine(
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
-        if (sessionActive && runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
-            sessionActive = false
+        check(activeExitSignal == null || runtime.state() !is DesktopSingboxProcess.State.ProcessRunning) {
+            "sing-box proxy is already running"
         }
-        check(!sessionActive) { "sing-box proxy is already running" }
         val processState = runtime.start(
             configJson = configJson,
             privateDataDirectory = privateDataDirectory,
@@ -54,11 +53,15 @@ class SingboxDesktopProxyEngine(
         check(processState is DesktopSingboxProcess.State.ProcessRunning) {
             "sing-box did not start: $processState"
         }
-        sessionActive = true
-
-        return ProxyEngineSession(socksHost, socksPort, onExit = runtime.exitSignal()) {
+        val exitSignal = runtime.runningExitSignal()
+        if (exitSignal == null || exitSignal.toCompletableFuture().isDone) {
+            stopRuntime()
+            error("sing-box exited before session publication")
+        }
+        activeExitSignal = exitSignal
+        return ProxyEngineSession(socksHost, socksPort, onExit = exitSignal) {
             synchronized(this) {
-                stopRuntime()
+                if (activeExitSignal === exitSignal) stopRuntime()
             }
         }
     }
@@ -73,7 +76,7 @@ class SingboxDesktopProxyEngine(
         check(state is DesktopSingboxProcess.State.Stopped) {
             "sing-box process did not stop cleanly."
         }
-        sessionActive = false
+        activeExitSignal = null
     }
 
     private fun probeSocks(): Boolean = runCatching {

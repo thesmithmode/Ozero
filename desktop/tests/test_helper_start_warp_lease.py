@@ -33,7 +33,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             ), mock.patch.object(
                 helper,
                 "apply_warp_routes",
-                side_effect=lambda state, _plan: state.update(applied=[]),
+                side_effect=lambda state, _plan, _cancel: state.update(applied=[]),
             ) as apply_routes, mock.patch.object(helper, "apply_warp_dns") as apply_dns:
                 started = helper.start_warp_lease(self.lease_id, 1000, 1000, request)
 
@@ -98,6 +98,134 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
             with self.assertRaisesRegex(helper.HelperError, "interface already exists"):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request)
         write_state.assert_not_called()
+
+    def test_cancel_during_spawn_journals_child_before_terminating_it(self):
+        request = warp_request()
+        cancelled = threading.Event()
+        process = mock.Mock(pid=4242)
+        cleanup = helper.cleanup_warp_state
+
+        def spawn(*args):
+            cancelled.set()
+            return process, 25
+
+        with self.prepared_start(request, process, cleanup=cleanup) as (writes, listeners), \
+                mock.patch.object(helper, "start_warp_process", side_effect=spawn), \
+                mock.patch.object(helper.os, "pidfd_open", return_value=33) as pidfd, \
+                mock.patch.object(helper, "proc_start_ticks", return_value=25), \
+                mock.patch.object(helper.signal, "pidfd_send_signal") as send, \
+                mock.patch.object(helper, "wait_pidfd", return_value=True), \
+                mock.patch.object(helper, "remove_awg_socket") as remove_socket, \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaisesRegex(helper.HelperError, "startup was cancelled"):
+                helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
+        pidfd.assert_called_once_with(4242, 0)
+        send.assert_called_once_with(33, helper.signal.SIGTERM)
+        self.assertEqual(("starting", 4242, 25), tuple(writes[1][k] for k in ("phase", "pid", "startTicks")))
+        self.assertTrue(listeners[0].closed)
+        remove_socket.assert_called_once_with(request["interfaceName"])
+        remove.assert_called_once_with(self.lease_id)
+
+    def test_cancellation_during_route_or_handshake_never_publishes_active_session(self):
+        apply_routes = helper.apply_warp_routes
+        for stage in ("route", "handshake"):
+            with self.subTest(stage=stage):
+                cancelled = threading.Event()
+                request = warp_request()
+                request["plan"].update(bridgeRouteTables=[], tunnelRoutes=["0.0.0.0/0", "::/0"], bypassRoutes=[])
+                process = mock.Mock(pid=4242)
+                cleanup = mock.Mock()
+                with self.prepared_start(request, process, cleanup=cleanup) as (writes, _), \
+                        mock.patch.object(helper, "validate_route_network_state"), \
+                        mock.patch.object(helper, "apply_warp_routes", apply_routes), \
+                        mock.patch.object(helper, "add_route_operation") as add, \
+                        mock.patch.object(helper, "apply_warp_dns") as dns, \
+                        mock.patch.object(helper, "verify_warp_handshake") as verify:
+                    if stage == "route":
+                        add.side_effect = lambda *_: cancelled.set()
+                    else:
+                        verify.side_effect = lambda *_: cancelled.set()
+                    with self.assertRaisesRegex(helper.HelperError, "cancelled|interrupted"):
+                        helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
+                cleanup.assert_called_once()
+                self.assertNotIn("active", [entry["phase"] for entry in writes])
+                if stage == "route":
+                    add.assert_called_once()
+                    dns.assert_not_called()
+                    verify.assert_not_called()
+                else:
+                    dns.assert_called_once()
+                    self.assertTrue(writes[-1]["dnsApplied"])
+
+    def test_partial_dns_failure_retries_journal_then_reconnects_with_both_route_families(self):
+        request = warp_request()
+        name = request["interfaceName"]
+        request["plan"] = helper.validate_routes_request({
+            "version": helper.PLAN_VERSION, "mode": "routes", "interfaceName": name,
+            "addresses": ["10.64.0.2/32", "2001:db8::2/128"], "mtu": 1280,
+            "fwmark": helper.FWMARK, "tunnelRoutes": ["0.0.0.0/0", "::/0"], "bypassRoutes": [],
+        })
+        request["dnsServers"] = ["1.1.1.1", "2606:4700:4700::1111"]
+        routes = set()
+        resolver = []
+        process = mock.Mock(pid=4242)
+        apply_routes, apply_dns = helper.apply_warp_routes, helper.apply_warp_dns
+
+        def network(command, allow_missing=False):
+            if command[0] not in ("-4", "-6"):
+                return
+            key = tuple(command[:2] + command[3:])
+            if command[2] == "add":
+                self.assertNotIn(key, routes)
+                routes.add(key)
+            else:
+                self.assertEqual("del", command[2])
+                self.assertTrue(allow_missing)
+                routes.remove(key)
+
+        def resolve(command):
+            resolver.append(command)
+            if len(resolver) == 2:
+                raise helper.ResolverInspectionError("domain setting timed out")
+            if len(resolver) == 3:
+                raise helper.ResolverInspectionError("revert timed out")
+
+        with self.prepared_start(request, process, cleanup=helper.cleanup_warp_state) as (writes, _), \
+                mock.patch.object(helper, "validate_route_network_state"), \
+                mock.patch.object(helper, "apply_warp_routes", apply_routes), \
+                mock.patch.object(helper, "apply_warp_dns", apply_dns), \
+                mock.patch.object(helper, "run_ip", side_effect=network), \
+                mock.patch.object(helper, "run_resolvectl", side_effect=resolve), \
+                mock.patch.object(helper.os.path, "exists", return_value=True), \
+                mock.patch.object(helper, "terminate_owned_process"), \
+                mock.patch.object(helper, "remove_awg_socket"), \
+                mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaises(helper.WarpStartupCleanupError):
+                helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+            remove.assert_not_called()
+            self.assertFalse(routes)
+            self.assertEqual([["dns", name, *request["dnsServers"]], ["domain", name, "~."],
+                              ["revert", name]], resolver)
+            retained = helper.validate_warp_state(copy.deepcopy(writes[-1]), self.lease_id)
+            self.assertEqual("stopping", retained["phase"])
+            self.assertTrue(retained["dnsApplied"])
+            self.assertEqual([], retained["applied"])
+            helper.cleanup_warp_state(retained)
+            self.assertEqual(["revert", name], resolver[-1])
+            remove.assert_called_once_with(self.lease_id)
+
+            helper.start_warp_lease(self.lease_id, 1000, 1000, request)
+            active = helper.validate_warp_state(copy.deepcopy(writes[-1]), self.lease_id)
+            self.assertEqual("active", active["phase"])
+            self.assertEqual(["default-route", name, "yes"], resolver[-1])
+            for family, default in (("-4", "0.0.0.0/0"), ("-6", "::/0")):
+                self.assertIn((family, "route", "table", str(helper.ROUTE_TABLE), default, "dev", name), routes)
+                self.assertIn((family, "route", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
+                               "metric", str(helper.ROUTE_GUARD_METRIC)), routes)
+            helper.cleanup_warp_state(active)
+            self.assertFalse(routes)
+            self.assertEqual(["revert", name], resolver[-1])
+            self.assertEqual(2, remove.call_count)
 
     def prepared_start(self, request, process, cleanup=None):
         stack = contextlib.ExitStack()

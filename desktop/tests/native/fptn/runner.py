@@ -92,3 +92,11 @@ check(request, "oversize", 9)
 check(request, "oversize_stop_fail", 8)
 check(request, "stop_throw", 8, [ready])
 check(request, "retained", 8, [ready])
+
+# Failure during construction must not expose credentials or start the tunnel.
+for scenario in ("client_throw", "dns_throw", "interface_throw", "manager_throw"):
+    check(request, scenario, 9)
+check(request, "registration_fail", 9)
+check(request, "registration_fail_stop_fail", 8)
+check(request, "spurious_exit", events=[ready, {"event": "STOPPED"}])
+check(request, "cleanup_name_throw", 8, [ready])

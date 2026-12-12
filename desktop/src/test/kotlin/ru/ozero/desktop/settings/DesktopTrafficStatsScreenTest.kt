@@ -406,4 +406,30 @@ class DesktopTrafficStatsScreenTest {
         sortBy("Сначала старые")
         assertOrder("old-byedpi", "long-singbox", "new-warp")
     }
+
+    @Test
+    fun `live counters recover from missing upload and clear stale values on disconnect`() = runComposeUiTest {
+        var snapshot by mutableStateOf(stopped.copy(
+            state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+            receivedBytes = 1L shl 60,
+            sentBytes = null,
+        ))
+        setContent {
+            OzeroDesktopTheme {
+                DesktopTrafficStatsScreen(sessions = emptyList(), liveWarpSnapshot = snapshot, liveEngineId = "wArP")
+            }
+        }
+        val missing = "не предоставляет доступные счётчики"
+        onNodeWithText(missing, substring = true).assertExists()
+        onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
+        snapshot = snapshot.copy(sentBytes = 37L)
+        waitForIdle()
+        onNodeWithText(missing, substring = true).assertDoesNotExist()
+        onNodeWithText("↓ 1024.0 PiB").assertExists()
+        onNodeWithText("↑ 37 B").assertExists()
+        snapshot = stopped
+        waitForIdle()
+        onNodeWithText("Текущий WARP-сеанс", substring = true).assertDoesNotExist()
+        onNodeWithText("↓ 1024.0 PiB").assertDoesNotExist()
+    }
 }

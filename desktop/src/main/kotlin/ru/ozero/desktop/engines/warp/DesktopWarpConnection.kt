@@ -355,7 +355,9 @@ class DesktopWarpConnection : AutoCloseable {
                                         outcome.onExit?.whenComplete { exitCode, failure ->
                                             onLinuxSessionExit(sessionGeneration, exitCode, failure)
                                         }
-                                        outcome.interfaceName?.let(::startTrafficSampling)
+                                        if (state.isActive()) {
+                                            outcome.interfaceName?.let(::startTrafficSampling)
+                                        }
                                         result = StartupAttemptResult.Active
                                     }
                                 }

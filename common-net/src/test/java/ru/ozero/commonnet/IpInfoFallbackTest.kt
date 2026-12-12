@@ -18,7 +18,8 @@ class IpInfoFallbackTest {
             val request = chain.request()
             paths.add(request.url.encodedPath)
             val success = request.url.encodedPath == "/second"
-            val json = """{"ip":"192.0.2.3","country_name":" ","country":"France","country_code":"","country_iso":"FR"}"""
+            val json =
+                """{"ip":"192.0.2.3","country_name":" ","country":"France","country_code":"","country_iso":"FR"}"""
             Response.Builder()
                 .request(request)
                 .protocol(Protocol.HTTP_1_1)

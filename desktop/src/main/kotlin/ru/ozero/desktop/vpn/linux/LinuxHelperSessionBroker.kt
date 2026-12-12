@@ -124,7 +124,15 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
     }
 }
 
+// These codes describe the local pkexec process. They are never accepted from helper frames.
+private const val POLKIT_CANCELLED = "POLKIT_CANCELLED"
+private const val POLKIT_FAILED = "POLKIT_FAILED"
+
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+    POLKIT_CANCELLED -> "Запрос Polkit отменён. Для подключения повторите попытку и подтвердите запрос администратора."
+    POLKIT_FAILED ->
+        "Не удалось получить разрешение Polkit. Проверьте, установлен ли pkexec и запущен ли агент " +
+            "аутентификации Polkit, затем повторите подключение."
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
@@ -165,7 +173,13 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
     val visited = mutableSetOf<Throwable>()
     var cause: Throwable? = failure
     while (cause != null && visited.add(cause)) {
-        (cause as? LinuxHelperBrokerException)?.missingDependency?.let { return it.installHint }
+        if (cause is LinuxHelperBrokerException) {
+            cause.missingDependency?.let { return it.installHint }
+            when (val code = cause.errorCode) {
+                POLKIT_CANCELLED, POLKIT_FAILED, "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
+                    return linuxHelperFailureText(code, JSONObject())
+            }
+        }
         cause = cause.cause
     }
     return null
@@ -447,6 +461,7 @@ internal class LinuxHelperSessionBrokerClient(
         leaseId: String,
         payload: JSONObject,
         timeoutMillis: Long = defaultRequestTimeoutMillis,
+        onCleanupFailed: (String) -> Unit = {},
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         val leaseState = LeaseState(payload.optString("mode"))
@@ -477,7 +492,12 @@ internal class LinuxHelperSessionBrokerClient(
                         startFailure.addSuppressed(it)
                     }
             }
-            if (!cleanupFailed) leases.remove(leaseId, leaseState)
+            if (cleanupFailed) {
+                // start() cannot return a lease on failure. Preserve a retry path for its owner.
+                runCatching { onCleanupFailed(leaseId) }.onFailure(startFailure::addSuppressed)
+            } else {
+                leases.remove(leaseId, leaseState)
+            }
             synchronized(stateLock) {
                 if (!leaseState.stopped && !cleanupFailed) leaseState.exitSignal.completeExceptionally(startFailure)
             }
@@ -856,19 +876,19 @@ internal class LinuxHelperSessionBrokerClient(
                     launched.destroy()
                     if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
                         recordFailure(
-                            "Linux helper cleanup did not finish after a failed request write",
+                            "Linux helper cleanup did not finish after a broker transport failure",
                             LinuxHelperBrokerException("Linux helper cleanup is still running"),
                         )
                     }
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     recordFailure(
-                        "Linux helper cleanup was interrupted after a failed request write",
+                        "Linux helper cleanup was interrupted after a broker transport failure",
                         LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
                     )
                 } catch (terminationFailure: Throwable) {
                     recordFailure(
-                        "Linux helper could not be signaled after a failed request write",
+                        "Linux helper could not be signaled after a broker transport failure",
                         terminationFailure,
                     )
                 }
@@ -901,15 +921,16 @@ internal class LinuxHelperSessionBrokerClient(
                 null
             }
             val brokerFailure = if (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR) {
-                LinuxHelperBrokerException(
-                    "Linux privilege authorization was not granted; the network helper did not run",
-                    readFailure,
-                    helperDidNotRun = true,
-                )
+                brokerExitFailure(exitCode, readFailure)
             } else {
                 readFailure
             }
-            if (!closed.get()) failBroker(brokerFailure)
+            if (!closed.get()) {
+                failBroker(brokerFailure)
+                // The failed client is discarded. A helper still reading stdin would otherwise
+                // keep its leases alive indefinitely, blocking the next connection.
+                if (readyReceived && launched.isAlive) terminateFailedBroker()
+            }
         }
     }
 
@@ -1173,11 +1194,21 @@ internal class LinuxHelperSessionBrokerClient(
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
     }
 
-    private fun brokerExitFailure(exitCode: Int): LinuxHelperBrokerException =
-        LinuxHelperBrokerException(
-            "Linux helper session broker exited with status $exitCode",
+    private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
+        val code = when {
+            authorizationReceived -> null
+            exitCode == PKEXEC_AUTHORIZATION_DENIED -> POLKIT_CANCELLED
+            exitCode == PKEXEC_ERROR -> POLKIT_FAILED
+            else -> null
+        }
+        return LinuxHelperBrokerException(
+            code?.let { linuxHelperFailureText(it, JSONObject()) }
+                ?: "Linux helper session broker exited with status $exitCode",
+            cause,
             helperDidNotRun = !readyReceived && (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR),
+            errorCode = code,
         )
+    }
 
     private fun drainDiagnostics(input: InputStream) {
         drainLinuxHelperDiagnostics(input, ::recordFailure, engineLogLogger)
@@ -1306,7 +1337,12 @@ internal object LinuxHelperSessionBroker {
         true
     }.getOrDefault(false)
 
-    fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long = 120_000): LinuxHelperSessionLease {
+    fun start(
+        leaseId: String,
+        payload: JSONObject,
+        timeoutMillis: Long = 120_000,
+        onCleanupFailed: (String) -> Unit = {},
+    ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
         synchronized(recoveryLock) {
             recoverOrphanedLeases(timeoutMillis)
@@ -1314,7 +1350,7 @@ internal object LinuxHelperSessionBroker {
         }
         val active = getClient()
         return try {
-            active.start(leaseId, payload, timeoutMillis)
+            active.start(leaseId, payload, timeoutMillis, onCleanupFailed)
         } catch (failure: Throwable) {
             if (failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
                 recoveryRegistry.stopped(leaseId)

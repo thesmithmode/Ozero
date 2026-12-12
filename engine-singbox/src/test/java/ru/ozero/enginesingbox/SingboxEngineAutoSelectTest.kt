@@ -667,6 +667,20 @@ class SingboxEngineAutoSelectTest {
     }
 
     @Test
+    fun `manual config recovers legacy saved bean when no profile is selected`() {
+        val savedBean = makeVlessBlob("legacy.example.com", 9443)
+        val engine = buildEngine(prefs = mutablePreferencesOf(beanKey to savedBean))
+        awaitInit()
+
+        val result = engine.buildManualConfig(null)
+
+        assertIs<EngineConfig.Singbox>(result)
+        assertEquals(SingboxEngine.PROTOCOL_VLESS, result.protocolType)
+        assertNull(result.profileId)
+        assertTrue(result.beanBlob.contentEquals(savedBean))
+    }
+
+    @Test
     fun `buildProxyConfig mirrors manual config with proxy mode enabled`() {
         val blob = makeVlessBlob()
         val prefs = mutablePreferencesOf(beanKey to blob)
