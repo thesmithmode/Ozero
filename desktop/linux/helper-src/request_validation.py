@@ -43,7 +43,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value, allow_egress_only=False):
+def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     fields = {
         "version",
         "mode",
@@ -56,6 +56,7 @@ def validate_routes_request(value, allow_egress_only=False):
     }
     optional_fields = {
         "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
+        "policyFakeIpV6",
     }
     if (
         not isinstance(value, dict)
@@ -175,6 +176,21 @@ def validate_routes_request(value, allow_egress_only=False):
         seen_bypass_routes.add(canonical)
         bypass_routes.append(canonical)
 
+    policy_tun = external_tunnel and interface_name == POLICY_TUN_INTERFACE
+    if "policyFakeIpV6" in value:
+        if not policy_tun or not bypass_lan or value["policyFakeIpV6"] is not True:
+            raise HelperError("Invalid policy TUN FakeIP protection")
+        expected_addresses = POLICY_TUN_ADDRESSES if "2000::/3" in tunnel_routes else POLICY_TUN_IPV4_ADDRESSES
+        if addresses != expected_addresses:
+            raise HelperError("Policy TUN addresses and IPv6 routes do not match")
+    elif policy_tun and bypass_lan and not restoring:
+        raise HelperError("Policy TUN LAN bypass requires FakeIP protection")
+    # Explicit upstream /128 rules also precede the IPv6 guard, even without LAN bypass.
+    if policy_tun and (not restoring or "policyFakeIpV6" in value):
+        fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
+        if any(ipaddress.ip_network(route).network_address in fake_ip for route in bypass_routes):
+            raise HelperError("Policy TUN bypass cannot target FakeIP")
+
     return {
         "version": PLAN_VERSION,
         "mode": "routes",
@@ -190,6 +206,7 @@ def validate_routes_request(value, allow_egress_only=False):
         "consentHandover": consent_handover,
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
+        **({"policyFakeIpV6": True} if "policyFakeIpV6" in value else {}),
     }
 
 

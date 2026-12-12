@@ -111,6 +111,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
         append("\"tunnelRoutes\":").append(jsonArray(tunnelRoutes)).append(',')
         append("\"bypassRoutes\":").append(jsonArray(bypassRoutes)).append(',')
         append("\"bypassLan\":").append(bypassLan).append(',')
+        if (externalTunnel && interfaceName == RoutePlan.SINGBOX_LINUX_INTERFACE && bypassLan) {
+            // The Linux helper also guards cached FakeIP destinations on IPv4-only tunnels.
+            append("\"policyFakeIpV6\":true,")
+        }
         append("\"dnsServers\":").append(jsonArray(dnsServers)).append(',')
         append("\"externalTunnel\":").append(externalTunnel)
         append(',')
