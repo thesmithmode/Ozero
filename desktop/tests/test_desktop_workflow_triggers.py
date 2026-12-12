@@ -72,6 +72,17 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertNotIn("pc/**", push)
                 self.assertIn("      - PC", pull_request)
 
+    def test_installed_warp_https_follows_local_peer_for_pc_pushes_and_pull_requests(self):
+        package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        steps = package.split("      - name: ")
+        local = next(index for index, step in enumerate(steps) if "smoke_linux_deb_warp.py" in step)
+        https = steps[local + 1]
+        self.assertIn("(github.event_name == 'push' && github.ref == 'refs/heads/PC') ||", https)
+        self.assertIn("(github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')", https)
+        self.assertIn('sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_warp_https.py --owner-uid "$(id -u)"', https)
+        self.assertNotIn("continue-on-error", https)
+        self.assertNotIn("secrets.", https)
+
     def test_desktop_runtime_and_package_jobs_remain_configured(self):
         workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         for required_job in (

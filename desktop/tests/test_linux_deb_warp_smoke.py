@@ -75,7 +75,8 @@ class WarpLabTest(unittest.TestCase):
         self.assertEqual(bytes.fromhex("123481800001000100000000") + query[12:] +
                          bytes.fromhex("c00c00010001000000000004c6336432"), answer)
         for invalid in (query[:11], query[:-1], query.replace(b"a1", b"b2"),
-                        query[:-4] + bytes.fromhex("001c0001"), answer):
+                        query[:-4] + bytes.fromhex("001c0001"), answer,
+                        query[:11] + b"\x01" + query[12:] + bytes.fromhex("00002904d0000000000000")):
             with self.subTest(invalid=invalid), self.assertRaisesRegex(RuntimeError, "DNS"):
                 smoke.dns_answer(invalid, name)
 
@@ -101,4 +102,6 @@ class WarpLabTest(unittest.TestCase):
                 mock.patch.object(smoke.socket, "create_connection") as connect:
             with self.assertRaisesRegex(RuntimeError, "DNS answer"):
                 smoke.send_probe("probe.test")
+            smoke.socket.getaddrinfo.assert_called_once_with(
+                "probe.test.", 30432, smoke.socket.AF_INET, smoke.socket.SOCK_STREAM)
             connect.assert_not_called()
