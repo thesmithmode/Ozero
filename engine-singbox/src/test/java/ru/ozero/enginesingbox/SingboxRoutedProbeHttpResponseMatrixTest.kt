@@ -19,6 +19,7 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
     fun `HTTP parser rejects unsupported and malformed status lines`() = runTest {
         listOf(
             "HTTP/2 204 No Content\r\n\r\n",
+            "HTTP/1.1\r\n\r\n",
             "HTTP/1.1 nope No Content\r\n\r\n",
             "not-an-http-status\r\n\r\n",
         ).forEach { response ->
@@ -34,7 +35,7 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
     @Test
     fun `HTTP parser rejects incomplete and overlong status lines`() = runTest {
         val overlong = "HTTP/1.1 204 " + "x".repeat(1_030) + "\r\n\r\n"
-        listOf("", overlong).forEach { response ->
+        listOf("", "HTTP/1.1 204 OK\r\nX-Test: unfinished", overlong).forEach { response ->
             SocksResponseServer(response).use { server ->
                 val result = probe().probe(server.port)
 
@@ -85,6 +86,27 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
         }
     }
 
+    @Test
+    fun `probe preserves query parameters and tolerates LF terminated headers`() = runTest {
+        SocksResponseServer("HTTP/1.1 204 OK\nX-Check: true\n\n").use { server ->
+            val probe = SingboxHttp204RoutedProbe(
+                probeUrl = URL("http://probe.example/generate_204?client=test"),
+                fallbackProbeUrls = emptyList(),
+                timeoutMs = 2_000,
+            )
+            assertIs<RoutedProbeResult.Success>(probe.probe(server.port))
+            assertEquals("GET /generate_204?client=test HTTP/1.1", server.requestLine)
+        }
+    }
+
+    @Test
+    fun `legacy latency probes distinguish a zero duration from failure`() = runTest {
+        val zero = SingboxRoutedProbe { 0L }
+        val failed = SingboxRoutedProbe { -1L }
+        assertEquals(RoutedProbeResult.Success(0L), zero.probe(8080))
+        assertEquals(RoutedProbeResult.Failure(RoutedProbeResult.Reason.IO), failed.probe(8080))
+    }
+
     private fun probe() = SingboxHttp204RoutedProbe(
         probeUrl = URL("http://probe.example/generate_204"),
         fallbackProbeUrls = emptyList(),
@@ -92,6 +114,10 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
     )
 
     private class SocksResponseServer(private val response: String) : AutoCloseable {
+        @Volatile
+        var requestLine: String? = null
+            private set
+
         private val listener = ServerSocket(0, 2, InetAddress.getLoopbackAddress())
         private val worker = thread(start = true, isDaemon = true) {
             runCatching {
@@ -135,10 +161,14 @@ class SingboxRoutedProbeHttpResponseMatrixTest {
         }
 
         private fun readHeaders(input: DataInputStream) {
+            val line = StringBuilder()
             var matched = 0
             while (matched < 4) {
                 val next = input.read()
                 if (next < 0) return
+                if (requestLine == null) {
+                    if (next == '\r'.code) requestLine = line.toString() else line.append(next.toChar())
+                }
                 matched = when {
                     matched == 0 && next == '\r'.code -> 1
                     matched == 1 && next == '\n'.code -> 2
