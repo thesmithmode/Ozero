@@ -34,6 +34,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
     ) {
         val challenges = mutableListOf<JSONObject>()
         var challengeResult = """{"message_template":"Sign in to URnetwork: test challenge"}"""
+        var challengeResponse: (Int) -> String = { challengeResult }
         val loginArgs = mutableListOf<JSONObject>()
         val createArgs = mutableListOf<JSONObject>()
         val byJwts = mutableListOf<String>()
@@ -69,7 +70,8 @@ class UrnetworkDesktopAuthBootstrapperTest {
                 }
                 "urnet_api_auth_wallet_challenge" -> {
                     challenges += JSONObject(args[1] as String)
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, challengeResult, null)
+                    val result = challengeResponse(challenges.size)
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
                     null
                 }
                 "urnet_api_auth_login" -> {
@@ -80,7 +82,10 @@ class UrnetworkDesktopAuthBootstrapperTest {
                 "urnet_api_network_create" -> {
                     val create = JSONObject(args[1] as String)
                     createArgs += create
-                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, guestResult, null)
+                    val proof = create.optJSONObject("wallet_auth")
+                    val replay = proof != null && loginArgs.any { proof.similar(it.optJSONObject("wallet_auth")) }
+                    val result = if (replay) """{"error":{"message":"challenge already used"}}""" else guestResult
+                    (args[2] as UrnetworkNativeApi.AuthCallback).invoke(null, result, null)
                     null
                 }
                 "urnet_api_set_by_jwt" -> {

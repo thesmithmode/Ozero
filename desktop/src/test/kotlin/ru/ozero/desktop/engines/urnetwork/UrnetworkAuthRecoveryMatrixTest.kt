@@ -4,6 +4,7 @@ import com.sun.jna.Pointer
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -11,8 +12,13 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopAuthBootstrapperTest.FakeNative
 import ru.ozero.desktop.engines.urnetwork.UrnetworkNativeApi.AuthCallback
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.KeyFactory
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
+import java.util.Base64
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -34,23 +40,85 @@ class UrnetworkAuthRecoveryMatrixTest {
     }
 
     @Test
-    fun `wallet challenge creates a named network using the same signed proof`() {
+    fun `unbound wallet needs a new signed challenge for creation and only one for later login`() {
         val native = FakeNative(loginResult = """{"wallet_auth":{},"network":{"by_jwt":" "}}""")
+        native.challengeResponse = { number -> challenge(number) }
         val session = start(native.api)
         val request = native.createArgs.single()
         assertTrue(request.getBoolean("terms"))
         assertFalse(request.has("guest_mode"))
         assertEquals("new-device", request.getString("network_name"))
-        assertTrue(request.getJSONObject("wallet_auth").similar(native.loginArgs.single().getJSONObject("wallet_auth")))
+        val login = native.loginArgs.single().getJSONObject("wallet_auth")
+        val create = request.getJSONObject("wallet_auth")
+        assertEquals(2, native.challenges.size)
+        assertTrue(native.challenges.first().similar(native.challenges.last()))
+        assertEquals(login.getString("wallet_address"), create.getString("wallet_address"))
+        assertEquals(login.getString("blockchain"), create.getString("blockchain"))
+        assertNotEquals(login.getString("wallet_signature"), create.getString("wallet_signature"))
+        verifyProof(login, 1)
+        verifyProof(create, 2)
         assertEquals(listOf("guest-jwt"), native.byJwts)
         assertEquals("client-jwt", session.config.clientJwtForRuntime())
         assertEquals(listOf(3L), native.released)
+
+        val returning = FakeNative(loginResult = LOGIN)
+        returning.challengeResponse = { challenge(3) }
+        start(returning.api)
+        assertEquals(1, returning.challenges.size)
+        assertTrue(returning.createArgs.isEmpty())
+        assertEquals(listOf("wallet"), returning.byJwts)
+        val repeated = returning.loginArgs.single().getJSONObject("wallet_auth")
+        assertEquals(login.getString("wallet_address"), repeated.getString("wallet_address"))
+        verifyProof(repeated, 3)
+    }
+
+    private fun challenge(number: Int): String = JSONObject()
+        .put("message_template", "Sign in to URnetwork\nChallenge: test-$number\nTimestamp: 1700000000")
+        .toString()
+
+    private fun verifyProof(proof: JSONObject, number: Int) {
+        val expected = JSONObject(challenge(number)).getString("message_template")
+        assertEquals(expected, proof.getString("wallet_message"))
+        val record = ByteBuffer.wrap(Files.readAllBytes(storage.resolve("device-keypair.bin")))
+        record.position(Int.SIZE_BYTES + record.int)
+        val key = X509EncodedKeySpec(ByteArray(record.remaining()).also(record::get))
+        val verifier = Signature.getInstance("Ed25519")
+        verifier.initVerify(KeyFactory.getInstance("Ed25519").generatePublic(key))
+        verifier.update(expected.toByteArray(Charsets.UTF_8))
+        assertTrue(verifier.verify(Base64.getDecoder().decode(proof.getString("wallet_signature"))))
+    }
+
+    @Test
+    fun `a rejected second challenge never creates a wallet or guest network`() {
+        val native = FakeNative(loginResult = """{"wallet_auth":{}}""")
+        native.challengeResponse = { if (it == 1) challenge(it) else """{"error":{"message":"denied"}}""" }
+        val failure = assertThrows(IllegalStateException::class.java) { start(native.api) }
+        assertEquals("URnetwork wallet challenge was rejected", failure.message)
+        assertEquals(2, native.challenges.size)
+        verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 1)
+        assertTrue(native.createArgs.isEmpty())
+        assertTrue(native.byJwts.isEmpty())
+        assertReleased(native)
+    }
+
+    @Test
+    fun `a repeated challenge from the server stops signup without resubmitting its proof`() {
+        val native = FakeNative(loginResult = """{"wallet_auth":{}}""")
+        native.challengeResponse = { challenge(1) }
+        val failure = assertThrows(IllegalStateException::class.java) { start(native.api) }
+        assertEquals("URnetwork wallet challenge was already used", failure.message)
+        assertEquals(2, native.challenges.size)
+        verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 1)
+        assertTrue(native.createArgs.isEmpty())
+        assertTrue(native.byJwts.isEmpty())
+        assertReleased(native)
     }
 
     @Test
     fun `wallet creation errors retry as guest without forwarding identity`() {
         for (invalid in listOf("""{"error":{}}""", "{}", """{"network":{"by_jwt":" "}}""")) {
             val native = FakeNative(loginResult = """{"wallet_auth":{}}""")
+            native.challengeResponse = { number -> challenge(number) }
             val requests = mutableListOf<JSONObject>()
             val api = object : UrnetworkNativeApi by native.api {
                 override fun urnet_api_network_create(
