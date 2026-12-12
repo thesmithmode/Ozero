@@ -66,6 +66,10 @@ jobs:
           else:
               print("coverage.xml unavailable")
           PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
       - name: Upload Python coverage report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -76,6 +80,7 @@ jobs:
             .coverage
             coverage.xml
             coverage.json
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -91,12 +96,18 @@ jobs:
           java-version: '17'
       - name: Run host C coverage fixtures for first-party JNI sources
         run: bash engine-byedpi/src/test/native/run-host-coverage.sh coverage-native
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-native/coverage-origin.txt"
       - name: Upload native C gcov JSON reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-native
-          path: coverage-native/**/*.gcov.json.gz
+          path: |
+            coverage-native/**/*.gcov.json.gz
+            coverage-native/coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -121,11 +132,17 @@ jobs:
           sudo apt-get install -y libboost-dev libssl-dev nlohmann-json3-dev
       - name: Run host C++ coverage fixtures
         run: bash "${{ matrix.script }}" "$RUNNER_TEMP/fptn"
+      - name: Record coverage run and commit
+        run: |
+          compgen -G "$RUNNER_TEMP/fptn/*.gcov.json.gz" > /dev/null
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/fptn/coverage-origin.txt"
       - name: Upload FPTN gcov JSON reports
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-fptn-${{ matrix.platform }}
-          path: ${{ runner.temp }}/fptn/*.gcov.json.gz
+          path: |
+            ${{ runner.temp }}/fptn/*.gcov.json.gz
+            ${{ runner.temp }}/fptn/coverage-origin.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -241,6 +258,10 @@ jobs:
           if not reports:
               print("No JaCoCo XML reports found")
           PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
       - name: Upload Android JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -255,6 +276,7 @@ jobs:
             **/build/classes/kotlin/main/**
             **/build/classes/java/main/**
             **/build/test-results/**
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -316,6 +338,10 @@ jobs:
           if not reports:
               print("No GFVPN JaCoCo XML reports found")
           PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
       - name: Upload GFVPN JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -329,6 +355,7 @@ jobs:
             **/engine-gfvpn/build/classes/kotlin/main/**
             **/engine-gfvpn/build/classes/java/main/**
             **/engine-gfvpn/build/test-results/**
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -344,11 +371,17 @@ jobs:
           persist-credentials: false
       - name: Run mocked PowerShell service tests
         run: pwsh -NoProfile -NonInteractive -File desktop/tests/powershell-coverage/run.ps1 -Report "$RUNNER_TEMP/powershell.json"
+      - name: Record coverage run and commit
+        run: |
+          test -s "$RUNNER_TEMP/powershell.json"
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "$RUNNER_TEMP/coverage-origin.txt"
       - name: Upload PowerShell coverage report
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-powershell
-          path: ${{ runner.temp }}/powershell.json
+          path: |
+            ${{ runner.temp }}/powershell.json
+            ${{ runner.temp }}/coverage-origin.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -364,12 +397,20 @@ jobs:
           cache: false
       - name: Run Go helper coverage
         run: go run scripts/coverage/go/main.go -out go.json
+      - name: Record coverage run and commit
+        if: always()
+        shell: bash
+        run: |
+          test -s go.json
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
       - name: Upload Go coverage report
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-go
-          path: go.json
+          path: |
+            go.json
+            coverage-origin.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -421,6 +462,12 @@ jobs:
             throw 'Windows test shard produced no JUnit reports.'
           }
           Set-Content -Path desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
+      - name: Record coverage run and commit
+        if: always()
+        shell: bash
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "desktop/build/jacoco/coverage-origin.txt"
       - name: Upload Windows JaCoCo execution data
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -430,6 +477,7 @@ jobs:
           path: |
             desktop/build/jacoco/test.exec
             desktop/build/jacoco/completed.txt
+            desktop/build/jacoco/coverage-origin.txt
           if-no-files-found: error
           retention-days: 7
       - name: Upload Windows JUnit reports and timeout diagnostics
@@ -462,6 +510,11 @@ jobs:
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
             test :shared-routing-ui:jvmTest
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "desktop/build/jacoco/linux-origin.txt"
       - name: Upload Linux execution data, tested classes and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -476,6 +529,7 @@ jobs:
             shared-routing-ui/build/test-results/**
             desktop/build/reports/tests/**
             shared-routing-ui/build/reports/tests/**
+            desktop/build/jacoco/linux-origin.txt
           if-no-files-found: error
           retention-days: 7
 
@@ -515,6 +569,13 @@ jobs:
               echo "::error::Missing or empty Windows JaCoCo execution data for $shard"
               status=1
             fi
+            origin="$(dirname "$source_file")/coverage-origin.txt"
+            if [[ -s "$origin" && "$(cat "$origin")" == "$GITHUB_RUN_ID $GITHUB_SHA" ]]; then
+              install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"
+            else
+              echo "::error::Missing or mismatched Windows coverage origin for $shard"
+              status=1
+            fi
             marker="$(dirname "$source_file")/completed.txt"
             if [[ -s "$marker" && "$(tr -d '\r\n' < "$marker")" == "$shard" ]]; then
               install -Dm644 "$marker" "desktop/build/jacoco/windows/$shard/completed.txt"
@@ -528,6 +589,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           test -s desktop/build/jacoco/test.exec
+          test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"
           test -s shared-routing-ui/build/jacoco/jvmTest.exec
           for classes in desktop/build/classes/kotlin/main shared-routing-ui/build/classes/kotlin/jvm/main; do
             test -n "$(find "$classes" -type f -name '*.class' -print -quit)"
@@ -558,6 +620,10 @@ jobs:
           if not reports:
               raise SystemExit("No Desktop JaCoCo XML reports found")
           PY
+      - name: Record coverage run and commit
+        if: always()
+        run: |
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "coverage-origin.txt"
       - name: Upload Desktop JaCoCo and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -571,6 +637,7 @@ jobs:
             shared-routing-ui/build/classes/**
             shared-routing-ui/build/test-results/**
             desktop/**/build/test-results/**
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
