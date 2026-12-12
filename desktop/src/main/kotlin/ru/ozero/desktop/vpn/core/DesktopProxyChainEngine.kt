@@ -36,7 +36,9 @@ class DesktopProxyChainEngine(
                 if (failure != null) exitSignal.completeExceptionally(failure) else exitSignal.complete(code)
             }
             return ProxyEngineSession(startedTail.host, startedTail.port, exitSignal) {
-                stopSessions()
+                synchronized(this) {
+                    if (headSession === startedHead && tailSession === startedTail) stopSessions()
+                }
             }
         } catch (failure: Throwable) {
             runCatching { stopSessions() }.onFailure(failure::addSuppressed)
