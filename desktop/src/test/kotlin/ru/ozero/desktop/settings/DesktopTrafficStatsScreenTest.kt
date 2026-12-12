@@ -432,4 +432,43 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Текущий WARP-сеанс", substring = true).assertDoesNotExist()
         onNodeWithText("↓ 1024.0 PiB").assertDoesNotExist()
     }
+
+    @Test
+    fun `partial counters follow WARP verification and never show a one-sided total`() = runComposeUiTest {
+        var snapshot by mutableStateOf(stopped)
+        var status by mutableStateOf<String?>("Проверено")
+        setContent {
+            CompositionLocalProvider(ru.ozero.desktop.LocalDesktopSessionStatus provides status) {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(345.dp, 800.dp)) {
+                        DesktopTrafficStatsScreen(sessions = emptyList(), liveWarpSnapshot = snapshot)
+                    }
+                }
+            }
+        }
+        val verifying = "Проверка подключения WARP… Счётчики трафика недоступны."
+        val verified = "WARP · Проверено. Счётчики трафика недоступны."
+        val states = mapOf(
+            DesktopWarpConnection.State.ACTIVE_UNVERIFIED to verifying,
+            DesktopWarpConnection.State.VERIFIED to verified,
+        )
+        states.forEach { (state, expected) ->
+            listOf(null to 19L, 23L to null, null to null).forEach { (received, sent) ->
+                snapshot = stopped.copy(state = state, receivedBytes = received, sentBytes = sent)
+                waitForIdle()
+                onNodeWithText(expected).assertExists()
+                onNodeWithText("↓ 23 B").assertDoesNotExist()
+                onNodeWithText("↑ 19 B").assertDoesNotExist()
+            }
+        }
+        status = null
+        waitForIdle()
+        onNodeWithText(verified).assertDoesNotExist()
+        onNodeWithText("не предоставляет доступные счётчики", substring = true).assertExists()
+        snapshot = snapshot.copy(receivedBytes = 23L, sentBytes = 19L)
+        waitForIdle()
+        val received = onNodeWithText("↓ 23 B").fetchSemanticsNode().boundsInRoot
+        val sent = onNodeWithText("↑ 19 B").fetchSemanticsNode().boundsInRoot
+        assertTrue(received.bottom <= sent.top)
+    }
 }

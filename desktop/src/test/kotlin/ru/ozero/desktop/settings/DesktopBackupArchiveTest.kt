@@ -662,6 +662,40 @@ class DesktopBackupArchiveTest {
         }
     }
 
+    @Test
+    fun `restore rejects malformed WARP entries even after a valid first slot`() {
+        val password = "archive test password".toCharArray()
+        val first = warpEntry()
+        val cases = listOf(
+            JSONObject.NULL,
+            warpEntry().put("id", false),
+            warpEntry().put("name", 17),
+            warpEntry().put("config", JSONArray()),
+            warpEntry(id = "not-a-uuid"),
+            warpEntry(id = first.getString("id")),
+            warpEntry(name = "Я".repeat(65)),
+        )
+        cases.forEachIndexed { index, entry ->
+            val document = versionSixDocument(JSONArray().put(first).put(entry))
+            val bytes = legacyArchive(document.toString(), 6, password)
+            val failure = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+            assertEquals("Backup WARP profile is invalid", failure.message, "case $index")
+        }
+    }
+
+    @Test
+    fun `WARP count is bounded on export and restore before individual profiles are processed`() {
+        val password = "archive test password".toCharArray()
+        val slot = warpSlot()
+        val data = DesktopBackupData(DesktopUserPreferences(), List(51) { slot })
+        val export = assertThrows(IllegalArgumentException::class.java) { DesktopBackupArchive.encrypt(data, password) }
+        assertEquals("Too many WARP profiles in backup", export.message)
+        val document = versionSixDocument(JSONArray(List(51) { JSONObject() }))
+        val bytes = legacyArchive(document.toString(), 6, password)
+        val restore = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+        assertEquals("Backup has too many WARP profiles", restore.message)
+    }
+
     private fun warpSlot(name: String = "Main"): DesktopWarpProfileSlot {
         val profile = when (val parsed = ru.ozero.desktop.engines.warp.DesktopWarpProfile.parse(WARP_CONFIG)) {
             is ru.ozero.desktop.engines.warp.DesktopWarpProfileResult.Parsed -> parsed.profile

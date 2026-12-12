@@ -169,4 +169,30 @@ class DesktopSingboxShareLinkImporterTest {
     private fun vlessLink(host: String, name: String): String =
         "vless://00000000-0000-4000-8000-000000000000@$host:443?" +
             "encryption=none&security=tls&sni=$host#$name"
+
+    @Test
+    fun `exactly fifty supported servers retain source order and bounded labels`() {
+        val names = (1..50).map { "node-$it-" + "x".repeat(256) }
+        val text = names.mapIndexed { index, name -> vlessLink("node$index.example", name) }.joinToString("\n")
+        val result = DesktopSingboxShareLinkImporter.parse(text)
+        assertEquals(names.map { it.take(256) }, result.profiles.map { it.name })
+        assertEquals(0, result.skippedUnsupportedCount)
+    }
+
+    @Test
+    fun `unsupported only bundles and oversized unicode text return distinct safe errors`() {
+        val unsupported = vlessLink("edge.example", "Ignored")
+            .replace("sni=edge.example", "sni=edge.example&type=splithttp")
+        val inputs = listOf(
+            unsupported to "unsupported",
+            "Я".repeat(128 * 1024 + 1) to "too_large",
+        )
+        inputs.forEach { (text, code) ->
+            val failure = assertThrows(DesktopSingboxShareImportException::class.java) {
+                DesktopSingboxShareLinkImporter.parse(text)
+            }
+            assertEquals(code, failure.errorCode)
+            assertTrue(text !in failure.message.orEmpty())
+        }
+    }
 }

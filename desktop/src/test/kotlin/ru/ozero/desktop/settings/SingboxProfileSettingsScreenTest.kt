@@ -632,4 +632,62 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Удалить").assertIsEnabled()
         assertTrue(events.isEmpty())
     }
+
+    @Test
+    fun `selecting a primary profile unlocks only other chain entries and busy states freeze changes`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val profiles = listOf("Alpha", "Beta", "Gamma").map { name ->
+            DesktopSubscriptionProfile(name, name, profileJson("${name.lowercase()}.example"))
+        }
+        val group = group("source", "Servers", 0, profiles = profiles)
+        val initial = Model(snapshot = stopped, subscriptions = listOf(group))
+        val update = render(initial, events)
+        val add = "Добавить в цепочку"
+        onAllNodesWithText(add).assertCountEquals(3)
+        repeat(3) { onAllNodesWithText(add)[it].assertIsNotEnabled() }
+        click("Beta")
+        val selected = initial.copy(selectedSubscriptionProfileId = "Beta")
+        update(selected)
+        onNodeWithText("Beta").assertIsSelected().assertIsNotEnabled()
+        onAllNodesWithText(add)[1].assertIsNotEnabled()
+        click(add, 2)
+        val chained = selected.copy(chain = listOf("Gamma", "Alpha"))
+        update(chained)
+        onNodeWithText("Узел 2").assertIsEnabled()
+        listOf(
+            chained.copy(storeAvailable = false),
+            chained.copy(anotherSession = true),
+            chained.copy(refreshing = "source"),
+            chained.copy(snapshot = stopped.copy(operationPending = true)),
+        ).forEach { busy ->
+            update(busy)
+            onNodeWithText("Узел 1").assertIsNotEnabled()
+            onNodeWithText("Alpha").assertIsNotEnabled()
+            onNodeWithText("↑").assertIsNotEnabled()
+            onNodeWithText("↓").assertIsNotEnabled()
+        }
+        update(chained)
+        click("Узел 2")
+        assertEquals(listOf("select:Beta", "chain:Gamma:true", "chain:Alpha:false"), events)
+    }
+
+    @Test
+    fun `source editor truncates pasted values and keeps its draft across refresh`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val initial = Model(snapshot = stopped)
+        val update = render(initial, events)
+        val name = "Я".repeat(128)
+        val prefix = "https://example.org/"
+        val url = prefix + "x".repeat(4096 - prefix.length)
+        onNode(hasSetTextAction() and hasText("Название")).performTextReplacement(name + "extra")
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        onNode(hasSetTextAction() and hasText("URL подписки")).performTextReplacement(url + "extra")
+        update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        onNode(hasSetTextAction() and hasText(name)).assertIsNotEnabled()
+        update(initial)
+        click("Добавить подписку")
+        assertEquals(listOf("add:$name:$url"), events)
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+    }
 }

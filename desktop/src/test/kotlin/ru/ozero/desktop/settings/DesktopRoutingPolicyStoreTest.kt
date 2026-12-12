@@ -152,6 +152,33 @@ class DesktopRoutingPolicyStoreTest {
         assertThrows(IOException::class.java) { store.exportPolicy(file, policy()) }
     }
 
+    @Test
+    fun `nested live policy survives invalid source and destination paths`() {
+        val file = directory.resolve("config/private/routing.json")
+        val store = DesktopRoutingPolicyStore(file)
+        val missing = directory.resolve("absent/routing.json")
+        val directoryTarget = Files.createDirectory(directory.resolve("target"))
+        val marker = Files.writeString(directoryTarget.resolve("marker"), "original")
+        store.save(policy())
+        val original = Files.readString(file)
+        listOf(
+            missing to "Routing policy path is not available",
+            marker.resolve("child") to "Routing policy parent path is not a directory",
+            directoryTarget to "Routing policy path is not a regular file",
+        ).forEach { (source, reason) ->
+            val failure = assertThrows(IOException::class.java) { store.importPolicy(source) }
+            assertEquals(reason, failure.message)
+            assertEquals(original, Files.readString(file))
+        }
+        val unavailable = assertThrows(IOException::class.java) { store.exportPolicy(missing) }
+        assertEquals("Routing policy export directory is not available", unavailable.message)
+        assertTrue(Files.notExists(missing.parent))
+        val invalid = assertThrows(IOException::class.java) { store.exportPolicy(directoryTarget) }
+        assertEquals("Routing policy path is not a regular file", invalid.message)
+        assertEquals("original", Files.readString(marker))
+        assertEquals(policy(), store.load())
+    }
+
     private fun createSymlinkOrSkip(link: Path, target: Path) {
         try {
             Files.createSymbolicLink(link, target)

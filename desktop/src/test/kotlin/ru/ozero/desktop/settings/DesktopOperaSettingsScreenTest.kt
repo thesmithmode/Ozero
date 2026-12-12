@@ -270,4 +270,100 @@ class DesktopOperaSettingsScreenTest {
         assertEquals(true, autoEnabled)
         assertEquals(Triple("EU", "RANDOM", null), saved.value)
     }
+
+    @Test
+    fun `partial manual endpoints override save errors until all fields are valid or cleared`() = runComposeUiTest {
+        val saves = mutableListOf<String?>()
+        val saveFailure = "Не удалось записать настройки"
+        val invalid = "Проверьте сервер, IPv4 и порт (1–65535)."
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "FIRST",
+                        serverAddress = "invalid",
+                        serverList = OperaDesktopServerListState(),
+                        autoEnabled = false,
+                        saveError = saveFailure,
+                        onAutoEnabledChange = {},
+                        onCheckServers = {},
+                        onSave = { _, _, address ->
+                            saves += address
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        fun replace(label: String, value: String) {
+            onNode(hasSetTextAction() and hasText(label)).performSemanticsAction(SemanticsActions.SetText) {
+                assertTrue(it(AnnotatedString(value)))
+            }
+            onNodeWithText(invalid).assertDoesNotExist()
+            onNodeWithText(saveFailure).assertExists()
+        }
+        fun save() {
+            onNodeWithText("Сохранить").performScrollTo().performClick()
+            waitForIdle()
+        }
+        listOf("Порт" to "65535", "IPv4-адрес" to "192.0.2.7", "Имя сервера" to "bad host").forEach { (label, text) ->
+            replace(label, text)
+            save()
+            onNodeWithText(invalid).assertExists()
+            onNodeWithText(saveFailure).assertDoesNotExist()
+            assertTrue(saves.isEmpty())
+        }
+        replace("Имя сервера", " node.example ")
+        save()
+        listOf("Имя сервера", "IPv4-адрес", "Порт").forEach { replace(it, "") }
+        save()
+        assertEquals(listOf("node.example,192.0.2.7:65535", null), saves)
+    }
+
+    @Test
+    fun `catalog groups fallback country codes and hides stale rows when changing region`() = runComposeUiTest {
+        val catalog = OperaDesktopServerListState(
+            region = "EU",
+            servers = listOf(
+                OperaDesktopServer("FR", "France", "a.example", "192.0.2.1", 443),
+                OperaDesktopServer("DE", "", "", "192.0.2.2", 443),
+                OperaDesktopServer("DE", "", "b.example", "192.0.2.3", 443),
+            ),
+        )
+        val checks = mutableListOf<String>()
+        val saves = mutableListOf<Pair<String, String?>>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(700.dp, 900.dp)) {
+                    DesktopOperaSettingsScreen(
+                        region = "EU",
+                        selection = "RANDOM",
+                        serverAddress = null,
+                        serverList = catalog,
+                        autoEnabled = true,
+                        saveError = null,
+                        onAutoEnabledChange = {},
+                        onCheckServers = { checks += it },
+                        onSave = { region, _, address ->
+                            saves += region to address
+                            true
+                        },
+                    )
+                }
+            }
+        }
+        val first = onNodeWithText("DE (2)").fetchSemanticsNode().boundsInRoot
+        val second = onNodeWithText("France (1)").fetchSemanticsNode().boundsInRoot
+        assertTrue(first.top < second.top)
+        onNodeWithText("192.0.2.2:443").assertExists()
+        onNodeWithText("Америка").performClick()
+        onNodeWithText("DE (2)").assertDoesNotExist()
+        onNodeWithText("b.example").assertDoesNotExist()
+        onNodeWithText("Загрузить список серверов").performScrollTo().performClick()
+        assertEquals(listOf("AM"), checks)
+        onNodeWithText("Европа").performScrollTo().performClick()
+        onNodeWithText("b.example").performScrollTo().performClick()
+        assertEquals(listOf("EU" to "b.example,192.0.2.3:443"), saves)
+    }
 }

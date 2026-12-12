@@ -66,6 +66,27 @@ class DesktopSingboxProfileExportTest {
         assertTrue(Files.isSymbolicLink(link))
     }
 
+    @Test
+    fun `missing parent and unavailable atomic moves never publish a partial export`() {
+        val target = temp.resolve("profile.json")
+        val missing = temp.resolve("absent/profile.json")
+        val failure = assertThrows(IOException::class.java) { DesktopSingboxProfileExport().write(missing, PROFILE_JSON) }
+        assertEquals("Profile export directory is not available", failure.message)
+        assertTrue(Files.notExists(missing.parent))
+
+        Files.writeString(target, "original")
+        val exporter = DesktopSingboxProfileExport { source, destination ->
+            assertEquals(PROFILE_JSON, Files.readString(source))
+            assertEquals(target, destination)
+            throw java.nio.file.AtomicMoveNotSupportedException(source.toString(), destination.toString(), null)
+        }
+        val unsupported = assertThrows(IOException::class.java) { exporter.write(target, PROFILE_JSON) }
+        assertEquals("Filesystem does not support atomic profile replacement", unsupported.message)
+        assertTrue(unsupported.cause is java.nio.file.AtomicMoveNotSupportedException)
+        assertEquals("original", Files.readString(target))
+        assertEquals(listOf(target), Files.list(temp).use { it.toList() })
+    }
+
     private companion object {
         val PROFILE_JSON = """
             {"log":{"level":"warn"},"inbounds":[{"type":"socks","listen":"127.0.0.1",

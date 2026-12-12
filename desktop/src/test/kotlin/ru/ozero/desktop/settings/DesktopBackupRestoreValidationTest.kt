@@ -59,4 +59,62 @@ class DesktopBackupRestoreValidationTest {
         group.put("profiles", profiles)
         reject("subscriptionGroups", JSONArray().put(group), "Backup has too many profiles in a subscription group")
     }
+
+    @Test
+    fun `restore rejects wrong MASQUE field types before attempting profile parsing`() {
+        val fields = listOf(
+            JSONObject().put("profileJson", false).put("transport", "AUTO"),
+            JSONObject().put("profileJson", "{}").put("transport", JSONArray()),
+        )
+        fields.forEach { reject("masqueProfile", it, "Backup MASQUE profile is invalid") }
+    }
+
+    @Test
+    fun `subscription profile shape errors stay distinct from a mismatched content identifier`() {
+        fun entry() = JSONObject().put("id", "a".repeat(64)).put("name", "Node").put("profileJson", "{}")
+        val entries = listOf(
+            entry().put("unexpected", true),
+            entry().put("name", false),
+            entry().put("profileJson", JSONObject()),
+        )
+        entries.forEach { profile ->
+            val group = subscriptionGroupJson().put("profiles", JSONArray().put(profile))
+            reject("subscriptionGroups", JSONArray().put(group), "Backup subscription profile format is not supported")
+        }
+        val wrongId = subscriptionGroupJson().put("profiles", JSONArray().put(entry()))
+        reject("subscriptionGroups", JSONArray().put(wrongId), "Backup subscription data is invalid")
+    }
+
+    @Test
+    fun `restore rejects out of range counters before validating subscription metadata`() {
+        val cases = listOf(
+            subscriptionGroupJson().put("serverCount", Int.MIN_VALUE.toLong() - 1),
+            subscriptionGroupJson().put("bytesUsed", "0"),
+        )
+        cases.forEach { reject("subscriptionGroups", JSONArray().put(it), "Backup subscription number is invalid") }
+    }
+
+    @Test
+    fun `restore rejects version and app mode coercion even with an authenticated header`() {
+        listOf(
+            "version" to "6",
+            "version" to 6.5,
+            "version" to 7,
+            "appMode" to false,
+            "appMode" to "UNKNOWN",
+        ).forEach { (key, value) -> reject(key, value, "Backup data format is not supported") }
+        reject("subscriptionGroups", JSONArray().put(false), "Backup subscription group is invalid")
+        reject("preferences", JSONObject().put("engineAutoPriority", "WARP,WARP"), "Backup preferences are invalid")
+        reject("preferences", JSONObject().put("lastTabId", false), "Backup preferences are invalid")
+    }
+
+    @Test
+    fun `legacy priority containing only unavailable engines falls back without dropping the selected tab`() {
+        val password = "archive test password".toCharArray()
+        val preferences = JSONObject().put("lastTabId", "servers").put("engineAutoPriority", "GFVPN,TGWSS")
+        val document = versionSixDocument().put("preferences", preferences)
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+        assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, restored.preferences.engineAutoPriority)
+        assertEquals("servers", restored.preferences.lastTabId)
+    }
 }

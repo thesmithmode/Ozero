@@ -591,4 +591,79 @@ class DesktopPreferencesStoreTest {
         const val FPTN_SERVER_ID = "fptn-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         const val BACKUP_FPTN_SERVER_ID = "fptn-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
     }
+
+    @Test
+    fun `versioned import rejects malformed choices without completing pending onboarding`() {
+        val path = temporaryDirectory.resolve("settings.properties")
+        val backup = temporaryDirectory.resolve("backup.properties")
+        val store = DesktopPreferencesStore(path)
+        store.save(DesktopUserPreferences(autoConnect = true), onboardingPending = true)
+        val before = Files.readString(path)
+        val cases = listOf(
+            "schemaVersion=2" to "version is unsupported",
+            "schemaVersion=1\nipv6Enabled=yes" to "invalid IPv6 value",
+            "schemaVersion=1\nurNetworkTermsAccepted=1" to "invalid urNetwork terms value",
+            "schemaVersion=1\ncolorMode=AUTO_INVALID" to "invalid color mode",
+            "schemaVersion=2\nappMode=UNKNOWN" to "invalid app mode",
+            "schemaVersion=1\nsingboxChainProfileIds=a,b,c,d,e,f,g,h,i" to "invalid sing-box chain",
+        )
+        cases.forEach { (properties, reason) ->
+            Files.writeString(backup, "autoConnect=false\n$properties\n")
+            val failure = assertThrows(IOException::class.java) { store.importBackup(backup) }
+            assertTrue(failure.message.orEmpty().endsWith(reason), properties)
+            assertEquals(before, Files.readString(path))
+            assertTrue(store.onboardingPending())
+        }
+    }
+
+    @Test
+    fun `legacy backup defaults missing choices and preserves maximum chain order`() {
+        val path = temporaryDirectory.resolve("settings.properties")
+        val backup = temporaryDirectory.resolve("backup.properties")
+        val store = DesktopPreferencesStore(path)
+        store.save(DesktopUserPreferences(autoConnect = true), onboardingPending = true)
+        Files.writeString(
+            backup,
+            "schemaVersion=1\nautoConnect=false\ndnsPresetId=obsolete\nsingboxChainProfileIds=h,g,f,e,d,c,b,a\n",
+        )
+        val restored = store.importBackup(backup)
+        assertEquals(DesktopUserPreferences(singboxChainProfileIds = "h,g,f,e,d,c,b,a".split(',')), restored)
+        assertEquals(restored, DesktopPreferencesStore(path).load())
+        assertFalse(store.onboardingPending())
+    }
+
+    @Test
+    fun `stored list failures fall back independently while retaining valid flags`() {
+        val path = temporaryDirectory.resolve("preferences.properties")
+        val store = DesktopPreferencesStore(path)
+        val cases = listOf(
+            "singboxChainProfileIds=a,b,c,d,e,f,g,h,i",
+            "singboxChainProfileIds=a,bad id",
+            "engineAutoPriority=" + List(DESKTOP_SELECTABLE_ENGINE_IDS.size + 1) { "WARP" }.joinToString(","),
+            "engineAutoPriority=WARP,UNKNOWN",
+            "operaServerAddress=" + "a".repeat(OperaServerAddress.MAX_STORED_LENGTH + 1),
+            "fptnSniDomain=" + "a".repeat(254),
+        )
+        cases.forEach { field ->
+            Files.writeString(path, "autoConnect=true\n$field\n")
+            assertEquals(DesktopUserPreferences(autoConnect = true), store.load(), field.substringBefore('='))
+        }
+        assertThrows(IllegalArgumentException::class.java) { DesktopUserPreferences(lastEngineId = "bad id") }
+    }
+
+    @Test
+    fun `minimal backup omits absent optional fields and restores explicit flags after replacement`() {
+        val path = temporaryDirectory.resolve("preferences.properties")
+        val backup = temporaryDirectory.resolve("backup.properties")
+        val store = DesktopPreferencesStore(path)
+        val preferences = DesktopUserPreferences(ipv6Enabled = true, urNetworkTermsAccepted = true)
+        store.save(preferences)
+        store.exportBackup(backup)
+        val keys = readProperties(backup).stringPropertyNames()
+        val optional = setOf("languageTag", "lastTabId", "lastEngineId", "selectedServerId", "singboxChainProfileIds")
+        assertTrue(keys.intersect(optional).isEmpty())
+        store.save(DesktopUserPreferences())
+        assertEquals(preferences, store.importBackup(backup))
+        assertEquals(preferences, store.load())
+    }
 }
