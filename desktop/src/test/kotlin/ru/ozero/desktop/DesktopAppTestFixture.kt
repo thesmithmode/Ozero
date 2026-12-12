@@ -14,6 +14,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
+import java.io.File
 import java.nio.file.Path
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
@@ -72,6 +73,8 @@ internal class DesktopAppTestFixture(
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
+    var singboxProfileFile: File? = null
+    var warpProfileFile: File? = null
 
     @Composable
     fun Content(
@@ -96,6 +99,8 @@ internal class DesktopAppTestFixture(
             trafficStatsListState = trafficStatsListState,
             navigationState = navigationState,
             backupDialogLauncher = backupDialogLauncher,
+            chooseSingboxProfileFile = { singboxProfileFile },
+            chooseWarpProfileFile = { warpProfileFile },
             initialOnboarding = initialOnboarding,
             warpRuntimeSupport = warpRuntimeSupport,
             splitTunnelScrollState = splitTunnelScrollState,
