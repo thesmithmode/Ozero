@@ -121,7 +121,8 @@ class HistoryRouteRecoveryComposeTest {
     @Test
     fun delayedExportSkipsMissingFileAndReopensWithoutStalePopup() {
         val model = mockk<LogsViewModel>(relaxed = true)
-        val state = MutableStateFlow(LogsUiState(entries = listOf(LogEntry(1000L, LogLevel.ERROR, "UI", pid = 42, message = "sample"))))
+        val sample = LogEntry(1000L, LogLevel.ERROR, "UI", pid = 42, message = "sample")
+        val state = MutableStateFlow(LogsUiState(entries = listOf(sample)))
         every { model.uiState } returns state
         val callbacks = mutableListOf<(File?) -> Unit>()
         every { model.createFilteredFile(LogLevel.ERROR, any()) } answers { callbacks += secondArg<(File?) -> Unit>() }
@@ -174,9 +175,11 @@ class HistoryRouteRecoveryComposeTest {
     fun activeLogFiltersFollowLatestMatchingEntryAcrossBackAndNewEvents() {
         val model = mockk<LogsViewModel>(relaxed = true)
         val events = (1..48).map { index ->
-            LogEntry(1000L, if (index % 2 == 0) LogLevel.ERROR else LogLevel.INFO, "Monitor", pid = 42, message = "event#$index.")
+            val level = if (index % 2 == 0) LogLevel.ERROR else LogLevel.INFO
+            LogEntry(1000L, level, "Monitor", pid = 42, message = "event#$index.")
         }
-        val state = MutableStateFlow(LogsUiState(entries = events + LogEntry(1000L, LogLevel.ERROR, "Other", pid = 42, message = "excluded")))
+        val excluded = LogEntry(1000L, LogLevel.ERROR, "Other", pid = 42, message = "excluded")
+        val state = MutableStateFlow(LogsUiState(entries = events + excluded))
         every { model.uiState } returns state
         every { model.onTagFilter(any()) } answers { state.value = state.value.copy(tagFilter = firstArg()) }
         every { model.onLevelFilter(any()) } answers { state.value = state.value.copy(levelFilter = firstArg()) }
