@@ -55,6 +55,7 @@ import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -116,7 +117,8 @@ internal fun HomePage(
         val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
         val expert = appMode == DesktopAppMode.EXPERT
         val inset = OzeroDesktopTokens.MainHorizontalPadding
-        Column(
+        HomeLayout(
+            fitPowerDisc = compact && expert,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(homeScrollState)
@@ -124,11 +126,9 @@ internal fun HomePage(
                 .padding(
                     top = if (compact) 8.dp else 0.dp,
                     // The engine scrollbar already provides the lower inset above the dock.
-                    bottom = if (expert && !compact) 0.dp else 8.dp,
+                    bottom = if (expert) 0.dp else 8.dp,
                 ),
-            horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = if (compact) {
-                // Keep the expert controls stable as traffic and error cards appear.
                 Arrangement.spacedBy(8.dp, if (expert || largeText) Alignment.Top else Alignment.CenterVertically)
             } else {
                 Arrangement.SpaceBetween
@@ -164,6 +164,39 @@ internal fun HomePage(
                 reserveErrorSpace = !compact && expert && idle && !otherSessionActive,
             ) {
                 HomeStatusCards(model.session, expert, compact)
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeLayout(
+    fitPowerDisc: Boolean,
+    modifier: Modifier,
+    verticalArrangement: Arrangement.Vertical,
+    content: @Composable () -> Unit,
+) {
+    Layout(content = content, modifier = modifier) { children, bounds ->
+        val loose = bounds.copy(minWidth = 0, minHeight = 0)
+        val spacing = verticalArrangement.spacing.roundToPx() * (children.size - 1)
+        val items = if (fitPowerDisc) {
+            val (status, power, controls) = children
+            val header = status.measure(loose)
+            val body = controls.measure(loose)
+            val remaining = bounds.minHeight - header.height - body.height - spacing
+            val size = remaining.coerceIn(112.dp.roundToPx(), 204.dp.roundToPx())
+            val disc = power.measure(loose.copy(maxWidth = minOf(size, bounds.maxWidth), maxHeight = size))
+            listOf(header, disc, body)
+        } else {
+            children.map { it.measure(loose) }
+        }
+        val heights = IntArray(items.size) { items[it].height }
+        val height = maxOf(bounds.minHeight, heights.sum() + spacing)
+        val positions = IntArray(items.size)
+        with(verticalArrangement) { arrange(height, heights, positions) }
+        layout(bounds.maxWidth, height) {
+            items.forEachIndexed { index, item ->
+                item.placeRelative((bounds.maxWidth - item.width) / 2, positions[index])
             }
         }
     }
@@ -253,7 +286,17 @@ private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, co
         )
     }
     if (expert) {
-        DesktopLiveTrafficCard(liveTraffic, Modifier.padding(horizontal = inset), compact = compact)
+        val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
+            !session.connection.snapshot.operationPending &&
+            !session.otherSession.active && !session.otherSession.operationPending &&
+            session.otherSession.state == DesktopVpnController.State.STOPPED &&
+            session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
+        DesktopLiveTrafficCard(
+            liveTraffic,
+            Modifier.padding(horizontal = inset),
+            compact = compact,
+            showIdleChart = stopped,
+        )
     }
 }
 
@@ -581,10 +624,12 @@ private fun DesktopPowerDisc(
         DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.45f)
     }
 
-    Box(
+    BoxWithConstraints(
         modifier = Modifier.size(diameter).testTag("power_disc"),
         contentAlignment = Alignment.Center,
     ) {
+        val discSize = minOf(maxWidth, maxHeight)
+        val inset = ((discSize - 96.dp) / 2).coerceIn(0.dp, OzeroDesktopTokens.PowerDiscInset)
         if (state != DesktopPowerDiscState.Off) {
             Box(
                 modifier = Modifier
@@ -598,7 +643,7 @@ private fun DesktopPowerDisc(
             modifier = Modifier
                 .fillMaxSize()
                 .scale(if (state == DesktopPowerDiscState.Off) breathScale else 1f)
-                .padding(OzeroDesktopTokens.PowerDiscInset)
+                .padding(inset)
                 .fillMaxSize()
                 .clip(CircleShape)
                 .background(
@@ -608,7 +653,7 @@ private fun DesktopPowerDisc(
                             Color.White.copy(alpha = 0.04f),
                             Color.Black.copy(alpha = 0.25f),
                         ),
-                        radius = diameter.value * 1.2f,
+                        radius = discSize.value * 1.2f,
                     ),
                 )
                 .background(Brush.linearGradient(colors = listOf(edgeColor, Color.Transparent)))
@@ -627,7 +672,7 @@ private fun DesktopPowerDisc(
             Image(
                 bitmap = OzeroDesktopLogo.bitmap,
                 contentDescription = null,
-                modifier = Modifier.size((diameter.value * 0.46f).toInt().dp),
+                modifier = Modifier.size((discSize.value * 0.46f).toInt().dp),
                 contentScale = ContentScale.Fit,
             )
         }
