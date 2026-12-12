@@ -157,16 +157,36 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             authentication.index("authentication.getOrThrow()"),
         )
         self.assertNotIn("ImpersonationRevertFailure", host)
-        recovery = host[
-            host.index("leases.recoverBeforeAcceptingClients"):
-            host.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
-        ]
+        loop_start = host.index("internal fun runServiceLoop")
+        production = host[host.index("private fun runService()"):loop_start]
+        binding = production[production.index("runServiceLoop("):]
+        self.assertIn("recoverHev = hevBackend::recoverBeforeNetworkRestoration", binding)
+        self.assertIn("recoverWarp = { journal.recoverWarpTunnel(warpBackend) }", binding)
+        self.assertIn("recoverNetwork = configurator::recoverServiceNetworkState", binding)
+        self.assertIn("acceptClient = { serveOnePipe(leases, journal) }", binding)
+        self.assertEqual(1, production.count("serveOnePipe("))
+
+        loop = host[loop_start:host.index("private fun runRecoveryStep", loop_start)]
+        running = loop.index("while (true) {\n                serviceStatus(SERVICE_RUNNING")
+        recovery = loop[loop.index("leases.recoverBeforeAcceptingClients"):running]
         self.assertLess(recovery.index("recoverHevProcesses"), recovery.index("recoverWarpTunnel"))
         self.assertLess(recovery.index("recoverWarpTunnel"), recovery.index("recoverNetworkState"))
-        self.assertLess(
-            host.index("leases.recoverBeforeAcceptingClients"),
-            host.index("serveOnePipe(leases, journal)"),
-        )
+        for argument, stage, callback in (
+            ("recoverHevProcesses", "HEV", "recoverHev"),
+            ("recoverWarpTunnel", "WARP", "recoverWarp"),
+            ("recoverNetworkState", "NETWORK", "recoverNetwork"),
+        ):
+            self.assertRegex(
+                recovery,
+                rf'{argument} = {{\s*runRecoveryStep\(\s*journal, "{stage}_RECOVERY_BEGIN", '
+                rf'"{stage}_RECOVERY_COMPLETE", {callback},?\s*\)',
+            )
+        self.assertLess(running, loop.index("leases.retryDisconnectedOwnerCleanup()"))
+        self.assertLess(loop.index("leases.retryDisconnectedOwnerCleanup()"), loop.index("acceptClient()"))
+        lease = (SERVICE_SOURCE / "WindowsNetworkLeaseService.kt").read_text(encoding="utf-8")
+        steps = lease[lease.index("recoverHevProcesses: () -> Unit"):lease.index("fun stopForServiceShutdown")]
+        self.assertLess(steps.index("recoverHevProcesses()"), steps.index("recoverWarpTunnel()"))
+        self.assertLess(steps.index("recoverWarpTunnel()"), steps.index("recoverNetworkState()"))
         self.assertIn("releaseOwner = leases::releaseAfterPipeDisconnect", serve_method)
 
     def test_installer_and_updater_enable_scm_restart_for_process_failures(self):
@@ -323,16 +343,37 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("requireSameRunningProcess", provider)
         self.assertIn("queryAmneziaWarpServiceStatus(service)", capture_process)
         self.assertNotIn("TerminateProcess", provider)
-        recover = provider[
-            provider.index("internal fun recoverServiceTunnel"):
-            provider.index("internal fun withRoutingTableDisabled")
-        ]
-        self.assertLess(recover.index('"/uninstalltunnelservice"'), recover.index("WindowsAmneziaWarpProcessWait.awaitAll"))
-        self.assertLess(
-            recover.index("WindowsAmneziaWarpProcessWait.awaitAll"),
-            recover.index('"AmneziaWG tunnel service remained installed after cleanup."'),
+        runtime_start = provider.index("internal fun recoverRuntime(")
+        production = provider[provider.index("internal fun recoverServiceTunnel"):runtime_start]
+        binding = production[production.index("val operations = WindowsWarpRecoveryOperations("):]
+        self.assertIn("query = WindowsAmneziaWarpServiceProcessInspector::queryWindowsServiceBinaryPath", binding)
+        self.assertRegex(
+            binding,
+            r"prepareDirectory = \{ directory ->\s*restrictDirectoryAcl\(directory\)\s*"
+            r"requireSecureDirectory\(root\)\s*requireSecureDirectory\(directory\)\s*\}",
         )
-        self.assertLess(recover.index("WindowsAmneziaWarpProcessWait.awaitAll"), recover.index("deleteTree(directory, root)"))
+        self.assertIn("capture = WindowsAmneziaWarpServiceProcessInspector::captureOwnedServiceProcess", binding)
+        self.assertRegex(
+            binding,
+            r'uninstall = \{ executable, name ->\s*'
+            r'runCommand\(executable, executable.parent, "/uninstalltunnelservice", name\)\s*\}',
+        )
+        self.assertIn("deleteRuntime = { directory -> deleteTree(directory, root) }", binding)
+        self.assertEqual(1, production.count("deleteTree("))
+        self.assertIn("recoverRuntime(tunnelName, root, operations)", binding)
+
+        recover = provider[runtime_start:provider.index("internal fun withRoutingTableDisabled", runtime_start)]
+        uninstall = recover.index("operations.uninstall(executable, tunnelName)")
+        wait = recover.index("WindowsAmneziaWarpProcessWait.awaitAll")
+        verify_absent = recover.index("operations.query(it) == null")
+        confirmed = recover.index('"AmneziaWG tunnel service remained installed after cleanup."')
+        capture = recover.index("operations.capture(name, executable)")
+        self.assertLess(recover.index("operations.prepareDirectory(directory)"), capture)
+        self.assertLess(capture, uninstall)
+        self.assertLess(uninstall, wait)
+        self.assertLess(wait, verify_absent)
+        self.assertLess(verify_absent, confirmed)
+        self.assertLess(confirmed, recover.index("operations.deleteRuntime(directory)"))
         self.assertIn('"AmneziaWGTunnel\\$$tunnelName", "WireGuardTunnel\\$$tunnelName"', provider)
         self.assertIn("requireSecureDirectory(ancestor)", provider)
         self.assertIn("assertTunnelUnregistered = { assertTunnelUnregistered(tunnelName) }", delete_tree)
