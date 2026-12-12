@@ -11,6 +11,7 @@ import io.mockk.mockk
 import org.junit.jupiter.api.Test
 import java.net.InetAddress
 import kotlin.test.assertEquals
+import kotlin.test.assertNotEquals
 
 class NetworkProfileCoverageMatrixTest {
 
@@ -95,6 +96,21 @@ class NetworkProfileCoverageMatrixTest {
         assertEquals(NetworkProfile.Transport.WIFI, withMissingGateway.transport)
         assertEquals(NetworkProfile.Transport.WIFI, withoutLink.transport)
         assertEquals(16, withoutLink.id.length)
+    }
+
+    @Test
+    fun unknownTransportRetainsInterfaceIdentityWhenRouteMetadataIsUnavailable() {
+        val link = mockk<LinkProperties>()
+        every<List<RouteInfo>?> { link.routes } returns null
+        every { link.interfaceName } returns "test0"
+        val missing = profileFor(emptySet(), link)
+        assertEquals(NetworkProfile.Transport.OTHER, missing.transport)
+        assertNotEquals(NetworkProfile.NONE, missing)
+
+        every { link.routes } returns emptyList()
+        assertEquals(missing, profileFor(emptySet(), link))
+        every { link.interfaceName } returns "test1"
+        assertNotEquals(missing.id, profileFor(emptySet(), link).id)
     }
 
     private fun profileFor(

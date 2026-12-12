@@ -6,7 +6,8 @@ object CountryFlag {
     private const val A_OFFSET = 0x1F1E6 - 'A'.code
 
     fun emoji(countryCode: String?): String {
-        val code = countryCode?.trim()?.uppercase() ?: return WHITE_FLAG
+        if (countryCode == null) return WHITE_FLAG
+        val code = countryCode.trim().uppercase()
         if (code.length != ISO2_LENGTH) return WHITE_FLAG
         if (!code.all { it in 'A'..'Z' }) return WHITE_FLAG
         val first = code[0].code + A_OFFSET

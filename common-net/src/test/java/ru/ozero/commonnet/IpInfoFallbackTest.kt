@@ -47,4 +47,27 @@ class IpInfoFallbackTest {
     fun `code above latin uppercase range is invalid`() {
         assertEquals("🏳", CountryFlag.emoji("A["))
     }
+
+    @Test
+    fun missingOptionalFieldsAndWhitespaceOnlyCapturesFallBackIndependently() {
+        val payload = """{"ip":"192.0.2.5","country_name":null,"country":"  ","country_iso":" gb ","city":""}"""
+        val info = parse(payload, 42L)
+        assertEquals(IpInfo("192.0.2.5", null, " gb ", null, 42L), info)
+        assertEquals("🇬🇧", CountryFlag.emoji(info.countryCode))
+        assertEquals("🏳", CountryFlag.emoji(parse("""{"ip":"192.0.2.6","country_code":null}""", 43L).countryCode))
+    }
+
+    @Test
+    fun successfulRetryStopsBeforeAnInvalidEndpointAndDoesNotMaskTheNextFailure() = runBlocking {
+        var requests = 0
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val json = if (++requests == 1) """{"ip":"192.0.2.7"}""" else """{"ip":null}"""
+            Response.Builder().request(chain.request()).protocol(Protocol.HTTP_1_1)
+                .code(200).message("OK").body(json.toResponseBody()).build()
+        }.build()
+        val provider = OkHttpIpInfoProvider(client, listOf("invalid", "https://example.invalid/ip", "invalid")) { 8L }
+        assertEquals(IpInfo("192.0.2.7", null, null, null, 8L), provider.fetch().getOrThrow())
+        assertTrue(provider.fetch().exceptionOrNull() is IllegalArgumentException)
+        assertEquals(2, requests)
+    }
 }
