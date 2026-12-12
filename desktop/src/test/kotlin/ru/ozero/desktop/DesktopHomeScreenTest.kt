@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.mutableStateOf
@@ -12,6 +13,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -75,6 +77,49 @@ class DesktopHomeScreenTest {
         onNodeWithText("Отключено").assertTopPositionInRootIsEqualTo(8.dp)
         onNodeWithTag("power_disc").assertTopPositionInRootIsEqualTo(48.dp)
         onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
+    }
+
+    @Test
+    fun `idle expert home keeps the full disc and zero chart but unavailable live counters stay explicit`() =
+        runComposeUiTest {
+            val state = mutableStateOf(DesktopVpnController.State.STOPPED)
+            setContent {
+                Column(Modifier.size(340.dp, 640.dp)) {
+                    Box(Modifier.weight(1f)) {
+                        home(state = state.value, compact = true, appMode = DesktopAppMode.EXPERT)
+                    }
+                    OzeroDesktopTheme { DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Home) {} }
+                }
+            }
+            val button = onNodeWithContentDescription("Подключить VPN").getUnclippedBoundsInRoot()
+            assertTrue(button.bottom - button.top >= 160.dp)
+            onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertIsDisplayed()
+            onNodeWithTag("desktop_traffic_periods").assertIsDisplayed()
+            val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
+            assertTrue(scrollbar.bottom <= onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot().top)
+            state.value = DesktopVpnController.State.VERIFIED
+            onNodeWithText("Счётчики трафика недоступны").assertIsDisplayed()
+            onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
+        }
+
+    @Test
+    fun `compact connected home fits the chart totals and engine controls above the dock`() = runComposeUiTest {
+        setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactExpert = true) }
+        val power = onNodeWithContentDescription("Отключить VPN").getUnclippedBoundsInRoot()
+        val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
+        val periods = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
+        val engines = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).getUnclippedBoundsInRoot()
+        val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
+        val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
+        assertTrue(power.bottom - power.top >= 96.dp)
+        assertTrue(power.bottom <= onNodeWithText("IP-адрес").getUnclippedBoundsInRoot().top)
+        assertTrue(chart.bottom - chart.top >= 96.dp && chart.bottom <= periods.top)
+        for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
+            val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
+            assertTrue(total.top >= periods.bottom && total.bottom <= engines.top)
+        }
+        assertTrue(engines.bottom <= scrollbar.top && scrollbar.bottom <= dock.top)
+        assertTrue(dock.bottom <= 640.dp)
     }
 
     @Test
@@ -721,10 +766,12 @@ class DesktopHomeScreenTest {
     }
 
     @Composable
-    private fun homeWithIpMetadata(ipMetadata: DesktopConnectionIpMetadata) {
-        Box(Modifier.size(460.dp, 800.dp)) {
+    private fun homeWithIpMetadata(ipMetadata: DesktopConnectionIpMetadata, compactExpert: Boolean = false) {
+        val mode = if (compactExpert) DesktopAppMode.EXPERT else DesktopAppMode.SIMPLE
+        Column(Modifier.size(if (compactExpert) 340.dp else 460.dp, if (compactExpert) 640.dp else 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
+                    modifier = Modifier.weight(1f),
                     model = DesktopHomePageModel(
                         profileError = null,
                         session = DesktopHomePageSession(
@@ -753,10 +800,10 @@ class DesktopHomeScreenTest {
                                 state = DesktopVpnController.State.STOPPED,
                                 operationPending = false,
                             ),
-                            liveTraffic = DesktopLiveTraffic.EMPTY,
+                            liveTraffic = DesktopLiveTraffic(hasTrafficSample = true, rxBytes = 1_048_576, txBytes = 2048),
                         ),
                         controls = DesktopHomePageControls(
-                            appMode = DesktopAppMode.SIMPLE,
+                            appMode = mode,
                             manualEngineId = null,
                             engineAutoPriority = listOf("WARP", "SINGBOX"),
                             supportedEngineIds = emptySet(),
@@ -779,6 +826,7 @@ class DesktopHomeScreenTest {
                         onOpenManualEngineSettings = {},
                     ),
                 )
+                if (compactExpert) DesktopDock(mode, DesktopTab.Home) {}
             }
         }
     }

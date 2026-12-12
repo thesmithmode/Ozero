@@ -109,12 +109,12 @@ class DesktopDockTest {
         scale.value = 1.3f
         assertLabels("Главная", "Серверы", "Трафик", "Настройки")
         scale.value = 1f
-        for (size in listOf(460.dp, 780.dp)) {
+        for (size in listOf(422.dp, 460.dp, 780.dp)) {
             width.value = size
             assertLabels("Главная", "Параметры", "Туннелирование", "Настройки")
             onNodeWithText("Туннелирование").performClick()
         }
-        runOnIdle { assertEquals(List(3) { DesktopTab.SplitTunnel }, selected) }
+        runOnIdle { assertEquals(List(4) { DesktopTab.SplitTunnel }, selected) }
     }
 
     @Test
