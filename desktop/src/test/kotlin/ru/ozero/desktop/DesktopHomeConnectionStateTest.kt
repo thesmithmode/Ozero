@@ -6,6 +6,7 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
     @Test
@@ -193,6 +194,68 @@ class DesktopHomeConnectionStateTest {
         expected.forEach { (warpState, controllerState) ->
             assertEquals(controllerState, warpState.toVpnControllerState())
         }
+    }
+
+    @Test
+    fun `standalone ByeDPI stays neutral while a verified sing-box chain can prove external access`() {
+        val verified = DesktopVpnController.State.VERIFIED
+        val stopped = DesktopVpnController.State.STOPPED
+        val noPolicy = proxy(stopped)
+        val info = DesktopIpInfo("192.0.2.10", null, null, null)
+        val evidence = LinuxPolicyProbeResult.Verified(info)
+        val local = desktopHomeAccess(noPolicy, verified, true, evidence)
+        assertEquals(DesktopHomeAccess.Local, local)
+        assertEquals(DesktopPowerDiscState.Neutral, local.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(
+            OzeroDesktopBackdropState.Off,
+            desktopHomeBackdropState(
+                singbox(stopped),
+                warp(DesktopWarpConnection.State.STOPPED),
+                noPolicy,
+                verified,
+                local,
+            ),
+        )
+        val old = DesktopConnectionIpMetadata("BYEDPI", info)
+        assertEquals(null, desktopHomeIpMetadata(local, "BYEDPI", evidence, old))
+        val chain = proxy(verified).copy(engineId = "byedpi-singbox")
+        val checked = desktopHomeAccess(chain, verified, true, evidence)
+        assertEquals(DesktopHomeAccess.Confirmed, checked)
+        assertEquals(old, desktopHomeIpMetadata(checked, "BYEDPI", evidence, null))
+        assertEquals(DesktopPowerDiscState.Connected, checked.powerState(DesktopPowerDiscState.Connected))
+    }
+
+    @Test
+    fun `stale external evidence is hidden on failure and unavailable verification is never green`() {
+        val stopped = DesktopVpnController.State.STOPPED
+        val old = DesktopConnectionIpMetadata("WARP", DesktopIpInfo("192.0.2.11", null, null, null))
+        val failed = desktopHomeAccess(
+            proxy(DesktopVpnController.State.FAILED),
+            stopped,
+            true,
+            LinuxPolicyProbeResult.Verified(checkNotNull(old.info)),
+        )
+        assertEquals(DesktopHomeAccess.Failed, failed)
+        assertEquals(DesktopPowerDiscState.Off, failed.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(null, desktopHomeIpMetadata(failed, "WARP", null, old))
+        val policy = proxy(DesktopVpnController.State.VERIFIED)
+        val unknown = desktopHomeAccess(policy, stopped, true, LinuxPolicyProbeResult.Unavailable("offline"))
+        assertEquals(DesktopHomeAccess.Unconfirmed, unknown)
+        assertEquals(DesktopPowerDiscState.Neutral, unknown.powerState(DesktopPowerDiscState.Connected))
+        assertEquals(null, desktopHomeIpMetadata(unknown, "WARP", null, old))
+        assertEquals(
+            OzeroDesktopBackdropState.Off,
+            desktopHomeBackdropState(
+                singbox(stopped),
+                warp(DesktopWarpConnection.State.VERIFIED),
+                policy,
+                stopped,
+                unknown,
+            ),
+        )
+        val legacy = desktopHomeAccess(policy, stopped, false, null)
+        assertEquals(DesktopHomeAccess.Standard, legacy)
+        assertEquals(old, desktopHomeIpMetadata(legacy, "warp", null, old))
     }
 
     private fun singbox(

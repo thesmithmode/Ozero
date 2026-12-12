@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -86,34 +87,37 @@ internal class DesktopAppTestFixture(
         warpSettingsScrollState: ScrollState? = null,
         masqueSettingsScrollState: ScrollState? = null,
         initialOnboarding: Boolean = false,
+        policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
     ) {
-        Box(Modifier.size(460.dp, 800.dp)) {
-            OzeroDesktopApp(
-                connection,
-                warpConnection,
-                byeDpiRuntime,
-                fptnConnection,
-                trafficStatsStore,
-                autoConnectCoordinator,
-                urNetworkConnection,
-                policyRuntime,
-                routingPolicyStore,
-                logStore,
-                settingsScrollState = settingsScrollState ?: rememberScrollState(),
-                singboxSettingsScrollState = singboxSettingsScrollState ?: rememberScrollState(),
-                fptnSettingsScrollState = fptnSettingsScrollState ?: rememberScrollState(),
-                masterDnsSettingsScrollState = masterDnsSettingsScrollState ?: rememberScrollState(),
-                trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
-                navigationState = navigationState,
-                backupDialogLauncher = backupDialogLauncher,
-                initialOnboarding = initialOnboarding,
-                warpRuntimeSupport = warpRuntimeSupport,
-                splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
-                operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
-                warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
-                masqueSettingsScrollState = masqueSettingsScrollState ?: rememberScrollState(),
-            )
+        CompositionLocalProvider(LocalDesktopPolicyProbe provides policyProbe) {
+            Box(Modifier.size(460.dp, 800.dp)) {
+                OzeroDesktopApp(
+                    connection,
+                    warpConnection,
+                    byeDpiRuntime,
+                    fptnConnection,
+                    trafficStatsStore,
+                    autoConnectCoordinator,
+                    urNetworkConnection,
+                    policyRuntime,
+                    routingPolicyStore,
+                    logStore,
+                    settingsScrollState = settingsScrollState ?: rememberScrollState(),
+                    singboxSettingsScrollState = singboxSettingsScrollState ?: rememberScrollState(),
+                    fptnSettingsScrollState = fptnSettingsScrollState ?: rememberScrollState(),
+                    masterDnsSettingsScrollState = masterDnsSettingsScrollState ?: rememberScrollState(),
+                    trafficStatsListState = trafficStatsListState ?: rememberLazyListState(),
+                    navigationState = navigationState,
+                    backupDialogLauncher = backupDialogLauncher,
+                    initialOnboarding = initialOnboarding,
+                    warpRuntimeSupport = warpRuntimeSupport,
+                    splitTunnelScrollState = splitTunnelScrollState ?: rememberScrollState(),
+                    operaSettingsScrollState = operaSettingsScrollState ?: rememberScrollState(),
+                    warpSettingsScrollState = warpSettingsScrollState ?: rememberScrollState(),
+                    masqueSettingsScrollState = masqueSettingsScrollState ?: rememberScrollState(),
+                )
+            }
         }
     }
 
