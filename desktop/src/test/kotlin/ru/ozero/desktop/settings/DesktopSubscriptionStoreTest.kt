@@ -240,4 +240,84 @@ class DesktopSubscriptionStoreTest {
          "outbounds":[{"type":"vless","server":"node.example","server_port":443,
          "uuid":"00000000-0000-4000-8000-000000000000"}]}
     """.trimIndent()
+
+    @Test
+    fun `group and profile limits survive disk round trip at both ends of the update interval`() {
+        val store = DesktopSubscriptionStore(temp.resolve("subscriptions.json"))
+        val source = group()
+        val prefix = "https://example.org/"
+        val boundary = source.copy(
+            name = "Я".repeat(DesktopSubscriptionStore.MAX_NAME_LENGTH),
+            url = prefix + "x".repeat(DesktopSubscriptionStore.MAX_URL_LENGTH - prefix.length),
+            profiles = listOf(
+                source.profiles.single().copy(name = "Я".repeat(DesktopSubscriptionStore.MAX_PROFILE_NAME_LENGTH)),
+            ),
+            lastUpdated = Long.MAX_VALUE,
+            lastAttemptAt = Long.MAX_VALUE,
+            bytesUsed = Long.MAX_VALUE,
+            bytesRemaining = Long.MAX_VALUE,
+            expiryDate = Long.MAX_VALUE,
+            serverCount = Int.MAX_VALUE,
+            autoUpdateDelayMinutes = DesktopSubscriptionStore.MIN_UPDATE_MINUTES,
+        )
+        val other = boundary.copy(
+            id = "b".repeat(64),
+            userOrder = 1,
+            autoUpdateDelayMinutes = DesktopSubscriptionStore.MAX_UPDATE_MINUTES,
+            profiles = emptyList(),
+            serverCount = 0,
+        )
+        store.save(listOf(other, boundary))
+        assertEquals(listOf(boundary, other), store.load())
+    }
+
+    @Test
+    fun `invalid metadata and mismatched profile identities cannot replace a committed group`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        val original = group()
+        val node = original.profiles.single()
+        val oversized = "Я".repeat(DesktopSubscriptionStore.MAX_PROFILE_BYTES / 2) + "!"
+        val invalidProfiles = listOf(
+            node.copy(id = "invalid"),
+            node.copy(id = DesktopSubscriptionStore.profileId("other", node.profileJson)),
+            node.copy(name = " "),
+            node.copy(name = "X".repeat(DesktopSubscriptionStore.MAX_PROFILE_NAME_LENGTH + 1)),
+            profile(oversized),
+        )
+        val invalidGroups = listOf(
+            original.copy(name = "X".repeat(DesktopSubscriptionStore.MAX_NAME_LENGTH + 1)),
+            original.copy(url = "https://example.org/" + "x".repeat(DesktopSubscriptionStore.MAX_URL_LENGTH)),
+            original.copy(lastAttemptAt = -1),
+            original.copy(bytesUsed = -1),
+            original.copy(bytesRemaining = -1),
+            original.copy(expiryDate = -1),
+            original.copy(profiles = List(DesktopSubscriptionStore.MAX_PROFILES_PER_GROUP + 1) { node }),
+        ) + invalidProfiles.map { original.copy(profiles = listOf(it)) }
+        store.save(listOf(original))
+        val before = Files.readString(path)
+        invalidGroups.forEachIndexed { index, candidate ->
+            assertThrows(IllegalArgumentException::class.java, { store.save(listOf(candidate)) }, "case $index")
+            assertEquals(before, Files.readString(path), "case $index")
+        }
+        assertEquals(listOf(original), store.load())
+    }
+
+    @Test
+    fun `rejected disk entries preserve their bytes and identify the malformed section`() {
+        val path = temp.resolve("subscriptions.json")
+        val store = DesktopSubscriptionStore(path)
+        val cases = listOf(
+            groupJson().put("userOrder", -1) to "Subscription timestamps or order are invalid",
+            groupJson().put("profiles", JSONArray().put(false)) to "Subscription profile is invalid",
+            groupJson().put("profiles", JSONArray().put(JSONObject())) to "Subscription profile has unsupported fields",
+        )
+        cases.forEach { (entry, expected) ->
+            writeGroups(path, listOf(entry))
+            val before = Files.readString(path)
+            val failure = assertThrows(IOException::class.java) { store.load() }
+            assertEquals(expected, (failure.cause ?: failure).message)
+            assertEquals(before, Files.readString(path))
+        }
+    }
 }

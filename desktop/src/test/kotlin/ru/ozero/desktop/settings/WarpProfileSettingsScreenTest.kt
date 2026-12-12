@@ -41,6 +41,8 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.WarpEditDraft
 
@@ -90,6 +92,7 @@ class WarpProfileSettingsScreenTest {
         val total: Int = 0,
         val cooldownMs: Long = 0L,
         val sessionStatus: String? = null,
+        val runtime: DesktopWarpRuntimeSupport? = null,
     )
 
     private fun ComposeUiTest.render(
@@ -114,7 +117,7 @@ class WarpProfileSettingsScreenTest {
                 ) {
                     OzeroDesktopTheme {
                         WarpProfileSettingsScreen(
-                            runtimeSupport = windowsWarpSupport(serviceAvailable),
+                            runtimeSupport = state.runtime ?: windowsWarpSupport(serviceAvailable),
                             profiles = state.profiles,
                             selectedProfileId = state.selected,
                             importError = state.importError,
@@ -662,5 +665,78 @@ class WarpProfileSettingsScreenTest {
                 ),
             )
         }
+    }
+
+    @Test
+    fun `runtime discovery changes connection availability without blocking file import`() = runComposeUiTest {
+        val calls = Calls()
+        val runtime = DesktopWarpRuntimeSupport(
+            DesktopWarpRuntimeState.CHECKING,
+            DesktopWarpPlatform.LINUX_X64,
+            emptyList(),
+            "Проверка компонентов",
+        )
+        val initial = State(listOf(slot("a", "Travel", false)), "missing", stopped, runtime = runtime)
+        val update = render(initial, calls)
+        onNodeWithText("Проверка компонентов").assertExists()
+        onNodeWithText("Платформа: Linux x64").assertExists()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithTag("warp_import_button").assertIsEnabled()
+        val unsupported = runtime.copy(
+            state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
+            platform = DesktopWarpPlatform.UNSUPPORTED,
+            missingRequirements = listOf("Компонент недоступен", "Нужна другая платформа"),
+        )
+        update(initial.copy(runtime = unsupported))
+        onNodeWithText("Проверка компонентов").assertDoesNotExist()
+        onNodeWithText("Платформа: неподдерживаемая платформа").assertExists()
+        unsupported.missingRequirements.forEach { onNodeWithText("• $it").assertExists() }
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        click("Импорт из файла .conf")
+        val ready = runtime.copy(state = DesktopWarpRuntimeState.CONNECT_READY)
+        update(initial.copy(runtime = ready))
+        onNodeWithText("Что потребуется для подключения:").assertDoesNotExist()
+        onNodeWithText("Подключить").assertIsEnabled()
+        click("Подключить")
+        assertEquals(listOf("import", "connect"), calls.events)
+    }
+
+    @Test
+    fun `cancelling a failed edit discards its draft and error before reopening another slot`() = runComposeUiTest {
+        val calls = Calls()
+        val profiles = listOf(slot("a", "Home", false), slot("b", "Travel", true))
+        render(State(profiles, "a", stopped), calls)
+        click("Изменить")
+        onNodeWithTag("warp_edit_name").performTextReplacement("Unsaved")
+        onNodeWithText("Сохранить").performClick()
+        val message = "Проверьте значения и сохранение профиля."
+        onNodeWithText(message).assertExists()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        click("Изменить", 1)
+        onNodeWithText(message).assertDoesNotExist()
+        onNode(hasSetTextAction() and hasText("Travel")).assertExists()
+        calls.acceptEdit = true
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        assertEquals(listOf("a" to "Unsaved", "b" to "Travel"), calls.edits.map { it.slotId to it.name })
+        assertTrue(calls.events.isEmpty())
+    }
+
+    @Test
+    fun `cooldown rounds up at minute boundaries and unlocks generation without affecting import`() = runComposeUiTest {
+        val calls = Calls()
+        val initial = State(emptyList(), null, stopped, cooldownMs = 60_001L)
+        val update = render(initial, calls)
+        listOf(60_001L to "01:01", 60_000L to "01:00", 1L to "00:01").forEach { (ms, label) ->
+            update(initial.copy(cooldownMs = ms))
+            onNodeWithText("Следующая генерация через $label").assertExists()
+            onNodeWithTag("warp_generate_button").assertIsNotEnabled()
+            onNodeWithTag("warp_import_button_empty").assertIsEnabled()
+        }
+        update(initial.copy(cooldownMs = 0))
+        onNodeWithText("Следующая генерация", substring = true).assertDoesNotExist()
+        click("Сгенерировать")
+        assertEquals(listOf("generate"), calls.events)
     }
 }
