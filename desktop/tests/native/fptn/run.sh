@@ -14,7 +14,7 @@ for name in fptn_host_api fptn_host_runner; do
 done
 g++ "${flags[@]}" -c "$tests/runner_faults.cpp"
 g++ "${flags[@]}" --coverage fptn_host_api.o fptn_host_runner.o runner_faults.o \
-  -Wl,--wrap=fptn_host_session_set_exit_callback -lcrypto -o runner
+  -Wl,--wrap=main,--wrap=_Znwm,--wrap=fptn_host_session_set_exit_callback -lcrypto -o runner
 g++ "${flags[@]}" -c "$tests/api.cpp"
 g++ "${flags[@]}" --coverage fptn_host_api.o api.o -lcrypto -o api
 timeout 15 ./api

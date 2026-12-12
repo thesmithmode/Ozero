@@ -108,3 +108,45 @@ check(request, "registration_fail", 9)
 check(request, "registration_fail_stop_fail", 8)
 check(request, "spurious_exit", events=[ready, {"event": "STOPPED"}])
 check(request, "cleanup_name_throw", 8, [ready])
+
+
+check(request, "terminal_before_wait", 7, [ready, {"event": "TERMINAL"}])
+
+
+def check_json_failures(payload, scenario="", events=()):
+    data = payload if isinstance(payload, str) else json.dumps(payload)
+    invalid = dict(event="ERROR", code=1, message="FPTN start request is invalid")
+    failed = dict(event="ERROR", code=1, message="FPTN host runner failed")
+    baseline = subprocess.run(
+        [sys.argv[1]], input=data + "\n", capture_output=True, text=True, timeout=5,
+        env=dict(os.environ, FPTN_TEST_CASE=scenario),
+    )
+    assert baseline.returncode in (0, 1) and not baseline.stderr
+    for position in range(100):
+        result = subprocess.run(
+            [sys.argv[1]], input=data + "\n", capture_output=True, text=True, timeout=5,
+            env=dict(os.environ, FPTN_TEST_CASE=scenario, FPTN_FAIL_JSON=str(position)),
+        )
+        output = [json.loads(line) for line in result.stdout.splitlines()]
+        context = (scenario, position, result.returncode, result.stderr, output)
+        if result.stderr == "no fault\n":
+            assert position > 0 and result.returncode == baseline.returncode, context
+            assert result.stdout == baseline.stdout, context
+            return
+        assert not result.stderr and result.returncode == 1, context
+        assert output and output[-1] in (failed, invalid), context
+        prefix = output[:-1]
+        assert prefix == list(events[:len(prefix)]), context
+        assert not prefix or output[-1] == failed, context
+    raise AssertionError("JSON allocation sweep never completed")
+
+
+check_json_failures(request, events=[ready])
+check_json_failures(request, "stop_fail", [ready])
+check_json_failures(request, "terminal_before_wait", [ready, {"event": "TERMINAL"}])
+check_json_failures(request, "start_fail")
+check_json_failures(request, "registration_fail_stop_fail")
+for malformed in ("{", {}, dict(request, extra=True), dict(request, username=False),
+                  dict(request, interfaceName="other"), dict(request, serverPort=0),
+                  dict(request, password="invalid")):
+    check_json_failures(malformed)
