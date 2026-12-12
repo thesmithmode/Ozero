@@ -48,6 +48,11 @@ class DesktopSingboxProcess(
         activeExitSignal?.minimalCompletionStage()
     }
 
+    // The child can exit before the asynchronous onExit callback updates currentState.
+    internal fun runningExitSignal(): CompletionStage<Int>? = synchronized(lock) {
+        if (activeProcess?.isAlive == true) activeExitSignal?.minimalCompletionStage() else null
+    }
+
     fun availability(): Availability {
         val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
         if (!os.contains("linux") && !os.contains("windows")) {
