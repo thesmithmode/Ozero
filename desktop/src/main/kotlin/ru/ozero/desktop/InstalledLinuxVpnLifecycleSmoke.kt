@@ -12,7 +12,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.currentLinuxUid
 
-/** End-to-end installed-app smoke. It refuses to run outside a loopback-only network namespace. */
+/** Installed HEV smoke uses only loopback. Policy TUN needs an isolated, non-loopback peer. */
 internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HELPER_PATH = "/usr/libexec/ozero/ozero-net-helper"
     private const val TEST_DESTINATION = "203.0.113.7"
@@ -22,7 +22,24 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
-    fun run() = run(RealRunDependencies)
+    fun run() {
+        if (System.getenv("OZERO_INSTALLED_POLICY_LAB") != "1") return run(RealRunDependencies)
+        val dependencies = RealRunDependencies
+        InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)
+        val before = networkSnapshot(dependencies::ip)
+        val helper = AtomicReference<Process?>()
+        val client = createInstalledBrokerClient(
+            helper,
+            dependencies.pkexecAuthorizationAvailable(),
+            InstalledHelperDiagnosticCapture(),
+        )
+        LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+            client.use { InstalledLinuxPolicyTunSmoke.exercise(dependencies) }
+        }
+        check(helper.get()?.waitFor(10, TimeUnit.SECONDS) == true) { "Policy helper broker did not exit" }
+        check(networkSnapshot(dependencies::ip) == before) { "Policy TUN did not restore the isolated network" }
+        println("OZERO_INSTALLED_LINUX_POLICY_TUN_OK")
+    }
 
     internal fun run(dependencies: RunDependencies) {
         reportStage("startup")

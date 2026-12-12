@@ -1341,6 +1341,9 @@ jobs:
             echo '::error::Installed Linux VPN launcher exited successfully without completing every lifecycle assertion.'
             exit 1
           fi
+          sudo /usr/bin/python3 -I -B desktop/tests/smoke_linux_deb_policy.py \
+            --owner-uid "$(id -u)" --launcher "$OZERO_INSTALLED_LAUNCHER" 2>&1 | tee -a "$smoke_log"
+          grep -Fqx 'OZERO_INSTALLED_LINUX_POLICY_LAB_OK' "$smoke_log"
       - name: Verify installed Debian helper rollback in an isolated network namespace
         timeout-minutes: 8
         run: sudo python desktop/tests/smoke_linux_deb_helper_cleanup.py --owner-uid "$(id -u)"
