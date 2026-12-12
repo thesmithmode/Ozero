@@ -1,0 +1,111 @@
+package ru.ozero.enginesingbox
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.content.ServiceConnection
+import android.os.IBinder
+import io.mockk.every
+import io.mockk.mockk
+import io.mockk.verify
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.test.runTest
+import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.EngineConfig
+import ru.ozero.enginescore.StartResult
+import ru.ozero.enginescore.Upstream
+import ru.ozero.singboxfmt.KryoSerializer
+import ru.ozero.singboxfmt.VLESSBean
+import kotlin.test.assertEquals
+import kotlin.test.assertIs
+
+class SingboxBindingRecoveryTest {
+    private val context = mockk<Context>(relaxed = true)
+    private val service = mockk<ISingboxEngineProcess>(relaxed = true)
+    private val binder = mockk<IBinder>(relaxed = true)
+    private val component = mockk<ComponentName>()
+    private val connections = mutableListOf<ServiceConnection>()
+    private var crashes = 0
+    private val engine = SingboxEngine(context, mockk(), mockk(), mockk()) { crashes++ }
+    private val config = EngineConfig.Singbox(
+        beanBlob = KryoSerializer.serialize(
+            VLESSBean().apply {
+                uuid = "12345678-1234-1234-1234-123456789abc"
+                serverAddress = "node.example"
+                serverPort = 443
+                type = "tcp"
+                security = "none"
+            },
+        ),
+        protocolType = SingboxEngine.PROTOCOL_VLESS,
+        proxyMode = true,
+    )
+
+    @Test
+    fun `async death registration failure releases once without waiting for bind timeout`() = recover {
+        every { binder.linkToDeath(any(), 0) } throws IllegalStateException("binder gone")
+        it.onServiceConnected(component, binder)
+    }
+
+    @Test
+    fun `synchronous death registration failure does not unbind a second time`() = recover(async = false) {
+        every { binder.linkToDeath(any(), 0) } throws IllegalStateException("binder gone")
+        it.onServiceConnected(component, binder)
+    }
+
+    @Test
+    fun `a null binding permits immediate retry without reporting a process crash`() = recover(expectedCrashes = 0) {
+        it.onNullBinding(component)
+    }
+
+    @Test
+    fun `system disconnect before connection releases the pending bind`() = recover {
+        it.onServiceDisconnected(component)
+    }
+
+    @Test
+    fun `binding death before connection releases the pending bind`() = recover {
+        it.onBindingDied(component)
+    }
+
+    private fun recover(
+        async: Boolean = true,
+        expectedCrashes: Int = 1,
+        fail: (ServiceConnection) -> Unit,
+    ) = runTest {
+        val callbacks = Executors.newSingleThreadExecutor()
+        try {
+            every { binder.queryLocalInterface(any()) } returns service
+            every { service.runtimeRunning() } returns true
+            every { service.stopAndWait(any(), any()) } returns true
+            every { context.bindService(any<Intent>(), any<ServiceConnection>(), any<Int>()) } answers {
+                val connection = secondArg<ServiceConnection>()
+                connections += connection
+                if (connections.size == 1) {
+                    if (async) callbacks.execute { fail(connection) } else fail(connection)
+                } else {
+                    connection.onServiceConnected(component, binder)
+                }
+                true
+            }
+            val result = engine.start(config, Upstream.None)
+            callbacks.submit {}.get(5, TimeUnit.SECONDS)
+            assertEquals(StartResult.Failure("SingboxEngineService proxy null after bind"), result)
+            assertEquals(expectedCrashes, crashes)
+            val failed = connections.single()
+            verify(exactly = 1) { context.unbindService(failed) }
+            verify(exactly = 0) { service.startProxyMode(any(), any(), any()) }
+            every { binder.linkToDeath(any(), 0) } returns Unit
+            assertIs<StartResult.Success>(engine.start(config, Upstream.None))
+            failed.onServiceDisconnected(component)
+            failed.onBindingDied(component)
+            assertEquals(expectedCrashes, crashes)
+            engine.stop()
+            verify(exactly = 1) { context.unbindService(connections.last()) }
+            verify(exactly = 1) { service.stopAndWait(any(), any()) }
+        } finally {
+            callbacks.shutdownNow()
+        }
+    }
+}
