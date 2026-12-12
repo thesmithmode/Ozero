@@ -27,6 +27,9 @@ class RoutedProbeCancellationTest {
 
         assertTrue(entered.await(5, java.util.concurrent.TimeUnit.SECONDS))
         cancellation.cancel()
+        verify(exactly = 1) { socket.close() }
+        cancellation.cancel()
+        verify(exactly = 1) { socket.close() }
         release.countDown()
         worker.join(5_000)
 
