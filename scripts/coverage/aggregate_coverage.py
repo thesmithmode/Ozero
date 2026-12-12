@@ -792,6 +792,8 @@ def add_powershell_lines(report: Path, lines: dict, branches: dict) -> None:
 def add_decision_lines(report: Path, lines: dict, branches: dict, language: str, targets, valid_outcomes) -> None:
     pattern = r"([1-9][0-9]*):([1-9][0-9]*):(.+)"
     data = json.loads(report.read_text(), object_pairs_hook=unique_fields)
+    if language == "Go" and data.get("complete") is not True:
+        raise ValueError("incomplete Go coverage report")
     pending = set(targets)
     hits = {}
     counts = defaultdict(list)
