@@ -9,8 +9,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import org.junit.jupiter.api.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertSame
+import kotlin.test.assertTrue
 
 class UrnetworkPreferredLocationMatcherCoverageTest {
     private val connector = UrnetworkPreferredLocationConnector(
@@ -87,6 +89,37 @@ class UrnetworkPreferredLocationMatcherCoverageTest {
 
         assertNull(findBestMatch(candidates, selection))
         assertNull(findBestMatch(filtered(), UrnetworkLocationSelection("US", "California", "Oakland")))
+    }
+
+    @Test
+    fun `country filtering precedes the predicate and stops reading after the first accepted entry`() {
+        val method = UrnetworkPreferredLocationConnector::class.java.getDeclaredMethod(
+            "findIn",
+            ConnectLocationList::class.java,
+            String::class.java,
+            Function1::class.java,
+        ).apply { isAccessible = true }
+        val visited = mutableListOf<String>()
+        fun search(list: ConnectLocationList?, country: String?): ConnectLocation? {
+            visited.clear()
+            val accept: (ConnectLocation) -> Boolean = {
+                visited += it.name
+                it.name == "Lille"
+            }
+            return method.invoke(connector, list, country, accept) as ConnectLocation?
+        }
+        val unavailable = mockk<ConnectLocation>()
+        every { unavailable.countryCode } throws IllegalStateException("detached")
+        val target = location("fr", "Lille")
+        val rows = locations(null, unavailable, location("BE", "Lille"), location("FR", "Lyon"), target, target)
+        assertSame(target, search(rows, "FR"))
+        assertEquals(listOf("Lyon", "Lille"), visited)
+        assertNull(search(rows, "CA"))
+        assertTrue(visited.isEmpty())
+        assertSame(target, search(locations(target), null))
+        assertEquals(listOf("Lille"), visited)
+        assertNull(search(null, "FR"))
+        assertTrue(visited.isEmpty())
     }
 
     private fun findBestMatch(
