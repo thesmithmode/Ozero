@@ -657,7 +657,7 @@ def validate_interface_name(value):
     return value
 
 
-def validate_routes_request(value, allow_egress_only=False):
+def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
     fields = {
         "version",
         "mode",
@@ -670,6 +670,7 @@ def validate_routes_request(value, allow_egress_only=False):
     }
     optional_fields = {
         "externalTunnel", "dnsServers", "bypassLan", "egressOnly", "bridgeRouteTables", "consentHandover",
+        "policyFakeIpV6",
     }
     if (
         not isinstance(value, dict)
@@ -789,6 +790,21 @@ def validate_routes_request(value, allow_egress_only=False):
         seen_bypass_routes.add(canonical)
         bypass_routes.append(canonical)
 
+    policy_tun = external_tunnel and interface_name == POLICY_TUN_INTERFACE
+    if "policyFakeIpV6" in value:
+        if not policy_tun or not bypass_lan or value["policyFakeIpV6"] is not True:
+            raise HelperError("Invalid policy TUN FakeIP protection")
+        expected_addresses = POLICY_TUN_ADDRESSES if "2000::/3" in tunnel_routes else POLICY_TUN_IPV4_ADDRESSES
+        if addresses != expected_addresses:
+            raise HelperError("Policy TUN addresses and IPv6 routes do not match")
+    elif policy_tun and bypass_lan and not restoring:
+        raise HelperError("Policy TUN LAN bypass requires FakeIP protection")
+    # Explicit upstream /128 rules also precede the IPv6 guard, even without LAN bypass.
+    if policy_tun and (not restoring or "policyFakeIpV6" in value):
+        fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
+        if any(ipaddress.ip_network(route).network_address in fake_ip for route in bypass_routes):
+            raise HelperError("Policy TUN bypass cannot target FakeIP")
+
     return {
         "version": PLAN_VERSION,
         "mode": "routes",
@@ -804,6 +820,7 @@ def validate_routes_request(value, allow_egress_only=False):
         "consentHandover": consent_handover,
         "dnsServers": dns_servers,
         "bridgeRouteTables": bridge_tables,
+        **({"policyFakeIpV6": True} if "policyFakeIpV6" in value else {}),
     }
 
 
@@ -1813,13 +1830,23 @@ def planned_route_operations(plan):
     for route in plan["tunnelRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "tunnel_route", "family": parsed.version, "value": route})
+    fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE) if plan.get("policyFakeIpV6") else None
+    if fake_ip and "2000::/3" in plan["tunnelRoutes"]:
+        operations.append({"kind": "tunnel_route", "family": 6, "value": str(fake_ip)})
     for route in plan["bypassRoutes"]:
         parsed = ipaddress.ip_network(route)
         operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     if plan.get("bypassLan"):
         for route in lan_bypass_networks(plan["tunnelRoutes"]):
             parsed = ipaddress.ip_network(route)
-            operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
+            # A main-table bypass takes priority over the tunnel. Keep the rest of
+            # the ULA space local. With IPv6 off the existing unreachable guard
+            # covers cached FakeIP addresses instead of forwarding them to the LAN.
+            if fake_ip and parsed.version == 6 and fake_ip.subnet_of(parsed):
+                for remaining in parsed.address_exclude(fake_ip):
+                    operations.append({"kind": "bypass_rule", "family": 6, "value": str(remaining)})
+            else:
+                operations.append({"kind": "bypass_rule", "family": parsed.version, "value": route})
     for family in FAMILIES:
         operations.append({"kind": "mark_rule", "family": family})
     for family in FAMILIES:
@@ -1860,7 +1887,8 @@ def validate_route_state(value, lease_id):
     tunnel_uuid = validate_uuid(tunnel_uuid)
     if tunnel_uuid == lease_id:
         raise HelperError("The route lease state is invalid")
-    plan = validate_routes_request(value["plan"])
+    # Older journals have no FakeIP flag. Rebuild exactly the operations they installed.
+    plan = validate_routes_request(value["plan"], restoring=True)
     expected = planned_route_operations(plan)
     applied = value["applied"]
     if not isinstance(applied, list) or len(applied) > len(expected) or applied != expected[: len(applied)]:
