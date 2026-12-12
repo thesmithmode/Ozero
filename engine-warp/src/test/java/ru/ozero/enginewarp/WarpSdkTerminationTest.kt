@@ -107,6 +107,7 @@ class WarpSdkTerminationTest {
         assertFalse(bridge.isRunning())
         verify(exactly = 1) { runtime.close() }
     }
+
     @Test
     fun fallbackRuntimeRetainsOnlyAvailableFamilyWhenOneLookupFails() {
         val failures = mutableSetOf(4)
@@ -139,5 +140,4 @@ class WarpSdkTerminationTest {
             IniSanitizer.sanitize("PublicKey =   \nEndpoint = 192.0.2.1:12x\nEndpoint = 192.0.2.2:"),
         )
     }
-
 }

@@ -28,8 +28,7 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 
-class EngineWarpAdditionalCoverageTest {
-
+internal class EngineWarpAdditionalCoverageTest : WarpEngineFixture() {
     @Test
     fun `start rejects wrong config and upstream before resolving`() = runTest {
         val engine = newEngine()
@@ -175,6 +174,61 @@ class EngineWarpAdditionalCoverageTest {
         assertTrue(bridge.lastIni.orEmpty().contains("Endpoint = 162.159.192.9:2408"))
     }
 
+    @Test
+    fun `tunSpec returns null when resolved config has blank ipv4 address`() = runTest {
+        val engine = newEngine(store = FakeStore(listOf(slot(config = config.copy(interfaceAddressV4 = "/32")))))
+
+        assertEquals(null, engine.tunSpec())
+    }
+
+    @Test
+    fun `tunSpec uses default prefixes when addresses omit cidr suffix`() = runTest {
+        val noCidr = config.copy(
+            interfaceAddressV4 = "172.16.0.2",
+            interfaceAddressV6 = "2606:4700::1",
+        )
+        val engine = newEngine(store = FakeStore(listOf(slot(config = noCidr))), ipv6 = true)
+
+        val spec = engine.tunSpec()
+
+        assertEquals(32, spec?.ipv4PrefixLength)
+        assertEquals(128, spec?.ipv6PrefixLength)
+    }
+
+    @Test
+    fun `tunSpec routeAllV6 is true for full IPv6 tunnel when ipv6 is enabled`() = runTest {
+        val engine = newEngine(
+            store = FakeStore(listOf(slot(config = config.copy(allowedIps = listOf("2001:db8::/32", "::/0"))))),
+            ipv6 = true,
+        )
+
+        val spec = engine.tunSpec()
+
+        assertTrue(spec?.routeAllV6 == true)
+        assertEquals(emptyList(), spec?.routeCidrsV6)
+    }
+
+    @Test
+    fun `invalid prefixes fall back to host routes and empty ipv6 host disables family`() = runTest {
+        val invalid = config.copy(
+            interfaceAddressV4 = "172.16.0.2/bad",
+            interfaceAddressV6 = "/bad",
+            allowedIps = listOf("invalid", "10.0.0.0/8", "::/0"),
+        )
+        val engine = newEngine(store = FakeStore(listOf(slot(config = invalid))), ipv6 = true)
+
+        val spec = checkNotNull(engine.tunSpec())
+
+        assertEquals(32, spec.ipv4PrefixLength)
+        assertEquals(128, spec.ipv6PrefixLength)
+        assertEquals(listOf("10.0.0.0/8"), spec.routeCidrsV4)
+        assertEquals(null, spec.ipv6Address)
+        assertTrue(!spec.allowFamilyV6)
+        assertTrue(!spec.routeAllV6)
+    }
+}
+
+internal class WarpEngineEndpointResolutionTest : WarpEngineFixture() {
     @Test
     fun `resolveActive no active slot uses auto config without rawIni and fallback host auto`() = runTest {
         val blankHostConfig = config.copy(peerEndpoint = " :2408")
@@ -449,7 +503,9 @@ class EngineWarpAdditionalCoverageTest {
         assertEquals("https://1.1.1.1/dns-query", engine.bootstrapSafeDohUrl(DoHProvider.GOOGLE_8888))
         assertEquals("https://1.1.1.1/dns-query", engine.bootstrapSafeDohUrl(DoHProvider.MALW))
     }
+}
 
+internal class WarpEngineReadinessTest : WarpEngineFixture() {
     @Test
     fun `registerNetworkCallback failure path does not break attach`() = runTest {
         val connectivityManager = mockk<ConnectivityManager>(relaxed = true)
@@ -616,40 +672,6 @@ class EngineWarpAdditionalCoverageTest {
     }
 
     @Test
-    fun `tunSpec returns null when resolved config has blank ipv4 address`() = runTest {
-        val engine = newEngine(store = FakeStore(listOf(slot(config = config.copy(interfaceAddressV4 = "/32")))))
-
-        assertEquals(null, engine.tunSpec())
-    }
-
-    @Test
-    fun `tunSpec uses default prefixes when addresses omit cidr suffix`() = runTest {
-        val noCidr = config.copy(
-            interfaceAddressV4 = "172.16.0.2",
-            interfaceAddressV6 = "2606:4700::1",
-        )
-        val engine = newEngine(store = FakeStore(listOf(slot(config = noCidr))), ipv6 = true)
-
-        val spec = engine.tunSpec()
-
-        assertEquals(32, spec?.ipv4PrefixLength)
-        assertEquals(128, spec?.ipv6PrefixLength)
-    }
-
-    @Test
-    fun `tunSpec routeAllV6 is true for full IPv6 tunnel when ipv6 is enabled`() = runTest {
-        val engine = newEngine(
-            store = FakeStore(listOf(slot(config = config.copy(allowedIps = listOf("2001:db8::/32", "::/0"))))),
-            ipv6 = true,
-        )
-
-        val spec = engine.tunSpec()
-
-        assertTrue(spec?.routeAllV6 == true)
-        assertEquals(emptyList(), spec?.routeCidrsV6)
-    }
-
-    @Test
     fun `exit node unavailable when resolved config has blank endpoint`() = runTest {
         val engine = newEngine(store = FakeStore(listOf(slot(config = config.copy(peerEndpoint = "")))))
 
@@ -671,7 +693,9 @@ class EngineWarpAdditionalCoverageTest {
         assertEquals("attach failed", failure.reason)
         assertTrue(bridge.lastIni.orEmpty().contains("PrivateKey"))
     }
+}
 
+internal class WarpEngineReattachmentTest : WarpEngineFixture() {
     @Test
     fun `recover second stale reattaches and succeeds when handshake returns`() = runTest {
         val bridge = FakeBridge()
@@ -722,25 +746,6 @@ class EngineWarpAdditionalCoverageTest {
         assertEquals(ExitNodeStrategy.ViaSocks("127.0.0.1", 1080), engine.exitNodeStrategy(1081))
         engine.stop()
         assertIs<ExitNodeStrategy.Unavailable>(engine.exitNodeStrategy(0))
-    }
-
-    @Test
-    fun `invalid prefixes fall back to host routes and empty ipv6 host disables family`() = runTest {
-        val invalid = config.copy(
-            interfaceAddressV4 = "172.16.0.2/bad",
-            interfaceAddressV6 = "/bad",
-            allowedIps = listOf("invalid", "10.0.0.0/8", "::/0"),
-        )
-        val engine = newEngine(store = FakeStore(listOf(slot(config = invalid))), ipv6 = true)
-
-        val spec = checkNotNull(engine.tunSpec())
-
-        assertEquals(32, spec.ipv4PrefixLength)
-        assertEquals(128, spec.ipv6PrefixLength)
-        assertEquals(listOf("10.0.0.0/8"), spec.routeCidrsV4)
-        assertEquals(null, spec.ipv6Address)
-        assertTrue(!spec.allowFamilyV6)
-        assertTrue(!spec.routeAllV6)
     }
 
     @Test
@@ -799,33 +804,36 @@ class EngineWarpAdditionalCoverageTest {
     }
 
     @Test
-    fun `reattach timeout tolerates unavailable diagnostic state and fresh handshake resumes passive retries`() = runTest {
-        var state: WarpUapiState? = null
-        val bridge = FakeBridge()
-        val engine = newEngine(
-            bridge = bridge,
-            scope = backgroundScope,
-            reader = { _, _ -> state },
-            checker = { _, _ -> error("unavailable") },
-        )
-        engine.start(EngineConfig.Warp, Upstream.None)
-        engine.attachTun(42)
-        assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
-        val pending = assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
-        assertTrue(pending.reason.contains("handshake pending"))
-        assertEquals(2, bridge.attachCalls)
+    fun `reattach timeout tolerates unavailable diagnostic state and fresh handshake resumes passive retries`() =
+        runTest {
+            var state: WarpUapiState? = null
+            val bridge = FakeBridge()
+            val engine = newEngine(
+                bridge = bridge,
+                scope = backgroundScope,
+                reader = { _, _ -> state },
+                checker = { _, _ -> error("unavailable") },
+            )
+            engine.start(EngineConfig.Warp, Upstream.None)
+            engine.attachTun(42)
+            assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+            val pending = assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+            assertTrue(pending.reason.contains("handshake pending"))
+            assertEquals(2, bridge.attachCalls)
 
-        state = WarpUapiState(0, 7L, 9L, 1)
-        assertIs<EnginePlugin.RecoverResult.Success>(engine.recover())
-        state = WarpUapiState(180, 7L, 9L, 1)
-        val timeout = assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
-        assertTrue(timeout.reason.contains("lastHsAge=180"))
-        assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
-        assertEquals(2, bridge.attachCalls)
-        engine.stop()
-    }
+            state = WarpUapiState(0, 7L, 9L, 1)
+            assertIs<EnginePlugin.RecoverResult.Success>(engine.recover())
+            state = WarpUapiState(180, 7L, 9L, 1)
+            val timeout = assertIs<EnginePlugin.ReadyResult.Timeout>(engine.awaitReady())
+            assertTrue(timeout.reason.contains("lastHsAge=180"))
+            assertIs<EnginePlugin.RecoverResult.Failed>(engine.recover())
+            assertEquals(2, bridge.attachCalls)
+            engine.stop()
+        }
+}
 
-    private fun newEngine(
+internal abstract class WarpEngineFixture {
+    protected fun newEngine(
         bridge: FakeBridge = FakeBridge(),
         store: FakeStore = FakeStore(listOf(slot())),
         auto: FakeAuto = FakeAuto(Result.failure(IllegalStateException("unused"))),
@@ -852,11 +860,11 @@ class EngineWarpAdditionalCoverageTest {
         runtimeControl = WarpRuntimeControl(pluginScope = scope),
     )
 
-    private class FakeAuto(private val result: Result<RegisteredWarpConfig>) : WarpAutoConfig {
+    protected class FakeAuto(private val result: Result<RegisteredWarpConfig>) : WarpAutoConfig {
         override suspend fun register(onProgress: ((String) -> Unit)?): Result<RegisteredWarpConfig> = result
     }
 
-    private class FakeStore(initial: List<WarpConfigSlot>) : WarpConfigSlotStore {
+    protected class FakeStore(initial: List<WarpConfigSlot>) : WarpConfigSlotStore {
         private val slotsState = MutableStateFlow(initial)
         var addCalls = 0
         var lastAddName: String? = null
@@ -905,7 +913,7 @@ class EngineWarpAdditionalCoverageTest {
         }
     }
 
-    private class FakeBridge(
+    protected class FakeBridge(
         private val attachResult: WarpSdkBridge.AttachResult = WarpSdkBridge.AttachResult.Success,
         private val reattachResult: WarpSdkBridge.AttachResult = attachResult,
         private val proxyResult: WarpSdkBridge.ProxyResult = WarpSdkBridge.ProxyResult.Failed("proxy off"),
@@ -946,7 +954,7 @@ class EngineWarpAdditionalCoverageTest {
         override fun reprotectSockets() = Unit
     }
 
-    private fun EngineWarp.resolveViaDoH(host: String, dohUrl: String): String? {
+    protected fun EngineWarp.resolveViaDoH(host: String, dohUrl: String): String? {
         val method = EngineWarp::class.java.getDeclaredMethod(
             "resolveViaDoH",
             String::class.java,
@@ -955,7 +963,7 @@ class EngineWarpAdditionalCoverageTest {
         return method.invoke(this, host, dohUrl) as String?
     }
 
-    private fun EngineWarp.bootstrapSafeDohUrl(provider: DoHProvider): String {
+    protected fun EngineWarp.bootstrapSafeDohUrl(provider: DoHProvider): String {
         val method = EngineWarp::class.java.getDeclaredMethod(
             "bootstrapSafeDohUrl",
             DoHProvider::class.java,
@@ -963,7 +971,7 @@ class EngineWarpAdditionalCoverageTest {
         return method.invoke(this, provider) as String
     }
 
-    private companion object {
+    companion object {
         val config = WarpConfig(
             privateKey = "private",
             publicKey = "public",
