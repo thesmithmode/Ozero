@@ -211,6 +211,8 @@ class RealUrnetworkSdkBridge(
         }
         // The SDK may reuse a controller and deliver queued events after unsubscribe.
         controllerGeneration.incrementAndGet()
+        unpaidBytesRef.set(0L)
+        subscriptionBalanceRef.set(null)
         connectVcRef.set(cv)
         attachConnectionStatusListener(cv)
         attachSelectedLocationListener(cv)
@@ -228,10 +230,12 @@ class RealUrnetworkSdkBridge(
     }
 
     private suspend fun setupWalletControllerAndPipeline(device: DeviceLocal, walletAddress: String) {
+        val generation = controllerGeneration.get()
         val walletVcStarted = runCatching {
             val walletVc = device.openWalletViewController()
             walletVcRef.set(walletVc)
             walletVc?.addUnpaidByteCountListener { ubc ->
+                if (generation != controllerGeneration.get() || !running.get()) return@addUnpaidByteCountListener
                 unpaidBytesRef.set(ubc)
                 if (ubc > 0L && sharingTrafficLogged.compareAndSet(false, true)) {
                     PersistentLoggers.debug(
@@ -817,18 +821,22 @@ class RealUrnetworkSdkBridge(
 
     @Suppress("LongMethod", "ReturnCount")
     override suspend fun fetchSubscriptionBalance(): UrnetworkSdkBridge.SubscriptionBalanceSnapshot? {
+        val generation = controllerGeneration.get()
         if (!running.get()) return subscriptionBalanceRef.get()
         val device = deviceRef.get() ?: return null
         val api = runCatching { device.api }.getOrNull() ?: run {
             PersistentLoggers.warn(TAG, "device.api is null - cannot fetch subscription balance")
             return null
         }
-        val cached = subscriptionBalanceRef.get()
         val snapshot = withTimeoutOrNull(SUBSCRIPTION_BALANCE_TIMEOUT_MS) {
             suspendCancellableCoroutine<UrnetworkSdkBridge.SubscriptionBalanceSnapshot?> { cont ->
                 val resumed = AtomicBoolean(false)
                 val callback = SubscriptionBalanceCallback { result, err ->
                     if (!resumed.compareAndSet(false, true)) return@SubscriptionBalanceCallback
+                    if (generation != controllerGeneration.get() || !running.get()) {
+                        cont.resume(null)
+                        return@SubscriptionBalanceCallback
+                    }
                     if (err != null || result == null) {
                         PersistentLoggers.warn(TAG, "subscriptionBalance err=${err?.message}")
                         cont.resume(null)
@@ -868,12 +876,13 @@ class RealUrnetworkSdkBridge(
                 }
             }
         }
-        return when {
-            snapshot != null -> {
+        return lifecycleMutex.withLock {
+            if (generation != controllerGeneration.get() || !running.get()) return@withLock null
+            if (snapshot != null) {
                 subscriptionBalanceRef.set(snapshot)
                 snapshot
-            }
-            else -> {
+            } else {
+                val cached = subscriptionBalanceRef.get()
                 PersistentLoggers.warn(TAG, "subscriptionBalance timeout/null - using cached=${cached != null}")
                 cached
             }
