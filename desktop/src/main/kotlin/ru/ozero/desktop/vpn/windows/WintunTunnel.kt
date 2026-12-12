@@ -313,9 +313,10 @@ class WintunTunnelProvider(
         }
         val groups = normalized.split(':').filter(String::isNotEmpty)
         val hasInvalidGroup = groups.any { group ->
-            group.length > 4 || group.any { character ->
-                character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
-            }
+            group.length > 4 ||
+                group.any { character ->
+                    character !in '0'..'9' && character.lowercaseChar() !in 'a'..'f'
+                }
         }
         if (hasInvalidGroup) {
             return false

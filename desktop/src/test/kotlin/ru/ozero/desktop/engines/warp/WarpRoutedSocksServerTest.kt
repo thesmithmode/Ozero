@@ -1048,35 +1048,7 @@ class WarpRoutedSocksServerTest {
             val endpoint = server.start()
             DatagramSocket(0, loopback).use { upstream ->
                 upstream.soTimeout = 3_000
-                DatagramSocket(0, loopback).use { source ->
-                    source.soTimeout = 3_000
-                    Socket(endpoint.host, endpoint.port).use { client ->
-                        client.soTimeout = 3_000
-                        val input = DataInputStream(client.getInputStream())
-                        val output = client.getOutputStream()
-                        handshake(input, output, endpoint)
-                        output.write(connectRequest(source.localPort).apply { this[1] = 3 })
-                        assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1), input.readNBytes(8))
-                        val relay = InetSocketAddress(loopback, input.readUnsignedShort())
-                        val header = connectDomainRequest("Relay.Example", upstream.localPort).apply {
-                            this[0] = 0
-                            this[1] = 0
-                        }
-                        val frame = header + byteArrayOf(12, 34)
-                        source.send(DatagramPacket(frame, frame.size, relay))
-                        val request = DatagramPacket(ByteArray(128), 128)
-                        upstream.receive(request)
-                        assertArrayEquals(byteArrayOf(12, 34), request.data.copyOf(request.length))
-                        assertEquals("relay.example", resolved.get())
-                        upstream.send(DatagramPacket(byteArrayOf(56), 1, request.socketAddress))
-                        val response = DatagramPacket(ByteArray(128), 128)
-                        source.receive(response)
-                        assertArrayEquals(header + byteArrayOf(56), response.data.copyOf(response.length))
-                        output.write(1)
-                        assertEquals(-1, input.read())
-                        DatagramSocket(relay).use { assertEquals(relay.port, it.localPort) }
-                    }
-                }
+                verifyDomainRelay(endpoint, loopback, upstream, resolved)
             }
         }
     }
@@ -1095,27 +1067,68 @@ class WarpRoutedSocksServerTest {
             val endpoint = server.start()
             ServerSocket(0, 1, loopback).use { target ->
                 target.soTimeout = 3_000
-                Socket(endpoint.host, endpoint.port).use { client ->
-                    client.soTimeout = 3_000
-                    val input = DataInputStream(client.getInputStream())
-                    val output = client.getOutputStream()
-                    handshake(input, output, endpoint)
-                    output.write(connectRequest(target.localPort))
-                    assertEquals(0, input.readNBytes(10)[1].toInt())
-                    target.accept().use { upstream ->
-                        upstream.soTimeout = 3_000
-                        client.soTimeout = 700
-                        assertThrows(java.net.SocketTimeoutException::class.java) { input.read() }
-                        client.soTimeout = 3_000
-                        output.write(11)
-                        assertEquals(11, upstream.getInputStream().read())
-                        upstream.getOutputStream().write(22)
-                        assertEquals(22, input.read())
-                        active.set(false)
-                        assertEquals(-1, input.read())
-                        assertEquals(-1, upstream.getInputStream().read())
-                    }
+                verifyIdleRelay(endpoint, target, active)
+            }
+        }
+    }
+
+    private fun verifyDomainRelay(
+        endpoint: WarpRoutedSocksEndpoint,
+        loopback: InetAddress,
+        upstream: DatagramSocket,
+        resolved: AtomicReference<String>,
+    ) {
+        DatagramSocket(0, loopback).use { source ->
+            source.soTimeout = 3_000
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectRequest(source.localPort).apply { this[1] = 3 })
+                assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1), input.readNBytes(8))
+                val relay = InetSocketAddress(loopback, input.readUnsignedShort())
+                val header = connectDomainRequest("Relay.Example", upstream.localPort).apply {
+                    this[0] = 0
+                    this[1] = 0
                 }
+                val frame = header + byteArrayOf(12, 34)
+                source.send(DatagramPacket(frame, frame.size, relay))
+                val request = DatagramPacket(ByteArray(128), 128)
+                upstream.receive(request)
+                assertArrayEquals(byteArrayOf(12, 34), request.data.copyOf(request.length))
+                assertEquals("relay.example", resolved.get())
+                upstream.send(DatagramPacket(byteArrayOf(56), 1, request.socketAddress))
+                val response = DatagramPacket(ByteArray(128), 128)
+                source.receive(response)
+                assertArrayEquals(header + byteArrayOf(56), response.data.copyOf(response.length))
+                output.write(1)
+                assertEquals(-1, input.read())
+                DatagramSocket(relay).use { assertEquals(relay.port, it.localPort) }
+            }
+        }
+    }
+
+    private fun verifyIdleRelay(endpoint: WarpRoutedSocksEndpoint, target: ServerSocket, active: AtomicBoolean) {
+        Socket(endpoint.host, endpoint.port).use { client ->
+            client.soTimeout = 3_000
+            val input = DataInputStream(client.getInputStream())
+            val output = client.getOutputStream()
+            handshake(input, output, endpoint)
+            output.write(connectRequest(target.localPort))
+            assertEquals(0, input.readNBytes(10)[1].toInt())
+            target.accept().use { upstream ->
+                upstream.soTimeout = 3_000
+                client.soTimeout = 700
+                assertThrows(java.net.SocketTimeoutException::class.java) { input.read() }
+                client.soTimeout = 3_000
+                output.write(11)
+                assertEquals(11, upstream.getInputStream().read())
+                upstream.getOutputStream().write(22)
+                assertEquals(22, input.read())
+                active.set(false)
+                assertEquals(-1, input.read())
+                assertEquals(-1, upstream.getInputStream().read())
             }
         }
     }

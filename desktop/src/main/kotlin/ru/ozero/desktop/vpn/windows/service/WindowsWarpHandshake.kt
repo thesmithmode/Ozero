@@ -31,11 +31,9 @@ internal class WindowsWarpHandshake(
         }
         try {
             while (active()) {
-                val timestamp = open(tunnelName)?.use { pipe ->
-                    if (pipe.request()) readTimestamp(pipe, ::active) else null
-                }
+                val timestamp = requestTimestamp(tunnelName, ::active)
                 val now = epochSeconds()
-                if (active() && timestamp != null && timestamp in installedAt..now && now - timestamp <= MAX_AGE_SECONDS) {
+                if (active() && isRecent(timestamp, installedAt, now)) {
                     return true
                 }
                 if (active()) sleep(100)
@@ -51,25 +49,37 @@ internal class WindowsWarpHandshake(
         return false
     }
 
+    private fun isRecent(timestamp: Long?, installedAt: Long, now: Long): Boolean =
+        timestamp != null && timestamp in installedAt..now && now - timestamp <= MAX_AGE_SECONDS
+
+    private fun requestTimestamp(tunnelName: String, active: () -> Boolean): Long? =
+        open(tunnelName)?.use { pipe ->
+            if (pipe.request()) readTimestamp(pipe, active) else null
+        }
+
     private fun readTimestamp(pipe: Pipe, active: () -> Boolean): Long? = Memory(MAX_REPLY.toLong()).use { buffer ->
         try {
-            var used = 0
-            while (used < MAX_REPLY && active()) {
-                val read = pipe.read(buffer, used, MAX_REPLY - used)
-                if (read !in 0..(MAX_REPLY - used)) return null
-                if (read == 0) {
-                    sleep(10)
-                    continue
-                }
-                used += read
-                if (used >= 2 && buffer.getByte(used - 1L) == LF && buffer.getByte(used - 2L) == LF) {
-                    return parse(buffer, used)
-                }
-            }
-            null
+            readReply(pipe, active, buffer)
         } finally {
             buffer.clear()
         }
+    }
+
+    private fun readReply(pipe: Pipe, active: () -> Boolean, buffer: Memory): Long? {
+        var used = 0
+        while (used < MAX_REPLY && active()) {
+            val read = pipe.read(buffer, used, MAX_REPLY - used)
+            if (read !in 0..(MAX_REPLY - used)) return null
+            if (read == 0) {
+                sleep(10)
+                continue
+            }
+            used += read
+            if (used >= 2 && buffer.getByte(used - 1L) == LF && buffer.getByte(used - 2L) == LF) {
+                return parse(buffer, used)
+            }
+        }
+        return null
     }
 
     // UAPI replies include private keys. Never convert whole lines or the reply to managed strings.
@@ -87,19 +97,22 @@ internal class WindowsWarpHandshake(
                 }
                 matches(TIME_KEY) -> {
                     if (timestamp != null || end - start - TIME_KEY.length !in 1..11) return null
-                    var seconds = 0L
-                    for (i in start + TIME_KEY.length until end) {
-                        val digit = buffer.getByte(i.toLong()).toInt() - '0'.code
-                        if (digit !in 0..9) return null
-                        seconds = seconds * 10 + digit
-                    }
-                    if (seconds == 0L) return null
-                    timestamp = seconds
+                    timestamp = parseSeconds(buffer, start + TIME_KEY.length, end) ?: return null
                 }
             }
             start = end + 1
         }
         return null
+    }
+
+    private fun parseSeconds(buffer: Memory, start: Int, end: Int): Long? {
+        var seconds = 0L
+        for (i in start until end) {
+            val digit = buffer.getByte(i.toLong()).toInt() - '0'.code
+            if (digit !in 0..9) return null
+            seconds = seconds * 10 + digit
+        }
+        return seconds.takeIf { it != 0L }
     }
 
     private companion object {

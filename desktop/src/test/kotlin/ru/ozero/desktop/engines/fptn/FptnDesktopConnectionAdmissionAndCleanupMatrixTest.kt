@@ -218,15 +218,33 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
-        override fun waitFor(): Int { finish(0); return code }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { finish(0); return true }
-        override fun exitValue(): Int { check(!alive); return code }
-        override fun destroy() { finish(0) }
-        override fun destroyForcibly(): Process { destroy(); return this }
+        override fun waitFor(): Int {
+            finish(0)
+            return code
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            finish(0)
+            return true
+        }
+        override fun exitValue(): Int {
+            check(!alive)
+            return code
+        }
+        override fun destroy() {
+            finish(0)
+        }
+        override fun destroyForcibly(): Process {
+            destroy()
+            return this
+        }
         override fun isAlive(): Boolean = alive
         override fun onExit(): CompletableFuture<Process> = completed
         fun exit(exitCode: Int) = finish(exitCode)
-        private fun finish(exitCode: Int) { code = exitCode; alive = false; completed.complete(this) }
+        private fun finish(exitCode: Int) {
+            code = exitCode
+            alive = false
+            completed.complete(this)
+        }
     }
 
     private companion object {

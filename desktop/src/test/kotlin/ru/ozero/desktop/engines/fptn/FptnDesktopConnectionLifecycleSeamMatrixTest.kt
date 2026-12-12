@@ -165,24 +165,28 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             },
             tunLease = AutoCloseable { tunCloseCount.incrementAndGet() },
             workspace = workspace,
-            egressTarget = if (includeEgressTarget) DesktopFptnEgressTarget.create(
-                plan = RoutePlan(
-                    interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
-                    addresses = listOf("10.7.0.2/32"),
-                    mtu = 1420,
-                    fwmark = null,
-                    tunnelRoutes = listOf("0.0.0.0/1"),
-                    bypassRoutes = listOf("198.51.100.1/32"),
-                    bypassLan = false,
-                    externalTunnel = false,
-                    dnsServers = listOf("1.1.1.1", "8.8.8.8"),
-                ),
-                processAlive = process::isAlive,
-                exit = process.onExit().thenApply { it.exitValue() },
-                interfaceExists = { true },
-                parentHelperLeaseId = null,
-                isWindows = true,
-            ) else null,
+            egressTarget = if (includeEgressTarget) {
+                DesktopFptnEgressTarget.create(
+                    plan = RoutePlan(
+                        interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
+                        addresses = listOf("10.7.0.2/32"),
+                        mtu = 1420,
+                        fwmark = null,
+                        tunnelRoutes = listOf("0.0.0.0/1"),
+                        bypassRoutes = listOf("198.51.100.1/32"),
+                        bypassLan = false,
+                        externalTunnel = false,
+                        dnsServers = listOf("1.1.1.1", "8.8.8.8"),
+                    ),
+                    processAlive = process::isAlive,
+                    exit = process.onExit().thenApply { it.exitValue() },
+                    interfaceExists = { true },
+                    parentHelperLeaseId = null,
+                    isWindows = true,
+                )
+            } else {
+                null
+            },
         )
     }
 

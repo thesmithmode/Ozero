@@ -130,14 +130,28 @@ internal class WindowsHevStartFailure(
 /** Operations consumed by the broker request loop; kept separate so its transport is fakeable in tests. */
 internal interface WindowsNetworkBrokerOperations {
     fun start(caller: WindowsPipeCaller, leaseId: UUID, plan: RoutePlan)
-    fun startWarp(caller: WindowsPipeCaller, leaseId: UUID, configIni: String, bypassLan: Boolean,
-                  egressOnly: Boolean, onStartupStage: (WindowsWarpStartupStage) -> Unit = {}): String
+    fun startWarp(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        configIni: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+        onStartupStage: (WindowsWarpStartupStage) -> Unit = {},
+    ): String
     fun startHev(caller: WindowsPipeCaller, request: WindowsNetworkBrokerProtocol.Request.StartHev)
     fun attachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID, plan: RoutePlan)
     fun detachWarpPolicy(caller: WindowsPipeCaller, leaseId: UUID, attachmentId: UUID)
     fun stop(caller: WindowsPipeCaller, leaseId: UUID)
-    fun permitWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID, interfaceName: String,
-                       interfaceIndex: Int, localAddress: String, localPort: Int, remoteAddress: String)
+    fun permitWarpFlow(
+        caller: WindowsPipeCaller,
+        leaseId: UUID,
+        flowId: UUID,
+        interfaceName: String,
+        interfaceIndex: Int,
+        localAddress: String,
+        localPort: Int,
+        remoteAddress: String,
+    )
     fun releaseWarpFlow(caller: WindowsPipeCaller, leaseId: UUID, flowId: UUID)
     fun hevExitCode(caller: WindowsPipeCaller, leaseId: UUID): Int?
     fun releaseAfterPipeDisconnect(caller: WindowsPipeCaller)
@@ -167,7 +181,40 @@ internal class WindowsNetworkLeaseService(
         var policyAttachment: PolicyAttachment? = null,
         val hevProcess: WindowsHevServiceProcess? = null,
         val flows: MutableMap<UUID, FlowLease> = mutableMapOf(),
-    )
+    ) {
+        fun rollbackPolicyAttachment(
+            attachmentId: UUID,
+            plan: RoutePlan,
+            cleanup: AutoCloseable?,
+            journaled: Boolean,
+            journal: WindowsNetworkLeaseJournal,
+            failure: Throwable,
+        ) {
+            if (cleanup != null) {
+                var cleanupClosed = false
+                try {
+                    cleanup.close()
+                    cleanupClosed = true
+                    if (journaled) journal.clear(attachmentId)
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    policyAttachment = PolicyAttachment(
+                        attachmentId,
+                        plan,
+                        cleanup.takeUnless { cleanupClosed },
+                        ready = false,
+                    )
+                    networkJournaled = journaled
+                }
+            } else if (journaled) {
+                runCatching { journal.clear(attachmentId) }.onFailure { cleanupFailure ->
+                    failure.addSuppressed(cleanupFailure)
+                    policyAttachment = PolicyAttachment(attachmentId, plan, resource = null, ready = false)
+                    networkJournaled = true
+                }
+            }
+        }
+    }
     private data class PolicyAttachment(
         val id: UUID,
         val plan: RoutePlan,
@@ -314,8 +361,11 @@ internal class WindowsNetworkLeaseService(
             failureStage = WindowsWarpStartupStage.FAILED_TUNNEL_INSTALL
             backend.awaitHandshake(tunnelName, installedAt)?.let { confirmed ->
                 report(
-                    if (confirmed) WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
-                    else WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED,
+                    if (confirmed) {
+                        WindowsWarpStartupStage.HANDSHAKE_CONFIRMED
+                    } else {
+                        WindowsWarpStartupStage.HANDSHAKE_UNVERIFIED
+                    },
                 )
             }
             failureStage = WindowsWarpStartupStage.FAILED_WARP_ACTIVATION_JOURNAL
@@ -450,29 +500,7 @@ internal class WindowsNetworkLeaseService(
             resource = null
         } catch (failure: Throwable) {
             val cleanup = resource ?: (failure as? RouteConfigurationException)?.pendingCleanup
-            if (cleanup != null) {
-                var cleanupClosed = false
-                try {
-                    cleanup.close()
-                    cleanupClosed = true
-                    if (journaled) journal.clear(attachmentId)
-                } catch (cleanupFailure: Throwable) {
-                    failure.addSuppressed(cleanupFailure)
-                    lease.policyAttachment = PolicyAttachment(
-                        attachmentId,
-                        plan,
-                        cleanup.takeUnless { cleanupClosed },
-                        ready = false,
-                    )
-                    lease.networkJournaled = journaled
-                }
-            } else if (journaled) {
-                runCatching { journal.clear(attachmentId) }.onFailure { cleanupFailure ->
-                    failure.addSuppressed(cleanupFailure)
-                    lease.policyAttachment = PolicyAttachment(attachmentId, plan, resource = null, ready = false)
-                    lease.networkJournaled = true
-                }
-            }
+            lease.rollbackPolicyAttachment(attachmentId, plan, cleanup, journaled, journal, failure)
             throw failure
         } finally {
             mutationInProgress = false

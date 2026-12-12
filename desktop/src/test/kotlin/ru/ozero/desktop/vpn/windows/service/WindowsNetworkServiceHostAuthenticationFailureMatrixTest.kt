@@ -12,19 +12,29 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
     @Test
     fun `authentication failure matrix reverts impersonation and releases every acquired native handle`() {
         val allowed = WindowsPipeCaller(USER_SID, sessionId = 7, processId = 1, local = true)
+        val opened = listOf("process-session", "impersonate", "current-thread", "open-token")
+        val userSid = opened + listOf("token-user", "sid-to-text")
+        val session = userSid + listOf("free-user-sid", "token-session")
+        val membership = session + listOf("interactive-sid", "membership", "free-group-sid")
+        val cleanup = listOf("close-token", "revert")
         val cases = listOf(
             Case("process-session", listOf("process-session"), false),
             Case("impersonate", listOf("process-session", "impersonate"), false),
             Case("current-thread", listOf("process-session", "impersonate", "current-thread", "revert"), true),
-            Case("open-token", listOf("process-session", "impersonate", "current-thread", "open-token", "revert"), true),
-            Case("token-user", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "close-token", "revert"), true),
-            Case("sid-to-text", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "close-token", "revert"), true),
-            Case("token-session", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "close-token", "revert"), true),
-            Case("session-mismatch", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "close-token", "revert"), true, tokenSessionId = 8),
-            Case("sid-mismatch", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "close-token", "revert"), true, sidText = "S-1-5-18"),
-            Case("interactive-group", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "interactive-sid", "membership", "free-group-sid", "close-token", "revert"), true, member = false),
-            Case("open-process", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "interactive-sid", "membership", "free-group-sid", "open-process", "close-token", "revert"), true, processOpen = false),
-            Case("image-query", listOf("process-session", "impersonate", "current-thread", "open-token", "token-user", "sid-to-text", "free-user-sid", "token-session", "interactive-sid", "membership", "free-group-sid", "open-process", "image-query", "close-process", "close-token", "revert"), true, imagePath = "C:\\Other\\Ozero.exe"),
+            Case("open-token", opened + listOf("revert"), true),
+            Case("token-user", opened + listOf("token-user") + cleanup, true),
+            Case("sid-to-text", userSid + cleanup, true),
+            Case("token-session", session + cleanup, true),
+            Case("session-mismatch", session + cleanup, true, tokenSessionId = 8),
+            Case("sid-mismatch", session + cleanup, true, sidText = "S-1-5-18"),
+            Case("interactive-group", membership + cleanup, true, member = false),
+            Case("open-process", membership + listOf("open-process") + cleanup, true, processOpen = false),
+            Case(
+                "image-query",
+                membership + listOf("open-process", "image-query", "close-process") + cleanup,
+                true,
+                imagePath = "C:\\Other\\Ozero.exe",
+            ),
         )
 
         cases.forEach { case ->
@@ -94,7 +104,9 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
             }
             "OpenThreadToken" -> {
                 events += "open-token"
-                if (case.name == "open-token") 0 else {
+                if (case.name == "open-token") {
+                    0
+                } else {
                     (arguments[3] as Memory).setPointer(0, token)
                     1
                 }
@@ -102,14 +114,18 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
             "GetTokenInformation" -> when (arguments[1] as Int) {
                 1 -> {
                     events += "token-user"
-                    if (case.name == "token-user") 0 else {
+                    if (case.name == "token-user") {
+                        0
+                    } else {
                         (arguments[2] as Memory).setPointer(0, sid)
                         1
                     }
                 }
                 12 -> {
                     events += "token-session"
-                    if (case.name == "token-session") 0 else {
+                    if (case.name == "token-session") {
+                        0
+                    } else {
                         (arguments[2] as Memory).setInt(0, case.tokenSessionId)
                         1
                     }
@@ -118,7 +134,9 @@ class WindowsNetworkServiceHostAuthenticationFailureMatrixTest {
             }
             "ConvertSidToStringSidW" -> {
                 events += "sid-to-text"
-                if (case.name == "sid-to-text") 0 else {
+                if (case.name == "sid-to-text") {
+                    0
+                } else {
                     (arguments[1] as Memory).setPointer(0, sidText)
                     1
                 }

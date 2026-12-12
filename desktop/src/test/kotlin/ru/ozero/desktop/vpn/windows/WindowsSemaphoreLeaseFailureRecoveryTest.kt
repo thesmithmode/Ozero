@@ -14,8 +14,14 @@ class WindowsSemaphoreLeaseFailureRecoveryTest {
         val closeStatuses = ArrayDeque(listOf(0, 1))
         var closeCalls = 0
         val semaphore = WindowsEgressGuard.SemaphoreLease(
-            releaseSemaphore = { releaseCalls += 1; 1 },
-            closeHandle = { closeCalls++; closeStatuses.removeFirst() },
+            releaseSemaphore = {
+                releaseCalls += 1
+                1
+            },
+            closeHandle = {
+                closeCalls++
+                closeStatuses.removeFirst()
+            },
         )
         val active = AtomicBoolean()
         val lifecycle = WindowsGuardLifecycle(active) { semaphore }
@@ -47,8 +53,14 @@ class WindowsSemaphoreLeaseFailureRecoveryTest {
         var releaseCalls = 0
         var closeCalls = 0
         val semaphore = WindowsEgressGuard.SemaphoreLease(
-            releaseSemaphore = { releaseCalls++; releaseStatuses.removeFirst() },
-            closeHandle = { closeCalls++; closeStatuses.removeFirst() },
+            releaseSemaphore = {
+                releaseCalls++
+                releaseStatuses.removeFirst()
+            },
+            closeHandle = {
+                closeCalls++
+                closeStatuses.removeFirst()
+            },
         )
 
         val failure = assertThrows(WindowsEgressGuardException::class.java) { semaphore.close() }
@@ -72,8 +84,14 @@ class WindowsSemaphoreLeaseFailureRecoveryTest {
         var releaseCalls = 0
         var closeCalls = 0
         val semaphore = WindowsEgressGuard.SemaphoreLease(
-            releaseSemaphore = { releaseCalls++; 0 },
-            closeHandle = { closeCalls++; 1 },
+            releaseSemaphore = {
+                releaseCalls++
+                0
+            },
+            closeHandle = {
+                closeCalls++
+                1
+            },
         )
 
         val failure = assertThrows(WindowsEgressGuardException::class.java) { semaphore.close() }

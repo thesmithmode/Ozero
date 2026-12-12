@@ -35,10 +35,16 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
     @Test
     fun `service binary query covers SCM handles config failures and cleanup`() {
         val success = Calls().apply { binaryPaths += command }
-        assertEquals(command, WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(serviceName, success))
+        assertEquals(
+            command,
+            WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(serviceName, success),
+        )
         assertEquals(listOf("service", "manager"), success.closedServiceHandles)
 
-        val missing = Calls().apply { serviceHandle = null; error = 1060 }
+        val missing = Calls().apply {
+            serviceHandle = null
+            error = 1060
+        }
         assertNull(WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(serviceName, missing))
         assertEquals(listOf("manager"), missing.closedServiceHandles)
 
@@ -48,7 +54,10 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
         }
         assertTrue(managerFailure.closedServiceHandles.isEmpty())
 
-        val serviceFailure = Calls().apply { serviceHandle = null; error = 5 }
+        val serviceFailure = Calls().apply {
+            serviceHandle = null
+            error = 5
+        }
         assertThrows(IOException::class.java) {
             WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(serviceName, serviceFailure)
         }
@@ -69,12 +78,19 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             statuses += status(4, 321)
             statuses += status(4, 321)
         }
-        assertNotNull(WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, success))
+        assertNotNull(
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, success),
+        )
         assertEquals(listOf("service", "manager"), success.closedServiceHandles)
         assertTrue(success.closedProcessHandles.isEmpty())
 
-        val absent = Calls().apply { serviceHandle = null; error = 1060 }
-        assertNull(WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, absent))
+        val absent = Calls().apply {
+            serviceHandle = null
+            error = 1060
+        }
+        assertNull(
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, absent),
+        )
         assertEquals(listOf("manager"), absent.closedServiceHandles)
 
         val unowned = Calls().apply { binaryPaths += "\"/ProgramData/other.exe\" /service" }
@@ -87,7 +103,9 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             binaryPaths += command
             statuses += status(1, 0)
         }
-        assertNull(WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, stopped))
+        assertNull(
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, stopped),
+        )
         assertEquals(listOf("service", "manager"), stopped.closedServiceHandles)
 
         val ambiguous = Calls().apply {
@@ -106,7 +124,13 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             processHandle = null
             error = 5
         }
-        assertNull(WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, processOpenFailureStopped))
+        assertNull(
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+                serviceName,
+                executable,
+                processOpenFailureStopped,
+            ),
+        )
         assertEquals(listOf("service", "manager"), processOpenFailureStopped.closedServiceHandles)
 
         val processOpenFailureStillRunning = Calls().apply {
@@ -117,7 +141,11 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             error = 5
         }
         assertThrows(IllegalStateException::class.java) {
-            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, processOpenFailureStillRunning)
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+                serviceName,
+                executable,
+                processOpenFailureStillRunning,
+            )
         }
         assertEquals(listOf("service", "manager"), processOpenFailureStillRunning.closedServiceHandles)
 
@@ -139,7 +167,11 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             statuses += status(4, 778)
         }
         assertThrows(IllegalStateException::class.java) {
-            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(serviceName, executable, changedProcess)
+            WindowsAmneziaWarpServiceProcessInspector.captureOwnedServiceProcess(
+                serviceName,
+                executable,
+                changedProcess,
+            )
         }
         assertEquals(listOf("process"), changedProcess.closedProcessHandles)
         assertEquals(listOf("service", "manager"), changedProcess.closedServiceHandles)
@@ -162,7 +194,10 @@ class WindowsAmneziaWarpServiceProcessInspectorNativeMatrixTest {
             inspector.captureOwnedServiceProcess(serviceName, executable, noManager)
         }
         assertTrue(noManager.closedServiceHandles.isEmpty())
-        val noService = Calls().apply { serviceHandle = Pointer(0); error = 5 }
+        val noService = Calls().apply {
+            serviceHandle = Pointer(0)
+            error = 5
+        }
         assertThrows(IOException::class.java) {
             inspector.captureOwnedServiceProcess(serviceName, executable, noService)
         }

@@ -88,7 +88,9 @@ class LinuxTelegramUnderlayLifecycleTest {
 
     @Test
     fun `local session rejects invalid ports and incomplete credentials without contacting the helper`() {
-        val lease = LinuxHelperSessionLease(parent, LinuxHelperReady(), CompletableFuture()) { error("unexpected stop") }
+        val lease = LinuxHelperSessionLease(parent, LinuxHelperReady(), CompletableFuture()) {
+            error("unexpected stop")
+        }
         for ((port, size) in listOf(0 to 32, 65536 to 32, 1 to 31, 65535 to 33)) {
             assertThrows(IllegalArgumentException::class.java) {
                 LinuxTelegramUnderlayRelay.Session(lease, port, ByteArray(size))

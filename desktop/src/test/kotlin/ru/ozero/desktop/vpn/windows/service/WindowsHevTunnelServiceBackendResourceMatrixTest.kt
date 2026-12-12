@@ -37,7 +37,10 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             onNativeFailure = nativeFailures::add,
             isWindowsHost = { true },
             runtimeProvider = { runtime },
-            runtimeRootProvider = { create -> assertTrue(create); root },
+            runtimeRootProvider = { create ->
+                assertTrue(create)
+                root
+            },
             securePath = { path -> assertTrue(Files.isDirectory(path)) },
             restrictAcl = { path -> assertTrue(Files.isDirectory(path)) },
             resourceReader = { resource, _ -> if (resource.endsWith(".exe")) exe else dll },
@@ -224,7 +227,6 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             closed = true
         }
     }
-
 
     private class CompletedCommandProcess(
         private val exitCode: Int,

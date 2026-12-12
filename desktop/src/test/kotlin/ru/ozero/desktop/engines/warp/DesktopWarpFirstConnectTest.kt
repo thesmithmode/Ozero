@@ -62,6 +62,7 @@ class DesktopWarpFirstConnectTest {
         assertTrue(transport.calls.isEmpty())
     }
 
+    @OptIn(kotlinx.coroutines.ExperimentalCoroutinesApi::class)
     @Test
     fun `cancellation during registration does not save a profile`() = runTest {
         val transport = FakeTransport(suspended = true)

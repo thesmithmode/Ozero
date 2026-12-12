@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.windows
 
-import java.util.UUID
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
@@ -52,7 +51,11 @@ class WindowsEgressGuardPortableBoundaryMatrixTest {
                 WindowsEgressGuard.permitUnderlayFlowForTest(underlayFlow())
             }
         } finally {
-            if (originalOsName == null) System.clearProperty("os.name") else System.setProperty("os.name", originalOsName)
+            if (originalOsName == null) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", originalOsName)
+            }
         }
     }
 

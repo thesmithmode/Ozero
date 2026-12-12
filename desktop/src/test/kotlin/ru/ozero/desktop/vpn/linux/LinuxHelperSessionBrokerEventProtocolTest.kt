@@ -96,7 +96,10 @@ class LinuxHelperSessionBrokerEventProtocolTest {
         val failure = AtomicReference<Throwable?>()
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
-            expectedUid = { verifiedAuthorization.countDown(); 1000L },
+            expectedUid = {
+                verifiedAuthorization.countDown()
+                1000L
+            },
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
             shutdownTimeoutMillis = 100,

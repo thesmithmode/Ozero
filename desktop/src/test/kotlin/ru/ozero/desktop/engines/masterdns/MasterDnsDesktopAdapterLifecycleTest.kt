@@ -20,10 +20,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
-class MasterDnsDesktopAdapterLifecycleTest {
-    @TempDir
-    lateinit var directory: Path
-
+internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract() {
     @Test
     fun `launcher failure removes private startup files`() {
         val workRoot = directory.resolve("masterdns-work")
@@ -415,6 +412,11 @@ class MasterDnsDesktopAdapterLifecycleTest {
         assertFalse(Files.exists(running.logFile.parent))
         assertEquals(0L, Files.list(workRoot).use { it.count() })
     }
+}
+
+internal abstract class MasterDnsReadinessContract {
+    @TempDir
+    lateinit var directory: Path
 
     @Test
     fun `desktop config json rejects malformed and unsupported fields before launching`() {
@@ -584,32 +586,36 @@ class MasterDnsDesktopAdapterLifecycleTest {
     @Test
     fun `interruption stops the child and respects a concurrent stop`() {
         for (superseded in listOf(false, true)) {
-            val root = directory.resolve("sessions")
-            val child = FakeProcess(false)
-            lateinit var adapter: MasterDnsDesktopAdapter
-            adapter = createAdapter(
-                root,
-                processLauncher = { _, _, _, _ -> child },
-                waitForStartup = {
-                    if (superseded) adapter.stop()
-                    throw InterruptedException()
-                },
-            )
-            adapter.use {
-                val state = try {
-                    adapter.start(config())
-                } finally {
-                    val interrupted = Thread.interrupted()
-                    if (superseded) assertTrue(interrupted)
-                }
-                if (superseded) {
-                    assertEquals(MasterDnsDesktopState.Idle, state)
-                } else {
-                    assertEquals(MasterDnsDesktopState.Failed("Interrupted waiting for MasterDNS readiness"), state)
-                }
-                assertEquals(1, child.destroyForciblyCalls)
-                assertEquals(0L, Files.list(root).use { it.count() })
+            verifyInterruptedStartup(superseded)
+        }
+    }
+
+    private fun verifyInterruptedStartup(superseded: Boolean) {
+        val root = directory.resolve("sessions")
+        val child = FakeProcess(false)
+        lateinit var adapter: MasterDnsDesktopAdapter
+        adapter = createAdapter(
+            root,
+            processLauncher = { _, _, _, _ -> child },
+            waitForStartup = {
+                if (superseded) adapter.stop()
+                throw InterruptedException()
+            },
+        )
+        adapter.use {
+            val state = try {
+                adapter.start(config())
+            } finally {
+                val interrupted = Thread.interrupted()
+                if (superseded) assertTrue(interrupted)
             }
+            if (superseded) {
+                assertEquals(MasterDnsDesktopState.Idle, state)
+            } else {
+                assertEquals(MasterDnsDesktopState.Failed("Interrupted waiting for MasterDNS readiness"), state)
+            }
+            assertEquals(1, child.destroyForciblyCalls)
+            assertEquals(0L, Files.list(root).use { it.count() })
         }
     }
 
@@ -678,7 +684,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         }
     }
 
-    private fun createAdapter(
+    protected fun createAdapter(
         workRoot: Path,
         startupTimeoutMillis: Long = 1_000,
         readinessHost: String = "1.1.1.1",
@@ -708,7 +714,7 @@ class MasterDnsDesktopAdapterLifecycleTest {
         )
     }
 
-    private fun prepareExecutable(): Path {
+    protected fun prepareExecutable(): Path {
         val executable = directory.resolve("masterdnsvpn-client")
         Files.write(executable, byteArrayOf())
         if ("posix" in executable.fileSystem.supportedFileAttributeViews()) {
@@ -726,20 +732,20 @@ class MasterDnsDesktopAdapterLifecycleTest {
         return executable
     }
 
-    private fun config() = MasterDnsDesktopConfig(
+    protected fun config() = MasterDnsDesktopConfig(
         configToml = "ENCRYPTION_KEY = \"placeholder\"",
         resolvers = listOf("1.1.1.1"),
         socksPort = 18_000,
     )
 
-    private fun configJson(): String = org.json.JSONObject()
+    protected fun configJson(): String = org.json.JSONObject()
         .put("configToml", config().configToml)
         .put("resolvers", org.json.JSONArray(config().resolvers))
         .put("socksPort", config().socksPort)
         .put("executable", adapterExecutable().toAbsolutePath().toString())
         .toString()
 
-    private fun jsonEscaped(value: String): String = buildString(value.length) {
+    protected fun jsonEscaped(value: String): String = buildString(value.length) {
         value.forEach { character ->
             when (character) {
                 '\\' -> append("\\\\")
@@ -756,9 +762,9 @@ class MasterDnsDesktopAdapterLifecycleTest {
         }
     }
 
-    private fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
+    protected fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
 
-    private class FakeProcess(
+    protected class FakeProcess(
         private val cooperativeStop: Boolean,
         private val output: String = "",
     ) : Process() {

@@ -38,16 +38,42 @@ class TelegramWssProxyLifecycleTest {
         val handshake = byteArrayOf(5, 1, 0)
         val cases = listOf(
             SocksMatrixCase("unsupported auth method", byteArrayOf(5, 1, 2), byteArrayOf(5, 0xff.toByte())),
-            SocksMatrixCase("unsupported SOCKS command", handshake + byteArrayOf(5, 2, 0, 1, 1, 2, 3, 4, 0, 80),
-                byteArrayOf(5, 0) + socksReply(7)),
-            SocksMatrixCase("unsupported address type", handshake + byteArrayOf(5, 1, 0, 9),
-                byteArrayOf(5, 0) + socksReply(8)),
-            SocksMatrixCase("non-Telegram IPv4 destination", handshake + byteArrayOf(5, 1, 0, 1, 1, 2, 3, 4, 0, 80),
-                byteArrayOf(5, 0) + socksReply(2)),
-            SocksMatrixCase("Telegram port outside supported set", handshake + byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 0, 81),
-                byteArrayOf(5, 0) + socksReply(2)),
-            SocksMatrixCase("recognized Telegram destination with invalid init", handshake + byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte()) + ByteArray(TelegramInit.SIZE),
-                byteArrayOf(5, 0) + socksReply(0)),
+            SocksMatrixCase(
+                "unsupported SOCKS command",
+                handshake + byteArrayOf(5, 2, 0, 1, 1, 2, 3, 4, 0, 80),
+                byteArrayOf(5, 0) + socksReply(7),
+            ),
+            SocksMatrixCase(
+                "unsupported address type",
+                handshake + byteArrayOf(5, 1, 0, 9),
+                byteArrayOf(5, 0) + socksReply(8),
+            ),
+            SocksMatrixCase(
+                "non-Telegram IPv4 destination",
+                handshake + byteArrayOf(5, 1, 0, 1, 1, 2, 3, 4, 0, 80),
+                byteArrayOf(5, 0) + socksReply(2),
+            ),
+            SocksMatrixCase(
+                "Telegram port outside supported set",
+                handshake + byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 0, 81),
+                byteArrayOf(5, 0) + socksReply(2),
+            ),
+            SocksMatrixCase(
+                "recognized Telegram destination with invalid init",
+                handshake + byteArrayOf(
+                    5,
+                    1,
+                    0,
+                    1,
+                    149.toByte(),
+                    154.toByte(),
+                    167.toByte(),
+                    50,
+                    1,
+                    187.toByte(),
+                ) + ByteArray(TelegramInit.SIZE),
+                byteArrayOf(5, 0) + socksReply(0),
+            ),
         )
 
         try {

@@ -9,7 +9,12 @@ class WindowsScopedFlowLeaseRegistryMatrixTest {
     @Test
     fun `validation runs before allocating a scoped resource`() {
         var allocations = 0
-        val registry = registry(resourceFactory = { allocations++; TrackingResource() })
+        val registry = registry(
+            resourceFactory = {
+                allocations++
+                TrackingResource()
+            },
+        )
         val rejected = IllegalArgumentException("bad socket tuple")
 
         val failure = assertThrows(IllegalArgumentException::class.java) {

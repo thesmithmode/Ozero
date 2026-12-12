@@ -93,9 +93,12 @@ class FptnRunnerProtocolAndCleanupTest {
     fun `event worker unwraps errors and preserves interruption of its waiting caller`() {
         assertThrows(IllegalArgumentException::class.java) { awaitFptnEvent(0, TimeUnit.SECONDS) { 1 } }
         val error = IOException("read failed")
-        assertSame(error, assertThrows(IOException::class.java) {
-            awaitFptnEvent<Unit>(1, TimeUnit.SECONDS) { throw error }
-        })
+        assertSame(
+            error,
+            assertThrows(IOException::class.java) {
+                awaitFptnEvent<Unit>(1, TimeUnit.SECONDS) { throw error }
+            },
+        )
         val release = CountDownLatch(1)
         try {
             Thread.currentThread().interrupt()
@@ -113,7 +116,10 @@ class FptnRunnerProtocolAndCleanupTest {
     fun `process stop timeout keeps routes and workspace until a later close succeeds`() {
         val connection = connection()
         try {
-            assertEquals(StartAttemptResult.ACTIVE, connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS))
+            assertEquals(
+                StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
             child.stopAllowed = false
             assertThrows(IllegalStateException::class.java) { connection.close() }
             assertEquals(State.FAILED, connection.snapshot().state)
@@ -134,7 +140,10 @@ class FptnRunnerProtocolAndCleanupTest {
     @Test
     fun `missing exit status cleans verified runner and reports bounded diagnostic`() {
         connection().use { connection ->
-            assertEquals(StartAttemptResult.ACTIVE, connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS))
+            assertEquals(
+                StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
             assertTrue(connection.markVerified())
             assertNull(connection.activeEgressTarget())
             child.alive = false
@@ -160,7 +169,10 @@ class FptnRunnerProtocolAndCleanupTest {
             }
         })
         try {
-            assertEquals(StartAttemptResult.ACTIVE, connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS))
+            assertEquals(
+                StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
             child.alive = false
             child.exit.complete(child)
             awaitState(connection, State.FAILED)
@@ -246,7 +258,9 @@ class FptnRunnerProtocolAndCleanupTest {
     private class Child : Process() {
         val control = ByteArrayOutputStream()
         val exit = CompletableFuture<Process>()
+
         @Volatile var alive = true
+
         @Volatile var stopAllowed = true
 
         override fun isAlive() = alive

@@ -84,81 +84,83 @@ class DesktopWarpPlatformStartupMatrixTest {
         try {
             System.setProperty("os.name", "Linux")
             System.setProperty("os.arch", "x86_64")
-            rows.forEach { row ->
-                val exitSignal = CompletableFuture<Int>()
-                val session = linuxSession(exitSignal)
-                val started = mutableListOf<StartedLinuxRequest>()
-                val connection = DesktopWarpConnection().apply {
-                    linuxWarpSessionProviderFactory = {
-                        object : LinuxWarpSessionStarting {
-                            override fun takePendingCleanupSession(): AutoCloseable? = null
-
-                            override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
-                                session.also { started += StartedLinuxRequest(configIni, routePlan, dnsServers) }
-                        }
-                    }
-                    linuxTelegramConnectorFactory = { leaseId, interfaceName ->
-                        assertEquals("12345678-1234-4234-8234-123456789abc", leaseId, row.name)
-                        assertTrue(interfaceName.startsWith("ozero"), row.name)
-                        object : WarpTargetSocketConnector {
-                            override fun connect(
-                                target: java.net.InetSocketAddress,
-                                timeoutMillis: Int,
-                            ): WarpTargetSocketConnection = error("The matrix does not open a Telegram connection")
-
-                            override fun close() = Unit
-                        }
-                    }
-                }
-
-                try {
-                    val result = if (row.egressOnly) {
-                        connection.connectEgressOnly(profile(), row.name)
-                    } else {
-                        connection.connect(profile(), row.name, bypassLan = row.bypassLan)
-                    }
-                    assertEquals(
-                        DesktopWarpConnection.StartupAttemptResult.Active,
-                        result.get(2, TimeUnit.SECONDS),
-                        row.name,
-                    )
-                    val request = started.single()
-                    assertTrue(request.configIni.contains("PrivateKey"), row.name)
-                    assertEquals(438, request.routePlan.fwmark, row.name)
-                    assertEquals(row.egressOnly, request.routePlan.egressOnly, row.name)
-                    if (row.expectedRoutes == null) {
-                        assertFalse(request.routePlan.tunnelRoutes.contains("0.0.0.0/1"), row.name)
-                        assertFalse(request.routePlan.tunnelRoutes.contains("128.0.0.0/1"), row.name)
-                        assertTrue(request.routePlan.tunnelRoutes.contains("2000::/3"), row.name)
-                    } else {
-                        assertEquals(row.expectedRoutes, request.routePlan.tunnelRoutes.toSet(), row.name)
-                    }
-                    assertEquals(listOf("1.1.1.1"), request.dnsServers, row.name)
-                    assertTrue(connection.snapshot().peerHandshakeConfirmed, row.name)
-                    assertEquals(row.name, connection.snapshot().activeProfileName)
-                    if (row.shouldEnableRoutedSocks || row.egressOnly) {
-                        assertTrue(connection.createTelegramWssEngineConfig("{}").isNotBlank(), row.name)
-                    } else {
-                        assertThrows(IllegalStateException::class.java) {
-                            connection.createTelegramWssEngineConfig("{}")
-                        }
-                    }
-                    if (row.egressOnly) {
-                        val target = connection.egressTarget()
-                        assertNotNull(target)
-                        assertTrue(target!!.interfaceName.matches(Regex("ozero[a-f0-9]{9}")), row.name)
-                        assertEquals(request.routePlan.interfaceName, target.interfaceName, row.name)
-                        assertNotNull(target.parentHelperLeaseId)
-                    } else {
-                        assertNull(connection.egressTarget())
-                    }
-                } finally {
-                    assertTrue(connection.stopAndClose())
-                }
-            }
+            rows.forEach(::verifyLinuxStartup)
         } finally {
             restoreProperty("os.name", originalOsName)
             restoreProperty("os.arch", originalArchitecture)
+        }
+    }
+
+    private fun verifyLinuxStartup(row: LinuxCase) {
+        val exitSignal = CompletableFuture<Int>()
+        val session = linuxSession(exitSignal)
+        val started = mutableListOf<StartedLinuxRequest>()
+        val connection = DesktopWarpConnection().apply {
+            linuxWarpSessionProviderFactory = {
+                object : LinuxWarpSessionStarting {
+                    override fun takePendingCleanupSession(): AutoCloseable? = null
+
+                    override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                        session.also { started += StartedLinuxRequest(configIni, routePlan, dnsServers) }
+                }
+            }
+            linuxTelegramConnectorFactory = { leaseId, interfaceName ->
+                assertEquals("12345678-1234-4234-8234-123456789abc", leaseId, row.name)
+                assertTrue(interfaceName.startsWith("ozero"), row.name)
+                object : WarpTargetSocketConnector {
+                    override fun connect(
+                        target: java.net.InetSocketAddress,
+                        timeoutMillis: Int,
+                    ): WarpTargetSocketConnection = error("The matrix does not open a Telegram connection")
+
+                    override fun close() = Unit
+                }
+            }
+        }
+
+        try {
+            val result = if (row.egressOnly) {
+                connection.connectEgressOnly(profile(), row.name)
+            } else {
+                connection.connect(profile(), row.name, bypassLan = row.bypassLan)
+            }
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                result.get(2, TimeUnit.SECONDS),
+                row.name,
+            )
+            val request = started.single()
+            assertTrue(request.configIni.contains("PrivateKey"), row.name)
+            assertEquals(438, request.routePlan.fwmark, row.name)
+            assertEquals(row.egressOnly, request.routePlan.egressOnly, row.name)
+            if (row.expectedRoutes == null) {
+                assertFalse(request.routePlan.tunnelRoutes.contains("0.0.0.0/1"), row.name)
+                assertFalse(request.routePlan.tunnelRoutes.contains("128.0.0.0/1"), row.name)
+                assertTrue(request.routePlan.tunnelRoutes.contains("2000::/3"), row.name)
+            } else {
+                assertEquals(row.expectedRoutes, request.routePlan.tunnelRoutes.toSet(), row.name)
+            }
+            assertEquals(listOf("1.1.1.1"), request.dnsServers, row.name)
+            assertTrue(connection.snapshot().peerHandshakeConfirmed, row.name)
+            assertEquals(row.name, connection.snapshot().activeProfileName)
+            if (row.shouldEnableRoutedSocks || row.egressOnly) {
+                assertTrue(connection.createTelegramWssEngineConfig("{}").isNotBlank(), row.name)
+            } else {
+                assertThrows(IllegalStateException::class.java) {
+                    connection.createTelegramWssEngineConfig("{}")
+                }
+            }
+            if (row.egressOnly) {
+                val target = connection.egressTarget()
+                assertNotNull(target)
+                assertTrue(target!!.interfaceName.matches(Regex("ozero[a-f0-9]{9}")), row.name)
+                assertEquals(request.routePlan.interfaceName, target.interfaceName, row.name)
+                assertNotNull(target.parentHelperLeaseId)
+            } else {
+                assertNull(connection.egressTarget())
+            }
+        } finally {
+            assertTrue(connection.stopAndClose())
         }
     }
 
@@ -175,60 +177,62 @@ class DesktopWarpPlatformStartupMatrixTest {
         try {
             System.setProperty("os.name", "Windows 11")
             System.setProperty("os.arch", "amd64")
-            rows.forEach { row ->
-                val stages = mutableListOf<String>()
-                val brokerStages = mutableListOf<String>()
-                val session = RecordingSession()
-                var request: WindowsStartRequest? = null
-                val connection = DesktopWarpConnection().apply {
-                    windowsWarpSessionStarter = { configIni, bypassLan, egressOnly, onStage ->
-                        request = WindowsStartRequest(configIni, bypassLan, egressOnly)
-                        onStage("fake-broker-ready")
-                        WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", session)
-                    }
-                    windowsStartupStageReporter = { stage ->
-                        stages += stage
-                        if (stage == "fake-broker-ready") brokerStages += stage
-                        if (stage == "route-plan-built") throw IOException("observer failure is isolated")
-                    }
-                }
-
-                try {
-                    val result = if (row.egressOnly) {
-                        connection.connectEgressOnly(profile(), row.name)
-                    } else {
-                        connection.connect(profile(), row.name, bypassLan = row.bypassLan)
-                    }
-                    assertEquals(
-                        DesktopWarpConnection.StartupAttemptResult.Active,
-                        result.get(2, TimeUnit.SECONDS),
-                        row.name,
-                    )
-                    val started = requireNotNull(request)
-                    assertTrue(started.configIni.contains("PrivateKey"), row.name)
-                    assertEquals(row.bypassLan, started.bypassLan, row.name)
-                    assertEquals(row.egressOnly, started.egressOnly, row.name)
-                    assertTrue(
-                        stages.containsAll(
-                            listOf("route-plan-build-started", "route-plan-built", "runtime-config-built"),
-                        ),
-                    )
-                    assertEquals(listOf("fake-broker-ready"), brokerStages)
-                    assertTrue(connection.snapshot().sessionPresent)
-                    if (row.egressOnly) {
-                        assertEquals("ozero-warp0", connection.egressTarget()?.interfaceName)
-                    } else {
-                        assertNull(connection.egressTarget())
-                    }
-                } finally {
-                    assertTrue(connection.stopAndClose())
-                }
-                assertEquals(1, session.closeCalls)
-            }
+            rows.forEach(::verifyWindowsStartup)
         } finally {
             restoreProperty("os.name", originalOsName)
             restoreProperty("os.arch", originalArchitecture)
         }
+    }
+
+    private fun verifyWindowsStartup(row: WindowsCase) {
+        val stages = mutableListOf<String>()
+        val brokerStages = mutableListOf<String>()
+        val session = RecordingSession()
+        var request: WindowsStartRequest? = null
+        val connection = DesktopWarpConnection().apply {
+            windowsWarpSessionStarter = { configIni, bypassLan, egressOnly, onStage ->
+                request = WindowsStartRequest(configIni, bypassLan, egressOnly)
+                onStage("fake-broker-ready")
+                WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", session)
+            }
+            windowsStartupStageReporter = { stage ->
+                stages += stage
+                if (stage == "fake-broker-ready") brokerStages += stage
+                if (stage == "route-plan-built") throw IOException("observer failure is isolated")
+            }
+        }
+
+        try {
+            val result = if (row.egressOnly) {
+                connection.connectEgressOnly(profile(), row.name)
+            } else {
+                connection.connect(profile(), row.name, bypassLan = row.bypassLan)
+            }
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                result.get(2, TimeUnit.SECONDS),
+                row.name,
+            )
+            val started = requireNotNull(request)
+            assertTrue(started.configIni.contains("PrivateKey"), row.name)
+            assertEquals(row.bypassLan, started.bypassLan, row.name)
+            assertEquals(row.egressOnly, started.egressOnly, row.name)
+            assertTrue(
+                stages.containsAll(
+                    listOf("route-plan-build-started", "route-plan-built", "runtime-config-built"),
+                ),
+            )
+            assertEquals(listOf("fake-broker-ready"), brokerStages)
+            assertTrue(connection.snapshot().sessionPresent)
+            if (row.egressOnly) {
+                assertEquals("ozero-warp0", connection.egressTarget()?.interfaceName)
+            } else {
+                assertNull(connection.egressTarget())
+            }
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+        assertEquals(1, session.closeCalls)
     }
 
     @Test

@@ -381,7 +381,10 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
         }
     }
 
-    internal fun captureOwnedServiceProcess(name: String, expectedExecutable: Path): WindowsAmneziaWarpCapturedProcessHandle? {
+    internal fun captureOwnedServiceProcess(
+        name: String,
+        expectedExecutable: Path,
+    ): WindowsAmneziaWarpCapturedProcessHandle? {
         return captureOwnedServiceProcess(name, expectedExecutable, nativeCalls)
     }
 
@@ -457,7 +460,8 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
 
         override fun queryBinaryPath(service: Pointer?): String = queryServiceBinaryPath(service)
 
-        override fun queryStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus = queryAmneziaWarpServiceStatus(service)
+        override fun queryStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus =
+            queryAmneziaWarpServiceStatus(service)
 
         override fun openProcess(processId: Int): Pointer? = WindowsSystemLibraries.kernel32
             .getFunction("OpenProcess", Function.ALT_CONVENTION)

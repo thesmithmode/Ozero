@@ -40,7 +40,13 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         assertRejected(
             journal,
             leaseId,
-            record(LEASE_MAGIC, 1, OWNER_SID, payload, declaredLength = WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1),
+            record(
+                LEASE_MAGIC,
+                1,
+                OWNER_SID,
+                payload,
+                declaredLength = WindowsNetworkBrokerProtocol.MAX_FRAME_BYTES + 1,
+            ),
         )
         assertRejected(journal, leaseId, validRecord + byteArrayOf(0))
 
