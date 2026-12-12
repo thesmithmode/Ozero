@@ -1,0 +1,195 @@
+package ru.ozero.app.ui.settings.engines.singbox
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.preferencesOf
+import androidx.datastore.preferences.core.stringSetPreferencesKey
+import androidx.lifecycle.viewModelScope
+import io.mockk.coEvery
+import io.mockk.coVerify
+import io.mockk.every
+import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.advanceUntilIdle
+import kotlinx.coroutines.test.resetMain
+import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.test.setMain
+import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.EngineConfig
+import ru.ozero.singboxroom.dao.ProxyChainDao
+import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.SubscriptionGroup
+import ru.ozero.singboxsubscription.GroupSeeder
+import ru.ozero.singboxsubscription.RawUpdater
+import ru.ozero.singboxsubscription.SubscriptionRefreshErrorCode
+import java.io.IOException
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+@OptIn(ExperimentalCoroutinesApi::class)
+class SingboxRefreshOverlapTest {
+    private val dispatcher = StandardTestDispatcher()
+    private val first = SubscriptionGroup(id = 1, name = "first", subscriptionUrl = "https://first.test")
+    private val second = SubscriptionGroup(id = 2, name = "second", subscriptionUrl = "https://second.test")
+    private val groups = mockk<SubscriptionGroupDao>()
+    private val profiles = mockk<ProxyProfileDao>()
+    private val chain = mockk<ProxyChainDao>()
+    private val updater = mockk<RawUpdater>()
+    private val context = mockk<Context>()
+    private val seeder = mockk<GroupSeeder>(relaxUnitFun = true)
+    private val certificate = SubscriptionRefreshErrorCode.TLS_CERTIFICATE
+    private lateinit var model: SingboxEngineSettingsViewModel
+    private val state get() = model.state.value
+
+    @BeforeEach
+    fun setup() {
+        Dispatchers.setMain(dispatcher)
+        val all = listOf(first, second)
+        every { groups.getAllFlow() } returns flowOf(all)
+        coEvery { groups.getAll() } returns all
+        coEvery { groups.getById(any()) } answers { all.find { it.id == firstArg<Long>() } }
+        every { profiles.getAllLimitedFlow(any()) } returns flowOf(emptyList())
+        every { profiles.getByGroupIdLimitedFlow(any(), any()) } returns flowOf(emptyList(), emptyList())
+        coEvery { profiles.getByGroupIdLimited(any(), any()) } returns emptyList()
+        every { chain.getAllFlow() } returns flowOf(emptyList())
+        val prefs = preferencesOf(
+            stringSetPreferencesKey("singbox_dns_servers") to emptySet(),
+            intPreferencesKey("singbox_sort_order") to Int.MAX_VALUE,
+        )
+        val store = mockk<DataStore<Preferences>> { every { data } returns flowOf(prefs) }
+        model = SingboxEngineSettingsViewModel(context, store, groups, profiles, chain, updater, seeder, mockk())
+        model.viewModelScope.launch { model.state.collect() }
+    }
+
+    @AfterEach
+    fun cleanup() {
+        model.viewModelScope.cancel()
+        Dispatchers.resetMain()
+    }
+
+    @Test
+    fun reopeningEmptyGroupDoesNotDuplicateRefreshOrResurrectAnExpiredTlsPrompt() = runTest(dispatcher) {
+        for (throwOnCompletion in listOf(false, true)) {
+            val resume = CompletableDeferred<Unit>()
+            var calls = 0
+            coEvery { updater.refresh(first, false) } coAnswers {
+                if (++calls == 1) {
+                    resume.await()
+                    if (throwOnCompletion) throw IOException()
+                    Result.failure(IOException(certificate))
+                } else {
+                    Result.success(2)
+                }
+            }
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            model.onGroupExpand(first.id)
+            model.onGroupExpand(first.id)
+            advanceUntilIdle()
+            assertEquals(1, calls)
+            assertEquals(setOf(first.id), state.isRefreshing)
+            model.onRefresh(first.id)
+            advanceUntilIdle()
+            assertEquals(2, calls)
+            resume.complete(Unit)
+            advanceUntilIdle()
+            assertTrue(state.isRefreshing.isEmpty())
+            assertNull(state.pendingInsecureRefreshGroupId)
+            model.onConfirmInsecureRefresh(true)
+            advanceUntilIdle()
+            coVerify(exactly = 0) { updater.refresh(first, true) }
+            model.onGroupExpand(first.id)
+        }
+    }
+
+    @Test
+    fun newSecureRefreshInvalidatesQueuedConsentWhileAnotherRetryIsInFlight() = runTest(dispatcher) {
+        val resume = CompletableDeferred<Unit>()
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        coEvery { updater.refresh(first, true) } coAnswers {
+            resume.await()
+            throw IOException()
+        }
+        model.onRefresh()
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        assertEquals(second.id, state.pendingInsecureRefreshGroupId)
+        model.onConfirmInsecureRefresh(true)
+        coEvery { updater.refresh(second, false) } returns Result.success(1)
+        model.onRefresh(second.id)
+        advanceUntilIdle()
+        resume.complete(Unit)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { updater.refresh(second, true) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertEquals(mapOf(first.id to "refresh failed"), state.groupRefreshErrors)
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun dismissAndCancelDoNotReuseConsentOrMutateBrokenPreferences() = runTest(dispatcher) {
+        model.onCancel(refresh = true)
+        model.onCancel()
+        advanceUntilIdle()
+        assertEquals(SortOrder.BY_LATENCY, state.sortOrder)
+        assertEquals(EngineConfig.Singbox.DEFAULT_DNS_SERVERS, state.dnsServers)
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        model.onRefresh()
+        advanceUntilIdle()
+        model.onConfirmInsecureRefresh(false)
+        advanceUntilIdle()
+        assertEquals(second.id, state.pendingInsecureRefreshGroupId)
+        model.onCancel(refresh = true)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        assertNull(state.pendingInsecureRefreshGroupId)
+        coVerify(exactly = 0) { updater.refresh(any(), true) }
+    }
+
+    @Test
+    fun missingGroupDuringErrorLookupFallsBackToFailureThenSecureRetryClearsPrompt() = runTest(dispatcher) {
+        coEvery { groups.getById(first.id) } returnsMany listOf(first, null, first)
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+        coEvery { updater.refresh(first, false) } returns Result.success(1)
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertTrue(state.groupRefreshErrors.isEmpty())
+    }
+
+    @Test
+    fun restoreWithoutExceptionMessageShowsTypeThenReplaysValidBundledGroups() = runTest(dispatcher) {
+        val json = """{"groups":[{"name":"Sample","url":"https://sample.test"}]}"""
+        every { context.assets.open("singbox/preset_groups.json") } throws IOException()
+        model.onRestoreDefaults()
+        advanceUntilIdle()
+        assertEquals("IOException", state.restoreError)
+        assertFalse(state.isRestoringDefaults)
+        every { context.assets.open("singbox/preset_groups.json") } returns json.byteInputStream()
+        model.onRestoreDefaults()
+        advanceUntilIdle()
+        assertNull(state.restoreError)
+        assertFalse(state.isRestoringDefaults)
+        coVerify(exactly = 1) { seeder.seedPresets(listOf(GroupSeeder.PresetGroup("Sample", "https://sample.test"))) }
+    }
+}
