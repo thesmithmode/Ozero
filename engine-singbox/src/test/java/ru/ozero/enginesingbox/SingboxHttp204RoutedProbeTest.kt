@@ -494,12 +494,51 @@ class SingboxHttp204RoutedProbeTest {
         assertEquals(SingboxHttp204RoutedProbe.LATENCY_FAILED, latency)
     }
 
+    @Test
+    fun `HTTPS rejects malformed replies and a success body served with an error status`() {
+        for (status in listOf(200, 503)) {
+            SocksHttpServer(
+                status,
+                "Unavailable",
+                body = "Microsoft Connect Test",
+                acceptPlainHttps = true,
+                version = if (status == 200) "HTTP/2" else "HTTP/1.1",
+            ).use { server ->
+                val probe = SingboxHttp204RoutedProbe(
+                    probeUrl = URL("https://www.msftconnecttest.com/connecttest.txt"),
+                    fallbackProbeUrls = emptyList(),
+                    sslSocketFactory = TestSslSocketFactory(AtomicBoolean()),
+                    hostnameVerifier = { _, _ -> true },
+                )
+                val result = probe.probeUntil(server.port, System.nanoTime() + 3_000_000_000L)
+                val failure = assertIs<RoutedProbeResult.Failure>(result)
+                assertEquals(RoutedProbeResult.Reason.UNEXPECTED_RESPONSE, failure.reason)
+                assertTrue("GET /connecttest.txt HTTP/1.1" in server.requestText)
+            }
+        }
+    }
+
+    @Test
+    fun `unsupported scheme cannot send an HTTP request even with an accepted path`() {
+        SocksHttpServer(204, "No Content").use { server ->
+            val probe = SingboxHttp204RoutedProbe(
+                probeUrl = URL("ftp://probe.example/generate_204"),
+                fallbackProbeUrls = emptyList(),
+            )
+            val result = probe.probeUntil(server.port, System.nanoTime() + 3_000_000_000L)
+            val failure = assertIs<RoutedProbeResult.Failure>(result)
+            assertEquals(RoutedProbeResult.Reason.UNEXPECTED_RESPONSE, failure.reason)
+            assertTrue(server.destinationPorts.isEmpty())
+        }
+    }
+
     private class SocksHttpServer(
         private val statusCode: Int,
         private val reason: String,
         failuresBeforeResponse: Int = 0,
         private val body: String = "",
         private val acceptPlainHttps: Boolean = false,
+        private val version: String = "HTTP/1.1",
     ) : AutoCloseable {
         private val server = ServerSocket(0, 1, InetAddress.getLoopbackAddress())
         private val failuresRemaining = AtomicInteger(failuresBeforeResponse)
@@ -548,7 +587,7 @@ class SingboxHttp204RoutedProbeTest {
             requestText = input.readHttpHeaders()
             val responseBody = body.toByteArray(StandardCharsets.US_ASCII)
             output.write(
-                "HTTP/1.1 $statusCode $reason\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
+                "$version $statusCode $reason\r\nContent-Length: ${responseBody.size}\r\nConnection: close\r\n\r\n"
                     .toByteArray(StandardCharsets.US_ASCII),
             )
             output.write(responseBody)

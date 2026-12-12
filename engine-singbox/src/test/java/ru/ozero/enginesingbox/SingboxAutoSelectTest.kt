@@ -30,6 +30,15 @@ class SingboxAutoSelectTest {
         assertEquals((1L..50L).toList(), selected.map { it.id })
     }
 
+    @Test
+    fun `empty candidate sets and nonpositive windows never select a profile`() {
+        val available = listOf(profile(12L, 10))
+        assertEquals(emptyList(), prioritizeSingboxAutoProfiles(emptyList(), 1))
+        assertEquals(emptyList(), prioritizeSingboxAutoProfiles(available, 0))
+        assertEquals(emptyList(), prioritizeSingboxAutoProfiles(available, -1))
+        assertEquals(available, prioritizeSingboxAutoProfiles(available, 1))
+    }
+
     private fun profile(id: Long, latency: Int): ProxyProfile = ProxyProfile(
         id = id,
         groupId = 1L,

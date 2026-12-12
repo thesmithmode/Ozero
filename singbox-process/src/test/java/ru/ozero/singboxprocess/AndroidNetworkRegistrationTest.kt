@@ -34,7 +34,9 @@ class AndroidNetworkRegistrationTest {
 
     @Test
     fun `modern registration is released with the same network callback`() {
-        every { connectivity.registerBestMatchingNetworkCallback(any(), capture(callback), any<Handler>()) } returns Unit
+        every {
+            connectivity.registerBestMatchingNetworkCallback(any(), capture(callback), any<Handler>())
+        } returns Unit
         registerAndClose()
     }
 

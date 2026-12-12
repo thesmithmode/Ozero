@@ -464,17 +464,7 @@ class SingboxEngine @Inject constructor(
                 return StartResult.Failure("chain selected profile rejected: ${decision.error}")
             } else {
                 logCanonicalProfileSummary(config.profileId, canonicalBean.value)
-                val wrappers = if (upstream == null) {
-                    decodeProfiles(
-                        config.chainBeanBlobs,
-                        config.chainProfileIds,
-                        "chain",
-                        enforceSizeLimit = false,
-                        missingProfileIds = config.missingChainProfileIds,
-                    )
-                } else {
-                    DecodedProfiles(emptyList(), emptyList())
-                }
+                val wrappers = decodeProxyWrappers(config, upstream)
                 if (wrappers.failures.isNotEmpty()) return StartResult.Failure("chain wrapper rejected")
                 runCatching {
                     if (wrappers.beans.isNotEmpty()) {
@@ -555,6 +545,23 @@ class SingboxEngine @Inject constructor(
                 "startProxyMode failed exceptionClass=${it::class.java.simpleName} stableCategory=aidl",
             )
             StartResult.Failure("AIDL failed")
+        }
+    }
+
+    private fun decodeProxyWrappers(
+        config: EngineConfig.Singbox,
+        upstream: ConfigBuilder.Upstream?,
+    ): DecodedProfiles {
+        return if (upstream == null) {
+            decodeProfiles(
+                config.chainBeanBlobs,
+                config.chainProfileIds,
+                "chain",
+                enforceSizeLimit = false,
+                missingProfileIds = config.missingChainProfileIds,
+            )
+        } else {
+            DecodedProfiles(emptyList(), emptyList())
         }
     }
 

@@ -227,6 +227,9 @@ class SingboxRuntimeDiagnosticsTest {
             diagnostics.record(NativeFailureCategory.CONNECT, "outbound-$index", "connect failed")
         }
 
+        val atLimit = emitted.toList()
+        diagnostics.record(NativeFailureCategory.CONNECT, "outbound-0", "duplicate at capacity")
+        assertEquals(atLimit, emitted)
         assertEquals(16, emitted.size)
     }
 
