@@ -73,6 +73,26 @@ class DohResolverCoverageMatrixTest {
         assertEquals(321, client.callTimeoutMillis)
     }
 
+    @Test
+    fun rejectedLabelsDoNotConsumeResponsesOrChangeTheNextQueryFamily() = runTest {
+        val ipv4 = byteArrayOf(192.toByte(), 0, 2, 4)
+        server.enqueue(MockResponse().setBody(Buffer().write(dnsResponse(28, IPV6_ANSWER))))
+        server.enqueue(MockResponse().setBody(Buffer().write(dnsResponse(1, ipv4))))
+        val oversized = "a".repeat(64) + ".example"
+        val invalid = DohResult.Failure("invalid hostname")
+
+        assertEquals(invalid, resolver.resolve(oversized))
+        assertEquals(DohResult.Ok(listOf("2001:db8:0:0:0:0:0:1")), resolver.resolveAAAA("example.com"))
+        assertEquals(invalid, resolver.resolveAAAA(oversized))
+        assertEquals(DohResult.Ok(listOf("192.0.2.4")), resolver.resolve("example.com"))
+
+        assertEquals(2, server.requestCount)
+        for (type in listOf(28, 1)) {
+            val query = server.takeRequest().body.readByteArray()
+            assertEquals(listOf(0, type, 0, 1), query.takeLast(4).map(Byte::toInt))
+        }
+    }
+
     private fun dnsResponse(qtype: Int, rdata: ByteArray): ByteArray = buildList<Byte> {
         val answerCount = if (rdata.isEmpty()) 0 else 1
         addAll(

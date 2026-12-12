@@ -13,7 +13,6 @@ class AndroidNetworkProfileDetector(private val context: Context) : NetworkProfi
         val active = cm.activeNetwork ?: return NetworkProfile.NONE
         val caps = cm.getNetworkCapabilities(active) ?: return NetworkProfile.NONE
         val transport = transportFrom(caps)
-        if (transport == NetworkProfile.Transport.NONE) return NetworkProfile.NONE
         val link = cm.getLinkProperties(active)
         val gatewayHash = link?.routes
             ?.firstOrNull { runCatching { it.isDefaultRoute }.getOrDefault(false) }

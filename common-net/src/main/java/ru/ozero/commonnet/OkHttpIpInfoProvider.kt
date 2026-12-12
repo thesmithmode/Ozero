@@ -49,8 +49,8 @@ class OkHttpIpInfoProvider(
         var lastFailure: Throwable? = null
         for (endpoint in endpoints) {
             val result = doFetchOne(httpClient, endpoint)
-            result.onSuccess { return Result.success(it) }
-            result.onFailure { lastFailure = it }
+            if (result.isSuccess) return result
+            lastFailure = result.exceptionOrNull()
         }
         return Result.failure(lastFailure ?: IOException("no endpoints succeeded"))
     }
@@ -106,5 +106,6 @@ internal fun parse(json: String, fetchedAtMs: Long): IpInfo {
 
 private fun extractString(json: String, key: String): String? {
     val pattern = "\"$key\"\\s*:\\s*\"([^\"]*)\"".toRegex()
-    return pattern.find(json)?.groupValues?.get(1)?.takeIf { it.isNotBlank() }
+    val match = pattern.find(json) ?: return null
+    return match.groupValues[1].takeIf { it.isNotBlank() }
 }

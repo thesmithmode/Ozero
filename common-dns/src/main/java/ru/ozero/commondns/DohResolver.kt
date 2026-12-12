@@ -22,13 +22,17 @@ class DohResolver(
     private val client: OkHttpClient = defaultClient(timeoutMs),
 ) {
 
-    suspend fun resolve(hostname: String): DohResult =
-        buildOrFail(hostname) { DnsMessage.buildAQuery(it) }?.let { execute(it, parseV6 = false) }
-            ?: DohResult.Failure("invalid hostname")
+    suspend fun resolve(hostname: String): DohResult {
+        val query = buildOrFail(hostname, DnsMessage::buildAQuery)
+            ?: return DohResult.Failure("invalid hostname")
+        return execute(query, parseV6 = false)
+    }
 
-    suspend fun resolveAAAA(hostname: String): DohResult =
-        buildOrFail(hostname) { DnsMessage.buildAAAAQuery(it) }?.let { execute(it, parseV6 = true) }
-            ?: DohResult.Failure("invalid hostname")
+    suspend fun resolveAAAA(hostname: String): DohResult {
+        val query = buildOrFail(hostname, DnsMessage::buildAAAAQuery)
+            ?: return DohResult.Failure("invalid hostname")
+        return execute(query, parseV6 = true)
+    }
 
     private fun buildOrFail(hostname: String, builder: (String) -> ByteArray): ByteArray? =
         try {
