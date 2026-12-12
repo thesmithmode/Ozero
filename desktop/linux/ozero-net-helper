@@ -799,11 +799,17 @@ def validate_routes_request(value, allow_egress_only=False, *, restoring=False):
             raise HelperError("Policy TUN addresses and IPv6 routes do not match")
     elif policy_tun and bypass_lan and not restoring:
         raise HelperError("Policy TUN LAN bypass requires FakeIP protection")
-    # Explicit upstream /128 rules also precede the IPv6 guard, even without LAN bypass.
-    if policy_tun and (not restoring or "policyFakeIpV6" in value):
-        fake_ip = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
-        if any(ipaddress.ip_network(route).network_address in fake_ip for route in bypass_routes):
-            raise HelperError("Policy TUN bypass cannot target FakeIP")
+    # Explicit host rules precede the tunnel, even without LAN bypass. Older
+    # journals may own IPv4 FakeIP rules that still need to be removed.
+    if policy_tun:
+        fake_v4 = ipaddress.ip_network(SINGBOX_FAKEIP_INET4_RANGE)
+        fake_v6 = ipaddress.ip_network(SINGBOX_FAKEIP_INET6_RANGE)
+        for route in bypass_routes:
+            address = ipaddress.ip_network(route).network_address
+            if (not restoring and address in fake_v4) or (
+                (not restoring or "policyFakeIpV6" in value) and address in fake_v6
+            ):
+                raise HelperError("Policy TUN bypass cannot target FakeIP")
 
     return {
         "version": PLAN_VERSION,
