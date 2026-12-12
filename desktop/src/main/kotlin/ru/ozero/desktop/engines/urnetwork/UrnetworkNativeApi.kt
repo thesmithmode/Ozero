@@ -29,6 +29,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_network_space_get_api(space: Long): Long
     fun urnet_network_space_close(space: Long)
     fun urnet_new_id(): Pointer?
+    fun urnet_api_auth_wallet_challenge(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_network_create(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?)
     fun urnet_api_set_by_jwt(api: Long, byJwt: String)
@@ -46,6 +47,7 @@ internal interface UrnetworkNativeApi : Library {
     fun urnet_device_local_open_connect_view_controller(device: Long): Long
     fun urnet_connect_view_controller_connect_best_available(controller: Long)
     fun urnet_connect_view_controller_get_connected(controller: Long): Byte
+    fun urnet_connect_view_controller_get_connection_status(controller: Long): Pointer?
     fun urnet_connect_view_controller_disconnect(controller: Long)
     fun urnet_connect_view_controller_close(controller: Long)
     fun urnet_device_local_add_receive_packet_batch(
