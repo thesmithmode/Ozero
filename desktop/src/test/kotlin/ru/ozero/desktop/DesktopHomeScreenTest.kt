@@ -41,7 +41,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 @Suppress("LargeClass")
 class DesktopHomeScreenTest {
     private var unconfiguredEngineFixture = UnconfiguredEngineFixture()
-    private var access = DesktopHomeAccess.Standard
+    private val access = mutableStateOf(DesktopHomeAccess.Standard)
 
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
@@ -52,7 +52,7 @@ class DesktopHomeScreenTest {
 
     @Test
     fun `Auto falling back to standalone ByeDPI announces local mode and stops the local engine`() = runComposeUiTest {
-        access = DesktopHomeAccess.Local
+        access.value = DesktopHomeAccess.Local
         val actions = mutableListOf<String>()
         setContent {
             home(
@@ -532,6 +532,42 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `suppression follows the selection and expires after all original errors resolve`() = runComposeUiTest {
+        val selected = mutableStateOf<String?>("WARP")
+        val profile = mutableStateOf<String?>("Profile error")
+        val connection = mutableStateOf<String?>("Connection error")
+        setContent {
+            home(
+                appMode = DesktopAppMode.EXPERT,
+                manualEngineId = selected.value,
+                engineAutoPriority = listOf("WARP", "BYEDPI"),
+                platformSupportedEngineIds = setOf("WARP", "BYEDPI"),
+                profileError = profile.value,
+                errorMessage = connection.value,
+                onManualEngineSelect = { selected.value = it },
+            )
+        }
+
+        onNodeWithText("Подробнее (2)").assertExists()
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI").performScrollTo().performClick()
+        onNodeWithText("Скрыть").assertDoesNotExist()
+        runOnIdle { selected.value = "WARP" }
+        onNodeWithText("Подробнее (2)").assertExists()
+        runOnIdle {
+            selected.value = "BYEDPI"
+            profile.value = "New error"
+        }
+        onNodeWithText("Подробнее").assertExists()
+        onNodeWithText("New error").assertExists()
+        runOnIdle { connection.value = null }
+        waitForIdle()
+        runOnIdle { connection.value = "Connection error" }
+        onNodeWithText("Подробнее (2)").assertExists()
+        onNodeWithText("Скрыть").performScrollTo().performClick()
+        onNodeWithText("Connection error").assertExists()
+    }
+
+    @Test
     fun `expert engine chips stay actionable and unsupported selections open their explanation`() = runComposeUiTest {
         var selectedEngine: String? = "WARP"
         val openedSettings = mutableListOf<String>()
@@ -762,14 +798,12 @@ class DesktopHomeScreenTest {
 
     @Test
     fun `access checks replace stale success labels without changing the session stop action`() = runComposeUiTest {
-        val status = mutableStateOf(DesktopHomeAccess.Standard)
         var stops = 0
         setContent {
             home(
                 otherSessionActive = true,
                 otherSessionLabel = "Opera",
                 otherSessionState = DesktopVpnController.State.VERIFIED,
-                homeAccess = status.value,
                 onDisconnectOther = { stops++ },
             )
         }
@@ -784,7 +818,7 @@ class DesktopHomeScreenTest {
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
         ).forEach { (state, title, description) ->
-            runOnIdle { status.value = state }
+            runOnIdle { access.value = state }
             waitForIdle()
             onNodeWithText(title).assertIsDisplayed()
             onNodeWithText(description).assertIsDisplayed()
@@ -1023,7 +1057,6 @@ class DesktopHomeScreenTest {
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
         onDisconnectOther: () -> Unit = {},
-        homeAccess: DesktopHomeAccess = access,
     ) {
         Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
             OzeroDesktopTheme {
@@ -1056,7 +1089,7 @@ class DesktopHomeScreenTest {
                                 state = otherSessionState,
                                 operationPending = otherSessionOperationPending,
                             ),
-                            access = homeAccess,
+                            access = access.value,
                             liveTraffic = DesktopLiveTraffic.EMPTY,
                         ),
                         controls = DesktopHomePageControls(
