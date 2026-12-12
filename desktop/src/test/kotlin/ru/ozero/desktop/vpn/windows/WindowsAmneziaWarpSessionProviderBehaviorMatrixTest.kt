@@ -42,7 +42,10 @@ class WindowsAmneziaWarpSessionProviderBehaviorMatrixTest {
             var laterHandleCalls = 0
             val handles = listOf(
                 WindowsAmneziaWarpProcessExitHandle { false },
-                WindowsAmneziaWarpProcessExitHandle { laterHandleCalls++; true },
+                WindowsAmneziaWarpProcessExitHandle {
+                    laterHandleCalls++
+                    true
+                },
             )
 
             assertEquals(false, WindowsAmneziaWarpProcessWait.awaitAll(handles, timeoutMillis = 100))

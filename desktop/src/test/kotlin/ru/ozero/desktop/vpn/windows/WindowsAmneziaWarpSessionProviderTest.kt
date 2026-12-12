@@ -243,7 +243,9 @@ class WindowsAmneziaWarpSessionProviderTest {
             provider.withRoutingTableDisabled("[Peer]\nAllowedIPs = 0.0.0.0/0")
         }
         assertThrows(IllegalArgumentException::class.java) {
-            provider.withRoutingTableDisabled("[Peer]\n[Interface]\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=")
+            provider.withRoutingTableDisabled(
+                "[Peer]\n[Interface]\nPrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=",
+            )
         }
     }
 

@@ -383,7 +383,8 @@ internal object WindowsEgressGuard {
         if (previous == null) {
             if (engine.providerExists() && engine.hasProviderFilters()) {
                 throw WindowsEgressGuardException(
-                    "Ozero WFP filters exist without a recovery marker; keeping them installed for fail-closed recovery",
+                    "Ozero WFP filters exist without a recovery marker; " +
+                        "keeping them installed for fail-closed recovery",
                 )
             }
             return
@@ -1189,18 +1190,17 @@ internal object WindowsEgressGuard {
                         "ReleaseSemaphore failed while releasing the WFP guard lease",
                     )
                     try {
-                        if (closeHandle() == 0) {
-                            throw WindowsEgressGuardException(
-                                "CloseHandle failed while releasing the WFP guard lease",
-                            )
-                        }
-                        closed = true
+                        closeSemaphoreHandle()
                     } catch (closeFailure: Throwable) {
                         failure.addSuppressed(closeFailure)
                     }
                     throw failure
                 }
             }
+            closeSemaphoreHandle()
+        }
+
+        private fun closeSemaphoreHandle() {
             if (closeHandle() == 0) {
                 throw WindowsEgressGuardException("CloseHandle failed while releasing the WFP guard lease")
             }

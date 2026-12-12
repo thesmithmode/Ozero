@@ -37,9 +37,11 @@ class LinuxHelperDiagnosticStreamContractTest {
 
     @Test
     fun `boundary length messages and remote stacks survive CRLF and end of stream`() {
-        val stack = JSONArray(List(12) { index ->
-            stack().put("line", if (index == 0) 0 else 10_000_000).put("function", "f".repeat(96))
-        })
+        val stack = JSONArray(
+            List(12) { index ->
+                stack().put("line", if (index == 0) 0 else 10_000_000).put("function", "f".repeat(96))
+            },
+        )
         val first = frame().put("stack", stack).put("message", "a".repeat(512)).put("type", "X".repeat(64))
         val last = frame().put("operation", "stop")
         val failures = mutableListOf<Throwable>()

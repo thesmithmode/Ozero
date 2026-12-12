@@ -54,7 +54,10 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
     fun `active lease only accepts typed WARP policy attachment`() {
         val pipe = RecordingTransport()
         var opens = 0
-        val client = WindowsNetworkBrokerClient { opens++; pipe }
+        val client = WindowsNetworkBrokerClient {
+            opens++
+            pipe
+        }
         val session = client.startWarpSession("[Interface]", bypassLan = false, egressOnly = true)
 
         assertThrows(IllegalArgumentException::class.java) { client.activate(plan()) }
@@ -251,11 +254,13 @@ class WindowsNetworkBrokerClientActivationMatrixTest {
             "create-pipe-handle-entered" to "broker-pipe-handle-create-started",
             "create-pipe-handle-returned succeeded=false win32Error=0" to "broker-pipe-handle-create-failed-win32-0",
             "service-identity-pid succeeded=true pid=9999" to "broker-service-pid-query-succeeded",
-            "service-identity-scm-open succeeded=false win32Error=4294967294" to "broker-scm-open-failed-win32-4294967294",
+            "service-identity-scm-open succeeded=false win32Error=4294967294" to
+                "broker-scm-open-failed-win32-4294967294",
             "service-identity-scm-service-open succeeded=false win32Error=4294967295" to
                 "broker-scm-service-open-failed-win32-unknown",
             "service-identity-scm-config-size bytes=100 win32Error=122" to "broker-scm-config-size-win32-122",
-            "service-identity-scm-config succeeded=false win32Error=5 private" to "broker-scm-config-failed-win32-unknown",
+            "service-identity-scm-config succeeded=false win32Error=5 private" to
+                "broker-scm-config-failed-win32-unknown",
             "service-identity-scm-config invalid" to "broker-scm-config-result-unavailable",
             "service-identity-program-files-present=true" to "broker-program-files-present",
             "service-identity-program-files-present=false" to "broker-program-files-missing",

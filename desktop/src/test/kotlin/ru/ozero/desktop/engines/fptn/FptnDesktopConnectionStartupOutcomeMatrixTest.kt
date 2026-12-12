@@ -178,9 +178,18 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
-        override fun waitFor(): Int { finish(); return 0 }
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean { finish(); return true }
-        override fun exitValue(): Int { check(!alive); return 0 }
+        override fun waitFor(): Int {
+            finish()
+            return 0
+        }
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            finish()
+            return true
+        }
+        override fun exitValue(): Int {
+            check(!alive)
+            return 0
+        }
         override fun destroy() = finish()
         override fun destroyForcibly(): Process = apply { finish() }
         override fun isAlive(): Boolean = alive

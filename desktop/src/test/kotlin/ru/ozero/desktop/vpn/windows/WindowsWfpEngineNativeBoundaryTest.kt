@@ -107,7 +107,9 @@ class WindowsWfpEngineNativeBoundaryTest {
     fun `surfaces unexpected native filter statuses`() {
         val getApi = FakeApi().also { it.statuses["FwpmFilterGetByKey0"] = 5 }
         WindowsEgressGuard.WfpEngine(api = getApi).use { engine ->
-            assertThrows(WindowsEgressGuardException::class.java) { engine.filterExists(WindowsEgressGuard.Guid.from(KEY)) }
+            assertThrows(WindowsEgressGuardException::class.java) {
+                engine.filterExists(WindowsEgressGuard.Guid.from(KEY))
+            }
         }
 
         val deleteApi = FakeApi().also {

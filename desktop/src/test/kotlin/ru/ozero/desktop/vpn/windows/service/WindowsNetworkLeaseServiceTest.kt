@@ -12,15 +12,17 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import java.util.UUID
 
-class WindowsNetworkLeaseServiceTest {
-    private val caller = WindowsPipeCaller("S-1-5-21-100-200-300-1001", sessionId = 1, processId = 44, local = true)
-    private val plan = RoutePlan(
+internal abstract class WindowsNetworkLeaseFixture {
+    protected val caller = WindowsPipeCaller("S-1-5-21-100-200-300-1001", sessionId = 1, processId = 44, local = true)
+    protected val plan = RoutePlan(
         interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE,
         fwmark = null,
         tunnelRoutes = listOf("0.0.0.0/0"),
         bypassRoutes = listOf("198.51.100.8/32"),
     )
+}
 
+internal class WindowsNetworkLeaseServiceTest : WindowsNetworkLeaseFixture() {
     @Test
     fun `WARP egress tunnel stays under one lease until policy routes attach`() {
         val events = mutableListOf<String>()
@@ -442,7 +444,9 @@ class WindowsNetworkLeaseServiceTest {
             )
         }
     }
+}
 
+internal class WindowsNetworkLeaseRecoveryTest : WindowsNetworkLeaseFixture() {
     @Test
     fun `WARP cleanup failure retains the owned lease for retry and rejects another caller`() {
         val events = mutableListOf<String>()
@@ -974,7 +978,9 @@ class WindowsNetworkLeaseServiceTest {
         assertEquals(1, journalClears)
         service.start(nextOwner, UUID.randomUUID(), plan)
     }
+}
 
+internal class WindowsNetworkLeaseFlowTest : WindowsNetworkLeaseFixture() {
     @Test
     fun `WARP flow permits are service owned and removed before route guard`() {
         val events = mutableListOf<String>()
@@ -1229,8 +1235,12 @@ class WindowsNetworkLeaseServiceTest {
                 override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
                     events += "persist:$leaseId"
                 }
-                override fun markActive(leaseId: UUID) { events += "active:$leaseId" }
-                override fun clear(leaseId: UUID) { events += "clear:$leaseId" }
+                override fun markActive(leaseId: UUID) {
+                    events += "active:$leaseId"
+                }
+                override fun clear(leaseId: UUID) {
+                    events += "clear:$leaseId"
+                }
             },
         )
         val leaseId = UUID.randomUUID()
@@ -1252,7 +1262,13 @@ class WindowsNetworkLeaseServiceTest {
         service.stop(caller, leaseId)
         service.stop(caller, leaseId) // completed cleanup makes stop idempotent
         assertEquals(
-            listOf("persist:$leaseId", "activate:${plan.interfaceName}", "active:$leaseId", "close:${plan.interfaceName}", "clear:$leaseId"),
+            listOf(
+                "persist:$leaseId",
+                "activate:${plan.interfaceName}",
+                "active:$leaseId",
+                "close:${plan.interfaceName}",
+                "clear:$leaseId",
+            ),
             events,
         )
     }

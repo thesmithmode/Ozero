@@ -131,7 +131,10 @@ class LinuxHelperSessionBrokerIdentityTest {
         val lookups = AtomicInteger()
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
-            expectedUid = { lookups.incrementAndGet(); 1000L },
+            expectedUid = {
+                lookups.incrementAndGet()
+                1000L
+            },
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
             shutdownTimeoutMillis = 100,
