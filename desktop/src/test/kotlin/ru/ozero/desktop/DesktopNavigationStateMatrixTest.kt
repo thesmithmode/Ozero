@@ -7,6 +7,43 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopNavigationStateMatrixTest {
     @Test
+    fun `unrecognized home shortcuts preserve both destination and the pending back route`() {
+        DesktopTab.entries.forEach { source ->
+            val state = DesktopAppNavigationState()
+            state.openTab(source)
+            state.selectDockTab(DesktopTab.Servers, null)
+            listOf("", "warp", " WARP ", "missing").forEach { invalid ->
+                state.openHomeEngineSettings(invalid)
+                assertEquals(DesktopTab.Settings, state.selectedTabState.value)
+                assertEquals(SettingsDestination.AutoMode, state.settingsDestinationState.value)
+            }
+            state.back()
+            assertEquals(source, state.selectedTabState.value)
+            assertNull(state.settingsDestinationState.value)
+            state.back()
+            assertEquals(DesktopTab.Home, state.selectedTabState.value)
+        }
+    }
+
+    @Test
+    fun `reselecting parameters replaces the prior source and shortcut resets it to home`() {
+        val state = DesktopAppNavigationState()
+        state.openTab(DesktopTab.SplitTunnel)
+        state.selectDockTab(DesktopTab.Servers, DesktopEngineOption.WARP.name)
+        state.selectDockTab(DesktopTab.Servers, "unknown")
+        assertEquals(SettingsDestination.AutoMode, state.settingsDestinationState.value)
+        state.back()
+        assertEquals(DesktopTab.Settings, state.selectedTabState.value)
+        assertNull(state.settingsDestinationState.value)
+        state.openSettingsDestination(SettingsDestination.Backup)
+        state.openHomeEngineSettings(DesktopEngineOption.OPERA.name)
+        assertEquals(SettingsDestination.Opera, state.settingsDestinationState.value)
+        state.back()
+        assertEquals(DesktopTab.Home, state.selectedTabState.value)
+        assertNull(state.settingsDestinationState.value)
+    }
+
+    @Test
     fun `opening every tab clears the active destination and back resolves to home`() {
         DesktopTab.entries.forEach { tab ->
             val state = DesktopAppNavigationState()

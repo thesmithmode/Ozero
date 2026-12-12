@@ -721,6 +721,165 @@ class DesktopHomeScreenTest {
         }
 
     @Test
+    fun `auto connect ignores cancelled launch and uses the latest callback when availability changes`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val launch = mutableStateOf(true)
+        val available = mutableStateOf(false)
+        val generation = mutableStateOf(1)
+        val events = mutableListOf<String>()
+        setContent {
+            val current = generation.value
+            home(
+                selectedEngineAvailable = available.value,
+                autoConnectAtLaunch = launch.value,
+                onAutoConnectHandled = { events += "handled" },
+                onAutoConnectUnavailable = { events += "unavailable" },
+                onConnect = { events += "connect-$current" },
+            )
+        }
+
+        mainClock.advanceTimeBy(1_000)
+        launch.value = false
+        mainClock.advanceTimeBy(10_500)
+        waitForIdle()
+        assertTrue(events.isEmpty())
+
+        launch.value = true
+        mainClock.advanceTimeBy(1_000)
+        generation.value = 2
+        available.value = true
+        mainClock.advanceTimeBy(500)
+        waitForIdle()
+        assertEquals(listOf("handled", "connect-2"), events)
+
+        available.value = false
+        mainClock.advanceTimeBy(500)
+        available.value = true
+        mainClock.advanceTimeBy(10_500)
+        waitForIdle()
+        assertEquals(listOf("handled", "connect-2"), events)
+    }
+
+    @Test
+    fun `access checks replace stale success labels without changing the session stop action`() = runComposeUiTest {
+        val status = mutableStateOf(DesktopHomeAccess.Standard)
+        var stops = 0
+        setContent {
+            home(
+                otherSessionActive = true,
+                otherSessionLabel = "Opera",
+                otherSessionState = DesktopVpnController.State.VERIFIED,
+                homeAccess = status.value,
+                onDisconnectOther = { stops++ },
+            )
+        }
+
+        val confirmed = "Opera · Интернет проверен при запуске"
+        val unconfirmed = "Opera · Доступ в интернет не подтверждён"
+        listOf(
+            Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
+            Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
+            Triple(DesktopHomeAccess.Confirmed, "Подключено", confirmed),
+            Triple(DesktopHomeAccess.Unconfirmed, "Маршрут активен", unconfirmed),
+            Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
+            Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
+        ).forEach { (state, title, description) ->
+            runOnIdle { status.value = state }
+            waitForIdle()
+            onNodeWithText(title).assertIsDisplayed()
+            onNodeWithText(description).assertIsDisplayed()
+            if (description != confirmed) onNodeWithText(confirmed).assertDoesNotExist()
+            if (description != unconfirmed) onNodeWithText(unconfirmed).assertDoesNotExist()
+            onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
+        }
+        assertEquals(6, stops)
+    }
+
+    @Test
+    fun `power control transfers ownership between sessions and cancellation overrides both pending flags`() =
+        runComposeUiTest {
+            val primary = mutableStateOf(false)
+            val secondary = mutableStateOf(true)
+            val pending = mutableStateOf(false)
+            val otherPending = mutableStateOf(false)
+            val cancel = mutableStateOf(false)
+            val events = mutableListOf<String>()
+            setContent {
+                home(
+                    state = if (primary.value) DesktopVpnController.State.VERIFIED else DesktopVpnController.State.STOPPED,
+                    operationPending = pending.value,
+                    otherSessionActive = secondary.value,
+                    otherSessionOperationPending = otherPending.value,
+                    selectedEngineAvailable = false,
+                    showCancelConnect = cancel.value,
+                    onConnect = { error("Unavailable engine must not start") },
+                    onDisconnect = { events += "primary" },
+                    onDisconnectOther = { events += "secondary" },
+                    onCancelConnect = { events += "cancel" },
+                )
+            }
+
+            val disconnect = onNodeWithContentDescription("Отключить VPN")
+            disconnect.assertIsEnabled().performClick()
+            runOnIdle { primary.value = true }
+            disconnect.assertIsEnabled().performClick()
+            runOnIdle { pending.value = true }
+            disconnect.assertIsNotEnabled()
+            runOnIdle { otherPending.value = true }
+            disconnect.assertIsNotEnabled()
+            runOnIdle { cancel.value = true }
+            onNodeWithContentDescription("Отменить подключение").assertIsEnabled().performClick()
+            runOnIdle {
+                pending.value = false
+                cancel.value = false
+                primary.value = false
+            }
+            disconnect.assertIsNotEnabled()
+            runOnIdle { otherPending.value = false }
+            disconnect.assertIsEnabled().performClick()
+            runOnIdle { secondary.value = false }
+            onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
+            assertEquals(listOf("secondary", "primary", "cancel", "secondary"), events)
+        }
+
+    @Test
+    fun `details preserve the opened snapshot while dismissals track distinct current messages`() = runComposeUiTest {
+        val profile = mutableStateOf<String?>("Profile\nSecond line")
+        val connection = mutableStateOf<String?>("Connection")
+        val warp = mutableStateOf<String?>("Peer")
+        setContent {
+            home(profileError = profile.value, errorMessage = connection.value, warpErrorMessage = warp.value)
+        }
+
+        onNodeWithText("Подробнее (3)").performScrollTo().performClick()
+        onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(4)
+        onNodeWithText("Second line").assertIsDisplayed()
+        runOnIdle {
+            profile.value = null
+            warp.value = "Connection"
+        }
+        onNodeWithText("Peer").assertIsDisplayed()
+        onNodeWithText("Закрыть").performClick()
+        onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
+        onNodeWithText("Подробнее").performScrollTo().performClick()
+        onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(1)
+        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals("Connection")
+        onNodeWithText("Закрыть").performClick()
+        onNodeWithText("Скрыть").performScrollTo().performClick()
+        onNodeWithText("Connection").assertDoesNotExist()
+        runOnIdle { connection.value = "Retry" }
+        onNodeWithText("Retry").assertExists()
+        onNodeWithText("Connection").assertDoesNotExist()
+        runOnIdle { warp.value = null }
+        waitForIdle()
+        runOnIdle { profile.value = "Connection" }
+        onNodeWithText("Подробнее (2)").assertExists()
+        onNodeWithText("Скрыть").performScrollTo().performClick()
+        onNodeWithText("Retry").assertExists()
+        onNodeWithText("Подробнее").assertExists()
+    }
+
+    @Test
     fun `auto connect starts when engine is available`() = runComposeUiTest {
         var handledCount = 0
         var connectCount = 0
@@ -864,6 +1023,7 @@ class DesktopHomeScreenTest {
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
         onDisconnectOther: () -> Unit = {},
+        homeAccess: DesktopHomeAccess = access,
     ) {
         Box(Modifier.size(if (compact) 340.dp else 460.dp, 800.dp)) {
             OzeroDesktopTheme {
@@ -896,7 +1056,7 @@ class DesktopHomeScreenTest {
                                 state = otherSessionState,
                                 operationPending = otherSessionOperationPending,
                             ),
-                            access = access,
+                            access = homeAccess,
                             liveTraffic = DesktopLiveTraffic.EMPTY,
                         ),
                         controls = DesktopHomePageControls(
