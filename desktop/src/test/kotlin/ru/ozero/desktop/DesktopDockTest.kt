@@ -21,11 +21,13 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertPositionInRootIsEqualTo
 import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.text.TextLayoutResult
@@ -39,6 +41,41 @@ import ru.ozero.desktop.settings.DesktopAppMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopDockTest {
+    @Test
+    fun `expert destinations stay in one row and remain reachable with large text`() = runComposeUiTest {
+        val width = mutableStateOf(320.dp)
+        val scale = mutableStateOf(1f)
+        val selected = mutableListOf<DesktopTab>()
+        setContent {
+            CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                OzeroDesktopTheme {
+                    Box(Modifier.size(width.value, 640.dp)) {
+                        DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Home, selected::add)
+                    }
+                }
+            }
+        }
+        val buttons = listOf("home", "servers", "split_tunnel", "settings").map {
+            onNodeWithTag("bottom_dock_tab_$it")
+        }
+        for (size in listOf(320.dp, 340.dp, 460.dp)) {
+            for (font in listOf(1f, 1.5f, 2f)) {
+                width.value = size
+                scale.value = font
+                val bounds = buttons.map { it.getUnclippedBoundsInRoot() }
+                if (font == 1f) assertTrue(bounds.all { it.left >= 16.dp && it.right <= size - 16.dp })
+                bounds.zipWithNext().forEach { (a, b) ->
+                    assertEquals(a.top, b.top)
+                    assertTrue(a.right < b.left)
+                }
+                buttons.forEachIndexed { index, button ->
+                    button.performScrollTo().assertIsDisplayed().performClick()
+                    runOnIdle { assertEquals(DesktopTab.entries[index], selected.last()) }
+                }
+            }
+        }
+    }
+
     @Test
     fun `expert labels fit at compact normal and wide widths and keep tab actions`() = runComposeUiTest {
         val width = mutableStateOf(340.dp)
