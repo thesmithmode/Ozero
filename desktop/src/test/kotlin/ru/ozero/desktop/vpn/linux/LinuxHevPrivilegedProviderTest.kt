@@ -14,6 +14,8 @@ import ru.ozero.desktop.vpn.forwarder.HevPrivilegedStartRequest
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
 import ru.ozero.desktop.vpn.forwarder.HevSocksTunnelConfig
+import ru.ozero.desktop.vpn.forwarder.HevSocksUdpMode
+import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class LinuxHevPrivilegedProviderTest {
     @Test
@@ -193,6 +195,78 @@ class LinuxHevPrivilegedProviderTest {
             runCatching { handle?.close() }
             clearBrokerLease(leaseId)
             broker.close()
+        }
+    }
+
+    @Test
+    fun `IPv4 only anonymous TCP tunnel accepts loopback port limits and omits credential fields`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val provider = LinuxHevPrivilegedProvider()
+            val endpoints = listOf(SocksEndpoint("::1", 1024), SocksEndpoint("127.255.255.254", 65_535))
+            endpoints.forEach { endpoint ->
+                val request = validRequest().copy(
+                    proxyEndpoint = endpoint,
+                    tunnel = HevSocksTunnelConfig(ipv6Address = null, udpMode = HevSocksUdpMode.TCP),
+                    socksCredentials = null,
+                )
+
+                provider.start(request).use { handle ->
+                    val payload = requests(process).last().getJSONObject("payload")
+                    assertEquals(endpoint.host, payload.getString("socksHost"))
+                    assertEquals(endpoint.port, payload.getInt("socksPort"))
+                    assertEquals("tcp", payload.getString("udpMode"))
+                    assertTrue(payload.has("ipv6Address") && payload.isNull("ipv6Address"))
+                    assertFalse(payload.has("socksUsername"))
+                    assertFalse(payload.has("socksPassword"))
+                    assertTrue(handle.isAlive())
+                }
+            }
+
+            val frames = requests(process)
+            assertEquals(listOf("start", "stop", "start", "stop"), frames.map { it.getString("operation") })
+            assertEquals(2, frames.map { it.getString("leaseId") }.distinct().size)
+            frames.chunked(2).forEach { pair ->
+                assertEquals(pair.first().getString("leaseId"), pair.last().getString("leaseId"))
+            }
+        }
+    }
+
+    @Test
+    fun `unexpected process identity triggers rollback preserving stop errors until explicit cleanup`() {
+        assumeLinuxX64()
+        for (failures in 0..2) {
+            val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
+                startResultOverride = JSONObject().put("ready", "READY").put("pid", 27),
+                stopFailureCount = failures,
+            )
+            InstalledBroker(process).use {
+                try {
+                    val error = assertThrows(IOException::class.java) {
+                        LinuxHevPrivilegedProvider().start(validRequest())
+                    }
+                    if (failures == 0) {
+                        assertTrue(error.message.orEmpty().contains("invalid readiness response"))
+                    } else {
+                        assertTrue(error is LinuxHelperBrokerException)
+                    }
+                    assertEquals(if (failures == 2) 1 else 0, error.suppressed.size)
+                    val frames = requests(process)
+                    assertEquals(if (failures == 0) 2 else 3, frames.size)
+                    val leaseId = frames.first().getString("leaseId")
+                    LinuxHelperSessionBroker.stop(leaseId)
+                    LinuxHelperSessionBroker.stop(leaseId)
+                    val completed = requests(process)
+                    assertEquals(
+                        listOf("start") + List(failures + 1) { "stop" },
+                        completed.map { it.getString("operation") },
+                    )
+                    assertTrue(completed.all { it.getString("leaseId") == leaseId })
+                } finally {
+                    clearBrokerLease(requests(process).firstOrNull()?.getString("leaseId"))
+                }
+            }
         }
     }
 

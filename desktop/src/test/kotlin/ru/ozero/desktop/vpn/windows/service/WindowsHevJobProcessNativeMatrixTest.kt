@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -201,7 +202,84 @@ class WindowsHevJobProcessNativeMatrixTest {
         longProcess.close()
     }
 
-    private fun start(native: FakeNative) = WindowsHevJobProcess.startWithNativeCalls(
+    @Test
+    fun `startup preserves typed exceptions and continues rollback after every native cleanup throws`() {
+        listOf(IOException("assignment"), IllegalArgumentException("assignment"), IllegalStateException("assignment"))
+            .forEach { cause ->
+                val native = FakeNative()
+                val rollback = mutableListOf<String>()
+                val calls = object : WindowsHevJobNativeCalls by native {
+                    var failed = false
+
+                    override fun invokeInt(name: String, arguments: Array<out Any?>): Int {
+                        if (name == "AssignProcessToJobObject") {
+                            failed = true
+                            throw cause
+                        }
+                        if (!failed) return native.invokeInt(name, arguments)
+                        rollback += if (name == "CloseHandle") {
+                            "close " + Pointer.nativeValue(arguments.first() as Pointer)
+                        } else {
+                            name
+                        }
+                        throw IOException("rollback")
+                    }
+                }
+
+                val thrown = assertThrows(Exception::class.java) { start(calls) }
+                if (cause is IllegalStateException) {
+                    assertTrue(thrown is IOException)
+                    assertSame(cause, thrown.cause)
+                } else {
+                    assertSame(cause, thrown)
+                }
+                assertEquals(1, native.closeCount(INPUT_HANDLE))
+                assertEquals(1, native.closeCount(WRITE_HANDLE))
+                assertEquals(
+                    listOf("TerminateProcess", "WaitForSingleObject", "TerminateJobObject") +
+                        listOf(JOB_HANDLE, THREAD_HANDLE, PROCESS_HANDLE, READ_HANDLE).map { "close " + it.value },
+                    rollback,
+                )
+            }
+    }
+
+    @Test
+    fun `failed pipe inheritance setup releases both pipe ends before any input or process allocation`() {
+        val native = FakeNative().apply { failAt = "SetHandleInformation" }
+
+        val failure = assertThrows(IOException::class.java) { start(native) }
+
+        assertEquals("Could not protect HEV diagnostic read handle", failure.cause?.message)
+        assertEquals(1, native.terminateJobCalls)
+        assertEquals(0, native.terminateProcessCalls)
+        listOf(READ_HANDLE, WRITE_HANDLE, JOB_HANDLE).forEach { assertEquals(1, native.closeCount(it)) }
+        listOf(INPUT_HANDLE, THREAD_HANDLE, PROCESS_HANDLE).forEach { assertEquals(0, native.closeCount(it)) }
+    }
+
+    @Test
+    fun `diagnostic filtering handles split field names control characters and printable boundaries`() {
+        val chunks = listOf("Private K", "ey: value,Pass", "word=abc;SECRET:xyz", "\r\n\t\u001f !~\u007fΩ")
+        val process = start(FakeNative(chunks.map { it.toByteArray() }))
+
+        process.use {
+            assertEquals("Private Key: <redacted>,Password=<redacted>;SECRET=<redacted>  !~", it.diagnosticTail())
+        }
+    }
+
+    @Test
+    fun `negative waits never reach native code and large finite timeouts avoid the infinite sentinel`() {
+        val native = FakeNative()
+        start(native).use { process ->
+            assertThrows(IllegalArgumentException::class.java) { process.awaitExit(-1) }
+            assertEquals(null, native.lastWaitTimeout)
+            listOf(0L, Int.MAX_VALUE.toLong(), 0x8000_0000L, 0xffff_fffeL, Long.MAX_VALUE).forEach { timeout ->
+                assertTrue(process.awaitExit(timeout))
+                assertEquals(if (timeout == Long.MAX_VALUE) -2 else timeout.toInt(), native.lastWaitTimeout)
+            }
+        }
+    }
+
+    private fun start(native: WindowsHevJobNativeCalls) = WindowsHevJobProcess.startWithNativeCalls(
         executable = Path.of("C:/Ozero/hev.exe"),
         config = Path.of("C:/ProgramData/Ozero/hev.yaml"),
         workingDirectory = Path.of("C:/ProgramData/Ozero"),

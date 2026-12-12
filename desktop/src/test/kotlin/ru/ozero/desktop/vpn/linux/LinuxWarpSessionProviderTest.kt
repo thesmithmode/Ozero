@@ -1,9 +1,11 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -144,6 +146,69 @@ class LinuxWarpSessionProviderTest {
             assertEquals(null, provider.takePendingCleanupSession())
         } finally {
             installed.close()
+        }
+    }
+
+    @Test
+    fun `cleanup retries preserve both failed leases and aggregate stop failures in acquisition order`() {
+        assumeLinuxX64()
+        val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess(
+            startResultOverride = JSONObject().put("ready", "INVALID"),
+            stopFailureCount = 4,
+        )
+        InstalledBroker(process).use {
+            val provider = LinuxWarpSessionProvider()
+            try {
+                repeat(2) {
+                    val failure = assertThrows(IOException::class.java) { provider.start(profile, plan(), dnsServers) }
+                    assertTrue(failure.suppressed.single() is LinuxHelperBrokerException)
+                }
+                val cleanup = requireNotNull(provider.takePendingCleanupSession())
+                val retryFailure = assertThrows(IOException::class.java) { cleanup.close() }
+                val primary = requireNotNull(retryFailure.cause)
+                assertTrue(primary is LinuxHelperBrokerException)
+                assertTrue(primary.suppressed.single() is LinuxHelperBrokerException)
+
+                requireNotNull(provider.takePendingCleanupSession()).close()
+                assertEquals(null, provider.takePendingCleanupSession())
+                val frames = requests(process)
+                val starts = frames.filter { it.getString("operation") == "start" }.map { it.getString("leaseId") }
+                val stops = frames.filter { it.getString("operation") == "stop" }.map { it.getString("leaseId") }
+                assertEquals(2, starts.distinct().size)
+                assertEquals(starts + starts + starts, stops)
+            } finally {
+                repeat(4) { runCatching { provider.takePendingCleanupSession()?.close() } }
+            }
+        }
+    }
+
+    @Test
+    fun `live session retries interrupted and rejected stops without losing its helper exit signal`() {
+        listOf(InterruptedException(), IOException(), null).forEach { cause ->
+            val failure = LinuxHelperBrokerException("stop failed", cause)
+            val exit = CompletableFuture<Int>()
+            val timeouts = mutableListOf<Long>()
+            val lease = LinuxHelperSessionLease("warp", LinuxHelperReady("READY"), exit) { timeout ->
+                timeouts += timeout
+                if (timeouts.size == 1) throw failure
+                exit.complete(19)
+            }
+            val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
+            try {
+                val error = assertThrows(IOException::class.java) { session.close() }
+                assertSame(failure, error.cause)
+                assertEquals(cause is InterruptedException, Thread.currentThread().isInterrupted)
+                assertTrue(session.isAlive())
+                assertSame(exit, session.onExit)
+            } finally {
+                Thread.interrupted()
+            }
+
+            session.close()
+            session.close()
+            assertFalse(session.isAlive())
+            assertEquals(19, session.onExit.toCompletableFuture().getNow(-1))
+            assertEquals(listOf(120_000L, 120_000L), timeouts)
         }
     }
 
