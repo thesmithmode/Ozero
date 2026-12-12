@@ -51,6 +51,14 @@ for invalid in ("", "{}", "{\n", "[]\n", "x" * 65537, {"version": 1},
                 dict(request, serverPort=65536), dict(request, serverPort=0)):
     check(invalid, code=1)
 
+# Reject non-integer JSON types and values that would become valid only
+# after narrowing. A rejected request must never emit a READY event.
+for field, valid in (("version", 1), ("serverPort", 443), ("mtu", 1420)):
+    for invalid in (True, False, str(valid), float(valid), valid + 0.5,
+                    valid - 2**32, valid + 2**32, 2**64 - 1, 2**64):
+        check(dict(request, **{field: invalid}), code=1)
+check(dict(request, serverPort=1, mtu=0), events=[ready, {"event": "STOPPED"}])
+
 check(dict(request, serverHost="::1"), code=2)
 check(dict(request, password="invalid"), code=3)
 check(request, "no4", 4)

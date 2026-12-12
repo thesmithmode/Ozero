@@ -5,6 +5,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <stdexcept>
@@ -89,6 +90,12 @@ void ReadRequest(std::string* request) {
   throw std::runtime_error("request missing");
 }
 
+// nlohmann's arithmetic conversions also accept booleans, truncate fractions
+// and narrow large values. Check the original JSON number before conversion.
+bool IntegerInRange(const json& value, std::uint64_t minimum, std::uint64_t maximum) {
+  return value.is_number_integer() && value >= minimum && value <= maximum;
+}
+
 void WriteEvent(const json& event) {
   std::cout << event.dump() << '\n' << std::flush;
 }
@@ -163,7 +170,8 @@ int Run() {
     return 1;
   }
   RequestSecretScrubber secret_scrubber(&request);
-  if (!request.is_object() || request.value("version", 0) != 1 ||
+  if (!request.is_object() || !request.contains("version") ||
+      !IntegerInRange(request.at("version"), 1U, 1U) ||
       request.size() < 5U || request.size() > 9U) {
     WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
         {"message", "FPTN start request is invalid"}});
@@ -213,12 +221,19 @@ int Run() {
   std::uint32_t mtu = 1420U;
   std::uint16_t server_port = 0U;
   try {
-    const auto port_value = request.at("serverPort").get<std::uint32_t>();
-    if (port_value > 65535U) {
+    const auto& port = request.at("serverPort");
+    if (!IntegerInRange(port, 1U, std::numeric_limits<std::uint16_t>::max())) {
       throw std::runtime_error("invalid port");
     }
-    server_port = static_cast<std::uint16_t>(port_value);
-    mtu = request.value("mtu", 1420U);
+    server_port = port.get<std::uint16_t>();
+    if (request.contains("mtu")) {
+      const auto& value = request.at("mtu");
+      // The C API handles the supported MTU range and its zero default.
+      if (!IntegerInRange(value, 0U, std::numeric_limits<std::uint32_t>::max())) {
+        throw std::runtime_error("invalid MTU");
+      }
+      mtu = value.get<std::uint32_t>();
+    }
   } catch (...) {
     WriteEvent({{"event", "ERROR"}, {"code", FPTN_HOST_ERROR_INVALID_ARGUMENT},
         {"message", "FPTN start request is invalid"}});
