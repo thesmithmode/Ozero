@@ -45,6 +45,10 @@ internal fun canSelectFptnServer(
     operationPending: Boolean,
 ): Boolean = state == DesktopVpnController.State.STOPPED && !operationPending
 
+/** Desktop-only: FPTN owns the system TUN while connected, so engine switches need a disconnect first. */
+internal const val FPTN_DESKTOP_TUN_NOTE =
+    "В ПК-версии FPTN работает через системный TUN. Отключите его перед переключением движка."
+
 @Composable
 fun FptnDesktopSettingsScreen(
     modifier: Modifier = Modifier,
@@ -79,8 +83,14 @@ fun FptnDesktopSettingsScreen(
         Text("FPTN", style = MaterialTheme.typography.titleLarge)
         FptnCard("fptn_about_card") {
             Text(
-                "FPTN запускается через нативный host runtime и системный TUN. Отключите его перед переключением движка.",
+                desktopString("fptn_about_description"),
                 style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Text(
+                FPTN_DESKTOP_TUN_NOTE,
+                modifier = Modifier.padding(top = 8.dp),
+                style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
         }
