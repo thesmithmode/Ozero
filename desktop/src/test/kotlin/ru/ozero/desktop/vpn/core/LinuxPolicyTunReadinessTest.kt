@@ -29,7 +29,16 @@ class LinuxPolicyTunReadinessTest {
             val program = requireNotNull(javaClass.getResourceAsStream("/linux_policy_probe.py"))
             assertEquals(program.bufferedReader().use { it.readText() }, command[5])
             assertEquals(
-                listOf("ozero-sbox", "10.89.0.1", "198.18.0.0/15", "9.9.9.9", "ipapi.co", "ifconfig.co"),
+                listOf(
+                    "ozero-sbox",
+                    "10.89.0.1",
+                    "198.18.0.0/15",
+                    "9.9.9.9",
+                    "ipapi.co",
+                    "ifconfig.co",
+                    "www.cloudflare.com",
+                    "api.ipify.org",
+                ),
                 command.drop(6),
             )
             ProbeProcess("""{"status":"ok","ip":"8.8.8.8","country":"US","countryCode":"US","city":"New York"}""")
@@ -50,12 +59,15 @@ class LinuxPolicyTunReadinessTest {
             policy.copy(defaultAction = DesktopRoutingAction.DIRECT),
             policy.copy(defaultAction = DesktopRoutingAction.BLOCK),
             policy.copy(defaultEngineId = "fptn"),
-            policy.copy(rules = listOf(rule().copy(domainSuffixes = listOf("co")))),
+            policy.copy(rules = listOf(rule().copy(domainSuffixes = listOf("co", "com", "org")))),
             policy.copy(rules = listOf(rule().copy(ipCidrs = listOf("0.0.0.0/0")))),
             policy.copy(rules = listOf(rule().copy(processNames = listOf("python3")))),
             policy.copy(
                 rules = listOf(
-                    rule().copy(matchMode = DesktopRoutingMatchMode.ALL, domainSuffixes = listOf("co")),
+                    rule().copy(
+                        matchMode = DesktopRoutingMatchMode.ALL,
+                        domainSuffixes = listOf("co", "com", "org"),
+                    ),
                 ),
             ),
             policy.copy(
@@ -89,7 +101,7 @@ class LinuxPolicyTunReadinessTest {
     @Test
     fun `only endpoints routed to the active engine may be contacted`() = runBlocking {
         val probe = LinuxPolicyTunReadiness(launch = { command ->
-            assertEquals(listOf("ifconfig.co"), command.drop(10))
+            assertEquals(listOf("ifconfig.co", "www.cloudflare.com", "api.ipify.org"), command.drop(10))
             ProbeProcess("""{"status":"ok","ip":"8.8.8.8"}""")
         })
         for (action in DesktopRoutingAction.entries) {
@@ -198,5 +210,16 @@ class LinuxPolicyTunReadinessTest {
             destroyed = true
             release.countDown()
         }
+    }
+
+    @Test
+    fun `geo services routed outside the engine still leave neutral services for verification`() = runBlocking {
+        val probe = LinuxPolicyTunReadiness(launch = { command ->
+            assertEquals(listOf("www.cloudflare.com", "api.ipify.org"), command.drop(10))
+            ProbeProcess("""{"status":"ok","ip":"8.8.8.8","countryCode":"NL"}""")
+        })
+        val geoDirect = rule().copy(domains = listOf("ipapi.co", "ifconfig.co"))
+        val result = probe.verify(policy.copy(rules = listOf(geoDirect)), "warp")
+        assertEquals(LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, "NL", null)), result)
     }
 }
