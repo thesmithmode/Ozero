@@ -123,7 +123,7 @@ recommends_fields = [record for record in records if record["name"].lower() == "
 if len(depends_fields) > 1 or len(recommends_fields) > 1:
     raise SystemExit("Debian control file contains duplicate dependency fields")
 
-required = ("python3", "iproute2", "pkexec", "util-linux")
+required = ("python3", "iproute2", "pkexec", "util-linux", "nftables")
 if depends_fields:
     dependency_text = " ".join(depends_fields[0]["values"])
     dependencies = [item.strip() for item in dependency_text.split(",") if item.strip()]
@@ -396,7 +396,7 @@ import sys
 
 value = sys.argv[1]
 entries = [entry.strip() for entry in value.split(",") if entry.strip()]
-required = ("python3", "iproute2", "pkexec", "util-linux")
+required = ("python3", "iproute2", "pkexec", "util-linux", "nftables")
 def is_direct_dependency(expression, package):
     pattern = (
         re.escape(package)

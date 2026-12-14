@@ -82,6 +82,19 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `missing nftables on hosts without systemd-resolved has its own Russian hint`() {
+        val params = JSONObject().put("dependency", "nftables")
+        val nft = requireNotNull(LinuxHelperDependency.fromCode("DEPENDENCY_MISSING", params))
+        assertEquals(LinuxHelperDependency.NFTABLES, nft)
+        assertEquals(nft, LinuxHelperDependency.fromResponse("nft is unavailable"))
+        assertTrue(nft.installHint.contains("sudo apt install nftables"))
+        assertTrue(nft.installHint.contains("/etc/resolv.conf"))
+        assertEquals(nft.installHint, linuxHelperFailureText("DEPENDENCY_MISSING", params))
+        val cause = LinuxHelperBrokerException(nft.response, missingDependency = nft)
+        assertEquals(nft.installHint, linuxHelperInstallHint(IllegalStateException("Wrapped", cause)))
+    }
+
+    @Test
     fun `lease identifier validation accepts canonical UUIDs and rejects malformed values`() {
         val validLeaseId = uuid()
 

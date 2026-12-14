@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -14,6 +15,9 @@ loader.exec_module(helper)
 
 
 class WarpRouteJournalTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_each_operation_is_persisted_before_it_is_applied(self):
         operations = [{"kind": "first"}, {"kind": "second"}]
         state = {"applied": []}

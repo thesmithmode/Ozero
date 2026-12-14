@@ -100,7 +100,13 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
         "Для безопасной маршрутизации DNS VPN нужен systemd-resolved и /usr/bin/resolvectl. " +
             "В Debian/Ubuntu установите пакет sudo apt install systemd-resolved, затем включите службу " +
             "командой sudo systemctl enable --now systemd-resolved и повторите подключение. " +
-            "Ozero не переключает системный резолвер; dnsmasq и пользовательский resolv.conf не поддерживаются.",
+            "Ozero не переключает системный резолвер. Если systemd-resolved не используется " +
+            "(dnsmasq или собственный resolv.conf), Ozero направит DNS в туннель правилом nftables.",
+    ),
+    NFTABLES(
+        "nft is unavailable",
+        "Без systemd-resolved Ozero направляет DNS в туннель правилом nftables и не меняет /etc/resolv.conf. " +
+            "Установите пакет: sudo apt install nftables, затем повторите подключение.",
     ),
     IPROUTE2(
         "iproute2 is unavailable",
@@ -117,6 +123,7 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             return when (params.optString("dependency")) {
                 "network-manager" -> NETWORK_MANAGER
                 "systemd-resolved" -> DNS_RESOLVER
+                "nftables" -> NFTABLES
                 "iproute2" -> IPROUTE2
                 else -> null
             }
@@ -357,7 +364,7 @@ private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
     "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
-        params.optString("dependency") in setOf("network-manager", "systemd-resolved", "iproute2")
+        params.optString("dependency") in setOf("network-manager", "systemd-resolved", "nftables", "iproute2")
     "TOOL_UNSUPPORTED" -> params.keys().asSequence().toSet() == setOf("tool") &&
         params.optString("tool") == "iproute2"
     else -> params.length() == 0

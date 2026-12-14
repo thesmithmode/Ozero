@@ -3,6 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -26,6 +27,9 @@ OPERATION_KINDS = (
 
 
 class HelperRouteOperationTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_add_route_operation_maps_each_lease_kind_to_narrow_ip_arguments(self):
         with mock.patch.object(helper, "apply_warp_dns") as apply_dns, \
                 mock.patch.object(helper, "run_ip") as run_ip:

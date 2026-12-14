@@ -5,6 +5,7 @@ import ipaddress
 from pathlib import Path
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -34,6 +35,9 @@ def journal(plan, operations):
 
 
 class PolicyFakeIpTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_exact_fakeip_range_is_tunneled_or_blocked_without_claiming_other_ula(self):
         for dual in (False, True):
             with self.subTest(dual=dual):

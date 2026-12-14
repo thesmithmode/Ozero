@@ -157,7 +157,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
-                self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux"}, set(depends))
+                self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux", "nftables"}, set(depends))
                 expected_nm = "network-manager (>= 1.20)" if recommendations else "network-manager"
                 self.assertEqual(1, recommends.count(expected_nm))
                 self.assertIn("systemd-resolved | systemd (<< 252~)", recommends)

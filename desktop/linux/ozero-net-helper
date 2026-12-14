@@ -38,6 +38,9 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+NFT_PATH = "/usr/sbin/nft"
+NFT_DNS_TABLE = "ozero_dns"
+SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
 RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
@@ -221,6 +224,10 @@ class ResolverActivationTimeout(ResolverInspectionError):
 
 
 class ResolverAccessError(ResolverInspectionError):
+    pass
+
+
+class DnsRedirectError(HelperError):
     pass
 
 
@@ -495,7 +502,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         validate_installed_file(AWG_PATH, executable=True)
         validate_no_file_capabilities(AWG_PATH)
         validate_installed_file(AWG_MANIFEST_PATH)
-        validate_installed_executable(RESOLVECTL_PATH)
+        validate_dns_backend_installation()
     if require_bydpi:
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
@@ -3938,6 +3945,8 @@ def remove_route_operation(operation, plan):
         interface_name = plan["interfaceName"]
         if os.path.exists("/sys/class/net/" + interface_name):
             revert_warp_dns(interface_name)
+        else:
+            remove_nft_dns_redirect()
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -4408,11 +4417,169 @@ def run_resolvectl(arguments):
     resolved_status(arguments, inspection=False)
 
 
+def systemd_resolved_manages_dns():
+    """Return True only when per-link resolvectl settings actually reach applications.
+
+    Debian 12 ships without systemd-resolved, and some Ubuntu setups keep a static
+    resolv.conf next to a running resolved. Both need the nftables DNS redirect instead.
+    """
+    if not os.path.lexists(RESOLVECTL_PATH):
+        return False
+    if not any(os.path.isfile(path) for path in SYSTEMD_RESOLVED_RUNTIME_FILES):
+        return False
+    if os.path.realpath(RESOLV_CONF) in SYSTEMD_RESOLVED_RUNTIME_FILES:
+        return True
+    return uses_nss_resolve()
+
+
+def warp_dns_backend():
+    return "resolved" if systemd_resolved_manages_dns() else "nftables"
+
+
+def validate_dns_backend_installation():
+    if warp_dns_backend() == "resolved":
+        validate_installed_executable(RESOLVECTL_PATH)
+        return
+    try:
+        validate_installed_executable(NFT_PATH)
+    except MissingHelperDependency:
+        raise
+    except HelperError as failure:
+        if not os.path.lexists(NFT_PATH):
+            raise MissingHelperDependency("nft is unavailable") from None
+        raise failure
+
+
+def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False):
+    """Build an nftables table that sends every local DNS query to the tunnel resolver.
+
+    Loopback stubs (systemd-resolved, dnsmasq, unbound) stay reachable; their upstream
+    queries are rewritten like any other, so /etc/resolv.conf is never edited.
+    """
+    ipv4 = []
+    ipv6 = []
+    for server in dns_servers:
+        address = ipaddress.ip_address(server)
+        (ipv4 if address.version == 4 else ipv6).append(address.compressed)
+    if not ipv4 and not ipv6:
+        raise DnsRedirectError("The tunnel DNS server list is empty")
+    lines = [
+        "table inet " + NFT_DNS_TABLE + " {",
+        "  chain output_nat {",
+        "    type nat hook output priority -100; policy accept;",
+        "    ip daddr 127.0.0.0/8 return",
+        "    ip6 daddr ::1 return",
+    ]
+    if ipv4:
+        lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
+        lines.append("    meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to " + ipv4[0])
+    if ipv6 and tunnel_ipv6:
+        lines.append("    ip6 daddr { " + ", ".join(ipv6) + " } return")
+        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to " + ipv6[0])
+    lines.append("  }")
+    lines.extend([
+        "  chain output_filter {",
+        "    type filter hook output priority 0; policy accept;",
+        "    ip6 daddr ::1 return",
+    ])
+    if not ipv4:
+        lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject")
+    if not (ipv6 and tunnel_ipv6):
+        # Without a tunnel IPv6 resolver an IPv6 query would leave through the physical link.
+        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject")
+    lines.append("  }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def run_nft(arguments, input_text=None, stage="The DNS redirect could not be applied"):
+    command = "nft " + " ".join(arguments)
+    try:
+        result = subprocess.run(
+            [NFT_PATH, *arguments],
+            input=None if input_text is None else input_text.encode("utf-8"),
+            stdin=subprocess.DEVNULL if input_text is None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nft is unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise DnsRedirectError(f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s") from None
+    except OSError as failure:
+        raise DnsRedirectError(f"{stage}: could not execute {command} (errno {failure.errno})") from None
+    return result
+
+
+def nft_failure_detail(result):
+    text = result.stderr[:MAX_PROC_OUTPUT_BYTES].decode("utf-8", "replace")
+    return " ".join(text.split())[:160] or "no diagnostic output"
+
+
+def nft_dns_redirect_present():
+    if not os.path.lexists(NFT_PATH):
+        return False
+    result = run_nft(["list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    return result.returncode == 0
+
+
+def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False):
+    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6)
+    # Declaring then deleting the table first makes the replacement one atomic transaction.
+    script = "table inet " + NFT_DNS_TABLE + "\ndelete table inet " + NFT_DNS_TABLE + "\n" + ruleset
+    result = run_nft(["-f", "-"], input_text=script)
+    if result.returncode != 0:
+        raise DnsRedirectError(
+            f"The DNS redirect could not be applied: nft exited with status {result.returncode} "
+            f"({nft_failure_detail(result)})"
+        )
+    if not nft_dns_redirect_present():
+        raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
+
+
+def remove_nft_dns_redirect():
+    if not os.path.lexists(NFT_PATH):
+        return
+    result = run_nft(["delete", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be removed")
+    if result.returncode == 0:
+        return
+    detail = nft_failure_detail(result)
+    if "No such file or directory" in detail or "does not exist" in detail:
+        return
+    raise DnsRedirectError(
+        f"The DNS redirect could not be removed: nft exited with status {result.returncode} ({detail})"
+    )
+
+
 def revert_warp_dns(interface_name):
-    run_resolvectl(["revert", interface_name])
+    remove_nft_dns_redirect()
+    if warp_dns_backend() == "resolved":
+        run_resolvectl(["revert", interface_name])
+
+
+def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
+    try:
+        with open(proc_path, "r", encoding="ascii", errors="replace") as stream:
+            entries = stream.read(1 << 20).splitlines()
+    except OSError:
+        return False
+    for entry in entries:
+        fields = entry.split()
+        # Link-local (scope 0x20) addresses cannot carry DNS through the tunnel.
+        if len(fields) == 6 and fields[5] == interface_name and fields[3] != "20":
+            return True
+    return False
 
 
 def apply_warp_dns(interface_name, dns_servers):
+    if warp_dns_backend() != "resolved":
+        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
+        return
     run_resolvectl(["dns", interface_name, *dns_servers])
     run_resolvectl(["domain", interface_name, "~."])
     run_resolvectl(["default-route", interface_name, "yes"])
@@ -4465,6 +4632,9 @@ def cleanup_warp_state(state):
     if state["dnsApplied"]:
         if os.path.exists("/sys/class/net/" + state["interfaceName"]):
             revert_warp_dns(state["interfaceName"])
+        else:
+            # The nftables redirect outlives the interface after a crash; drop it explicitly.
+            remove_nft_dns_redirect()
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
@@ -6588,6 +6758,8 @@ class SessionBroker:
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
+        if message == "nft is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "nftables"}
         if message == "iproute2 is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "iproute2"}
         return "HELPER_FAILED", {}

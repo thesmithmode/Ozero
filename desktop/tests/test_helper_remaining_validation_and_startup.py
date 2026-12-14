@@ -16,6 +16,7 @@ helper = importlib.util.module_from_spec(spec)
 loader.exec_module(helper)
 
 from desktop.tests.helper_source_module import load_helper_with_sources
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 source_helper = load_helper_with_sources(
     "request_validation.py", module_name="test_helper_remaining_validation_and_startup_request_source",
 )
@@ -174,6 +175,9 @@ class ExtractedHelperRemainingValidationTest(HelperRemainingValidationTest):
     helper = source_helper
 
 class HelperRemainingStartupTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper, source_helper)
+
     def test_create_warp_tun_attaches_the_requested_name_and_closes_on_failure(self):
         with mock.patch.object(helper, "validate_tun_device_access") as access, \
                 mock.patch.object(helper.os, "open", return_value=17), \
