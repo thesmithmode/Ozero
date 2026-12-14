@@ -24,6 +24,7 @@ import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
@@ -42,7 +43,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             SettingsDestination.Opera,
             "OPERA",
             "Не удалось сохранить Auto-приоритет Opera.",
-            DesktopUiText.operaAutoModeLabel,
+            DesktopStrings.get("masque_auto_enabled", "ru"),
         ),
     )
 
