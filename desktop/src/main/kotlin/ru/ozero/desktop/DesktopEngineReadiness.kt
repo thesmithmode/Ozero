@@ -1,0 +1,79 @@
+package ru.ozero.desktop
+
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.settings.DesktopEngineOption
+
+internal data class DesktopEngineReadiness(
+    val warpSupported: Boolean = false,
+    val byeDpiSupported: Boolean = false,
+    val singboxConfigured: Boolean = false,
+    val operaConfigured: Boolean = false,
+    val masqueConfigured: Boolean = false,
+    val masterDnsConfigured: Boolean = false,
+    val fptnConfigured: Boolean = false,
+    val urNetworkSupported: Boolean = false,
+) {
+    fun isAvailable(engineId: String): Boolean = when (engineId) {
+        DesktopEngineOption.WARP.name -> warpSupported
+        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
+        DesktopEngineOption.SINGBOX.name -> singboxConfigured
+        DesktopEngineOption.OPERA.name -> operaConfigured
+        DesktopEngineOption.MASQUE.name -> masqueConfigured
+        DesktopEngineOption.MASTERDNS.name -> masterDnsConfigured
+        DesktopEngineOption.FPTN.name -> fptnConfigured
+        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
+        else -> false
+    }
+
+    fun isSupported(engineId: String): Boolean = when (engineId) {
+        DesktopEngineOption.WARP.name -> warpSupported
+        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
+        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
+        DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
+        else -> DesktopEngineOption.entries.any { it.name == engineId }
+    }
+
+    fun unavailableReason(engineIds: List<String>, warpUnavailableReason: String): String? {
+        if (engineIds.any(::isAvailable)) return null
+        return engineIds.firstNotNullOfOrNull { engineId ->
+            if (engineId == DesktopEngineOption.WARP.name && !warpSupported) {
+                warpUnavailableReason.takeIf { it.isNotBlank() }
+            } else {
+                setupMessage(engineId)
+            }
+        } ?: NO_AVAILABLE_ENGINE
+    }
+
+    fun setupMessage(engineId: String): String? {
+        if (!isSupported(engineId) || isAvailable(engineId)) return null
+        return when (engineId) {
+            DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
+            DesktopEngineOption.OPERA.name -> "Добавьте адрес сервера Opera Proxy в настройках движка."
+            DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
+            DesktopEngineOption.MASTERDNS.name -> "Настройте конфигурацию и резолверы MasterDNS."
+            DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
+            else -> null
+        }
+    }
+}
+
+private const val NO_AVAILABLE_ENGINE =
+    "Нет доступного протокола: включите или настройте хотя бы один движок в настройках."
+
+internal suspend fun finalizeDesktopEngineStart(
+    startedOutcome: DesktopEngineStartOutcome,
+    advanceActiveSession: () -> Boolean,
+    disconnectSessions: suspend () -> Boolean,
+    onSessionActive: suspend () -> Unit,
+): DesktopEngineStartOutcome {
+    if (startedOutcome != DesktopEngineStartOutcome.Started) return startedOutcome
+    if (advanceActiveSession()) {
+        onSessionActive()
+        return startedOutcome
+    }
+    return DesktopEngineStartOutcome.Failed(
+        cleanupComplete = disconnectSessions(),
+        message = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
+        errorCode = "SESSION_NOT_ACTIVE",
+    )
+}
