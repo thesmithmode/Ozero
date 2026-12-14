@@ -7,7 +7,7 @@ plugins {
 }
 
 jacoco {
-    toolVersion = "0.8.12"
+    toolVersion = "0.8.14"
 }
 
 val isAndroid = plugins.hasPlugin("com.android.application") || plugins.hasPlugin("com.android.library")

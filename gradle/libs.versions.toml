@@ -60,7 +60,7 @@ kryo = "5.6.2"
 # Quality
 detekt = "1.23.8"
 ktlint = "12.1.1"
-jacoco = "0.8.12"
+jacoco = "0.8.14"
 
 # Robolectric (для runtime Room migration tests — JVM SQLite)
 robolectric = "4.13"
