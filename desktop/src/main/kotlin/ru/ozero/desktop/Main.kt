@@ -1,5 +1,9 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.session.DesktopByeDpiTrafficSource
+import ru.ozero.desktop.session.DesktopConnectionMonitor
+import ru.ozero.desktop.session.DesktopEngineSnapshots
+import ru.ozero.desktop.session.DesktopTrafficHistoryTracker
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -81,7 +85,6 @@ import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
-import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
@@ -132,7 +135,6 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
-import ru.ozero.desktop.settings.DesktopSpeedHistory
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
@@ -156,8 +158,6 @@ import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
 import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
-import ru.ozero.desktop.settings.DesktopTrafficSessionObservation
-import ru.ozero.desktop.settings.DesktopTrafficSessionPhase
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -192,7 +192,6 @@ import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
-import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.enginewarp.WarpEditDraft
 
 private typealias DesktopEngineStarter =
@@ -637,8 +636,6 @@ internal fun OzeroDesktopApp(
     val backupDialogLauncher = ui.backupDialogLauncher
     val initialOnboarding = ui.initialOnboarding
     val warpRuntimeSupport = ui.warpRuntimeSupport ?: rememberDesktopWarpRuntimeSupport()
-    val linuxTrafficSampler = remember { DesktopLinuxTrafficSampler() }
-    val policyTrafficHistoryGate = remember { PolicyTrafficHistoryGate() }
     var selectedTab by navigationState.selectedTabState
     val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
     var routingPolicy by remember(routingPolicyStore) {
@@ -881,9 +878,6 @@ internal fun OzeroDesktopApp(
     }
     var desktopLogError by remember { mutableStateOf<String?>(null) }
     var desktopLogActionMessage by remember { mutableStateOf<String?>(null) }
-    val desktopTrafficSessionRecorder = remember(desktopTrafficStatsStore) {
-        desktopTrafficStatsStore.sessionRecorder()
-    }
     val initialTrafficHistory = remember(desktopTrafficStatsStore) { runCatching { desktopTrafficStatsStore.load() } }
     var desktopTrafficSessions by remember(desktopTrafficStatsStore) {
         mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
@@ -891,14 +885,7 @@ internal fun OzeroDesktopApp(
     var desktopTrafficStatsError by remember(desktopTrafficStatsStore) {
         mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
     }
-    var activeTrafficSessionId by remember { mutableStateOf<String?>(null) }
-    var sampledLinuxTrafficSession by remember { mutableStateOf<String?>(null) }
-    var linuxTrafficSessionSequence by remember { mutableStateOf(0L) }
-    var activeLinuxTrafficSessionId by remember { mutableStateOf<Long?>(null) }
-    val liveTrafficHistory = remember { DesktopSpeedHistory() }
     var liveTraffic by remember { mutableStateOf(DesktopLiveTraffic.EMPTY) }
-    var trafficStatsStartAttempted by remember { mutableStateOf(false) }
-    var lastTrafficCheckpointAt by remember { mutableStateOf(0L) }
     var desktopBackupMessage by remember { mutableStateOf<String?>(null) }
     var desktopBackupBusy by remember { mutableStateOf(false) }
     val savedProfileId = userPreferences.selectedServerId?.takeIf {
@@ -1815,363 +1802,52 @@ internal fun OzeroDesktopApp(
         }
     }
 
-    LaunchedEffect(connection) {
-        while (isActive) {
-            val nextConnectionSnapshot = connection.snapshot()
-            val nextWarpConnectionSnapshot = warpConnection.snapshot()
-            val nextProxyConnectionSnapshot = policyRuntime.snapshot()
-            val policyByeDpiActive = nextProxyConnectionSnapshot.engineId == "byedpi-singbox"
-            val nextByeDpiState = if (policyByeDpiActive) nextProxyConnectionSnapshot.state else byeDpiRuntime.state
-            val nextByeDpiFailure =
-                if (policyByeDpiActive) nextProxyConnectionSnapshot.errorMessage else byeDpiRuntime.failure?.message
-            val nextByeDpiDiagnosticFailure =
-                if (policyByeDpiActive) nextProxyConnectionSnapshot.diagnosticFailure else byeDpiRuntime.failure
-            val nextFptnSnapshot = fptnConnection.snapshot()
-            val nextUrNetworkSnapshot = urNetworkConnection.snapshot()
-            val policyTrafficHistory = policyTrafficHistoryGate.observe(
-                engineId = nextProxyConnectionSnapshot.engineId,
-                state = nextProxyConnectionSnapshot.state,
-                routedEngineVerified = routedPolicyEngineIsVerified(
-                    engineId = nextProxyConnectionSnapshot.engineId,
-                    fptnVerified = nextFptnSnapshot.state == DesktopVpnController.State.VERIFIED,
-                    urNetworkVerified = urNetworkSnapshot.state == UrnetworkDesktopConnection.State.VERIFIED,
-                ),
-            )
-            if (nextConnectionSnapshot.state != connectionSnapshot.state ||
-                nextConnectionSnapshot.errorMessage != connectionSnapshot.errorMessage ||
-                nextConnectionSnapshot.diagnosticFailure !== connectionSnapshot.diagnosticFailure
-            ) {
-                val level = if (nextConnectionSnapshot.state == DesktopVpnController.State.FAILED) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val failure = nextConnectionSnapshot.diagnosticFailure
-                if (failure != null) {
-                    recordDesktopFailure(
-                        "sing-box",
-                        nextConnectionSnapshot.errorMessage ?: "sing-box connection failed",
-                        failure,
-                    )
-                    profileError = nextConnectionSnapshot.errorMessage
-                        ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
-                } else {
-                    recordDesktopEvent(
-                        level,
-                        "sing-box",
-                        nextConnectionSnapshot.errorMessage ?: nextConnectionSnapshot.state.name,
-                    )
-                }
-            }
-            if (nextWarpConnectionSnapshot.state != warpConnectionSnapshot.state ||
-                nextWarpConnectionSnapshot.errorMessage != warpConnectionSnapshot.errorMessage ||
-                nextWarpConnectionSnapshot.diagnosticFailure !== warpConnectionSnapshot.diagnosticFailure
-            ) {
-                val level = if (nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED ||
-                    nextWarpConnectionSnapshot.diagnosticFailure != null
-                ) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val failure = nextWarpConnectionSnapshot.diagnosticFailure
-                if (failure != null) {
-                    recordDesktopFailure(
-                        "WARP",
-                        nextWarpConnectionSnapshot.errorMessage ?: "WARP connection failed",
-                        failure,
-                    )
-                } else {
-                    recordDesktopEvent(
-                        level,
-                        "WARP",
-                        nextWarpConnectionSnapshot.errorMessage ?: nextWarpConnectionSnapshot.state.name,
-                    )
-                }
-            }
-            if (nextFptnSnapshot.state != fptnSnapshot.state ||
-                nextFptnSnapshot.operationPending != fptnSnapshot.operationPending ||
-                nextFptnSnapshot.errorMessage != fptnSnapshot.errorMessage ||
-                nextFptnSnapshot.diagnosticFailure !== fptnSnapshot.diagnosticFailure
-            ) {
-                val level = if (nextFptnSnapshot.state == DesktopVpnController.State.FAILED ||
-                    nextFptnSnapshot.diagnosticFailure != null
-                ) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val transition = "${fptnSnapshot.state} -> ${nextFptnSnapshot.state}"
-                val cleanup = if (nextFptnSnapshot.operationPending) "; operation pending" else ""
-                val error = nextFptnSnapshot.errorMessage?.let { "; $it" }.orEmpty()
-                val failure = nextFptnSnapshot.diagnosticFailure
-                if (failure != null) {
-                    recordDesktopFailure("FPTN", nextFptnSnapshot.errorMessage ?: "FPTN connection failed", failure)
-                } else {
-                    recordDesktopEvent(level, "FPTN", "$transition$cleanup$error")
-                }
-            }
-            if (nextUrNetworkSnapshot.state != urNetworkSnapshot.state ||
-                nextUrNetworkSnapshot.failure != urNetworkSnapshot.failure ||
-                nextUrNetworkSnapshot.diagnosticFailure !== urNetworkSnapshot.diagnosticFailure
-            ) {
-                val level = if (nextUrNetworkSnapshot.state == UrnetworkDesktopConnection.State.FAILED ||
-                    nextUrNetworkSnapshot.diagnosticFailure != null
-                ) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val transition = "${urNetworkSnapshot.state} -> ${nextUrNetworkSnapshot.state}"
-                val error = nextUrNetworkSnapshot.failure?.let { "; $it" }.orEmpty()
-                val failure = nextUrNetworkSnapshot.diagnosticFailure
-                if (failure != null) {
-                    recordDesktopFailure(
-                        "URnetwork",
-                        nextUrNetworkSnapshot.failure ?: "URnetwork connection failed",
-                        failure,
-                    )
-                } else {
-                    recordDesktopEvent(level, "URnetwork", "$transition$error")
-                }
-            }
-            val nowMs = System.currentTimeMillis()
-            val warpActive = nextWarpConnectionSnapshot.state in setOf(
-                DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                DesktopWarpConnection.State.VERIFIED,
-            )
-            val warpSessionOpen = warpActive || nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.STOPPING
-            val isLinuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
-            val activeLinuxSession = if (isLinuxHost && !warpSessionOpen) {
-                when {
-                    policyTrafficHistory.phase == DesktopTrafficSessionPhase.ACTIVE ->
-                        "policy:${policyTrafficHistoryEngineId(policyTrafficHistory.engineId)}:" +
-                            RoutePlan.SINGBOX_LINUX_INTERFACE
-                    standaloneByeDpiTrafficHistoryPhase(
-                        activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
-                        standalonePhase = nextByeDpiState.trafficSessionPhase(),
-                    ) == DesktopTrafficSessionPhase.ACTIVE ->
-                        "byedpi:${byeDpiRuntime.selectedEngineId}:${byeDpiRuntime.tunnelInterfaceName}"
-                    else -> null
-                }
-            } else {
-                null
-            }
-            val activeLinuxInterface = activeLinuxSession?.substringAfterLast(':')
-            if (!warpSessionOpen && sampledLinuxTrafficSession != activeLinuxSession) {
-                sampledLinuxTrafficSession = activeLinuxSession
-                liveTraffic = liveTrafficHistory.reset()
-                linuxTrafficSampler.reset()
-                activeLinuxTrafficSessionId = if (activeLinuxInterface != null) {
-                    linuxTrafficSessionSequence = linuxTrafficSessionSequence + 1L
-                    linuxTrafficSessionSequence
-                } else {
-                    null
-                }
-            }
-            val activeLinuxTraffic = if (activeLinuxInterface != null) {
-                activeLinuxTrafficSessionId?.let { linuxTrafficSampler.sample(it, activeLinuxInterface) }
-            } else {
-                null
-            }
-            if (warpActive && activeTrafficSessionId == null && !trafficStatsStartAttempted) {
-                trafficStatsStartAttempted = true
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        desktopTrafficStatsStore.startSession("WARP", nowMs)
-                    }
-                }.onSuccess {
-                    activeTrafficSessionId = it
-                    lastTrafficCheckpointAt = nowMs
-                    desktopTrafficStatsError = null
-                }.onFailure {
-                    desktopTrafficStatsError = "Не удалось сохранить WARP-сессию в истории статистики."
-                }
-            }
-            // WARP exposes native counters; Linux policy TUN counters cover the whole routing session.
-            val liveReceived = nextWarpConnectionSnapshot.receivedBytes
-            val liveSent = nextWarpConnectionSnapshot.sentBytes
-            if (warpActive && liveReceived != null && liveSent != null) {
-                liveTraffic = liveTrafficHistory.record(nowMs, liveReceived, liveSent)
-            } else if (!warpSessionOpen && activeLinuxTraffic != null) {
-                liveTraffic = liveTrafficHistory.record(
-                    nowMs,
-                    activeLinuxTraffic.receivedBytes,
-                    activeLinuxTraffic.sentBytes,
+    val connectionMonitor = remember(connection) {
+        DesktopConnectionMonitor(
+            read = {
+                DesktopEngineSnapshots.read(
+                    singbox = connection::snapshot,
+                    warp = warpConnection::snapshot,
+                    proxy = policyRuntime::snapshot,
+                    byeDpiState = { byeDpiRuntime.state },
+                    byeDpiFailure = { byeDpiRuntime.failure },
+                    fptn = fptnConnection::snapshot,
+                    urNetwork = urNetworkConnection::snapshot,
                 )
-            } else if (!warpSessionOpen && liveTraffic !== DesktopLiveTraffic.EMPTY) {
-                liveTraffic = liveTrafficHistory.reset()
-            }
-            val currentTrafficSessionId = activeTrafficSessionId
-            if (currentTrafficSessionId != null && warpSessionOpen) {
-                val received = nextWarpConnectionSnapshot.receivedBytes
-                val sent = nextWarpConnectionSnapshot.sentBytes
-                if (received != null && sent != null) {
-                    runCatching {
-                        withContext(Dispatchers.IO) {
-                            desktopTrafficStatsStore.updateTraffic(currentTrafficSessionId, received, sent)
-                            if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
-                                desktopTrafficStatsStore.checkpoint()
-                            }
-                        }
-                    }.onSuccess {
-                        if (nowMs - lastTrafficCheckpointAt >= TRAFFIC_STATS_CHECKPOINT_MS) {
-                            lastTrafficCheckpointAt = nowMs
-                        }
-                    }.onFailure {
-                        desktopTrafficStatsError = "Не удалось сохранить счётчики WARP в истории статистики."
-                    }
-                }
-            } else if (currentTrafficSessionId != null &&
-                nextWarpConnectionSnapshot.state in
-                setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
-            ) {
-                runCatching {
-                    withContext(Dispatchers.IO) {
-                        desktopTrafficStatsStore.finishSession(
-                            id = currentTrafficSessionId,
-                            endedAt = nowMs,
-                            failed = nextWarpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED,
-                        )
-                        desktopTrafficStatsStore.load()
-                    }
-                }.onSuccess {
-                    desktopTrafficSessions = it
-                    desktopTrafficStatsError = null
-                    activeTrafficSessionId = null
-                }.onFailure {
-                    desktopTrafficStatsError = "Не удалось завершить WARP-сессию в истории статистики."
-                }
-            }
-            if (!warpActive &&
-                activeTrafficSessionId == null &&
-                nextWarpConnectionSnapshot.state in
-                setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
-            ) {
-                trafficStatsStartAttempted = false
-            }
-            val otherTrafficSessionFinished = runCatching {
-                withContext(Dispatchers.IO) {
-                    desktopTrafficSessionRecorder.observe(
-                        observations = listOf(
-                            DesktopTrafficSessionObservation(
-                                sourceId = "singbox",
-                                engineId = "SINGBOX",
-                                phase = nextConnectionSnapshot.state.trafficSessionPhase(),
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "proxy",
-                                engineId = policyTrafficHistoryEngineId(policyTrafficHistory.engineId),
-                                phase = if (nextProxyConnectionSnapshot.disconnecting) {
-                                    DesktopTrafficSessionPhase.STOPPING
-                                } else {
-                                    policyTrafficHistory.phase
-                                },
-                                receivedBytes = activeLinuxTraffic?.receivedBytes
-                                    ?.takeIf {
-                                        activeLinuxInterface ==
-                                            RoutePlan.SINGBOX_LINUX_INTERFACE
-                                    },
-                                sentBytes = activeLinuxTraffic?.sentBytes
-                                    ?.takeIf {
-                                        activeLinuxInterface ==
-                                            RoutePlan.SINGBOX_LINUX_INTERFACE
-                                    },
-                            ),
-                            DesktopTrafficSessionObservation(
-                                sourceId = "byedpi",
-                                engineId = "BYEDPI",
-                                phase = standaloneByeDpiTrafficHistoryPhase(
-                                    activePolicyEngineId = nextProxyConnectionSnapshot.engineId,
-                                    standalonePhase = nextByeDpiState.trafficSessionPhase(),
-                                ),
-                                receivedBytes = activeLinuxTraffic?.receivedBytes
-                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
-                                sentBytes = activeLinuxTraffic?.sentBytes
-                                    ?.takeIf { activeLinuxInterface == byeDpiRuntime.tunnelInterfaceName },
-                            ),
-                        ),
-                        now = nowMs,
-                    )
-                }
-            }.onFailure {
-                desktopTrafficStatsError = "Не удалось сохранить историю desktop-сессий."
-            }.getOrDefault(false)
-            if (otherTrafficSessionFinished) {
-                runCatching {
-                    withContext(Dispatchers.IO) { desktopTrafficStatsStore.load() }
-                }.onSuccess {
-                    desktopTrafficSessions = it
-                    desktopTrafficStatsError = null
-                }.onFailure {
-                    desktopTrafficStatsError = "Не удалось обновить историю desktop-сессий."
-                }
-            }
-            if (nextProxyConnectionSnapshot.state != proxyConnectionSnapshot.state ||
-                nextProxyConnectionSnapshot.errorMessage != proxyConnectionSnapshot.errorMessage ||
-                nextProxyConnectionSnapshot.diagnosticFailure !== proxyConnectionSnapshot.diagnosticFailure
-            ) {
-                val level = if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
-                    nextProxyConnectionSnapshot.diagnosticFailure != null
-                ) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val failure = nextProxyConnectionSnapshot.diagnosticFailure
+            },
+            traffic = DesktopTrafficHistoryTracker(
+                store = desktopTrafficStatsStore,
+                recorder = desktopTrafficStatsStore.sessionRecorder(),
+                byeDpi = object : DesktopByeDpiTrafficSource {
+                    override val selectedEngineId get() = byeDpiRuntime.selectedEngineId
+                    override val tunnelInterfaceName get() = byeDpiRuntime.tunnelInterfaceName
+                },
+                linuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+            ),
+        )
+    }
+    LaunchedEffect(connectionMonitor) {
+        connectionMonitor.run { tick ->
+            for (event in tick.transition.events) {
+                val failure = event.failure
                 if (failure != null) {
-                    recordDesktopFailure(
-                        nextProxyConnectionSnapshot.engineId ?: "Proxy engine",
-                        nextProxyConnectionSnapshot.errorMessage ?: "Engine startup failed",
-                        failure,
-                    )
+                    recordDesktopFailure(event.component, event.message, failure)
                 } else {
-                    recordDesktopEvent(
-                        level,
-                        nextProxyConnectionSnapshot.engineId ?: "Proxy engine",
-                        nextProxyConnectionSnapshot.errorMessage ?: nextProxyConnectionSnapshot.state.name,
-                    )
-                }
-                if (nextProxyConnectionSnapshot.state == DesktopVpnController.State.FAILED ||
-                    nextProxyConnectionSnapshot.diagnosticFailure != null
-                ) {
-                    profileError = nextProxyConnectionSnapshot.errorMessage
-                        ?: "Proxy-движок завершился с ошибкой. Проверьте журнал."
+                    recordDesktopEvent(event.level, event.component, event.message)
                 }
             }
-            if (proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID &&
-                nextProxyConnectionSnapshot.errorMessage != null
-            ) {
-                masterDnsError = nextProxyConnectionSnapshot.errorMessage
-            }
-            if (nextByeDpiState != byeDpiState ||
-                nextByeDpiFailure != byeDpiFailure ||
-                nextByeDpiDiagnosticFailure !== if (policyByeDpiActive) {
-                    proxyConnectionSnapshot.diagnosticFailure
-                } else {
-                    byeDpiRuntime.failure
-                }
-            ) {
-                val level = if (nextByeDpiState == DesktopVpnController.State.FAILED) {
-                    DesktopLogStore.Level.ERROR
-                } else {
-                    DesktopLogStore.Level.INFO
-                }
-                val failure = nextByeDpiDiagnosticFailure
-                if (failure != null) {
-                    recordDesktopFailure("ByeDPI", nextByeDpiFailure ?: "Startup failed", failure)
-                } else {
-                    recordDesktopEvent(level, "ByeDPI", nextByeDpiFailure ?: nextByeDpiState.name)
-                }
-            }
-            connectionSnapshot = nextConnectionSnapshot
-            warpConnectionSnapshot = nextWarpConnectionSnapshot
-            proxyConnectionSnapshot = nextProxyConnectionSnapshot
-            byeDpiState = nextByeDpiState
-            byeDpiFailure = nextByeDpiFailure
-            fptnSnapshot = nextFptnSnapshot
-            urNetworkSnapshot = nextUrNetworkSnapshot
-            delay(CONNECTION_STATE_POLL_MS)
+            tick.transition.profileError?.let { profileError = it }
+            tick.transition.masterDnsError?.let { masterDnsError = it }
+            tick.traffic.liveTraffic?.let { liveTraffic = it }
+            tick.traffic.sessions?.let { desktopTrafficSessions = it }
+            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
+            connectionSnapshot = tick.snapshots.singbox
+            warpConnectionSnapshot = tick.snapshots.warp
+            proxyConnectionSnapshot = tick.snapshots.proxy
+            byeDpiState = tick.snapshots.byeDpiState
+            byeDpiFailure = tick.snapshots.byeDpiFailure
+            fptnSnapshot = tick.snapshots.fptn
+            urNetworkSnapshot = tick.snapshots.urNetwork
         }
     }
 
@@ -4593,17 +4269,6 @@ private fun requestDesktopBackupPassword(confirm: Boolean): CharArray? {
     return password
 }
 
-private fun DesktopVpnController.State.trafficSessionPhase(): DesktopTrafficSessionPhase = when (this) {
-    DesktopVpnController.State.ACTIVE_UNVERIFIED,
-    DesktopVpnController.State.VERIFIED -> DesktopTrafficSessionPhase.ACTIVE
-    DesktopVpnController.State.STOPPING -> DesktopTrafficSessionPhase.STOPPING
-    DesktopVpnController.State.STOPPED -> DesktopTrafficSessionPhase.STOPPED
-    DesktopVpnController.State.FAILED -> DesktopTrafficSessionPhase.FAILED
-    DesktopVpnController.State.STARTING -> DesktopTrafficSessionPhase.STARTING
-}
-
-private const val CONNECTION_STATE_POLL_MS = 250L
-private const val TRAFFIC_STATS_CHECKPOINT_MS = 15_000L
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
 internal suspend fun finalizeDesktopEngineStart(

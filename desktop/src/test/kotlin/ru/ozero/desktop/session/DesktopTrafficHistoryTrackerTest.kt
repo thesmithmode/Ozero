@@ -1,0 +1,120 @@
+package ru.ozero.desktop.session
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.linux.DesktopLinuxTrafficSampler
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopSessionStatus
+import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import java.nio.file.Files
+import java.nio.file.Path
+
+class DesktopTrafficHistoryTrackerTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val idle = idleSnapshots()
+    private val sysClassNet by lazy { directory.resolve("net") }
+    private val store by lazy { DesktopTrafficStatsStore(directory.resolve("traffic.json")) }
+
+    private fun tracker(linuxHost: Boolean, checkpointMillis: Long = 15_000L) = DesktopTrafficHistoryTracker(
+        store = store,
+        recorder = store.sessionRecorder(),
+        byeDpi = object : DesktopByeDpiTrafficSource {
+            override val selectedEngineId = "byedpi"
+            override val tunnelInterfaceName = "ozero"
+        },
+        linuxHost = linuxHost,
+        sampler = DesktopLinuxTrafficSampler(sysClassNet),
+        checkpointMillis = checkpointMillis,
+    )
+
+    private fun counters(name: String, received: Long, sent: Long) {
+        val statistics = Files.createDirectories(sysClassNet.resolve(name).resolve("statistics"))
+        Files.writeString(statistics.resolve("rx_bytes"), "$received\n")
+        Files.writeString(statistics.resolve("tx_bytes"), "$sent\n")
+    }
+
+    private fun warp(state: DesktopWarpConnection.State, received: Long? = null, sent: Long? = null) =
+        idle.copy(warp = idle.warp.copy(state = state, receivedBytes = received, sentBytes = sent))
+
+    @Test
+    fun `warp session is started updated and finished in the persisted history`() {
+        val tracker = tracker(linuxHost = true, checkpointMillis = 0L)
+        assertNull(tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 100, 50), 1_000).error)
+        val live = tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 300, 90), 2_000).liveTraffic
+        assertNotNull(live)
+        val finished = tracker.observe(warp(DesktopWarpConnection.State.STOPPED), 3_000)
+        val session = requireNotNull(finished.sessions).single()
+        assertEquals("WARP", session.engineId)
+        assertEquals(300L, session.rxBytes)
+        assertEquals(90L, session.txBytes)
+        assertEquals(3_000L, session.endedAt)
+        assertTrue(finished.errorChanged)
+        assertNull(finished.error)
+        tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 1, 1), 4_000)
+        val failed = tracker.observe(warp(DesktopWarpConnection.State.FAILED), 5_000)
+        assertEquals(DesktopSessionStatus.FAILED, requireNotNull(failed.sessions).last().status)
+    }
+
+    @Test
+    fun `verified policy engine on linux is recorded with tunnel counters`() {
+        val tracker = tracker(linuxHost = true)
+        counters("ozero-sbox", 1_000, 400)
+        val verified = idle.copy(
+            proxy = idle.proxy.copy(state = DesktopVpnController.State.VERIFIED, engineId = "urnetwork"),
+            urNetwork = idle.urNetwork.copy(state = UrnetworkDesktopConnection.State.VERIFIED),
+        )
+        tracker.observe(verified, 1_000)
+        counters("ozero-sbox", 5_000, 900)
+        assertNotNull(tracker.observe(verified, 2_000).liveTraffic)
+        val stopped = tracker.observe(idle, 3_000)
+        val session = requireNotNull(stopped.sessions).single()
+        assertEquals("URNETWORK", session.engineId)
+        assertEquals(4_000L, session.rxBytes)
+        assertEquals(500L, session.txBytes)
+    }
+
+    @Test
+    fun `standalone byedpi uses its own tunnel interface`() {
+        val tracker = tracker(linuxHost = true)
+        counters("ozero", 10, 10)
+        val active = idle.copy(byeDpiState = DesktopVpnController.State.VERIFIED)
+        tracker.observe(active, 1_000)
+        counters("ozero", 70, 30)
+        tracker.observe(active, 2_000)
+        val session = requireNotNull(tracker.observe(idle, 3_000).sessions).single()
+        assertEquals("BYEDPI", session.engineId)
+        assertEquals(60L, session.rxBytes)
+        assertEquals(20L, session.txBytes)
+    }
+
+    @Test
+    fun `windows hosts still record policy sessions without linux counters`() {
+        val tracker = tracker(linuxHost = false)
+        val verified = idle.copy(
+            proxy = idle.proxy.copy(state = DesktopVpnController.State.VERIFIED, engineId = "opera"),
+        )
+        assertNull(tracker.observe(verified, 1_000).liveTraffic)
+        val session = requireNotNull(tracker.observe(idle, 2_000).sessions).single()
+        assertEquals("OPERA", session.engineId)
+        assertFalse(session.hasTraffic)
+    }
+
+    @Test
+    fun `an unwritable history reports an error without stopping observation`() {
+        Files.createDirectories(directory.resolve("traffic.json"))
+        val tracker = tracker(linuxHost = true)
+        val update = tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 1, 1), 1_000)
+        assertTrue(update.errorChanged)
+        assertNotNull(update.error)
+        assertNull(tracker.observe(idle, 2_000).sessions)
+    }
+}
