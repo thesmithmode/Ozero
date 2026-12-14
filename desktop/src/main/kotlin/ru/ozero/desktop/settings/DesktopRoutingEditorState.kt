@@ -34,7 +34,7 @@ internal class DesktopRoutingEditorState(
         private set
 
     init {
-        runCatching { store.loadConfig() }
+        runCatching { store.loadConfig(osName) }
             .onSuccess { config = it }
             .onFailure {
                 valid = false

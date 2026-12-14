@@ -7,20 +7,17 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasSetTextAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
-import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -64,6 +61,7 @@ class DesktopAppOperaSettingsPersistenceTest {
         preferencesStore.save(initial)
         val settingsFile = DesktopPaths.current.preferences()
         val displacedSettingsFile = settingsFile.resolveSibling("${settingsFile.fileName}.saved")
+        val errorText = "Не удалось сохранить настройки Opera Proxy."
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
@@ -79,55 +77,28 @@ class DesktopAppOperaSettingsPersistenceTest {
                 settle()
                 openOperaSettings(settingsScroll)
 
-                val asia = onNodeWithText("Азия")
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, asia)
-                asia.performSemanticsAction(SemanticsActions.OnClick)
-                val random = onNodeWithText("Случайный")
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, random)
-                random.performSemanticsAction(SemanticsActions.OnClick)
-                val host = onNode(hasSetTextAction() and hasText("old.example"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, host)
-                host.performTextReplacement("fresh.example")
-                val ipv4 = onNode(hasSetTextAction() and hasText("192.0.2.7"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, ipv4)
-                ipv4.performTextReplacement("203.0.113.8")
-                val port = onNode(hasSetTextAction() and hasText("443"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, port)
-                port.performTextReplacement("8443")
-
                 Files.move(settingsFile, displacedSettingsFile)
                 try {
                     Files.createDirectory(settingsFile)
                     Files.writeString(settingsFile.resolve("blocker"), "prevent replacement")
-                    val save = onNodeWithText("Сохранить")
-                    scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, save)
-                    save.performClick()
-                    settle()
-                    val error = onNodeWithText("Не удалось сохранить настройки Opera Proxy.")
+                    clickOperaChip(operaScroll, "Азия")
+                    val error = onNodeWithText(errorText)
                     scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, error)
                     error.assertIsDisplayed()
-                    val freshHost = onNode(hasSetTextAction() and hasText("fresh.example"))
-                    scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, freshHost)
-                    freshHost.assertIsDisplayed()
                     assertEquals(initial, DesktopPreferencesStore(displacedSettingsFile).load())
 
                     Files.delete(settingsFile.resolve("blocker"))
                     Files.delete(settingsFile)
                     Files.move(displacedSettingsFile, settingsFile)
-                    scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, save)
-                    save.performClick()
-                    settle()
-                    assertEquals(
-                        "fresh.example,203.0.113.8:8443",
-                        preferencesStore.load().operaServerAddress,
-                    )
+                    clickOperaChip(operaScroll, "Азия")
+                    assertEquals("AS", preferencesStore.load().operaRegion)
+                    assertEquals("old.example,192.0.2.7:443", preferencesStore.load().operaServerAddress)
+                    clickOperaChip(operaScroll, "Автоматически")
+                    assertNull(preferencesStore.load().operaServerAddress)
+                    clickOperaChip(operaScroll, "Случайный")
                     assertEquals("AS", preferencesStore.load().operaRegion)
                     assertEquals("RANDOM", preferencesStore.load().operaSelection)
-                    assertEquals(
-                        0,
-                        onAllNodesWithText("Не удалось сохранить настройки Opera Proxy.")
-                            .fetchSemanticsNodes().size
-                    )
+                    assertEquals(0, onAllNodesWithText(errorText).fetchSemanticsNodes().size)
                 } finally {
                     if (Files.exists(displacedSettingsFile)) {
                         Files.deleteIfExists(settingsFile.resolve("blocker"))
@@ -151,20 +122,21 @@ class DesktopAppOperaSettingsPersistenceTest {
                 }
                 settle()
                 openOperaSettings(settingsScroll)
-                val host = onNode(hasSetTextAction() and hasText("fresh.example"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, host)
-                host.assertIsDisplayed()
-                val ipv4 = onNode(hasSetTextAction() and hasText("203.0.113.8"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, ipv4)
-                ipv4.assertIsDisplayed()
-                val port = onNode(hasSetTextAction() and hasText("8443"))
-                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, port)
-                port.assertIsDisplayed()
+                val random = onNodeWithText("Случайный")
+                scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, random)
+                random.assertIsDisplayed()
                 assertEquals("AS", preferencesStore.load().operaRegion)
                 assertEquals("RANDOM", preferencesStore.load().operaSelection)
-                assertEquals("fresh.example,203.0.113.8:8443", preferencesStore.load().operaServerAddress)
+                assertNull(preferencesStore.load().operaServerAddress)
             }
         }
+    }
+
+    private fun ComposeUiTest.clickOperaChip(operaScroll: ScrollState, label: String) {
+        val chip = onNodeWithText(label)
+        scrollToTarget(operaScroll, DESKTOP_OPERA_SCROLL_CONTAINER_TAG, chip)
+        chip.performSemanticsAction(SemanticsActions.OnClick)
+        settle()
     }
 
     private fun ComposeUiTest.openOperaSettings(settingsScroll: ScrollState) {

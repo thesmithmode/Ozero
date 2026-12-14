@@ -95,7 +95,7 @@ class DesktopRuleSetStore(
 
     override fun remotePath(remote: RemoteRuleSet): String? = validFile(cacheDirectory.resolve(remoteFileName(remote)))
 
-    /** Time of the last refresh that completed (even partially), or null if never. */
+    /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
     @Synchronized
     fun lastUpdate(): Instant? = readState().optString(LAST_UPDATE).takeIf(String::isNotEmpty)?.let(Instant::parse)
 
@@ -140,7 +140,8 @@ class DesktopRuleSetStore(
                 failed[fileName] = failure.message ?: failure.javaClass.simpleName
             }
         }
-        state.put(FILES, files).put(LAST_UPDATE, clock().toString())
+        state.put(FILES, files)
+        if (updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
         writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
         return RuleSetUpdateReport(updated, failed)
     }
