@@ -86,7 +86,7 @@ class DesktopAppFptnServerPreferenceTest {
                 setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
                 settle()
                 openFptnSettings()
-                assertSelectedFptnServer("Primary server")
+                assertSelectedFptnServer("Primary server", settingsScrollState)
 
                 Files.move(settingsFile, displacedSettingsFile)
                 try {
@@ -96,7 +96,7 @@ class DesktopAppFptnServerPreferenceTest {
                     settle()
                     scrollToEnd(settingsScrollState)
                     onNodeWithText("Не удалось сохранить сервер FPTN.").assertIsDisplayed()
-                    assertSelectedFptnServer("Primary server")
+                    assertSelectedFptnServer("Primary server", settingsScrollState)
                     assertEquals(
                         FptnDesktopServerSelection.serverId(primary),
                         DesktopPreferencesStore(displacedSettingsFile).load().fptnServerId,
@@ -107,7 +107,7 @@ class DesktopAppFptnServerPreferenceTest {
                     Files.move(displacedSettingsFile, settingsFile)
                     onNodeWithText("Fallback server").performSemanticsAction(SemanticsActions.OnClick)
                     settle()
-                    assertSelectedFptnServer("Fallback server")
+                    assertSelectedFptnServer("Fallback server", settingsScrollState)
                     assertTrue(onAllNodesWithText("Не удалось сохранить сервер FPTN.").fetchSemanticsNodes().isEmpty())
                     assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
                 } finally {
@@ -127,7 +127,7 @@ class DesktopAppFptnServerPreferenceTest {
                 setContent { fixture.Content(fptnSettingsScrollState = settingsScrollState) }
                 settle()
                 openFptnSettings()
-                assertSelectedFptnServer("Fallback server")
+                assertSelectedFptnServer("Fallback server", settingsScrollState)
                 assertEquals(FptnDesktopServerSelection.serverId(fallback), preferencesStore.load().fptnServerId)
             }
         }
@@ -153,7 +153,8 @@ class DesktopAppFptnServerPreferenceTest {
         mainClock.advanceTimeBy(100)
     }
 
-    private fun ComposeUiTest.assertSelectedFptnServer(expectedName: String) {
+    private fun ComposeUiTest.assertSelectedFptnServer(expectedName: String, scrollState: ScrollState) {
+        scrollToEnd(scrollState)
         val serverNames = listOf("Primary server", "Fallback server")
         serverNames.forEach { onNodeWithText(it).assertIsDisplayed() }
         val nameBounds = serverNames.associateWith { onNodeWithText(it).fetchSemanticsNode().boundsInRoot }

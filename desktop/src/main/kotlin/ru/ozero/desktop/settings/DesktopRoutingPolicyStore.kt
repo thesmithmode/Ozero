@@ -49,9 +49,9 @@ class DesktopRoutingPolicyStore(
      */
     @Synchronized
     @Throws(IOException::class)
-    fun loadConfig(): RoutingConfig {
+    fun loadConfig(osName: String = System.getProperty("os.name").orEmpty()): RoutingConfig {
         validatePathComponents(policyFile, requireLeaf = false)
-        if (!Files.exists(policyFile, LinkOption.NOFOLLOW_LINKS)) return defaultConfig()
+        if (!Files.exists(policyFile, LinkOption.NOFOLLOW_LINKS)) return defaultConfig(osName)
         validateRegularFile(policyFile)
         val json = decodeUtf8(readBounded(policyFile, "Routing policy file"))
         return try {
