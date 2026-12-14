@@ -140,6 +140,30 @@ def is_direct_dependency(expression, package):
     )
     return re.fullmatch(pattern, expression.strip()) is not None
 
+# jpackage derives Depends from the build host (libasound2t64 on Ubuntu 24.04,
+# libasound2 on 22.04), which made the package uninstallable elsewhere. Rewrite the
+# renamed 64-bit time_t libraries to alternatives and merge a fixed baseline valid on
+# Ubuntu 22.04, Ubuntu 24.04 and Debian 12, so the result does not depend on the host.
+time64_alternatives = {
+    "libasound2": "libasound2t64 | libasound2",
+    "libasound2t64": "libasound2t64 | libasound2",
+    "libpng16-16": "libpng16-16t64 | libpng16-16",
+    "libpng16-16t64": "libpng16-16t64 | libpng16-16",
+}
+baseline = (
+    "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+    "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
+    "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
+)
+def base_name(expression):
+    return re.split(r"[\s(:\[<]", expression.strip(), maxsplit=1)[0]
+normalized = []
+for item in list(baseline) + dependencies:
+    if "|" not in item and base_name(item) in time64_alternatives:
+        item = time64_alternatives[base_name(item)]
+    if item not in normalized:
+        normalized.append(item)
+dependencies = normalized
 for package in required:
     if not any(is_direct_dependency(item, package) for item in dependencies):
         dependencies.append(package)
