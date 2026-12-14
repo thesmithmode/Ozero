@@ -109,21 +109,26 @@ internal class DesktopInternetVerifier(
             .proxy(Proxy.NO_PROXY)
             .build()
 
+        private val ADDRESS_LITERAL = Regex("[0-9A-Fa-f.:]+")
+
         internal fun isGlobalAddress(value: String): Boolean {
-            if (value.isEmpty() || !value.all { it.isDigit() || it in 'a'..'f' || it in 'A'..'F' || it == '.' || it == ':' }) {
-                return false
-            }
-            if (!value.contains(':') && value.split('.').let { parts ->
-                    parts.size != 4 || parts.any { part -> part.toIntOrNull()?.takeIf { it in 0..255 } == null }
-                }
-            ) {
-                return false
-            }
+            if (!value.matches(ADDRESS_LITERAL)) return false
+            if (!value.contains(':') && !isDottedQuad(value)) return false
             val address = runCatching { InetAddress.getByName(value) }.getOrNull() ?: return false
-            return !(
-                address.isAnyLocalAddress || address.isLoopbackAddress || address.isLinkLocalAddress ||
-                    address.isSiteLocalAddress || address.isMulticastAddress || isSharedOrUniqueLocal(address)
-                )
+            return LOCAL_CHECKS.none { it(address) } && !isSharedOrUniqueLocal(address)
+        }
+
+        private val LOCAL_CHECKS: List<(InetAddress) -> Boolean> = listOf(
+            InetAddress::isAnyLocalAddress,
+            InetAddress::isLoopbackAddress,
+            InetAddress::isLinkLocalAddress,
+            InetAddress::isSiteLocalAddress,
+            InetAddress::isMulticastAddress,
+        )
+
+        private fun isDottedQuad(value: String): Boolean {
+            val parts = value.split('.')
+            return parts.size == 4 && parts.all { part -> part.toIntOrNull()?.takeIf { it in 0..255 } != null }
         }
 
         private fun isSharedOrUniqueLocal(address: InetAddress): Boolean {

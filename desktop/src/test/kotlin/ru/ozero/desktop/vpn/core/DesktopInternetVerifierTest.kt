@@ -142,7 +142,10 @@ class DesktopInternetVerifierTest {
         val windows: DesktopPolicyProbe = requireNotNull(
             desktopPolicyProbeFor("Windows 11", windows = { verifier("/json") }),
         )
-        assertEquals(LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null)), windows.verify(session))
+        assertEquals(
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("8.8.8.8", null, null, null)),
+            windows.verify(session),
+        )
         val linux = requireNotNull(
             desktopPolicyProbeFor(
                 "Linux",
