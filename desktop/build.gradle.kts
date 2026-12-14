@@ -306,10 +306,26 @@ val desktopRunPackageVersion = providers.environmentVariable("GITHUB_RUN_NUMBER"
     }
     "0.1.$parsedRunNumber"
 }
-val desktopPackageVersion = providers.gradleProperty("desktopPackageVersion")
+// Versions come from desktop-vX.Y.Z git tags (scripts/package/desktop-version.py); an explicit
+// release version still wins, and a machine without Python or git keeps the old preview numbering.
+val desktopGitVersions: Map<String, String> = runCatching {
+    val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
+    providers.exec {
+        commandLine(python, layout.projectDirectory.file("scripts/package/desktop-version.py").asFile.path, rootDir.path)
+        isIgnoreExitValue = true
+    }.standardOutput.asText.get().lines().mapNotNull { line ->
+        line.split("=", limit = 2).takeIf { it.size == 2 && it[0] in setOf("package", "deb") }?.let { it[0] to it[1] }
+    }.toMap()
+}.getOrDefault(emptyMap())
+val desktopExplicitPackageVersion = providers.gradleProperty("desktopPackageVersion")
     .orElse(providers.environmentVariable("OZERO_DESKTOP_PACKAGE_VERSION"))
+val desktopPackageVersion = desktopExplicitPackageVersion
+    .orElse(providers.provider { desktopGitVersions["package"] })
     .orElse(desktopRunPackageVersion)
     .orElse("0.1.0")
+val desktopDebPackageVersion = desktopExplicitPackageVersion
+    .orElse(providers.provider { desktopGitVersions["deb"] })
+    .orElse(desktopPackageVersion)
 
 compose.desktop {
     application {
@@ -318,6 +334,9 @@ compose.desktop {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
+            linux {
+                debPackageVersion = desktopDebPackageVersion.get()
+            }
             description = "Ozero VPN desktop client"
             vendor = "Ozero"
         }

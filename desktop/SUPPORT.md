@@ -15,7 +15,7 @@ For Linux acceptance scope and the limits of the isolated traffic checks, see [L
 
 ## Versions and updates
 
-The About screen opens the official [GitHub Releases page](https://github.com/thesmithmode/Ozero/releases) only after the user clicks it. Desktop package versions default to `0.1.<GITHUB_RUN_NUMBER>` in CI and `0.1.0` outside CI unless overridden. The desktop app does not check for updates or install them automatically. Check manually whether a release includes a desktop installer; as of 2026-12-08, the latest public release (`v1.1.4`) contains APK files only. Older release tags include desktop packages.
+The About screen opens the official [GitHub Releases page](https://github.com/thesmithmode/Ozero/releases) only after the user clicks it. Desktop package versions come from `desktop-vX.Y.Z` git tags (`desktop/scripts/package/desktop-version.py`): a tagged commit builds `X.Y.Z`, later commits build `X.Y.(Z+1)~dev.N` for the .deb, and without a desktop tag the preview is `0.1.<GITHUB_RUN_NUMBER or 0>~dev`. An explicit release version still overrides this. See `desktop/linux/UPDATES.md` for the planned update channel. The desktop app does not check for updates or install them automatically. Check manually whether a release includes a desktop installer; as of 2026-12-08, the latest public release (`v1.1.4`) contains APK files only. Older release tags include desktop packages.
 
 ## Interface language
 
@@ -46,7 +46,7 @@ Android's advanced DNS and probe-timeout controls are tied to that probe runtime
 
 ## Версии и обновления
 
-Экран «О приложении» открывает официальную [страницу GitHub Releases](https://github.com/thesmithmode/Ozero/releases) только после нажатия пользователем. Версия desktop-пакета в CI по умолчанию имеет формат `0.1.<GITHUB_RUN_NUMBER>`, вне CI — `0.1.0`, если значение не переопределено. Приложение не проверяет наличие обновлений и не устанавливает их автоматически. Проверяйте вручную, содержит ли релиз установщик для ПК: по состоянию на 08.12.2026 последний публичный релиз (`v1.1.4`) содержит только APK-файлы. В более старых релизах есть desktop-пакеты.
+Экран «О приложении» открывает официальную [страницу GitHub Releases](https://github.com/thesmithmode/Ozero/releases) только после нажатия пользователем. Версия desktop-пакета берётся из git-тегов `desktop-vX.Y.Z`: коммит с тегом собирается как `X.Y.Z`, следующие коммиты — как `X.Y.(Z+1)~dev.N` для .deb, а без desktop-тега — `0.1.<номер прогона CI или 0>~dev`. Явно заданная версия релиза имеет приоритет. План канала обновлений — в `desktop/linux/UPDATES.md`. Приложение не проверяет наличие обновлений и не устанавливает их автоматически. Проверяйте вручную, содержит ли релиз установщик для ПК: по состоянию на 08.12.2026 последний публичный релиз (`v1.1.4`) содержит только APK-файлы. В более старых релизах есть desktop-пакеты.
 
 ## Язык интерфейса
 
