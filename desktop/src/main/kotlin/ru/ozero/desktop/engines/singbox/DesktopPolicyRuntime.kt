@@ -90,7 +90,8 @@ internal class DesktopPolicyRuntime(
         get() = synchronized(lock) { policySession }
 
     fun attachProbe(session: PolicySession, job: Job): Boolean = synchronized(lock) {
-        if (policySession !== session || session.probe != null || verified || operationPending || closed) {
+        val runtimeBusy = verified || operationPending || closed
+        if (policySession !== session || session.probe != null || runtimeBusy) {
             return@synchronized false
         }
         session.probe = job
