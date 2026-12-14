@@ -11,6 +11,23 @@ def require_singbox_tag(value):
 
 
 def validate_singbox_match_values(field, values):
+    if field == "ip_is_private":
+        if values is not True:
+            raise HelperError("sing-box policy private-network rule is invalid")
+        return
+    if field in SINGBOX_INTEGER_MATCH_FIELDS:
+        if (
+            not isinstance(values, list)
+            or not values
+            or len(values) > SINGBOX_MAX_MATCH_VALUES
+            or any(type(item) is not int or not 0 <= item <= SINGBOX_INTEGER_MATCH_FIELDS[field] for item in values)
+        ):
+            raise HelperError("sing-box policy numeric match list is invalid")
+        return
+    if field == "network" and (not isinstance(values, list) or not set(values) <= {"tcp", "udp"} or not values):
+        raise HelperError("sing-box policy network rule is invalid")
+    if field == "protocol" and (not isinstance(values, list) or not set(values) <= SINGBOX_SNIFF_PROTOCOLS or not values):
+        raise HelperError("sing-box policy protocol rule is invalid")
     if not isinstance(values, list) or not values or len(values) > SINGBOX_MAX_MATCH_VALUES:
         raise HelperError("sing-box policy match list is invalid")
     for item in values:
@@ -21,6 +38,132 @@ def validate_singbox_match_values(field, values):
                 ipaddress.ip_network(item, strict=False)
             except ValueError:
                 raise HelperError("sing-box policy IP rule is invalid") from None
+
+
+def validate_singbox_rule_set_path(path):
+    """Rule-sets come from the root-owned package directory or the caller's own Ozero cache.
+
+    Caller-owned files are never opened by sing-box directly: the helper copies them into sealed
+    memfds at start (materialize_singbox_rule_sets), so a network-admin process never reads a
+    caller-writable path.
+    """
+    if (
+        not isinstance(path, str)
+        or len(path) > 4096
+        or not path.startswith("/")
+        or not path.endswith(".srs")
+        or os.path.normpath(path) != path
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in path)
+    ):
+        raise HelperError("sing-box rule-set path is invalid")
+    name = os.path.basename(path)
+    if SINGBOX_RULE_SET_FILE_PATTERN.fullmatch(name) is None:
+        raise HelperError("sing-box rule-set file name is invalid")
+    if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+        return
+    if not os.path.dirname(path).endswith(SINGBOX_USER_RULE_SET_SUFFIX):
+        raise HelperError("sing-box rule-set must be packaged or in the Ozero cache")
+
+
+def validate_singbox_rule_sets(rule_sets):
+    if not isinstance(rule_sets, list) or len(rule_sets) > SINGBOX_MAX_RULE_SETS:
+        raise HelperError("sing-box rule-set list is invalid")
+    tags = set()
+    for rule_set in rule_sets:
+        require_exact_keys(rule_set, {"type", "tag", "format", "path"}, "sing-box rule-set is invalid")
+        if rule_set["type"] != "local" or rule_set["format"] != "binary":
+            raise HelperError("sing-box rule-set must be a local binary file")
+        tag = require_singbox_tag(rule_set["tag"])
+        if tag in tags:
+            raise HelperError("sing-box rule-set tag is duplicated")
+        validate_singbox_rule_set_path(rule_set["path"])
+        tags.add(tag)
+    return tags
+
+
+def validate_singbox_rule_set_references(values, rule_set_tags):
+    if (
+        not isinstance(values, list)
+        or not values
+        or len(values) > SINGBOX_MAX_RULE_SETS
+        or any(not isinstance(tag, str) or tag not in rule_set_tags for tag in values)
+    ):
+        raise HelperError("sing-box rule references an unknown rule-set")
+
+
+def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags):
+    """Split DNS: domain predicates choose FakeIP or the direct resolver; the last rule is a catch-all."""
+    if not isinstance(rules, list) or not rules or len(rules) > SINGBOX_MAX_ROUTE_RULES:
+        raise HelperError("sing-box policy DNS rules are invalid")
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict) or rule.get("action") != "route" or rule.get("server") not in {fakeip_tag, direct_dns_tag}:
+            raise HelperError("sing-box policy DNS rule is invalid")
+        predicates = set(rule) - {"action", "server"}
+        if index == len(rules) - 1:
+            if predicates:
+                raise HelperError("sing-box policy DNS rules must end with a catch-all")
+            continue
+        if not predicates or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
+            raise HelperError("sing-box policy DNS rule is unsupported")
+        for field in predicates:
+            if field == "rule_set":
+                validate_singbox_rule_set_references(rule[field], rule_set_tags)
+            else:
+                validate_singbox_match_values(field, rule[field])
+
+
+def materialize_singbox_rule_sets(config_json, uid):
+    """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
+
+    Returns (config_json, descriptors). Only regular files owned by the caller, at most
+    SINGBOX_MAX_RULE_SET_BYTES and starting with the SRS magic are accepted; packaged files
+    stay on their root-owned path.
+    """
+    config = json.loads(config_json)
+    rule_sets = config.get("route", {}).get("rule_set", [])
+    descriptors = []
+    try:
+        for rule_set in rule_sets:
+            path = rule_set["path"]
+            if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+                continue
+            try:
+                source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                raise HelperError("A cached sing-box rule-set could not be opened") from None
+            try:
+                status = os.fstat(source)
+                if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
+                    raise HelperError("A cached sing-box rule-set is not a file of this user")
+                if status.st_size > SINGBOX_MAX_RULE_SET_BYTES:
+                    raise HelperError("A cached sing-box rule-set exceeds the size limit")
+                data = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1)
+                chunk = data
+                while chunk and len(data) <= SINGBOX_MAX_RULE_SET_BYTES:
+                    chunk = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1 - len(data))
+                    data += chunk
+            finally:
+                os.close(source)
+            if len(data) > SINGBOX_MAX_RULE_SET_BYTES or not data.startswith(b"SRS"):
+                raise HelperError("A cached sing-box rule-set is invalid")
+            descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            descriptors.append(descriptor)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(descriptor, view):]
+            fcntl.fcntl(
+                descriptor,
+                fcntl.F_ADD_SEALS,
+                fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE,
+            )
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            os.set_inheritable(descriptor, True)
+            rule_set["path"] = "/dev/fd/" + str(descriptor)
+    except BaseException:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        raise
+    return json.dumps(config, separators=(",", ":"), sort_keys=True), descriptors
 
 
 def validate_singbox_policy_config(config):
@@ -60,6 +203,7 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
+    outbound_domain_resolvers = {}
     bridge_interface = None
     for outbound in outbounds:
         if not isinstance(outbound, dict):
@@ -88,7 +232,8 @@ def validate_singbox_policy_config(config):
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
         elif kind in {"direct", "block"}:
-            require_exact_keys(outbound, {"type", "tag"}, "sing-box policy outbound is invalid")
+            keys = {"type", "tag", "domain_resolver"} if kind == "direct" and "domain_resolver" in outbound else {"type", "tag"}
+            require_exact_keys(outbound, keys, "sing-box policy outbound is invalid")
             if kind in outbound_types.values():
                 raise HelperError("sing-box policy outbound is duplicated")
         else:
@@ -97,12 +242,35 @@ def validate_singbox_policy_config(config):
         if tag in outbound_types:
             raise HelperError("sing-box policy outbound tag is duplicated")
         outbound_types[tag] = kind
+        if "domain_resolver" in outbound:
+            outbound_domain_resolvers[tag] = outbound["domain_resolver"]
 
-    dns = require_exact_keys(config["dns"], {"servers", "rules", "final"}, "sing-box policy DNS is invalid")
+    dns_keys = {"servers", "rules", "final"}
+    if isinstance(config["dns"], dict) and "reverse_mapping" in config["dns"]:
+        dns_keys = dns_keys | {"reverse_mapping"}
+    dns = require_exact_keys(config["dns"], dns_keys, "sing-box policy DNS is invalid")
     servers = dns["servers"]
-    if not isinstance(servers, list) or len(servers) != 2:
+    if not isinstance(servers, list) or len(servers) not in {2, 3}:
         raise HelperError("sing-box policy DNS servers are invalid")
-    fakeip, real_dns = servers
+    fakeip, real_dns = servers[:2]
+    direct_dns_tag = None
+    if len(servers) == 3:
+        # Resolver for DIRECT traffic: plain UDP over physical egress, a fixed public server, no detour/bind.
+        direct_dns = require_exact_keys(
+            servers[2], {"type", "tag", "server", "server_port"}, "sing-box direct DNS is invalid"
+        )
+        if (
+            direct_dns["type"] != "udp"
+            or direct_dns["server"] not in SINGBOX_REAL_DNS_SERVERS
+            or type(direct_dns["server_port"]) is not int
+            or direct_dns["server_port"] != 53
+        ):
+            raise HelperError("sing-box direct DNS is invalid")
+        direct_dns_tag = require_singbox_tag(direct_dns["tag"])
+        if "reverse_mapping" in dns and dns["reverse_mapping"] is not True:
+            raise HelperError("sing-box policy DNS reverse mapping is invalid")
+    elif "reverse_mapping" in dns:
+        raise HelperError("sing-box policy DNS reverse mapping is invalid")
     require_exact_keys(fakeip, {"type", "tag", "inet4_range", "inet6_range"}, "sing-box FakeIP DNS is invalid")
     if (
         fakeip["type"] != "fakeip"
@@ -133,14 +301,26 @@ def validate_singbox_policy_config(config):
     real_dns_tag = require_singbox_tag(real_dns["tag"])
     if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
         raise HelperError("sing-box policy DNS default is invalid")
-    if dns["rules"] != [{"action": "route", "server": fakeip_tag}]:
-        raise HelperError("sing-box policy DNS rules are invalid")
+    if direct_dns_tag is None:
+        if dns["rules"] != [{"action": "route", "server": fakeip_tag}]:
+            raise HelperError("sing-box policy DNS rules are invalid")
+    elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
+        raise HelperError("sing-box policy DNS tags are duplicated")
+    for name, outbound in outbound_domain_resolvers.items():
+        if direct_dns_tag is None or outbound != direct_dns_tag:
+            raise HelperError("sing-box direct outbound resolver is invalid")
 
     route = config["route"]
     if not isinstance(route, dict) or not set(route).issubset(
-        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules"}
+        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules", "rule_set"}
     ) or not {"final", "rules", "default_domain_resolver"}.issubset(route):
         raise HelperError("sing-box policy route is invalid")
+    # The generator omits route.rule_set when no group uses a list; an empty list is not generated.
+    if "rule_set" in route and route["rule_set"] == []:
+        raise HelperError("sing-box rule-set list is invalid")
+    rule_set_tags = validate_singbox_rule_sets(route.get("rule_set", []))
+    if direct_dns_tag is not None:
+        validate_singbox_dns_rules(dns["rules"], fakeip_tag, direct_dns_tag, rule_set_tags)
     if route.get("find_process", False) not in {True, False} or route.get("auto_detect_interface", True) is not True:
         raise HelperError("sing-box policy route options are invalid")
     if route["default_domain_resolver"] != real_dns_tag or route["final"] not in outbound_types:
@@ -158,7 +338,7 @@ def validate_singbox_policy_config(config):
             continue
         if rule == {"action": "resolve", "server": real_dns_tag}:
             continue
-        if action != "route" or not set(rule).issubset({"action", "outbound", "preferred_by"} | SINGBOX_MATCH_FIELDS):
+        if action != "route" or not set(rule).issubset({"action", "outbound", "preferred_by", "rule_set"} | SINGBOX_MATCH_FIELDS):
             raise HelperError("sing-box policy route rule is unsupported")
         outbound = rule.get("outbound")
         if outbound not in outbound_types:
@@ -167,6 +347,8 @@ def validate_singbox_policy_config(config):
             raise HelperError("sing-box policy preferred_by is invalid")
         for field in SINGBOX_MATCH_FIELDS & set(rule):
             validate_singbox_match_values(field, rule[field])
+        if "rule_set" in rule:
+            validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
     return bridge_interface
 
 
