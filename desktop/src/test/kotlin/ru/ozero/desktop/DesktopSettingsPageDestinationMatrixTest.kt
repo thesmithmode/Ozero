@@ -16,7 +16,6 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageDestinationMatrixTest {
@@ -57,6 +56,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithText("DNS для TUN").performScrollTo().performClick()
         onNodeWithText("История сессий").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
+        onNodeWithTag(DesktopSettingsNavTestTags.LANGUAGE).performScrollTo().performClick()
         onNodeWithText("Логи").performScrollTo().performClick()
         onAllNodesWithText("О приложении")[1].performScrollTo().performClick()
 
@@ -77,6 +77,7 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.Dns,
                     SettingsDestination.TrafficStats,
                     SettingsDestination.Backup,
+                    SettingsDestination.Language,
                     SettingsDestination.Logs,
                     SettingsDestination.About,
                 ),
@@ -121,9 +122,6 @@ class DesktopSettingsPageDestinationMatrixTest {
     private fun appearance(mode: DesktopAppMode) = DesktopSettingsAppearance(
         appMode = mode,
         onAppModeSelected = {},
-        colorMode = DesktopColorMode.SYSTEM,
-        colorModeSaveError = null,
-        onColorModeSelected = {},
     )
 
     private fun networkSettings(available: Boolean) = DesktopNetworkSettings(

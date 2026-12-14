@@ -52,7 +52,6 @@ import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
@@ -304,13 +303,13 @@ class OzeroDesktopAppNavigationTest {
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
                     "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
-                    "Статистика трафика", "Экспорт / Импорт", "О приложении",
+                    "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
                 // Auto-mode row is shown only in expert mode, as on Android.
                 clickDock("Настройки")
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
-                assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isNotEmpty())
-                assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isEmpty())
+                assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
+                assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isNotEmpty())
                 onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
                     .performSemanticsAction(SemanticsActions.OnClick)
                 settle()
@@ -445,24 +444,24 @@ class OzeroDesktopAppNavigationTest {
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `color theme selection persists and is restored by the app root`() {
+    fun `language selection persists and is restored by the app root`() {
         withApp {
             clickDock("Настройки")
-            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
+            clickText("Язык")
+            onAllNodesWithText("English").filterToOne(isSelectable())
                 .performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
+            onAllNodesWithText("English").filterToOne(isSelectable())
                 .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(it) }
         }
 
-        assertEquals(DesktopColorMode.LIGHT, DesktopPreferencesStore().load().colorMode)
+        assertEquals("en", DesktopPreferencesStore().load().languageTag)
 
         withApp {
             clickDock("Настройки")
-            onAllNodesWithText(DesktopColorMode.LIGHT.title).filterToOne(isSelectable())
-                .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(it) }
-            onAllNodesWithText(DesktopColorMode.DARK.title).filterToOne(isSelectable())
-                .fetchSemanticsNode().config[SemanticsProperties.Selected].let { assertTrue(!it) }
+            // The settings page itself now uses the English Android resources.
+            assertTrue(onAllNodesWithText("Connection").fetchSemanticsNodes().isNotEmpty())
+            assertTrue(onAllNodesWithText("Подключение").fetchSemanticsNodes().isEmpty())
         }
     }
 

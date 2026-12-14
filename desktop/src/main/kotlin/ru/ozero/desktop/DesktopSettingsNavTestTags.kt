@@ -7,4 +7,5 @@ internal object DesktopSettingsNavTestTags {
     const val MASQUE = "desktop-settings-nav-masque"
     const val WARP = "desktop-settings-nav-warp"
     const val OPERA = "desktop-settings-nav-opera"
+    const val LANGUAGE = "desktop-settings-nav-language"
 }

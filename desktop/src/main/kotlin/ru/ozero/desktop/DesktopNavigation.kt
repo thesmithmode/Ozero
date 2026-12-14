@@ -54,6 +54,7 @@ internal enum class SettingsDestination(val title: String) {
     Urnetwork("URnetwork"),
     Warp("WARP"),
     Singbox("Sing-box"),
+    Language("Язык"),
     Logs("Логи"),
     TrafficStats("Статистика трафика"),
     Backup("Экспорт / Импорт"),
