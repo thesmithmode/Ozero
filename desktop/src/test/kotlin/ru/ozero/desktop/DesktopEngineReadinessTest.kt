@@ -75,4 +75,29 @@ class DesktopEngineReadinessTest {
         assertEquals(null, configured.setupMessage(DesktopEngineOption.GFVPN.name))
         assertEquals(null, configured.setupMessage(DesktopEngineOption.TGWSS.name))
     }
+
+    @Test
+    fun `unavailable reason names the first blocker of the selected engines`() {
+        val none = DesktopEngineReadiness()
+        assertEquals(
+            "Не найден сетевой помощник",
+            none.unavailableReason(listOf("WARP", "SINGBOX"), "Не найден сетевой помощник"),
+        )
+        assertEquals(
+            "Импортируйте или выберите профиль Sing-box в его настройках.",
+            none.unavailableReason(listOf("WARP", "SINGBOX"), " "),
+        )
+        assertEquals(
+            "Нет доступного протокола: включите или настройте хотя бы один движок в настройках.",
+            none.unavailableReason(listOf("GFVPN", "BYEDPI"), "x"),
+        )
+        assertEquals(
+            "Нет доступного протокола: включите или настройте хотя бы один движок в настройках.",
+            none.unavailableReason(emptyList(), "x"),
+        )
+        assertEquals(
+            null,
+            DesktopEngineReadiness(operaConfigured = true).unavailableReason(listOf("WARP", "OPERA"), "x"),
+        )
+    }
 }
