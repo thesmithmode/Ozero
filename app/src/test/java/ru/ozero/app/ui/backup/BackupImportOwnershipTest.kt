@@ -74,7 +74,9 @@ class BackupImportOwnershipTest {
         assertEquals(BackupUiState.InProgress, vm.uiState.value)
         release.complete(Unit)
         advanceUntilIdle()
-        coVerify(exactly = 1) { manager.import(match { it.version == 1 && it.settings.ipv6Enabled == false }, categories) }
+        coVerify(exactly = 1) {
+            manager.import(match { it.version == 1 && it.settings.ipv6Enabled == false }, categories)
+        }
         assertEquals(BackupUiState.ImportSuccess, vm.uiState.value)
     }
 

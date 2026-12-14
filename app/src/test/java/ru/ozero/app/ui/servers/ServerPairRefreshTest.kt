@@ -35,8 +35,12 @@ class ServerPairRefreshTest {
             rows.value = rows.value.filterNot { it.id == server.id } + server
         }
         override suspend fun upsertAll(servers: List<ServerEntity>) = servers.forEach { upsert(it) }
-        override suspend fun deleteAll() { rows.value = emptyList() }
-        override suspend fun deleteById(id: String) { rows.value = rows.value.filterNot { it.id == id } }
+        override suspend fun deleteAll() {
+            rows.value = emptyList()
+        }
+        override suspend fun deleteById(id: String) {
+            rows.value = rows.value.filterNot { it.id == id }
+        }
         override suspend fun setAlive(id: String, alive: Boolean, ts: Long) {
             rows.value = rows.value.map { if (it.id == id) it.copy(isAlive = alive, lastCheckedAt = ts) else it }
         }
@@ -73,7 +77,10 @@ class ServerPairRefreshTest {
         vm.onSavePair()
         dao.setAlive("a", false, 42)
         runCurrent()
-        assertEquals(server("a").copy(role = "entry", pairId = "b", isAlive = false, lastCheckedAt = 42), dao.findById("a"))
+        assertEquals(
+            server("a").copy(role = "entry", pairId = "b", isAlive = false, lastCheckedAt = 42),
+            dao.findById("a"),
+        )
         vm.onSavePair()
         writes.clear()
         rows.value = rows.value.map { if (it.id == "b") it.copy(protocol = "other") else it }
