@@ -71,7 +71,8 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
     Dns("DNS для TUN"),
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
-    Masque("WARP 2 (MASQUE)", "masque_title"),
+    // MASQUE is the second transport of the single «WARP» entry, so its screen is titled WARP too.
+    Masque("WARP", "settings_warp_title"),
     MasterDns("MasterDNS"),
     Opera("Opera Proxy"),
     TelegramWss("Telegram WSS"),

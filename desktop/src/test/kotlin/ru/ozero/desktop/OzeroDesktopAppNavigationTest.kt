@@ -1,5 +1,8 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.settings.DesktopStrings
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -153,7 +156,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 onNode(hasText("Главная") and hasClickAction()).assertExists()
 
                 val destinations = listOf(
-                    "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN", "WARP 2 (MASQUE)",
+                    "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
                     "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
@@ -319,6 +322,45 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     }
 
     @Test
+    fun `WARP and MASQUE share one settings entry whose transport toggle moves a manual WARP choice`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = DesktopEngineOption.WARP.name))
+        withApp {
+            clickDock("Настройки")
+            assertTrue(onAllNodesWithText("WARP 2 (MASQUE)").fetchSemanticsNodes().isEmpty())
+            assertTrue(onAllNodesWithTag("desktop-settings-engine-masque").fetchSemanticsNodes().isEmpty())
+            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            clickText("WARP")
+            onNodeWithTag("warp_transport_wireguard").assertIsSelected()
+            onNodeWithTag("warp_transport_masque").performClick()
+            settle()
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            assertTrue(onAllNodesWithText("WARP 2 (MASQUE)").fetchSemanticsNodes().isNotEmpty())
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            back()
+            // The single WARP row stays selected and clicking it keeps the MASQUE transport.
+            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected().performClick()
+            settle()
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
+            clickText("WARP")
+            // The WARP entry opens on the transport the manual choice uses.
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            onNodeWithTag("warp_transport_wireguard").performClick()
+            settle()
+            assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
+        }
+        DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = null))
+        withApp {
+            clickDock("Настройки")
+            clickText("WARP")
+            onNodeWithTag("warp_transport_masque").performClick()
+            settle()
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            // Auto mode is not switched to a manual engine by browsing transports.
+            assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
+        }
+    }
+
+    @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `home engine chip switches from Auto to Sing-box and persists the selection`() {
         DesktopPreferencesStore().save(
@@ -432,7 +474,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
+            // MASQUE opens the shared WARP screen on its transport.
+            DesktopEngineOption.MASQUE.name to "WARP",
         )
 
         // The Servers dock item is a context-sensitive route: it opens the selected engine's

@@ -140,8 +140,12 @@ class DesktopAppMasqueTransportPersistenceTest {
         onAllNodesWithText("Настройки").filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.MASQUE)
-        onNodeWithTag(DesktopSettingsNavTestTags.MASQUE).assertIsDisplayed()
+        // MASQUE is the second transport of the single WARP entry.
+        scrollSettingsPageToTarget(settingsScroll, DesktopSettingsNavTestTags.WARP)
+        onNodeWithTag(DesktopSettingsNavTestTags.WARP).assertIsDisplayed()
+            .performSemanticsAction(SemanticsActions.OnClick)
+        settle()
+        onNodeWithTag("warp_transport_masque").assertIsDisplayed()
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }
