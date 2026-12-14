@@ -311,13 +311,12 @@ internal class DesktopAutoConnectCoordinator(
             if (manualEngineId != null && manualEngineId != "WARP") return NO_CONFIGURED_ENGINE
             if ("WARP" !in priority) return NO_CONFIGURED_ENGINE
             if (warpCanConnect) return NO_CONFIGURED_ENGINE
-            return "WARP сейчас недоступен: $warpUnavailableReason. " +
+            return "WARP сейчас недоступен: ${warpUnavailableReason.trimEnd('.', ' ')}. " +
                 "Установите требуемый системный компонент или устраните указанную причину."
         }
 
         const val NO_CONFIGURED_ENGINE =
-            "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
-                "либо импортируйте профиль."
+            "Нет настроенного протокола. Настройте его в настройках или импортируйте профиль."
         const val ENGINE_DID_NOT_START = "Протокол не запустился."
 
         private val NON_RETRYABLE_START_ERROR_CODES = setOf(
