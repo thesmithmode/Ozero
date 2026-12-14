@@ -9,7 +9,12 @@ import subprocess
 import sys
 
 device, source, fake_range, resolver = sys.argv[1:5]
-paths = {"ipapi.co": "/json/", "ifconfig.co": "/json"}
+paths = {
+    "ipapi.co": "/json/",
+    "ifconfig.co": "/json",
+    "www.cloudflare.com": "/cdn-cgi/trace",
+    "api.ipify.org": "/?format=json",
+}
 
 
 def finish(status, **fields):
@@ -61,8 +66,13 @@ def check_dns(index, host):
     route(resolver)
 
 
-def metadata(payload):
-    info = json.loads(payload)
+def trace(payload):
+    fields = dict(line.partition("=")[::2] for line in payload.decode("ascii").splitlines() if "=" in line)
+    return {"ip": fields["ip"], "country_code": fields.get("loc", "")}
+
+
+def metadata(payload, host):
+    info = trace(payload) if paths[host] == "/cdn-cgi/trace" else json.loads(payload)
     if not isinstance(info["ip"], str):
         return None
     address = ipaddress.ip_address(info["ip"])
@@ -95,7 +105,7 @@ def request(host, address, context):
                 if response.status != 200:
                     return None
                 body = response.read(16385)
-                return metadata(body) if len(body) <= 16384 else None
+                return metadata(body, host) if len(body) <= 16384 else None
 
 
 def probe():
@@ -104,7 +114,8 @@ def probe():
     if not context.cert_store_stats()["x509_ca"]:
         finish("unavailable")
     failed_lookups = set()
-    for host in sys.argv[5:]:
+    hosts = sys.argv[5:]
+    for host in hosts:
         if host not in paths:
             finish("unavailable")
         check_dns(owner[0], host)
@@ -132,7 +143,7 @@ def probe():
             if identity() != owner:
                 finish("route")
             finish("ok", **info)
-    finish("dns" if len(failed_lookups) > 1 else "unavailable")
+    finish("dns" if len(failed_lookups) > 1 and len(failed_lookups) == len(hosts) else "unavailable")
 
 
 try:
