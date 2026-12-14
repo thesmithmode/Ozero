@@ -321,7 +321,8 @@ class SettingsRepositoryImpl @Inject constructor(
         fun isValidDnsAddress(value: String): Boolean {
             if (value.contains(',')) return false
             if (IPV4_REGEX.matches(value)) return true
-            return value.contains(':') && IPV6_HEX_REGEX.matches(value) &&
+            return value.contains(':') &&
+                IPV6_HEX_REGEX.matches(value) &&
                 "http://[$value]/".toHttpUrlOrNull() != null
         }
 

@@ -220,7 +220,13 @@ class AutoModeLanguageAndServersScreenMatrixTest {
             clear.assertIsNotEnabled()
         }
         fun preview(exit: ServerEntity) = composeRule.onNodeWithText(
-            context.getString(R.string.servers_preview_format, first.country, first.protocol, exit.country, exit.protocol),
+            context.getString(
+                R.string.servers_preview_format,
+                first.country,
+                first.protocol,
+                exit.country,
+                exit.protocol,
+            ),
         )
         try {
             composeRule.setContent { OzeroTheme { ServersScreen(onBack = {}, viewModel = model) } }
