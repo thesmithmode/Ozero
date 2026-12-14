@@ -257,7 +257,9 @@ class BundledSingboxRuntimeCancellationTest {
                 engineFactoryOverride = { StaticSessionEngine() }
             }
             connection.use {
-                val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+                val result = it.connectWithOutcome(
+                    profile(),
+                ).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
                 assertTrue(result.cleanupComplete)
                 assertEquals(code, result.errorCode)
                 assertEquals(dependency.installHint, result.message)
@@ -301,7 +303,9 @@ class BundledSingboxRuntimeCancellationTest {
             }
             val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
             connection.use {
-                val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+                val result = it.connectWithOutcome(
+                    profile(),
+                ).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
                 assertFalse(result.cleanupComplete)
                 assertTrue(result.message.startsWith("Invalid transport"))
                 assertTrue(result.message.contains("Отключить"))
@@ -309,7 +313,10 @@ class BundledSingboxRuntimeCancellationTest {
                 assertSame(failure, it.snapshot().diagnosticFailure)
                 assertSame(cleanup, failure.suppressed.single())
                 assertEquals(DesktopVpnController.State.FAILED, it.snapshot().state)
-                assertEquals(DesktopEngineStartOutcome.Rejected, it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS))
+                assertEquals(
+                    DesktopEngineStartOutcome.Rejected,
+                    it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS),
+                )
                 assertTrue(it.stopAndClose())
                 assertEquals(DesktopVpnController.State.STOPPED, it.snapshot().state)
                 assertNull(it.snapshot().diagnosticFailure)

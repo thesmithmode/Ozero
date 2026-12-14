@@ -135,6 +135,8 @@ class LinuxHelperAuthorizationAndDnsHintTest {
     fun `free form failure text never creates a trusted local authorization hint`() {
         assertNull(linuxHelperInstallHint(IOException("pkexec status 126")))
         assertNull(linuxHelperInstallHint(LinuxHelperBrokerException("pkexec status 127", helperDidNotRun = true)))
-        assertNull(linuxHelperInstallHint(LinuxHelperBrokerException("systemd-resolved failed", errorCode = "HELPER_FAILED")))
+        assertNull(
+            linuxHelperInstallHint(LinuxHelperBrokerException("systemd-resolved failed", errorCode = "HELPER_FAILED")),
+        )
     }
 }

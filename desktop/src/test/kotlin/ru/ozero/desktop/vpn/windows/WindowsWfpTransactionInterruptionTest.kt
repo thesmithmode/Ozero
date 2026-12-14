@@ -78,9 +78,12 @@ class WindowsWfpTransactionInterruptionTest {
         faults["FwpmTransactionCommit0"] = interrupted
         WindowsEgressGuard.WfpEngine(api = api).use { engine ->
             var applied = 0
-            assertSame(interrupted, assertThrows(CancellationException::class.java) {
-                engine.transaction { applied++ }
-            })
+            assertSame(
+                interrupted,
+                assertThrows(CancellationException::class.java) {
+                    engine.transaction { applied++ }
+                }
+            )
             engine.transaction { applied++ }
             assertEquals(2, applied)
             assertEquals(1, calls.count { it == "FwpmTransactionAbort0" })

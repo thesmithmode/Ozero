@@ -177,9 +177,11 @@ class FptnPrePublicationCleanupTest {
         private val exit = CompletableFuture<Process>()
         private val events = if (errorCode != null) {
             """{"event":"ERROR","code":$errorCode}""".byteInputStream()
-        } else """
+        } else {
+            """
             {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
-        """.trimIndent().byteInputStream()
+            """.trimIndent().byteInputStream()
+        }
         override fun isAlive() = alive
         override fun getOutputStream() = control
         override fun getInputStream() = events

@@ -54,12 +54,21 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
             assertTrue(connection.snapshot().errorMessage.orEmpty().contains("системный туннель"))
 
             connection.disconnect()
-            await { !connection.snapshot().operationPending && connection.snapshot().state == DesktopVpnController.State.STOPPED }
+            await {
+                !connection.snapshot().operationPending &&
+                    connection.snapshot().state == DesktopVpnController.State.STOPPED
+            }
             assertEquals(1, engine.sessionCloseCount)
             assertEquals(1, engine.engineCloseCount)
         } finally {
             connection.stopAndClose()
-            if (originalOsName == null) System.clearProperty("os.name") else System.setProperty("os.name", originalOsName)
+            if (originalOsName ==
+                null
+            ) {
+                System.clearProperty("os.name")
+            } else {
+                System.setProperty("os.name", originalOsName)
+            }
         }
     }
 
@@ -81,7 +90,9 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
         var engineCloseCount = 0
 
         override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) { sessionCloseCount++ }
-        override fun close() { engineCloseCount++ }
+        override fun close() {
+            engineCloseCount++
+        }
     }
 
     private class RecordingController(

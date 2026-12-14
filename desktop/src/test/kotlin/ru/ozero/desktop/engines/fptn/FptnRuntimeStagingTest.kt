@@ -77,8 +77,11 @@ class FptnRuntimeStagingTest {
             }
 
             override fun getResourceAsStream(name: String): InputStream? =
-                if (name.startsWith("native/fptn/")) resources[name]?.let { "fixture:$it".byteInputStream() }
-                else super.getResourceAsStream(name)
+                if (name.startsWith("native/fptn/")) {
+                    resources[name]?.let { "fixture:$it".byteInputStream() }
+                } else {
+                    super.getResourceAsStream(name)
+                }
         }
         loader.use {
             val isolated = it.loadClass(type.name)

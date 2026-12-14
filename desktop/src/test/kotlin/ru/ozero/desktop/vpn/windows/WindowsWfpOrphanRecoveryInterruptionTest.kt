@@ -80,12 +80,15 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
         stage(routes)
         val restored = mutableListOf<WindowsEgressGuard.OwnedRoute>()
         val cancel = CancellationException("route restoration interrupted")
-        assertSame(cancel, assertThrows(CancellationException::class.java) {
-            recover { route ->
-                if (route == routes.first()) throw cancel
-                restored += route
+        assertSame(
+            cancel,
+            assertThrows(CancellationException::class.java) {
+                recover { route ->
+                    if (route == routes.first()) throw cancel
+                    restored += route
+                }
             }
-        })
+        )
         assertEquals(listOf(routes.last()), restored)
         assertEquals(listOf("FwpmEngineOpen0", "FwpmFilterGetByKey0", "FwpmFreeMemory0", "FwpmEngineClose0"), calls)
         recover { restored += it }
@@ -115,7 +118,9 @@ class WindowsWfpOrphanRecoveryInterruptionTest {
     @Test
     fun `single invalid metric rejects the entire marker before the first route callback`() {
         stage(listOf(routes.first().copy(routeMetric = -1), routes.last()))
-        assertThrows(IllegalArgumentException::class.java) { recover { throw AssertionError("Unexpected route change") } }
+        assertThrows(IllegalArgumentException::class.java) {
+            recover { throw AssertionError("Unexpected route change") }
+        }
         assertEquals(listOf("FwpmEngineOpen0", "FwpmFilterGetByKey0", "FwpmFreeMemory0", "FwpmEngineClose0"), calls)
     }
 }

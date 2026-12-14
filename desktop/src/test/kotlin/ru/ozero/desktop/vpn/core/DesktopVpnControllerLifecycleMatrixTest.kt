@@ -218,8 +218,11 @@ class DesktopVpnControllerLifecycleMatrixTest {
         assertEquals(processRetries + 1, fixture.processCloseAttempts())
         assertEquals(routeRetries + 1, events.count { it == "route-close" })
         assertTrue(controller.markVerified())
-        if (exceptional) fixture.processExit.completeExceptionally(IOException("old process"))
-        else fixture.processExit.complete(23)
+        if (exceptional) {
+            fixture.processExit.completeExceptionally(IOException("old process"))
+        } else {
+            fixture.processExit.complete(23)
+        }
         assertEquals(DesktopVpnController.State.VERIFIED, controller.state)
         assertEquals(null, controller.failure)
         assertEquals(DesktopVpnController.State.STOPPED, controller.stop())

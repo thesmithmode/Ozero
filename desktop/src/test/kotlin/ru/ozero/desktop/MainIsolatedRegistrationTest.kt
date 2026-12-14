@@ -188,7 +188,9 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         registration({ Result.success(ini) }) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сгенерировать")
-                awaitMessage("Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.")
+                awaitMessage(
+                    "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.",
+                )
                 assertEquals(1, store.load().size)
             }
         }

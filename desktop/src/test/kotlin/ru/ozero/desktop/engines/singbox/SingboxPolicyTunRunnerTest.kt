@@ -26,7 +26,12 @@ class SingboxPolicyTunRunnerTest {
                         policy, active, ipv6Enabled = ipv6, dnsServerAddress = "9.9.9.9",
                     )
                     val config = SingboxPolicyTunConfig.parse(source, active, bypassLan = bypass, ipv6Enabled = ipv6)
-                    val plan = SingboxPolicyTunRunner.policyRoutePlan(config, hosts, linux = true, consentHandover = true)
+                    val plan = SingboxPolicyTunRunner.policyRoutePlan(
+                        config,
+                        hosts,
+                        linux = true,
+                        consentHandover = true,
+                    )
                     assertEquals(listOf("9.9.9.9"), plan.dnsServers)
                     assertEquals(hosts, plan.bypassRoutes)
                     assertEquals(bypass, plan.bypassLan)

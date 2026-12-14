@@ -61,7 +61,10 @@ class SingboxPolicyTunRecoveryTest {
 
             assertEquals(if (result == Child.Stopped) "sing-box did not start." else "config rejected", failure.message)
             assertSame(if (result == Child.Stopped) null else cause, failure.failure?.cause)
-            assertEquals(listOf("stop", "release routes", "release device", "release target"), fixture.events.takeLast(4))
+            assertEquals(
+                listOf("stop", "release routes", "release device", "release target"),
+                fixture.events.takeLast(4),
+            )
             assertFalse(fixture.runner.hasPendingCleanup())
         }
     }
@@ -85,7 +88,10 @@ class SingboxPolicyTunRecoveryTest {
             assertSame(failure, fixture.start())
             assertEquals(before, fixture.events)
             assertEquals(Runner.Stopped, fixture.runner.stop())
-            assertEquals(listOf("stop") + teardown.drop(maxOf(1, teardown.indexOf(step))), fixture.events.drop(before.size))
+            assertEquals(
+                listOf("stop") + teardown.drop(maxOf(1, teardown.indexOf(step))),
+                fixture.events.drop(before.size),
+            )
             assertFalse(fixture.runner.hasPendingCleanup())
         }
     }

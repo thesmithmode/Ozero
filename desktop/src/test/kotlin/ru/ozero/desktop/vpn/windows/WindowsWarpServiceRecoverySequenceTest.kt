@@ -51,15 +51,19 @@ class WindowsWarpServiceRecoverySequenceTest {
                 assertEquals(executable, path)
                 events += "capture:$name"
                 if (name == failCapture) throw IOException("capture")
-                if (stopped) null else object : WindowsAmneziaWarpCapturedProcessHandle {
-                    override fun awaitExit(timeoutMillis: Int): Boolean {
-                        assertTrue(timeoutMillis in 0..5000)
-                        events += "wait:$name"
-                        return name != timedOut
-                    }
+                if (stopped) {
+                    null
+                } else {
+                    object : WindowsAmneziaWarpCapturedProcessHandle {
+                        override fun awaitExit(timeoutMillis: Int): Boolean {
+                            assertTrue(timeoutMillis in 0..5000)
+                            events += "wait:$name"
+                            return name != timedOut
+                        }
 
-                    override fun close() {
-                        events += "close:$name"
+                        override fun close() {
+                            events += "close:$name"
+                        }
                     }
                 }
             },
@@ -106,19 +110,23 @@ class WindowsWarpServiceRecoverySequenceTest {
             query = registered::get,
             prepareDirectory = { checkpoint("prepare") },
             capture = { name, _ ->
-                if (!running) null else object : WindowsAmneziaWarpCapturedProcessHandle {
-                    init {
-                        captured += name
-                    }
+                if (!running) {
+                    null
+                } else {
+                    object : WindowsAmneziaWarpCapturedProcessHandle {
+                        init {
+                            captured += name
+                        }
 
-                    override fun awaitExit(timeoutMillis: Int): Boolean {
-                        checkpoint("wait")
-                        return true
-                    }
+                        override fun awaitExit(timeoutMillis: Int): Boolean {
+                            checkpoint("wait")
+                            return true
+                        }
 
-                    override fun close() {
-                        closed += name
-                        throw IOException("handle cleanup")
+                        override fun close() {
+                            closed += name
+                            throw IOException("handle cleanup")
+                        }
                     }
                 }
             },

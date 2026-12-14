@@ -87,8 +87,10 @@ class WindowsWarpProviderRuntimeBoundaryTest {
     @EnabledOnOs(OS.WINDOWS)
     fun `process wait wrapper distinguishes timeout from signal and closes an owned event once`() {
         val kernel = WindowsSystemLibraries.kernel32
-        val event = checkNotNull(kernel.getFunction("CreateEventW", Function.ALT_CONVENTION)
-            .invokePointer(arrayOf(Pointer.NULL, 1, 0, Pointer.NULL)))
+        val event = checkNotNull(
+            kernel.getFunction("CreateEventW", Function.ALT_CONVENTION)
+                .invokePointer(arrayOf(Pointer.NULL, 1, 0, Pointer.NULL))
+        )
         val handle = WindowsAmneziaWarpProcessHandle(event)
         handle.use {
             assertFalse(it.awaitExit(0))
