@@ -30,16 +30,18 @@ class DesktopHomeIpInfoPresentationMatrixTest {
             }
         }
 
-        onNodeWithText("IP-адрес").assertDoesNotExist()
+        onNodeWithText("Выходной узел").assertDoesNotExist()
         metadata = DesktopConnectionIpMetadata("WARP", null)
         waitForIdle()
-        onNodeWithText("IP-адрес").assertExists()
+        onNodeWithText("Выходной узел").assertExists()
         onNodeWithText("IP не определён").assertExists()
 
         metadata = info(null)
         waitForIdle()
         onNodeWithText("203.0.113.7").assertExists()
         onNodeWithText("Austin, United States").assertDoesNotExist()
+        // Android IpCardExitNodeValue: a known IP without country still shows «Страна неизвестна».
+        onNodeWithText("Страна неизвестна").assertExists()
 
         metadata = info("US", city = "Austin", country = "United States")
         waitForIdle()
@@ -48,7 +50,7 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         metadata = info("us", city = "Austin")
         waitForIdle()
         onNodeWithText("us").assertExists()
-        onNodeWithText("Austin").assertExists()
+        onNodeWithText("Austin, Страна неизвестна").assertExists()
 
         metadata = info("U", country = "Onlyland")
         waitForIdle()
@@ -59,6 +61,7 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         waitForIdle()
         onNodeWithText("1!").assertExists()
         onNodeWithText("Onlyland").assertDoesNotExist()
+        onNodeWithText("Страна неизвестна").assertExists()
     }
 
     private fun info(
