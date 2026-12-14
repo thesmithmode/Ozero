@@ -32,9 +32,13 @@ class UrnetworkPayoutWalletSetupTest {
             wallet.onUpdate = { updates += it }
             every<Sub?> { wallet.addAccountWalletsListener(any()) } answers {
                 firstArg<AccountWalletsListener>().accountWalletsChanged()
-                if (missing) null else Sub {
-                    closes++
-                    error("observer closed")
+                if (missing) {
+                    null
+                } else {
+                    Sub {
+                        closes++
+                        error("observer closed")
+                    }
                 }
             }
             assertTrue(setup.configure(wallet, "target"))

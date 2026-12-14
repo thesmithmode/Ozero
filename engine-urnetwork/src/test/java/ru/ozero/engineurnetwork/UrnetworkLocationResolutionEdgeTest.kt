@@ -61,12 +61,16 @@ class UrnetworkLocationResolutionEdgeTest {
         val noCode = object : ConnectLocation() {
             override var countryCode: String
                 get() = error("removed")
-                set(value) { super.countryCode = value }
+                set(value) {
+                    super.countryCode = value
+                }
         }
         val noName = object : ConnectLocation() {
             override var name: String
                 get() = error("removed")
-                set(value) { super.name = value }
+                set(value) {
+                    super.name = value
+                }
         }.apply { countryCode = "fr" }
         val city = entries(null, noName, noCode, location("BE", "Toulouse"), location("FR", "Nice"))
         val region = location("Fr", "occitanie")

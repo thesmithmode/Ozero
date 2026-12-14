@@ -938,7 +938,9 @@ class RealUrnetworkSdkBridge(
                 val callback = IoLoopDoneCallback {
                     if (!ended.compareAndSet(false, true)) return@IoLoopDoneCallback
                     PersistentLoggers.info(TAG, "IoLoop done - tunnel ended")
-                    if (!deviceRef.compareAndSet(capturedDevice, null)) return@IoLoopDoneCallback closeDevice(capturedDevice)
+                    if (!deviceRef.compareAndSet(capturedDevice, null)) {
+                        return@IoLoopDoneCallback closeDevice(capturedDevice)
+                    }
                     val wasRunning = running.compareAndSet(true, false)
                     tunnelStartedRef.set(false)
                     connectIssuedRef.set(false)
