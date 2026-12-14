@@ -123,31 +123,22 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
 
     internal fun parseResponse(body: String, publicKey: String): List<GfVpnNode> {
         val trimmed = body.trim()
-        val entries: List<Pair<String, String?>>
-        var signature: String? = null
-        when {
-            trimmed.startsWith("{") -> {
-                val json = parseObject(trimmed)
-                signature = json.optString("signature").takeIf(String::isNotEmpty)
-                entries = entriesOf(json.opt("nodes") as? JSONArray ?: throw IOException("Ответ get_config без nodes"))
-            }
-            trimmed.startsWith("[") -> entries = entriesOf(
-                try {
-                    JSONArray(trimmed)
-                } catch (_: JSONException) {
-                    throw IOException("Некорректный ответ get_config")
-                },
-            )
-            else -> {
-                if (publicKey.isNotEmpty()) throw IOException("Ответ get_config не подписан")
-                return GfVpnShareLinks.parseAll(trimmed)
-            }
+        if (!trimmed.startsWith("{") && !trimmed.startsWith("[")) {
+            requireSigned(publicKey.isEmpty(), "Ответ get_config не подписан")
+            return GfVpnShareLinks.parseAll(trimmed)
+        }
+        val (entries, signature) = if (trimmed.startsWith("{")) {
+            val json = parseObject(trimmed)
+            entriesOf(nodesArray(json)) to json.optString("signature").takeIf(String::isNotEmpty)
+        } else {
+            entriesOf(parseArray(trimmed)) to null
         }
         if (publicKey.isNotEmpty()) {
             val signed = entries.joinToString("\n") { it.first }
-            if (signature == null || !verifyEd25519(publicKey, signed, signature)) {
-                throw IOException("Подпись ответа get_config не прошла проверку")
-            }
+            requireSigned(
+                signature != null && verifyEd25519(publicKey, signed, signature),
+                "Подпись ответа get_config не прошла проверку",
+            )
         }
         return entries.mapNotNull { (link, country) ->
             runCatching {
@@ -155,6 +146,19 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
                 country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
             }.getOrNull()
         }.distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES)
+    }
+
+    private fun requireSigned(condition: Boolean, message: String) {
+        if (!condition) throw IOException(message)
+    }
+
+    private fun nodesArray(json: JSONObject): JSONArray =
+        json.opt("nodes") as? JSONArray ?: throw IOException("Ответ get_config без nodes")
+
+    private fun parseArray(text: String): JSONArray = try {
+        JSONArray(text)
+    } catch (_: JSONException) {
+        throw IOException("Некорректный ответ get_config")
     }
 
     private fun parseObject(text: String): JSONObject = try {

@@ -15,14 +15,9 @@ object GfVpnShareLinks {
     const val MAX_LINK_LENGTH: Int = 8 * 1024
     const val MAX_NODES: Int = 1_024
     private const val MAX_NAME_LENGTH = 128
-    private const val RESERVED_BYTES = 3
-    private const val MAX_BYTE = 255
-    private const val MIN_MTU = 576
-    private const val MAX_MTU = 9_000
-    private val HOST = Regex("[A-Za-z0-9._-]{1,253}|[0-9A-Fa-f:.]{2,45}")
+    internal val HOST = Regex("[A-Za-z0-9._-]{1,253}|[0-9A-Fa-f:.]{2,45}")
     private val PORT_SPEC = Regex("\\d{1,5}([-,]\\d{1,5})*")
     private val UUID = Regex("[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}")
-    private val WG_KEY = Regex("[A-Za-z0-9+/]{42,43}=?")
     private val NETWORKS = setOf("tcp", "raw", "ws", "grpc", "httpupgrade", "xhttp", "splithttp", "h2", "http")
     private val SECURITIES = setOf("", "none", "tls", "reality")
     private val FLOWS = setOf("", "xtls-rprx-vision", "xtls-rprx-vision-udp443")
@@ -39,7 +34,10 @@ object GfVpnShareLinks {
             "vless" -> parseVless(UriParts.of(trimmed))
             "trojan" -> parseTrojan(UriParts.of(trimmed))
             "hy2", "hysteria2" -> parseHysteria(UriParts.of(trimmed))
-            else -> parseWireGuardLink(UriParts.of(trimmed))
+            else -> {
+                val uri = UriParts.of(trimmed)
+                GfVpnWireGuardLinks.fromLink(uri.user, uri.host, uri.port, uri.query, uri.name)
+            }
         }
     }
 
@@ -51,11 +49,11 @@ object GfVpnShareLinks {
         val body = text.trim().removePrefix("\uFEFF")
         if (body.isEmpty()) return emptyList()
         if (body.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { parseWireGuardConf(body) }.getOrNull())
+            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(body) }.getOrNull())
         }
         val decoded = if (body.contains("://")) body else decodeBase64Text(body) ?: return emptyList()
         if (decoded.contains("[Interface]", ignoreCase = true)) {
-            return listOfNotNull(runCatching { parseWireGuardConf(decoded) }.getOrNull())
+            return listOfNotNull(runCatching { GfVpnWireGuardLinks.parseConf(decoded) }.getOrNull())
         }
         return decoded.lineSequence()
             .map(String::trim)
@@ -64,33 +62,6 @@ object GfVpnShareLinks {
             .distinctBy(GfVpnNode::key)
             .take(MAX_NODES)
             .toList()
-    }
-
-    /** Parses WireGuard INI configuration ([Interface]/[Peer]) as produced by WARP generators. */
-    fun parseWireGuardConf(text: String, name: String = "WARP"): GfVpnNode {
-        var section = ""
-        val values = mutableMapOf<String, String>()
-        text.lineSequence().map(String::trim).filter { it.isNotEmpty() && !it.startsWith("#") }.forEach { line ->
-            if (line.startsWith("[") && line.endsWith("]")) {
-                section = line.substring(1, line.length - 1).trim().lowercase(Locale.ROOT)
-            } else if ('=' in line) {
-                val key = section + "." + line.substringBefore('=').trim().lowercase(Locale.ROOT)
-                values.putIfAbsent(key, line.substringAfter('=').trim())
-            }
-        }
-        val endpoint =
-            values["peer.endpoint"] ?: throw IllegalArgumentException("В конфигурации WireGuard нет Endpoint")
-        val (host, port) = splitHostPort(endpoint)
-        return wireGuardNode(
-            name = name,
-            host = host,
-            port = port,
-            privateKey = values["interface.privatekey"].orEmpty(),
-            publicKey = values["peer.publickey"].orEmpty(),
-            addresses = values["interface.address"].orEmpty(),
-            reserved = values["peer.reserved"] ?: values["interface.reserved"],
-            mtu = values["interface.mtu"],
-        )
     }
 
     private fun parseVless(uri: UriParts): GfVpnNode {
@@ -214,96 +185,6 @@ object GfVpnShareLinks {
         )
     }
 
-    private fun parseWireGuardLink(uri: UriParts): GfVpnNode {
-        val q = uri.query
-        return wireGuardNode(
-            name = uri.name.ifEmpty { "WARP" },
-            host = uri.host,
-            port = uri.port,
-            privateKey = uri.user.ifEmpty { q["privatekey"] ?: q["pk"] ?: q["private_key"].orEmpty() },
-            publicKey = q["publickey"] ?: q["peer_pk"] ?: q["publicKey"] ?: q["peer_public_key"].orEmpty(),
-            addresses = q["address"] ?: q["local_address"] ?: q["ip"].orEmpty(),
-            reserved = q["reserved"],
-            mtu = q["mtu"],
-        )
-    }
-
-    private fun wireGuardNode(
-        name: String,
-        host: String,
-        port: Int,
-        privateKey: String,
-        publicKey: String,
-        addresses: String,
-        reserved: String?,
-        mtu: String?,
-    ): GfVpnNode {
-        require(WG_KEY.matches(privateKey)) { "Некорректный приватный ключ WireGuard" }
-        require(WG_KEY.matches(publicKey)) { "Некорректный публичный ключ пира WireGuard" }
-        val local = splitList(addresses).map {
-            if ('/' in it) {
-                it
-            } else if (':' in it) {
-                "$it/128"
-            } else {
-                "$it/32"
-            }
-        }
-        require(local.isNotEmpty() && local.all(::isCidr)) { "Не указаны адреса интерфейса WireGuard" }
-        val mtuValue = mtu?.trim()?.takeIf(String::isNotEmpty)?.toIntOrNull() ?: 0
-        require(mtuValue == 0 || mtuValue in MIN_MTU..MAX_MTU) { "Некорректный MTU WireGuard" }
-        return GfVpnNode(
-            protocol = GfVpnProtocol.WIREGUARD,
-            name = cleanName(name),
-            host = host,
-            port = port,
-            secret = privateKey,
-            publicKey = publicKey,
-            localAddresses = local,
-            reserved = parseReserved(reserved),
-            mtu = mtuValue,
-        )
-    }
-
-    internal fun parseReserved(value: String?): List<Int> {
-        val raw = value?.trim().orEmpty()
-        if (raw.isEmpty()) return emptyList()
-        val parts = raw.split(',').map(String::trim)
-        val numbers = parts.map(String::toIntOrNull)
-        if (parts.size == RESERVED_BYTES && numbers.all { it != null && it in 0..MAX_BYTE }) {
-            return numbers.filterNotNull()
-        }
-        val bytes = runCatching { Base64.getDecoder().decode(raw) }.getOrNull()
-        require(bytes != null && bytes.size == RESERVED_BYTES) { "Некорректное поле reserved WireGuard" }
-        return bytes.map { it.toInt() and MAX_BYTE }
-    }
-
-    private fun isCidr(value: String): Boolean {
-        val address = value.substringBefore('/')
-        val prefix = value.substringAfter('/').toIntOrNull() ?: return false
-        val v6 = ':' in address
-        return HOST.matches(address) &&
-            prefix in 0..(if (v6) 128 else 32) &&
-            (v6 || address.split('.').let { o -> o.size == 4 && o.all { (it.toIntOrNull() ?: -1) in 0..MAX_BYTE } })
-    }
-
-    private fun splitHostPort(value: String): Pair<String, Int> {
-        val trimmed = value.trim()
-        val host: String
-        val portText: String
-        if (trimmed.startsWith("[")) {
-            host = trimmed.substring(1).substringBefore(']')
-            portText = trimmed.substringAfter("]:", "")
-        } else {
-            host = trimmed.substringBeforeLast(':')
-            portText = trimmed.substringAfterLast(':', "")
-        }
-        require(HOST.matches(host)) { "Некорректный адрес сервера" }
-        val port = portText.toIntOrNull() ?: throw IllegalArgumentException("Некорректный порт")
-        require(port in 1..GfVpnNode.MAX_PORT) { "Некорректный порт" }
-        return host to port
-    }
-
     private fun normalizeNetwork(network: String): String = when (network) {
         "raw" -> "tcp"
         "splithttp" -> "xhttp"
@@ -311,7 +192,7 @@ object GfVpnShareLinks {
         else -> network
     }
 
-    private fun splitList(value: String?): List<String> =
+    internal fun splitList(value: String?): List<String> =
         value.orEmpty().split(',').map(String::trim).filter(String::isNotEmpty)
 
     private fun isTrue(value: String?): Boolean = value?.lowercase(Locale.ROOT) in setOf("1", "true", "yes")
