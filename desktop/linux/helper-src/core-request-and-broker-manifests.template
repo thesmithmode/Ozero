@@ -1,0 +1,420 @@
+def read_request():
+    raw = read_request_line()
+    value = parse_json_bytes(raw, MAX_PLAN_BYTES)
+    if not isinstance(value, dict):
+        raise HelperError("JSON request must be an object")
+    mode = value.get("mode")
+    if mode == "routes":
+        read_trailing_input()
+        return validate_routes_request(value)
+    if mode == "hev":
+        return parse_hev_request(value)
+    if mode == "warp":
+        return validate_warp_request(value)
+    if mode == "byedpi":
+        return parse_bydpi_request(value)
+    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
+        return value
+    raise HelperError("Request mode is unsupported")
+
+
+@@OZERO_HELPER_WARP_VALIDATION@@
+def is_json_route_table_query(arguments):
+    return (
+        len(arguments) == 6
+        and arguments[0] == "-j"
+        and arguments[1] in MISSING_JSON_ROUTE_TABLE_STDERR
+        and arguments[2:5] == ["route", "show", "table"]
+        and re.fullmatch(r"(?:0|[1-9][0-9]{0,9})", arguments[5]) is not None
+    )
+
+
+def run_ip(arguments, allow_missing=False):
+    try:
+        result = subprocess.run(
+            [IP_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        raise MissingHelperDependency("iproute2 is unavailable") from None
+    except (OSError, subprocess.TimeoutExpired):
+        raise HelperError("A network operation failed") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("A network operation returned excessive output")
+    if result.returncode == 0:
+        return result.stdout
+    if (
+        allow_missing
+        and is_json_route_table_query(arguments)
+        and result.returncode == 2
+        and result.stdout in MISSING_JSON_ROUTE_TABLE_STDOUT
+        and result.stderr == MISSING_JSON_ROUTE_TABLE_STDERR[arguments[1]]
+    ):
+        return b"[]"
+    detail = result.stderr.decode("utf-8", "replace")
+    if re.fullmatch(r'Object "[A-Za-z0-9_-]{1,32}" is unknown, try "ip help"\.\s*', detail):
+        raise UnsupportedHelperToolError("The installed iproute2 does not support a required operation")
+    if (
+        allow_missing
+        and not is_json_route_table_query(arguments)
+        and any(marker in detail for marker in MISSING_NETWORK_ERRORS)
+    ):
+        return result.stdout
+    raise HelperError("A network operation failed")
+
+
+def query_ip_json(arguments, allow_missing=False):
+    output = run_ip(["-j", *arguments], allow_missing=allow_missing)
+    try:
+        return json.loads(output.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        command = repr([IP_PATH, "-j", *arguments])
+        raise HelperError(
+            "The network state could not be inspected "
+            f"(invalid JSON from {command}; stdout_bytes={len(output)})"
+        ) from None
+
+
+def lan_bypass_networks(tunnel_routes):
+    result = []
+    for family in (4, 6):
+        routes = [
+            ipaddress.ip_network(route)
+            for route in tunnel_routes
+            if ipaddress.ip_network(route).version == family
+        ]
+        if not routes:
+            if family == 6 and any(ipaddress.ip_network(route).version == 4 for route in tunnel_routes):
+                result.extend(("fc00::/7", "fe80::/10"))
+            continue
+        address_size = 32 if family == 4 else 128
+        address_type = ipaddress.IPv4Address if family == 4 else ipaddress.IPv6Address
+        cursor = 0
+        for route in sorted(routes, key=lambda item: int(item.network_address)):
+            start = int(route.network_address)
+            end = int(route.broadcast_address) + 1
+            if start > cursor:
+                result.extend(
+                    str(network)
+                    for network in ipaddress.summarize_address_range(
+                        address_type(cursor), address_type(start - 1)
+                    )
+                )
+            cursor = max(cursor, end)
+        address_space = 1 << address_size
+        if cursor < address_space:
+            result.extend(
+                str(network)
+                for network in ipaddress.summarize_address_range(
+                    address_type(cursor), address_type(address_space - 1)
+                )
+            )
+    return result
+
+
+def lease_files():
+    try:
+        names = os.listdir(STATE_DIRECTORY)
+    except OSError:
+        raise HelperError("The route lease state is unavailable") from None
+    result = []
+    for name in names:
+        if re.fullmatch(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.json", name):
+            result.append(name[:-5])
+    return result
+
+
+def read_state(lease_id):
+    path = state_path(lease_id)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise HelperError("The route lease state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+            or info.st_size > MAX_STATE_BYTES
+        ):
+            raise HelperError("The route lease state is not trusted")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            data = stream.read(MAX_STATE_BYTES + 1)
+    finally:
+        os.close(descriptor)
+    value = parse_json_bytes(data, MAX_STATE_BYTES)
+    return validate_state(value, lease_id)
+
+
+def broker_manifest_path(pid):
+    if type(pid) is not int or pid <= 1:
+        raise HelperError("The helper session identity is invalid")
+    return STATE_DIRECTORY + "/" + BROKER_MANIFEST_PREFIX + str(pid) + ".json"
+
+
+def write_broker_manifest(pid, uid, start_ticks, lease_ids):
+    state = {
+        "version": STATE_VERSION,
+        "pid": pid,
+        "uid": uid,
+        "startTicks": start_ticks,
+        "leaseIds": list(lease_ids),
+    }
+    data = serialize_json(state)
+    temporary_path = STATE_DIRECTORY + "/.broker-" + secrets.token_hex(12)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(temporary_path, flags, 0o600)
+    except OSError:
+        raise HelperError("The helper session state could not be written") from None
+    try:
+        write_all(descriptor, data)
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+    try:
+        os.replace(temporary_path, broker_manifest_path(pid))
+        fsync_state_directory()
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(temporary_path)
+        raise HelperError("The helper session state could not be written") from None
+
+
+def read_broker_manifest(pid):
+    path = broker_manifest_path(pid)
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(path, flags)
+    except FileNotFoundError:
+        return None
+    except OSError:
+        raise HelperError("The helper session state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if not stat.S_ISREG(info.st_mode) or info.st_uid != 0 or stat.S_IMODE(info.st_mode) != 0o600 or info.st_size > MAX_STATE_BYTES:
+            raise HelperError("The helper session state is not trusted")
+        with os.fdopen(descriptor, "rb", closefd=False) as stream:
+            value = parse_json_bytes(stream.read(MAX_STATE_BYTES + 1), MAX_STATE_BYTES)
+    finally:
+        os.close(descriptor)
+    if not isinstance(value, dict) or set(value) != {"version", "pid", "uid", "startTicks", "leaseIds"}:
+        raise HelperError("The helper session state is invalid")
+    if (
+        type(value["version"]) is not int or value["version"] != STATE_VERSION
+        or type(value["pid"]) is not int or value["pid"] != pid
+        or type(value["uid"]) is not int or value["uid"] <= 0
+        or type(value["startTicks"]) is not int or value["startTicks"] < 0
+        or not isinstance(value["leaseIds"], list) or len(value["leaseIds"]) > MAX_SESSION_LEASES
+    ):
+        raise HelperError("The helper session state is invalid")
+    lease_ids = [validate_uuid(lease_id) for lease_id in value["leaseIds"]]
+    if len(set(lease_ids)) != len(lease_ids):
+        raise HelperError("The helper session state is invalid")
+    return {**value, "leaseIds": lease_ids}
+
+
+def read_broker_manifests():
+    ensure_state_directory()
+    try:
+        names = os.listdir(STATE_DIRECTORY)
+    except OSError:
+        raise HelperError("The helper session state is unavailable") from None
+    manifests = []
+    for name in sorted(names):
+        match = re.fullmatch(r"broker-([1-9][0-9]{0,9})\.json", name)
+        if match is None:
+            continue
+        manifest = read_broker_manifest(int(match.group(1)))
+        if manifest is not None:
+            manifests.append(manifest)
+    return manifests
+
+
+def recover_orphaned_broker_manifests():
+    for manifest in read_broker_manifests():
+        pid = manifest["pid"]
+        if proc_start_ticks(pid) == manifest["startTicks"]:
+            continue
+        for lease_id in reversed(manifest["leaseIds"]):
+            stop_owned_lease(lease_id, manifest["uid"])
+        with contextlib.suppress(FileNotFoundError):
+            os.unlink(broker_manifest_path(pid))
+        fsync_state_directory()
+
+
+def package_shutdown_in_progress():
+    flags = os.O_RDONLY | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(PACKAGE_SHUTDOWN_MARKER_PATH, flags)
+    except FileNotFoundError:
+        return False
+    except OSError:
+        raise HelperError("The package maintenance state is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+            or info.st_size != len(b"shutdown\n")
+        ):
+            raise HelperError("The package maintenance state is not trusted")
+        if os.read(descriptor, 32) != b"shutdown\n":
+            raise HelperError("The package maintenance state is invalid")
+        return True
+    finally:
+        os.close(descriptor)
+
+
+def write_package_shutdown_marker():
+    ensure_state_directory()
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(PACKAGE_SHUTDOWN_MARKER_PATH, flags, 0o600)
+    except FileExistsError:
+        if package_shutdown_in_progress():
+            return
+        raise HelperError("The package maintenance state is invalid") from None
+    except OSError:
+        raise HelperError("The package maintenance state could not be written") from None
+    try:
+        write_all(descriptor, b"shutdown\n")
+        os.fsync(descriptor)
+    except OSError:
+        with contextlib.suppress(OSError):
+            os.unlink(PACKAGE_SHUTDOWN_MARKER_PATH)
+        raise HelperError("The package maintenance state could not be written") from None
+    finally:
+        os.close(descriptor)
+    fsync_state_directory()
+
+
+def remove_package_shutdown_marker():
+    if not package_shutdown_in_progress():
+        return
+    try:
+        os.unlink(PACKAGE_SHUTDOWN_MARKER_PATH)
+        fsync_state_directory()
+    except OSError:
+        raise HelperError("The package maintenance state could not be removed") from None
+
+
+def send_broker_sigterm(pid, start_ticks):
+    if proc_start_ticks(pid) != start_ticks:
+        return None
+    if not hasattr(os, "pidfd_open") or not hasattr(signal, "pidfd_send_signal"):
+        raise HelperError("Safe helper shutdown is unavailable on this Linux kernel")
+    try:
+        descriptor = os.pidfd_open(pid, 0)
+    except ProcessLookupError:
+        return None
+    except OSError:
+        raise HelperError("A VPN helper process could not be inspected") from None
+    try:
+        if proc_start_ticks(pid) != start_ticks:
+            os.close(descriptor)
+            return None
+        signal.pidfd_send_signal(descriptor, signal.SIGTERM, None, 0)
+    except ProcessLookupError:
+        os.close(descriptor)
+        return None
+    except OSError:
+        os.close(descriptor)
+        raise HelperError("A VPN helper process could not be stopped") from None
+    return descriptor
+
+
+def wait_for_broker_exit(descriptor, timeout_seconds):
+    poller = select.poll()
+    poller.register(descriptor, select.POLLIN | select.POLLHUP | select.POLLERR)
+    return bool(poller.poll(max(1, int(timeout_seconds * 1000))))
+
+
+def close_process_handle(descriptor):
+    with contextlib.suppress(OSError):
+        os.close(descriptor)
+
+
+def recover_remaining_lease_state():
+    while True:
+        pending = set(lease_files())
+        if not pending:
+            return
+        for lease_id in sorted(pending, reverse=True):
+            state = read_state(lease_id)
+            if state is None:
+                continue
+            try:
+                stop_owned_lease(lease_id, state["uid"])
+            except HelperError:
+                continue
+        if set(lease_files()) == pending:
+            raise HelperError("A VPN network lease could not be fully removed")
+
+
+def recover_unowned_lease_state():
+    """Remove leases a crashed broker never recorded in its manifest.
+
+    A crash between writing a lease and updating the broker manifest left the lease in
+    /run/ozero-vpn with no owner, and every later connect failed as "already active"
+    until reboot. Only runs when no other broker is alive, so a lease that another
+    session is still starting is never touched.
+    """
+    for manifest in read_broker_manifests():
+        if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+            return False
+    if not lease_files():
+        return False
+    recover_remaining_lease_state()
+    return True
+
+
+def shutdown_package_sessions():
+    ensure_state_directory()
+    with lease_lock():
+        write_package_shutdown_marker()
+    deadline = time.monotonic() + MAX_PACKAGE_SHUTDOWN_SECONDS
+    process_handles = []
+    try:
+        for manifest in read_broker_manifests():
+            descriptor = send_broker_sigterm(manifest["pid"], manifest["startTicks"])
+            if descriptor is not None:
+                process_handles.append(descriptor)
+        for descriptor in process_handles:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or not wait_for_broker_exit(descriptor, remaining):
+                raise HelperError("A VPN helper did not finish network cleanup")
+        for manifest in read_broker_manifests():
+            if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+                raise HelperError("A VPN helper remained active during package maintenance")
+        recover_orphaned_broker_manifests()
+        recover_remaining_lease_state()
+    finally:
+        for descriptor in process_handles:
+            close_process_handle(descriptor)
+
+
+def resume_package_sessions():
+    if not package_shutdown_in_progress():
+        return
+    for manifest in read_broker_manifests():
+        if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+            raise HelperError("A VPN helper is active during package recovery")
+    recover_orphaned_broker_manifests()
+    recover_remaining_lease_state()
+    with lease_lock():
+        remove_package_shutdown_marker()

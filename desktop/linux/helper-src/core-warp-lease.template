@@ -1,0 +1,304 @@
+def apply_warp_routes(state, plan, cancel_event=None):
+    for operation in planned_route_operations(plan):
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP route setup was interrupted")
+        state["applied"].append(operation)
+        write_state(state)
+        add_route_operation(operation, plan)
+
+
+def rollback_warp_routes(state):
+    state["phase"] = "stopping"
+    write_state(state)
+    while state["applied"]:
+        operation = state["applied"][-1]
+        remove_route_operation(operation, state["plan"])
+        state["applied"].pop()
+        write_state(state)
+
+
+def remove_awg_socket(interface_name):
+    directory = ensure_awg_uapi_directory()
+    path = os.path.join(directory, interface_name + ".sock")
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise HelperError("The AmneziaWG UAPI socket is unavailable") from None
+    if not stat.S_ISSOCK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o033:
+        raise HelperError("The AmneziaWG UAPI socket is not trusted")
+    try:
+        os.unlink(path)
+    except OSError:
+        raise HelperError("The AmneziaWG UAPI socket could not be removed") from None
+
+
+def cleanup_warp_state(state):
+    state["phase"] = "stopping"
+    write_state(state)
+    # Stop the tunnel while its policy routes still point at the TUN interface. Removing
+    # those routes first would let live WireGuard traffic fall back to the physical route.
+    terminate_owned_process(state)
+    rollback_warp_routes(state)
+    if state["dnsApplied"]:
+        if os.path.exists("/sys/class/net/" + state["interfaceName"]):
+            revert_warp_dns(state["interfaceName"])
+        else:
+            # The nftables redirect outlives the interface after a crash; drop it explicitly.
+            remove_nft_dns_redirect()
+        state["dnsApplied"] = False
+        write_state(state)
+    remove_awg_socket(state["interfaceName"])
+    restore_managed_vpns(state)
+    remove_state(state["uuid"])
+
+
+def create_warp_tun(interface_name):
+    validate_tun_device_access(0, 0)
+    try:
+        descriptor = os.open("/dev/net/tun", os.O_RDWR | os.O_CLOEXEC)
+    except OSError:
+        raise TunUnavailableError("The Linux TUN device could not be opened") from None
+    try:
+        request = bytearray(struct.pack("16sH22x", interface_name.encode("ascii"), IFF_TUN | IFF_NO_PI))
+        fcntl.ioctl(descriptor, TUNSETIFF, request, True)
+        attached = bytes(request[:16]).split(b"\0", 1)[0].decode("ascii", "strict")
+        if attached != interface_name:
+            try:
+                os.close(descriptor)
+            except OSError:
+                pass
+            raise HelperError("Linux created an unexpected tunnel interface")
+        return descriptor
+    except (OSError, UnicodeDecodeError, struct.error):
+        os.close(descriptor)
+        raise TunUnavailableError("The Linux TUN interface could not be created") from None
+
+
+def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
+    environment = dict(SAFE_ENVIRONMENT)
+    environment["WG_TUN_FD"] = str(tun_descriptor)
+    environment["WG_UAPI_FD"] = str(uapi_listener.fileno())
+    try:
+        process = launch_parent_bound_process(
+            [
+                SETPRIV_PATH,
+                "--reuid=" + str(uid),
+                "--regid=" + str(gid),
+                "--clear-groups",
+                "--bounding-set=-all,+net_admin",
+                "--inh-caps=-all,+net_admin",
+                "--ambient-caps=-all,+net_admin",
+                "--no-new-privs",
+                "--pdeathsig=TERM",
+                "--",
+                AWG_GO_PATH,
+                "-f",
+                interface_name,
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            close_fds=True,
+            pass_fds=(tun_descriptor, uapi_listener.fileno()),
+            env=environment,
+            shell=False,
+            start_new_session=True,
+            cwd="/",
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The pinned AmneziaWG runtime could not be started") from None
+    attach_engine_log(process, "amneziawg")
+    start_ticks = proc_start_ticks(process.pid)
+    if start_ticks is None:
+        terminate_started_process(process)
+        raise HelperError("The AmneziaWG process could not be tracked")
+    return process, start_ticks
+
+
+def configure_awg(interface_name, runtime_profile, process):
+    deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
+    last_error = ""
+    while time.monotonic() < deadline:
+        if STOP_REQUESTED:
+            raise HelperError("AmneziaWG startup was interrupted")
+        if process.poll() is not None:
+            detail = engine_log_detail(process)
+            raise HelperError("The AmneziaWG process exited during startup" + (": " + detail if detail else ""))
+        try:
+            result = subprocess.run(
+                [AWG_PATH, "setconf", interface_name, "/dev/stdin"],
+                input=runtime_profile.encode("utf-8"),
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                env=SAFE_ENVIRONMENT,
+                shell=False,
+            )
+        except (OSError, subprocess.TimeoutExpired):
+            result = None
+        if result is not None and result.returncode == 0:
+            return
+        if result is not None and isinstance(getattr(result, "stderr", None), bytes):
+            last_error = " ".join(result.stderr[:512].decode("utf-8", "replace").split())[:160]
+        time.sleep(0.1)
+    raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
+
+
+def has_warp_peer_handshake(interface_name):
+    try:
+        result = subprocess.run(
+            [AWG_PATH, "show", interface_name, "latest-handshakes"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=AWG_QUERY_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    if (
+        result.returncode != 0
+        or len(result.stdout) > MAX_PROC_OUTPUT_BYTES
+        or len(result.stderr) > MAX_PROC_OUTPUT_BYTES
+    ):
+        return False
+    for line in result.stdout.decode("utf-8", "replace").splitlines():
+        fields = line.split()
+        if len(fields) != 2:
+            continue
+        try:
+            peer_key = base64.b64decode(fields[0], validate=True)
+            handshake_timestamp = int(fields[1])
+        except (binascii.Error, ValueError):
+            continue
+        if len(peer_key) == 32 and handshake_timestamp > 0:
+            return True
+    return False
+
+
+def verify_warp_handshake(interface_name, process, cancel_event=None):
+    deadline = time.monotonic() + AWG_HANDSHAKE_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP handshake verification was interrupted")
+        if process.poll() is not None:
+            raise HelperError("The AmneziaWG process exited before peer handshake")
+        if has_warp_peer_handshake(interface_name):
+            return
+        time.sleep(0.5)
+    raise HelperError("The WARP peer did not complete a handshake")
+
+
+def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
+    def check_cancelled():
+        if STOP_REQUESTED or (cancel_event is not None and cancel_event.is_set()):
+            raise HelperError("WARP startup was cancelled")
+
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A WARP lease with this ID already exists")
+    for active_id in lease_files():
+        existing = read_state(active_id)
+        if existing is not None:
+            raise HelperError("Another Ozero tunnel session is already active")
+    interface_name = request["interfaceName"]
+    if os.path.lexists("/sys/class/net/" + interface_name):
+        raise HelperError("The requested WARP interface already exists")
+    ensure_awg_uapi_directory()
+    socket_path = os.path.join(AWG_UAPI_DIRECTORY, interface_name + ".sock")
+    if os.path.lexists(socket_path):
+        raise HelperError("The requested AmneziaWG UAPI socket already exists")
+    plan = request["plan"]
+    ensure_no_route_lease()
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "warp",
+        "phase": "starting",
+        "interfaceName": interface_name,
+        "socketName": interface_name + ".sock",
+        "pid": None,
+        "startTicks": None,
+        "plan": plan,
+        "dnsServers": request["dnsServers"],
+        "dnsApplied": False,
+        "applied": [],
+        "handoffConnections": [],
+    }
+    write_state(state, create=True)
+    process = None
+    tun_descriptor = None
+    listener = None
+    try:
+        check_cancelled()
+        tun_descriptor = create_warp_tun(interface_name)
+        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        listener.bind(socket_path)
+        # AmneziaWG runs as the caller and must inotify-watch its UAPI socket, which needs
+        # read permission. Connecting needs write permission, which stays root-only.
+        os.chmod(socket_path, 0o644)
+        listener.listen(8)
+        os.set_inheritable(tun_descriptor, True)
+        process, start_ticks = start_warp_process(uid, gid, interface_name, tun_descriptor, listener)
+        # Cleanup needs both identifiers even when Stop raced process creation.
+        state["pid"] = process.pid
+        state["startTicks"] = start_ticks
+        write_state(state)
+        check_cancelled()
+        os.close(tun_descriptor)
+        tun_descriptor = None
+        listener.close()
+        listener = None
+        if not wait_for_warp_process_privileges(process, start_ticks, uid, gid, cancel_event):
+            raise HelperError("AmneziaWG startup could not be verified")
+
+        configure_awg(interface_name, request["profile"], process)
+        run_ip(["link", "set", "dev", interface_name, "mtu", str(plan["mtu"])])
+        for address in plan["addresses"]:
+            run_ip(["address", "add", address, "dev", interface_name])
+        run_ip(["link", "set", "dev", interface_name, "up"])
+        check_cancelled()
+        if not active_interface(interface_name):
+            raise HelperError("The AmneziaWG tunnel interface did not become ready")
+        def record_handoff(connection):
+            check_cancelled()
+            state["handoffConnections"].append(connection)
+            state["handoffConnections"] = validate_handoff_connections(state["handoffConnections"])
+            write_state(state)
+
+        validate_route_network_state(
+            interface_name,
+            allow_managed_vpn_handover=request.get("consentHandover", False),
+            on_handoff=record_handoff,
+        )
+
+        check_cancelled()
+        apply_warp_routes(state, plan, cancel_event)
+        check_cancelled()
+
+        if not plan["egressOnly"]:
+            state["dnsApplied"] = True
+            write_state(state)
+            apply_warp_dns(interface_name, state["dnsServers"])
+        verify_warp_handshake(interface_name, process, cancel_event)
+        check_cancelled()
+        state["phase"] = "active"
+        write_state(state)
+        return process, start_ticks
+    except (HelperError, OSError, subprocess.SubprocessError, ValueError) as startup_failure:
+        if listener is not None:
+            listener.close()
+        if tun_descriptor is not None:
+            os.close(tun_descriptor)
+        try:
+            cleanup_warp_state(state)
+        except HelperError as cleanup_failure:
+            raise WarpStartupCleanupError(startup_failure, cleanup_failure) from None
+        raise

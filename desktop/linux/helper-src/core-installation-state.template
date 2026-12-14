@@ -1,0 +1,333 @@
+def read_request_line():
+    descriptor = sys.stdin.fileno()
+    data = bytearray()
+    while len(data) <= MAX_PLAN_BYTES:
+        try:
+            chunk = os.read(descriptor, 1)
+        except OSError:
+            raise HelperError("JSON input could not be read") from None
+        if not chunk:
+            break
+        if chunk == b"\n":
+            return bytes(data)
+        data.extend(chunk)
+    if len(data) > MAX_PLAN_BYTES:
+        raise HelperError("JSON input is too large")
+    if not data:
+        raise HelperError("JSON input is empty")
+    raise HelperError("JSON input must end with a newline")
+
+
+def read_trailing_input():
+    descriptor = sys.stdin.fileno()
+    remainder = bytearray()
+    while True:
+        try:
+            chunk = os.read(descriptor, 4096)
+        except OSError:
+            raise HelperError("JSON input could not be read") from None
+        if not chunk:
+            break
+        remainder.extend(chunk)
+        if len(remainder) > MAX_PLAN_BYTES:
+            raise HelperError("JSON input is too large")
+    if bytes(remainder).strip():
+        raise HelperError("JSON input contains trailing data")
+
+
+def validate_uuid(value):
+    if not isinstance(value, str) or re.fullmatch(
+        r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
+        value,
+    ) is None:
+        raise HelperError("Lease ID is invalid")
+    try:
+        if str(uuid.UUID(value)) != value:
+            raise HelperError("Lease ID is invalid")
+    except ValueError:
+        raise HelperError("Lease ID is invalid") from None
+    return value
+
+
+def validate_caller_identity():
+    if os.geteuid() != 0:
+        raise HelperError("The network helper must run through pkexec")
+    raw_uid = os.environ.get("PKEXEC_UID", "")
+    if re.fullmatch(r"[1-9][0-9]{0,9}", raw_uid) is None:
+        raise HelperError("The pkexec caller is invalid")
+    uid = int(raw_uid)
+    if uid > 0xFFFFFFFF:
+        raise HelperError("The pkexec caller is invalid")
+    try:
+        account = pwd.getpwuid(uid)
+    except KeyError:
+        raise HelperError("The pkexec caller is invalid") from None
+    if (
+        account.pw_uid != uid
+        or type(account.pw_gid) is not int
+        or account.pw_gid < 0
+        or account.pw_gid > 0xFFFFFFFF
+    ):
+        raise HelperError("The pkexec caller is invalid")
+    return uid, account.pw_gid
+
+
+def validate_tgwss_underlay_request(value, uid):
+    if not isinstance(value, dict):
+        raise HelperError("TGWSS underlay request schema is invalid")
+    mode = value.get("mode")
+    expected = {"version", "mode", "ownerUid", "socketMark"}
+    if mode == "tgwss-warp-egress":
+        expected.update({"parentLeaseId", "interfaceName"})
+    if set(value) != expected:
+        raise HelperError("TGWSS underlay request schema is invalid")
+    expected_mark = {
+        "tgwss-underlay": FWMARK,
+        "tgwss-warp-egress": TGWSS_FWMARK,
+    }.get(mode)
+    if (
+        type(value["version"]) is not int
+        or value["version"] != PLAN_VERSION
+        or expected_mark is None
+        or type(value["ownerUid"]) is not int
+        or value["ownerUid"] != uid
+        or type(value["socketMark"]) is not int
+        or value["socketMark"] != expected_mark
+    ):
+        raise HelperError("TGWSS underlay request owner or socket mark is invalid")
+    result = {
+        "version": PLAN_VERSION,
+        "mode": mode,
+        "ownerUid": uid,
+        "socketMark": expected_mark,
+    }
+    if mode == "tgwss-warp-egress":
+        result["parentLeaseId"] = validate_uuid(value["parentLeaseId"])
+        result["interfaceName"] = validate_interface_name(value["interfaceName"])
+    return result
+
+
+def validate_root_directory(path, exact_mode=None):
+    try:
+        info = os.lstat(path)
+    except OSError:
+        raise HelperError("A required system directory is unavailable") from None
+    if (
+        not stat.S_ISDIR(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & 0o022
+        or (exact_mode is not None and stat.S_IMODE(info.st_mode) != exact_mode)
+    ):
+        raise HelperError("A required system directory is not trusted")
+
+
+def validate_sbin_directory():
+    try:
+        info = os.lstat("/usr/sbin")
+    except OSError:
+        raise HelperError("A required system directory is unavailable") from None
+    if stat.S_ISDIR(info.st_mode):
+        validate_root_directory("/usr/sbin")
+        return
+    if (
+        not stat.S_ISLNK(info.st_mode)
+        or info.st_uid != 0
+        or os.path.realpath("/usr/sbin") != "/usr/bin"
+    ):
+        raise HelperError("A required system directory is not trusted")
+    validate_root_directory("/usr/bin")
+
+
+def validate_no_file_capabilities(path):
+    try:
+        capabilities = os.getxattr(path, "security.capability", follow_symlinks=False)
+    except OSError as failure:
+        if failure.errno == errno.ENODATA:
+            return
+        raise HelperError("A required executable's capabilities could not be checked") from None
+    if capabilities:
+        raise HelperError("A required executable has unexpected file capabilities")
+
+
+def validate_installed_file(path, executable=False):
+    try:
+        info = os.lstat(path)
+        resolved = os.path.realpath(path)
+        target = os.stat(resolved)
+    except OSError:
+        raise HelperError("A required system component is unavailable") from None
+    if (
+        not stat.S_ISREG(info.st_mode)
+        or info.st_uid != 0
+        or info.st_mode & (0o022 | stat.S_ISUID | stat.S_ISGID)
+        or (executable and not info.st_mode & 0o111)
+        or not stat.S_ISREG(target.st_mode)
+        or target.st_uid != 0
+        or target.st_mode & 0o022
+        or (executable and not target.st_mode & 0o111)
+    ):
+        raise HelperError("A required system component is not trusted")
+
+
+def validate_installed_executable(path):
+    try:
+        info = os.lstat(path)
+    except FileNotFoundError:
+        if path == RESOLVECTL_PATH:
+            raise MissingHelperDependency("resolvectl is unavailable") from None
+        raise HelperError("A required system component is unavailable") from None
+    except OSError:
+        raise HelperError("A required system component is unavailable") from None
+    if stat.S_ISLNK(info.st_mode):
+        # Linux ignores symlink permission bits (always 0777); trust comes from the owner and the target.
+        if info.st_uid != 0:
+            raise HelperError("A required system component is not trusted")
+        resolved = os.path.realpath(path)
+        if not resolved.startswith("/usr/"):
+            raise HelperError("A required system component is not trusted")
+        validate_installed_file(resolved, executable=True)
+        validate_no_file_capabilities(resolved)
+        return
+    validate_installed_file(path, executable=True)
+    validate_no_file_capabilities(path)
+
+
+def validate_installation(require_hev=False, require_warp=False, require_bydpi=False, require_singbox=False):
+    if os.path.realpath(__file__) != HELPER_PATH:
+        raise HelperError("The installed helper path is invalid")
+    for path in ("/usr", "/usr/bin", "/usr/libexec", "/usr/libexec/ozero"):
+        validate_root_directory(path)
+    if os.path.islink("/usr/sbin"):
+        validate_sbin_directory()
+    else:
+        validate_root_directory("/usr/sbin")
+    validate_installed_file(HELPER_PATH, executable=True)
+    validate_installed_executable(IP_PATH)
+    if require_hev:
+        validate_installed_file(SETPRIV_PATH, executable=True)
+        validate_no_file_capabilities(SETPRIV_PATH)
+        validate_installed_file(HEV_PATH, executable=True)
+        validate_no_file_capabilities(HEV_PATH)
+    if require_warp:
+        validate_installed_file(SETPRIV_PATH, executable=True)
+        validate_no_file_capabilities(SETPRIV_PATH)
+        validate_installed_file(AWG_GO_PATH, executable=True)
+        validate_no_file_capabilities(AWG_GO_PATH)
+        validate_installed_file(AWG_PATH, executable=True)
+        validate_no_file_capabilities(AWG_PATH)
+        validate_installed_file(AWG_MANIFEST_PATH)
+        validate_dns_backend_installation()
+    if require_bydpi:
+        validate_installed_file(SETPRIV_PATH, executable=True)
+        validate_no_file_capabilities(SETPRIV_PATH)
+        validate_installed_file(BYEDPI_PATH, executable=True)
+        validate_no_file_capabilities(BYEDPI_PATH)
+    if require_singbox:
+        validate_installed_file(SETPRIV_PATH, executable=True)
+        validate_no_file_capabilities(SETPRIV_PATH)
+        validate_installed_file(SINGBOX_PATH, executable=True)
+        validate_no_file_capabilities(SINGBOX_PATH)
+
+
+def ensure_state_directory():
+    validate_root_directory("/run")
+    try:
+        os.mkdir(STATE_DIRECTORY, 0o700)
+    except FileExistsError:
+        pass
+    except OSError:
+        raise HelperError("The runtime state directory is unavailable") from None
+    validate_root_directory(STATE_DIRECTORY, 0o700)
+
+
+@contextlib.contextmanager
+def lease_lock():
+    ensure_state_directory()
+    flags = os.O_CREAT | os.O_RDWR | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(LOCK_PATH, flags, 0o600)
+    except OSError:
+        raise HelperError("The route lease lock is unavailable") from None
+    try:
+        info = os.fstat(descriptor)
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_uid != 0
+            or stat.S_IMODE(info.st_mode) != 0o600
+            or info.st_nlink != 1
+        ):
+            raise HelperError("The route lease lock is not trusted")
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_UN)
+        finally:
+            os.close(descriptor)
+
+
+def state_path(lease_id):
+    return STATE_DIRECTORY + "/" + lease_id + ".json"
+
+
+def serialize_json(value):
+    return json.dumps(value, separators=(",", ":"), sort_keys=True).encode("utf-8")
+
+
+def write_all(descriptor, data):
+    remaining = memoryview(data)
+    while remaining:
+        count = os.write(descriptor, remaining)
+        if count <= 0:
+            raise OSError("short write")
+        remaining = remaining[count:]
+
+
+def fsync_state_directory():
+    descriptor = os.open(STATE_DIRECTORY, os.O_RDONLY | os.O_DIRECTORY | os.O_CLOEXEC)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
+def write_state(state, create=False):
+    data = serialize_json(state)
+    temporary_path = STATE_DIRECTORY + "/.state-" + secrets.token_hex(12)
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_CLOEXEC | getattr(os, "O_NOFOLLOW", 0)
+    try:
+        descriptor = os.open(temporary_path, flags, 0o600)
+    except OSError:
+        raise HelperError("The route lease state could not be written") from None
+    try:
+        write_all(descriptor, data)
+        os.fsync(descriptor)
+    except OSError:
+        os.close(descriptor)
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("The route lease state could not be written") from None
+    else:
+        os.close(descriptor)
+    target = state_path(state["uuid"])
+    try:
+        if create:
+            os.link(temporary_path, target, follow_symlinks=False)
+            os.unlink(temporary_path)
+        else:
+            os.replace(temporary_path, target)
+        fsync_state_directory()
+    except FileExistsError:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("A route lease with this ID already exists") from None
+    except OSError:
+        try:
+            os.unlink(temporary_path)
+        except OSError:
+            pass
+        raise HelperError("The route lease state could not be written") from None

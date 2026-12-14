@@ -1,0 +1,340 @@
+def read_socks_exact(connection, size):
+    result = bytearray()
+    while len(result) < size:
+        chunk = connection.recv(size - len(result))
+        if not chunk:
+            raise OSError("SOCKS client closed during request")
+        result.extend(chunk)
+    return bytes(result)
+
+
+def tgwss_socks_destination(connection):
+    version, command, reserved, address_type = read_socks_exact(connection, 4)
+    if version != 5 or reserved != 0 or command != 1:
+        raise HelperError("TGWSS underlay supports SOCKS CONNECT only")
+    if address_type == 1:
+        host = socket.inet_ntop(socket.AF_INET, read_socks_exact(connection, 4))
+    elif address_type == 4:
+        host = socket.inet_ntop(socket.AF_INET6, read_socks_exact(connection, 16))
+    else:
+        raise HelperError("TGWSS SOCKS requires a Telegram IP address")
+    port = struct.unpack("!H", read_socks_exact(connection, 2))[0]
+    if port not in TGWSS_SOCKS_PORTS or host not in TGWSS_SOCKS_IPS:
+        raise HelperError("TGWSS SOCKS destination is not allowed")
+    return host, port
+
+
+def open_tgwss_underlay_socket(host, port, socket_mark):
+    if host not in TGWSS_SOCKS_IPS or port not in TGWSS_SOCKS_PORTS:
+        raise HelperError("TGWSS underlay destination is not allowed")
+    candidates = socket.getaddrinfo(host, port, type=socket.SOCK_STREAM)
+    last_error = None
+    for family, socktype, protocol, _, address in candidates:
+        ip = ipaddress.ip_address(address[0])
+        if not ip.is_global or str(ip) not in TGWSS_SOCKS_IPS:
+            continue
+        upstream = socket.socket(family, socktype, protocol)
+        try:
+            upstream.setsockopt(socket.SOL_SOCKET, SO_MARK, socket_mark)
+            upstream.settimeout(10)
+            upstream.connect(address)
+            upstream.settimeout(None)
+            return upstream
+        except OSError as failure:
+            last_error = failure
+            upstream.close()
+    if last_error is not None:
+        raise last_error
+    raise OSError("TGWSS destination has no globally routable address")
+
+
+def relay_tgwss_socks_connection(client, token, socket_mark, closing, connections):
+    client.settimeout(5)
+    upstream = None
+    connected = False
+    try:
+        version, method_count = read_socks_exact(client, 2)
+        methods = read_socks_exact(client, method_count)
+        if version != 5 or 2 not in methods:
+            client.sendall(b"\x05\xff")
+            return
+        client.sendall(b"\x05\x02")
+        auth_version, username_length = read_socks_exact(client, 2)
+        username = read_socks_exact(client, username_length)
+        password_length = read_socks_exact(client, 1)[0]
+        password = bytearray(read_socks_exact(client, password_length))
+        try:
+            authenticated = auth_version == 1 and username == b"ozero-tgwss" and secrets.compare_digest(password, token)
+        finally:
+            password[:] = b"\x00" * len(password)
+        client.sendall(b"\x01\x00" if authenticated else b"\x01\x01")
+        if not authenticated or closing.is_set():
+            return
+        host, port = tgwss_socks_destination(client)
+        upstream = open_tgwss_underlay_socket(host, port, socket_mark)
+        with upstream_lock:
+            connections.add(upstream)
+        if closing.is_set():
+            return
+        peer = upstream.getpeername()
+        if upstream.family == socket.AF_INET6:
+            address = socket.inet_pton(socket.AF_INET6, peer[0])
+            reply = b"\x05\x00\x00\x04" + address + struct.pack("!H", peer[1])
+        else:
+            address = socket.inet_pton(socket.AF_INET, peer[0])
+            reply = b"\x05\x00\x00\x01" + address + struct.pack("!H", peer[1])
+        client.sendall(reply)
+        connected = True
+        client.settimeout(None)
+        with upstream_lock:
+            connections.add(client)
+        relay_tgwss_socks_stream(client, upstream, closing)
+    except (HelperError, OSError, UnicodeDecodeError, ValueError) as failure:
+        if not connected:
+            with contextlib.suppress(OSError):
+                reply_code = tgwss_socks_reply_code(failure)
+                client.sendall(bytes((5, reply_code, 0, 1, 0, 0, 0, 0, 0, 0)))
+    finally:
+        with upstream_lock:
+            connections.discard(client)
+            if upstream is not None:
+                connections.discard(upstream)
+        with contextlib.suppress(OSError):
+            client.close()
+        if upstream is not None:
+            with contextlib.suppress(OSError):
+                upstream.close()
+
+
+def tgwss_socks_reply_code(failure):
+    if isinstance(failure, HelperError):
+        return 2
+    if isinstance(failure, TimeoutError):
+        return 6
+    if isinstance(failure, OSError):
+        return {
+            errno.ENETUNREACH: 3,
+            errno.EHOSTUNREACH: 4,
+            errno.ECONNREFUSED: 5,
+            errno.ETIMEDOUT: 6,
+        }.get(failure.errno, 1)
+    return 1
+
+
+def relay_tgwss_socks_stream(client, upstream, closing):
+    while not closing.is_set():
+        readable, _, exceptional = select.select([client, upstream], [], [client, upstream], 0.2)
+        if exceptional:
+            return
+        for source in readable:
+            data = source.recv(65536)
+            if not data:
+                return
+            target = upstream if source is client else client
+            target.sendall(data)
+
+
+upstream_lock = threading.Lock()
+
+
+def supervise_tgwss_underlay(socket_mark, control_fd=None):
+    global STOP_REQUESTED
+    token = bytearray(secrets.token_bytes(32))
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+    listener.bind(("127.0.0.1", 0))
+    listener.listen(32)
+    listener.settimeout(0.2)
+    closing = threading.Event()
+    connections = set()
+    workers = set()
+    try:
+        sys.stdout.write("READY " + str(listener.getsockname()[1]) + " " + base64.urlsafe_b64encode(token).decode("ascii").rstrip("=") + "\n")
+        sys.stdout.flush()
+    except OSError:
+        listener.close()
+        token[:] = b"\x00" * len(token)
+        return 1
+    input_fd = sys.stdin.fileno() if control_fd is None else control_fd
+    try:
+        while not STOP_REQUESTED and not closing.is_set():
+            readable, _, _ = select.select([input_fd], [], [], 0.1)
+            if readable:
+                data = os.read(input_fd, MAX_PLAN_BYTES + 1)
+                if data:
+                    raise HelperError("TGWSS underlay control input contains unexpected data")
+                break
+            try:
+                client, _ = listener.accept()
+            except socket.timeout:
+                continue
+            with upstream_lock:
+                if len(workers) >= 32:
+                    client.close()
+                    continue
+                connections.add(client)
+            def serve_client(connection):
+                try:
+                    relay_tgwss_socks_connection(connection, token, socket_mark, closing, connections)
+                finally:
+                    with upstream_lock:
+                        workers.discard(threading.current_thread())
+            worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
+            with upstream_lock:
+                workers.add(worker)
+            worker.start()
+        return 0
+    finally:
+        close_tgwss_underlay_resources(listener, closing, connections, workers)
+        token[:] = b"\x00" * len(token)
+
+
+def close_tgwss_underlay_resources(listener, closing, connections, workers):
+    closing.set()
+    with contextlib.suppress(OSError):
+        listener.close()
+    with upstream_lock:
+        for connection in list(connections):
+            with contextlib.suppress(OSError):
+                connection.shutdown(socket.SHUT_RDWR)
+            with contextlib.suppress(OSError):
+                connection.close()
+        connections.clear()
+    for worker in tuple(workers):
+        worker.join(timeout=1)
+
+
+class TgwssRelaySession:
+    def __init__(self, socket_mark):
+        self.socket_mark = socket_mark
+        self.token_bytes = bytearray(secrets.token_bytes(32))
+        self.token = base64.urlsafe_b64encode(self.token_bytes).decode("ascii").rstrip("=")
+        self.listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        self.closing = threading.Event()
+        self.connections = set()
+        self.workers = set()
+        self._lock = threading.Lock()
+        self._close_lock = threading.Lock()
+        self._thread = None
+        try:
+            self.listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 0)
+            self.listener.bind(("127.0.0.1", 0))
+            self.listener.listen(32)
+            self.listener.settimeout(0.2)
+            self.port = self.listener.getsockname()[1]
+        except Exception:
+            self.listener.close()
+            self.token_bytes[:] = b"\x00" * len(self.token_bytes)
+            self.token = ""
+            raise
+
+    def monitor(self, on_exit, stop_requested):
+        self._thread = threading.Thread(
+            target=self._serve,
+            args=(on_exit, stop_requested),
+            name="ozero-tgwss-underlay-session",
+            daemon=True,
+        )
+        self._thread.start()
+
+    def _serve(self, on_exit, stop_requested):
+        exit_code = 0
+        try:
+            while not stop_requested.is_set() and not self.closing.is_set():
+                try:
+                    client, _ = self.listener.accept()
+                except socket.timeout:
+                    continue
+                except OSError:
+                    if not stop_requested.is_set() and not self.closing.is_set():
+                        exit_code = 1
+                    break
+                with upstream_lock:
+                    if len(self.workers) >= 32:
+                        client.close()
+                        continue
+                    self.connections.add(client)
+
+                def serve_client(connection):
+                    try:
+                        relay_tgwss_socks_connection(
+                            connection,
+                            self.token_bytes,
+                            self.socket_mark,
+                            self.closing,
+                            self.connections,
+                        )
+                    except Exception:
+                        pass
+                    finally:
+                        with upstream_lock:
+                            self.workers.discard(threading.current_thread())
+
+                worker = threading.Thread(target=serve_client, args=(client,), daemon=True)
+                with upstream_lock:
+                    self.workers.add(worker)
+                worker.start()
+        except Exception:
+            exit_code = 1
+        finally:
+            unexpected = not stop_requested.is_set() and not self.closing.is_set()
+            self.close()
+            if unexpected:
+                on_exit(exit_code)
+
+    def close(self):
+        with self._close_lock:
+            if self.closing.is_set():
+                return
+            self.closing.set()
+            close_tgwss_underlay_resources(self.listener, self.closing, self.connections, self.workers)
+            self.token_bytes[:] = b"\x00" * len(self.token_bytes)
+            self.token = ""
+            thread = self._thread
+        if thread is not None and thread is not threading.current_thread():
+            thread.join(timeout=3)
+
+
+SINGBOX_TAG_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,127}")
+SINGBOX_FAKEIP_INET4_RANGE = "198.18.0.0/15"
+SINGBOX_FAKEIP_INET6_RANGE = "fc00::/18"
+SINGBOX_REAL_DNS_SERVERS = {
+    "1.1.1.1",
+    "162.159.36.1",
+    "8.8.8.8",
+    "77.88.8.8",
+    "94.140.14.14",
+    "9.9.9.9",
+    "84.21.189.133",
+    "111.88.96.50",
+    "77.239.113.0",
+    "95.182.120.241",
+}
+SINGBOX_LOOPBACK_SOCKS_HOSTS = {"127.0.0.1", "::1"}
+SINGBOX_MAX_OUTBOUNDS = 16
+SINGBOX_MAX_ROUTE_RULES = 1024
+SINGBOX_MAX_MATCH_VALUES = 512
+SINGBOX_MATCH_FIELDS = {
+    "process_name",
+    "process_path",
+    "domain",
+    "domain_suffix",
+    "domain_keyword",
+    "domain_regex",
+    "ip_cidr",
+    "ip_is_private",
+    "port",
+    "port_range",
+    "network",
+    "protocol",
+    "user_id",
+}
+SINGBOX_INTEGER_MATCH_FIELDS = {"port": 65535, "user_id": 4294967295}
+SINGBOX_SNIFF_PROTOCOLS = {"http", "tls", "quic", "stun", "dns", "bittorrent", "dtls", "ssh", "rdp", "ntp"}
+SINGBOX_DNS_MATCH_FIELDS = {"domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set"}
+SINGBOX_BUNDLED_RULE_SET_DIRECTORY = "/usr/lib/ozero/rulesets"
+SINGBOX_USER_RULE_SET_SUFFIX = "/ozero/rulesets"
+SINGBOX_RULE_SET_FILE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._!@-]{0,126}\.srs")
+SINGBOX_MAX_RULE_SETS = 128
+SINGBOX_MAX_RULE_SET_BYTES = 32 * 1024 * 1024
+SINGBOX_BRIDGE_ENGINE_MODES = {"warp", "fptn-tun", "urnetwork-tun"}
