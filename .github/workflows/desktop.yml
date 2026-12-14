@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - PC
+      - PC-grok-bot
     tags:
       - 'deb-build/*'
   pull_request:
