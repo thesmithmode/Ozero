@@ -3178,7 +3178,7 @@ internal fun OzeroDesktopApp(
                 Column(modifier = Modifier.fillMaxSize()) {
                     if (selectedTab != DesktopTab.Home) {
                         DesktopHeader(
-                            title = settingsDestination?.title ?: selectedTab.screenTitle,
+                            title = desktopScreenTitle(selectedTab, settingsDestination),
                             onBack = navigationState::back,
                         )
                     }
