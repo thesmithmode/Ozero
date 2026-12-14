@@ -13,7 +13,14 @@ The source layout separates duplicate-key and bounded JSON decoding into
 validation lives in `helper-src/request_validation.py`; HEV and ByeDPI request
 parsing lives in `helper-src/process_request_validation.py`; WARP profile,
 endpoint, and request parsing lives in `helper-src/warp_validation.py`.
-`helper-src/core.template` contains one insertion marker per extracted source.
+`helper-src/core.template` is the skeleton (header, imports, constants, errors
+and `main()`); the rest of the root helper lives in twelve `helper-src/core-*.template`
+parts of 300-800 lines each (installation state, broker manifests, route leases, VPN
+handover, route plan, TUN routes and DNS, WARP lease, process launch, lease
+supervision, TGWSS relay, session broker, session start). The skeleton has one
+insertion marker per part, and the skeleton or a part has one marker per extracted
+Python source. The assembled `ozero-net-helper` stays checked in because the package
+and many tests load it directly; CI fails when it differs from its sources.
 `scripts/assemble-linux-net-helper.py` replaces those markers with source bytes
 and requires exactly the seven declared inputs. Generate the checked-in helper
 with `python3 desktop/scripts/assemble-linux-net-helper.py --write`; CI and

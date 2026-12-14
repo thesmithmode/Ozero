@@ -1,0 +1,573 @@
+def resolved_dns_root_route_devices_from_text(output):
+    devices = []
+    current_device = None
+    for line in output.splitlines():
+        match = re.fullmatch(r"\s*Link\s+[0-9]+\s+\(([^)]+)\)\s*:?[ \t]*", line)
+        if match:
+            current_device = match.group(1)
+            continue
+        if current_device is None:
+            continue
+        domain_line = re.match(r"\s*DNS Domains?:\s*(.*)$", line)
+        if domain_line and "~." in domain_line.group(1).split():
+            devices.append(current_device)
+    return devices
+
+
+def resolved_status(arguments, optional=False, inspection=True):
+    command = "resolvectl " + (" ".join(arguments) if inspection else arguments[0])
+    stage = "DNS route state could not be inspected" if inspection else "The WARP DNS settings could not be applied"
+    try:
+        result = subprocess.run(
+            [RESOLVECTL_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        if optional:
+            return None
+        raise MissingHelperDependency("resolvectl is unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise ResolverInspectionError(
+            f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s"
+        ) from None
+    except OSError as failure:
+        raise ResolverInspectionError(
+            f"{stage}: could not execute {command} (errno {failure.errno})"
+        ) from None
+    if len(result.stdout) > MAX_PROC_OUTPUT_BYTES or len(result.stderr) > MAX_PROC_OUTPUT_BYTES:
+        raise ResolverInspectionError(f"DNS route inspection returned excessive output: {command}")
+    if result.returncode != 0:
+        stderr = result.stderr.lower()
+        reason = None
+        if b"timed out" in stderr or b"timeout" in stderr:
+            reason = "systemd-resolved/D-Bus timed out"
+        elif b"access denied" in stderr or b"permission denied" in stderr:
+            reason = "access denied"
+        elif b"org.freedesktop.resolve1" in stderr or b"failed to connect to bus" in stderr:
+            reason = "systemd-resolved/D-Bus is unavailable"
+        if reason is not None or not optional:
+            error = ResolverInspectionError
+            if reason == "access denied":
+                error = ResolverAccessError
+            elif (
+                inspection and reason == "systemd-resolved/D-Bus timed out"
+                and b"org.freedesktop.resolve1" in stderr and b"activat" in stderr
+            ):
+                error = ResolverActivationTimeout
+            raise error(
+                f"{stage}: {command} exited with status "
+                f"{result.returncode} ({reason or 'resolver status unavailable'})"
+            )
+    return result
+
+
+def conflicting_resolved_dns_tunnel(interface_name):
+    try:
+        result = resolved_status(["--json=short", "status"], optional=True)
+    except ResolverActivationTimeout:
+        try:
+            result = resolved_status(["--json=short", "status"])
+        except ResolverInspectionError as retry_failure:
+            raise type(retry_failure)(f"Resolver activation retry failed: {retry_failure}") from None
+    if result is None:
+        return None
+    incomplete = False
+    if result.returncode == 0:
+        try:
+            status = json.loads(result.stdout.decode("utf-8", "strict"))
+        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
+        interfaces = status.get("Interfaces") if isinstance(status, dict) else None
+        if not isinstance(interfaces, list):
+            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
+        devices = []
+        for link in interfaces:
+            if not isinstance(link, dict):
+                incomplete = True
+                continue
+            device = link.get("Name")
+            domains = link.get("Domains", [])
+            if not isinstance(device, str) or not device.strip() or not isinstance(domains, list):
+                incomplete = True
+                continue
+            root_route = False
+            for domain in domains:
+                name = domain.get("Name") if isinstance(domain, dict) else domain
+                route_only = domain.get("RouteOnly", False) if isinstance(domain, dict) else False
+                if not isinstance(name, str) or not name.strip() or not isinstance(route_only, bool):
+                    incomplete = True
+                    continue
+                if name == "~." or (name == "." and route_only):
+                    root_route = True
+            if root_route:
+                devices.append(device)
+    else:
+        result = resolved_status(["status"])
+        try:
+            output = result.stdout.decode("utf-8", "strict")
+        except UnicodeDecodeError:
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
+        if not re.search(r"(?m)^(?:Global:?|Link [0-9]+ \([^)]+\):?)[ \t]*$", output):
+            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
+        devices = resolved_dns_root_route_devices_from_text(output)
+    for device in devices:
+        if device == interface_name:
+            continue
+        conflict = describe_tunnel_device("DNS", device)
+        if conflict is not None:
+            return conflict
+    # Report a known conflict first, but never infer a clear route from partial data.
+    if incomplete:
+        raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
+    return None
+
+
+def active_network_manager_vpns():
+    try:
+        result = subprocess.run(
+            [
+                NMCLI_PATH,
+                "--terse",
+                "--escape",
+                "no",
+                "--fields",
+                "UUID,TYPE,DEVICE",
+                "connection",
+                "show",
+                "--active",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        if not network_manager_service_active():
+            return []
+        raise MissingHelperDependency("NetworkManager is active but nmcli is unavailable") from None
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("NetworkManager active VPNs could not be inspected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive connection data")
+    if result.returncode != 0:
+        raise HelperError("NetworkManager active VPNs could not be inspected")
+    try:
+        output = result.stdout.decode("utf-8", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("NetworkManager returned invalid connection data") from None
+    rows = []
+    for line in output.splitlines():
+        fields = line.split(":")
+        if len(fields) != 3:
+            raise HelperError("NetworkManager returned invalid connection data")
+        connection_uuid, connection_type, device = fields
+        if not re.fullmatch(
+            r"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}",
+            connection_uuid,
+        ):
+            raise HelperError("NetworkManager returned invalid connection identity")
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", connection_type):
+            raise HelperError("NetworkManager returned invalid connection type")
+        if device and not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+            raise HelperError("NetworkManager returned invalid device identity")
+        normalized_type = connection_type.strip().casefold()
+        if normalized_type in {"vpn", "wireguard"} and device:
+            rows.append((connection_uuid.lower(), normalized_type, device))
+    return rows
+
+
+def network_manager_service_active():
+    try:
+        validate_installed_executable(SYSTEMCTL_PATH)
+    except HelperError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
+    try:
+        result = subprocess.run(
+            [
+                SYSTEMCTL_PATH,
+                "--no-pager",
+                "--no-ask-password",
+                "show",
+                "--property=ActiveState",
+                "--value",
+                "NetworkManager.service",
+            ],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nmcli is unavailable") from None
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("NetworkManager service state could not be verified") from None
+    if len(result.stdout) > 128 or len(result.stderr) > 8192:
+        raise HelperError("NetworkManager service state could not be verified")
+    if result.returncode != 0:
+        try:
+            stderr = result.stderr.decode("utf-8", "strict").casefold()
+        except UnicodeDecodeError:
+            raise HelperError("NetworkManager service state could not be verified") from None
+        if "could not be found" in stderr or "not found" in stderr:
+            return False
+        raise HelperError("NetworkManager service state could not be verified")
+    try:
+        active_state = result.stdout.decode("ascii", "strict").strip()
+    except UnicodeDecodeError:
+        raise HelperError("NetworkManager service state could not be verified") from None
+    if active_state in {"inactive", "failed", "deactivating"}:
+        return False
+    if active_state == "active":
+        return True
+    raise HelperError("NetworkManager service state could not be verified")
+
+
+def network_manager_vpn_for_device(device):
+    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+        return None
+    matches = [row for row in active_network_manager_vpns() if row[2] == device]
+    if len(matches) != 1:
+        return None
+    return matches[0]
+
+
+def disconnect_network_manager_vpn(connection_uuid, device):
+    current = network_manager_vpn_for_device(device)
+    if current is None or current[0] != connection_uuid:
+        raise HelperError("The recognized NetworkManager VPN changed before handover")
+    try:
+        result = subprocess.run(
+            [NMCLI_PATH, "connection", "down", "uuid", connection_uuid],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("NetworkManager returned excessive handover data")
+    if result.returncode != 0:
+        raise HelperError("The recognized NetworkManager VPN could not be disconnected")
+    if any(row[0] == connection_uuid for row in active_network_manager_vpns()):
+        raise HelperError("The recognized NetworkManager VPN is still active")
+
+
+def restore_network_manager_vpns(state):
+    connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if not connections:
+        return
+    for connection in reversed(connections):
+        active = active_network_manager_vpns()
+        matching = [row for row in active if row[0] == connection["uuid"]]
+        if matching:
+            if matching != [(connection["uuid"], connection["type"], connection["device"])]:
+                raise HelperError("The handed-off NetworkManager VPN identity changed")
+            continue
+        if any(row[2] == connection["device"] for row in active):
+            raise HelperError("another NetworkManager VPN is active on the handed-off interface")
+        try:
+            result = subprocess.run(
+                [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=IP_TIMEOUT_SECONDS,
+                check=False,
+                close_fds=True,
+                env=SAFE_ENVIRONMENT,
+                shell=False,
+            )
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored") from None
+        if (
+            len(result.stdout) > MAX_IP_OUTPUT_BYTES
+            or len(result.stderr) > MAX_IP_OUTPUT_BYTES
+            or result.returncode != 0
+        ):
+            raise HelperError("The handed-off NetworkManager VPN could not be restored")
+        if (connection["uuid"], connection["type"], connection["device"]) not in active_network_manager_vpns():
+            raise HelperError("The handed-off NetworkManager VPN was not restored")
+    state["handoffConnections"] = []
+    write_state(state)
+
+
+def validate_openvpn_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    if not isinstance(unit, str) or OPENVPN_UNIT.fullmatch(unit) is None:
+        raise HelperError("The systemd VPN unit name is invalid")
+    if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+        raise HelperError("The systemd VPN interface name is invalid")
+    return {"unit": unit, "device": device}
+
+
+def validate_systemd_vpn_handoff(connection):
+    if isinstance(connection, dict) and set(connection) == {"unit", "device"}:
+        unit = connection["unit"]
+        if isinstance(unit, str) and WGQUICK_UNIT.fullmatch(unit):
+            return validate_wgquick_handoff(connection)
+    return validate_openvpn_handoff(connection)
+
+
+def validate_wgquick_handoff(connection):
+    if not isinstance(connection, dict) or set(connection) != {"unit", "device"}:
+        raise HelperError("The systemd VPN handover lease is invalid")
+    unit, device = connection["unit"], connection["device"]
+    match = WGQUICK_UNIT.fullmatch(unit) if isinstance(unit, str) else None
+    if match is None or not isinstance(device, str) or device != match[1]:
+        raise HelperError("The systemd WireGuard handover identity is invalid")
+    return {"unit": unit, "device": device}
+
+
+def run_systemctl(arguments):
+    validate_installed_executable(SYSTEMCTL_PATH)
+    try:
+        result = subprocess.run(
+            [SYSTEMCTL_PATH, "--no-pager", "--no-ask-password", *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        raise HelperError("The systemd VPN operation failed") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise HelperError("The systemd VPN operation failed")
+    try:
+        return result.stdout.decode("ascii", "strict")
+    except UnicodeDecodeError:
+        raise HelperError("The systemd VPN unit information is invalid") from None
+
+
+def vpn_unit_properties(unit):
+    openvpn_match = OPENVPN_UNIT.fullmatch(unit)
+    wgquick_match = WGQUICK_UNIT.fullmatch(unit)
+    match = openvpn_match or wgquick_match
+    if match is None:
+        raise HelperError("The systemd VPN unit name is invalid")
+    names = {"Id", "FragmentPath", "DropInPaths", "ActiveState", "SubState", "MainPID", "ControlGroup"}
+    properties = {}
+    for line in run_systemctl(["show", "--property=" + ",".join(sorted(names)), "--", unit]).splitlines():
+        name, separator, value = line.partition("=")
+        if separator != "=" or name not in names or name in properties:
+            raise HelperError("The systemd VPN unit information is invalid")
+        properties[name] = value
+    template = (match[1] + "@.service") if openvpn_match else "wg-quick@.service"
+    allowed_fragments = {directory + template for directory in ("/lib/systemd/system/", "/usr/lib/systemd/system/")}
+    if (
+        set(properties) != names
+        or properties["Id"] != unit
+        or properties["FragmentPath"] not in allowed_fragments
+        or properties["DropInPaths"]
+    ):
+        raise HelperError("The systemd VPN unit does not match the packaged template")
+    validate_installed_file(properties["FragmentPath"])
+    return properties
+
+
+def systemd_control_group(pid, proc_root="/proc"):
+    try:
+        with open(os.path.join(proc_root, str(pid), "cgroup"), encoding="ascii") as source:
+            contents = source.read(4097)
+    except (OSError, UnicodeError):
+        return None
+    if len(contents) > 4096:
+        return None
+    groups = [
+        entry.split(":", 2)[-1]
+        for entry in contents.splitlines()
+        if re.match(r"^(0::|[0-9]+:name=systemd:)/system\.slice/", entry)
+    ]
+    return groups[0] if len(set(groups)) == 1 else None
+
+
+def openvpn_unit_for_device(device):
+    owners = list(itertools.islice(tunnel_fd_owners(device), 2))
+    if len(owners) != 1:
+        return None
+    pid, uid, name, _start_ticks = owners[0]
+    if uid != 0 or name != "openvpn":
+        return None
+    group = systemd_control_group(pid)
+    unit = group.rsplit("/", 1)[-1] if group else ""
+    if OPENVPN_UNIT.fullmatch(unit) is None:
+        return None
+    try:
+        properties = vpn_unit_properties(unit)
+    except HelperError:
+        return None
+    if (
+        properties["ActiveState"] != "active"
+        or properties["SubState"] != "running"
+        or properties["MainPID"] != str(pid)
+        or properties["ControlGroup"] != group
+    ):
+        return None
+    return {"unit": unit, "device": device}, owners[0]
+
+
+def wireguard_interfaces():
+    try:
+        validate_installed_executable(WG_PATH)
+        result = subprocess.run(
+            [WG_PATH, "show", "interfaces"],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except MissingHelperDependency:
+        raise
+    except (HelperError, OSError, subprocess.SubprocessError):
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected") from None
+    if result.returncode != 0 or len(result.stdout) > 8192 or len(result.stderr) > 8192:
+        raise WireGuardObservationError("WireGuard interfaces could not be inspected")
+    try:
+        interfaces = result.stdout.decode("ascii", "strict").split()
+    except UnicodeDecodeError:
+        raise WireGuardObservationError("WireGuard returned invalid interface data") from None
+    if any(re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", name) is None for name in interfaces):
+        raise WireGuardObservationError("WireGuard returned invalid interface data")
+    return set(interfaces)
+
+
+def wgquick_unit_for_device(device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    unit = "wg-quick@" + device + ".service"
+    if WGQUICK_UNIT.fullmatch(unit) is None or device not in wireguard_interfaces():
+        return None
+    properties = vpn_unit_properties(unit)
+    if properties["ActiveState"] != "active" or properties["SubState"] not in {"exited", "running"}:
+        return None
+    return {"unit": unit, "device": device}
+
+
+def disconnect_openvpn_unit(connection, owner):
+    if openvpn_unit_for_device(connection["device"]) != (connection, owner):
+        raise HelperError("The systemd VPN identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    if os.path.exists("/sys/class/net/" + connection["device"]):
+        raise HelperError("The systemd VPN interface is still present")
+
+
+def disconnect_wgquick_unit(connection):
+    validate_wgquick_handoff(connection)
+    if wgquick_unit_for_device(connection["device"]) != connection:
+        raise HelperError("The systemd WireGuard identity changed before handover")
+    run_systemctl(["stop", "--", connection["unit"]])
+    properties = vpn_unit_properties(connection["unit"])
+    if properties["ActiveState"] not in {"inactive", "failed"}:
+        raise HelperError("The systemd WireGuard unit is still active")
+    if os.path.exists("/sys/class/net/" + connection["device"]):
+        raise HelperError("The WireGuard interface is still present")
+    if connection["device"] in wireguard_interfaces():
+        raise HelperError("The systemd WireGuard interface is still present")
+
+
+def restore_managed_vpns(state):
+    connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if not connections or "unit" not in connections[0]:
+        restore_network_manager_vpns(state)
+        return
+    connection = connections[0]
+    unit, device = connection["unit"], connection["device"]
+    properties = vpn_unit_properties(unit)
+    if WGQUICK_UNIT.fullmatch(unit):
+        interfaces = wireguard_interfaces()
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if device in interfaces or os.path.exists("/sys/class/net/" + device):
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        if wgquick_unit_for_device(device) != connection:
+            raise HelperError("The systemd WireGuard VPN could not be restored")
+        if not os.path.exists("/sys/class/net/" + device):
+            raise HelperError("The restored WireGuard interface is unavailable")
+    else:
+        if properties["ActiveState"] in {"inactive", "failed"}:
+            if os.path.exists("/sys/class/net/" + device):
+                raise HelperError("Another tunnel now owns the systemd VPN interface")
+            run_systemctl(["start", "--", unit])
+        current = openvpn_unit_for_device(device)
+        if current is None or current[0] != connection:
+            raise HelperError("The systemd VPN could not be restored")
+    state["handoffConnections"] = []
+    write_state(state)
+
+
+def inactive_early_lookup(rule, family):
+    selector_keys = {
+        "priority", "pref", "src", "dst", "iif", "oif", "fwmark", "fwmask",
+        "uidrange", "ipproto", "sport", "dport", "tos", "protocol", "table", "lookup",
+        "not", "suppress_prefixlen", "suppress_ifgroup", "iif_detached", "oif_detached",
+    }
+    table = rule.get("table", rule.get("lookup"))
+    if set(rule) - selector_keys or ("table" in rule and "lookup" in rule):
+        return False
+    if table in ("main", "254", 254) and type(rule.get("suppress_prefixlen")) is int:
+        if rule["suppress_prefixlen"] != 0:
+            return False
+        try:
+            routes = query_ip_json(["-" + str(family), "route", "show", "table", "main"])
+        except HelperError:
+            return False
+        return isinstance(routes, list) and all(
+            isinstance(route, dict) and route.get("dst") == "default"
+            and route.get("type", "unicast") == "unicast"
+            for route in routes
+        )
+    if type(table) is not int and not (isinstance(table, str) and re.fullmatch(r"[0-9]{1,10}", table)):
+        return False
+    table = int(table)
+    if (
+        not 0 < table < 0xFFFFFFFF
+        or table in {253, 254, 255, ROUTE_TABLE}
+        or BRIDGE_TABLE_INDEX_BASE <= table < BRIDGE_TABLE_INDEX_BASE + BRIDGE_TABLE_INDEX_COUNT
+    ):
+        return False
+    try:
+        return query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(table)], allow_missing=True
+        ) == []
+    except HelperError:
+        return False
+
+
+def inert_early_control_flow(rule, priority):
+    action = rule.get("action")
+    if action == "nop" or (action is None and "nop" in rule and rule["nop"] is None):
+        return not set(rule) - {"priority", "pref", "src", "action", "protocol", "nop"}
+    target = rule.get("goto")
+    return (
+        action in (None, "goto") and type(target) is int and priority < target < BYPASS_PRIORITY
+        and not set(rule) - {"priority", "pref", "src", "iif", "goto", "action", "protocol", "iif_detached", "unresolved"}
+    )

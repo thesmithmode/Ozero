@@ -52,6 +52,7 @@ class AggregateTest(unittest.TestCase):
         module = coverage.PYTHON_MODULES[0]
         start = inverse[module, 3]
         generated = [start, start + 1, start + 4, inverse[coverage.CORE, 1]]
+        generated.extend(inverse[part, 1] for part in coverage.CORE_PARTS)
         self.add_source(module, [3, 4, 7], [(3, 4), (3, 7)])
         for path in coverage.PYTHON_MODULES[1:]:
             self.add_source(path, [2], [])
@@ -69,7 +70,7 @@ class AggregateTest(unittest.TestCase):
     def test_complementary_arcs_and_lines_count_once(self):
         self.make_reports()
         self.assertEqual(self.aggregate(), set(coverage.PYTHON_TARGETS))
-        self.assertEqual(len(self.lines), 12)
+        self.assertEqual(len(self.lines), 12 + len(coverage.CORE_PARTS))
         self.assertTrue(all(value == [True] for value in self.lines.values()))
         self.assertEqual(self.branches, {
             (coverage.PYTHON_MODULES[0], 3): [(2, 2)],

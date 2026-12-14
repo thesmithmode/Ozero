@@ -1,0 +1,508 @@
+def stop_owned_lease(lease_id, uid, started_process=None, started_mode=None, start_ticks=None):
+    with lease_lock():
+        process_state = stop_lease(lease_id, uid, started_process, started_mode, start_ticks)
+    if process_state is not None:
+        # A session-broker-owned TGWSS route lease is journaled with the broker's
+        # PID. Stopping that lease must roll back routes without terminating the
+        # broker that owns the relay and other leases.
+        broker_owned_route = (
+            process_state.get("mode") == "tgwss-warp-egress"
+            and process_state.get("pid") == os.getpid()
+        )
+        if not broker_owned_route:
+            terminate_owned_process(process_state)
+        with lease_lock():
+            remaining = read_state(lease_id)
+            if remaining is not None:
+                rollback_tgwss_underlay_routes(remaining)
+
+
+def cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks):
+    identity = (uid, mode, process, start_ticks)
+    with FAILED_START_CLEANUPS_LOCK:
+        FAILED_START_CLEANUPS[lease_id] = identity
+    stop_owned_lease(
+        lease_id,
+        uid,
+        started_process=process,
+        started_mode=mode,
+        start_ticks=start_ticks,
+    )
+    with FAILED_START_CLEANUPS_LOCK:
+        if FAILED_START_CLEANUPS.get(lease_id) == identity:
+            FAILED_START_CLEANUPS.pop(lease_id, None)
+
+
+def bydpi_listener_state(pid, start_ticks, port, proc_root="/proc"):
+    inodes = set()
+    port_hex = f"{port:04X}"
+    endpoints = {f"0100007F:{port_hex}", f"00000000:{port_hex}"}
+    try:
+        with open(os.path.join(proc_root, "net/tcp"), encoding="ascii") as table:
+            for index, row in enumerate(table):
+                if index > 65_536:
+                    raise HelperError("The TCP listener table is too large")
+                fields = row.split()
+                if len(fields) >= 10 and fields[1] in endpoints and fields[3] == "0A":
+                    inodes.add(fields[9])
+    except (OSError, UnicodeError):
+        raise HelperError("The ByeDPI listener could not be verified") from None
+    if not inodes:
+        return "absent"
+    if proc_start_ticks(pid, proc_root) != start_ticks:
+        return "occupied"
+
+    descriptors = os.path.join(proc_root, str(pid), "fd")
+    expected = {f"socket:[{inode}]" for inode in inodes}
+    owned = set()
+    try:
+        with os.scandir(descriptors) as entries:
+            for entry in entries:
+                try:
+                    descriptor = os.readlink(entry.path)
+                except FileNotFoundError:
+                    continue
+                if descriptor in expected:
+                    owned.add(descriptor)
+    except FileNotFoundError:
+        return "occupied"
+    except OSError:
+        raise HelperError("The ByeDPI listener could not be verified") from None
+    return "owned" if owned == expected and proc_start_ticks(pid, proc_root) == start_ticks else "occupied"
+
+
+def wait_for_managed_process_ready(lease_id, uid, gid, process, start_ticks, mode, endpoint, cancel_event):
+    deadline = time.monotonic() + HEV_STARTUP_TIMEOUT_SECONDS
+    while time.monotonic() < deadline:
+        if STOP_REQUESTED or cancel_event.is_set():
+            raise HelperError("Start cancelled")
+        listener = bydpi_listener_state(process.pid, start_ticks, endpoint) if mode == "byedpi" else None
+        if listener == "occupied":
+            raise ByeDpiPortUnavailable("The ByeDPI SOCKS port is already in use")
+        if process.poll() is not None:
+            raise tunnel_process_exit_error(process)
+        if mode == "hev":
+            ready = verify_hev_process_privileges(process.pid, start_ticks, uid, gid) and active_interface(endpoint)
+        else:
+            ready = listener == "owned" and verify_bydpi_process_privileges(process.pid, start_ticks, uid, gid)
+        if ready:
+            with lease_lock():
+                state = read_state(lease_id)
+                if state is None or state["uid"] != uid or state["mode"] != mode:
+                    raise HelperError("The tunnel lease disappeared before becoming ready")
+                state["phase"] = "active"
+                write_state(state)
+            return "READY " + str(process.pid) if mode == "byedpi" else "READY"
+        time.sleep(0.1)
+    raise HelperError("The tunnel process did not become ready")
+
+
+def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
+    def monitor(on_exit, stop_requested):
+        next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
+        while not stop_requested.is_set():
+            exit_code = process.poll()
+            if exit_code is not None:
+                with lease_lock():
+                    state = read_state(lease_id)
+                    if state is not None and state["uid"] == uid and state["phase"] != "stopping":
+                        state["phase"] = "failed"
+                        write_state(state)
+                on_exit(exit_code)
+                return
+            if mode == "hev" and time.monotonic() >= next_health_check:
+                next_health_check = time.monotonic() + HEV_HEALTH_CHECK_INTERVAL_SECONDS
+                if not active_interface(interface_name):
+                    try:
+                        stop_owned_lease(lease_id, uid)
+                    except Exception:
+                        pass
+                    on_exit(1)
+                    return
+            stop_requested.wait(0.2)
+    return monitor
+
+
+def emit_singbox_log_frame(level, message, component="sing-box"):
+    safe_message = SessionBroker._diagnostic_text(message, MAX_DIAGNOSTIC_MESSAGE_CHARS)
+    if not safe_message:
+        return
+    frame = {
+        "event": "engine_log",
+        "version": 1,
+        "level": level,
+        "component": component,
+        "message": safe_message,
+    }
+    encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=True) + "\n"
+    if len(encoded.encode("utf-8")) > MAX_DIAGNOSTIC_FRAME_BYTES:
+        return
+    try:
+        with HELPER_DIAGNOSTIC_OUTPUT_LOCK:
+            sys.stderr.write(encoded)
+            sys.stderr.flush()
+    except Exception:
+        pass
+
+
+class BoundedSingboxLog:
+    def __init__(self, process, component="sing-box", stream=None, default_level=None):
+        self._stream = process.stderr if stream is None else stream
+        self._component = component
+        self._default_level = default_level
+        self._lock = threading.Lock()
+        self._tail = bytearray()
+        self._window_started = time.monotonic()
+        self._window_count = 0
+        self._reader = threading.Thread(target=self._drain, name="ozero-singbox-stderr", daemon=True)
+        self._reader.start()
+
+    def _retain(self, data):
+        with self._lock:
+            self._tail.extend(data)
+            if len(self._tail) > MAX_ENGINE_LOG_TAIL_BYTES:
+                del self._tail[:-MAX_ENGINE_LOG_TAIL_BYTES]
+
+    def _drain(self):
+        try:
+            while True:
+                line = self._stream.readline(MAX_ENGINE_LOG_LINE_BYTES + 1)
+                if not line:
+                    return
+                self._retain(line)
+                if len(line) > MAX_ENGINE_LOG_LINE_BYTES:
+                    while line and not line.endswith(b"\n"):
+                        line = self._stream.readline(MAX_ENGINE_LOG_LINE_BYTES + 1)
+                        self._retain(line)
+                    continue
+                text = line.decode("utf-8", "replace").strip()
+                if self._default_level is None:
+                    match = SINGBOX_LOG_LEVEL.match(text)
+                    if match is None:
+                        continue
+                    level = match.group(1).replace("WARNING", "WARN")
+                else:
+                    if not text:
+                        continue
+                    match = ENGINE_LOG_LEVEL.match(text)
+                    level = self._default_level if match is None else match.group(1)
+                    level = {"WARNING": "WARN", "FATAL": "ERROR", "PANIC": "ERROR"}.get(level, level)
+                now = time.monotonic()
+                if now - self._window_started >= 60:
+                    self._window_started = now
+                    self._window_count = 0
+                if self._window_count >= MAX_ENGINE_LOGS_PER_MINUTE:
+                    continue
+                self._window_count += 1
+                if self._component == "sing-box":
+                    emit_singbox_log_frame(level, text)
+                else:
+                    emit_singbox_log_frame(level, text, self._component)
+        finally:
+            self._stream.close()
+
+    def diagnostic(self):
+        self._reader.join(timeout=1)
+        with self._lock:
+            text = bytes(self._tail).decode("utf-8", "replace")
+        return " ".join(text.split())[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
+
+
+def attach_engine_log(process, component):
+    """Forward a runtime's combined stdout/stderr to the app log as engine_log frames.
+
+    Only real pipes are drained; launch doubles in tests have no OS stream to read.
+    """
+    stream = getattr(process, "stdout", None)
+    if not isinstance(stream, io.IOBase):
+        return None
+    capture = BoundedSingboxLog(process, component=component, stream=stream, default_level="WARN")
+    process._ozero_log_capture = capture
+    return capture
+
+
+def engine_log_detail(process):
+    capture = getattr(process, "_ozero_log_capture", None)
+    if not isinstance(capture, BoundedSingboxLog):
+        return ""
+    return capture.diagnostic()
+
+
+def start_singbox_process(uid, gid, config_json):
+    """Run the packaged sing-box as the caller with only CAP_NET_ADMIN.
+
+    The validated config reaches sing-box through an inherited sealed memfd, so no
+    caller-writable path is read with network-admin rights.
+    """
+    config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
+    descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+    try:
+        os.write(descriptor, config_json.encode("utf-8"))
+        fcntl.fcntl(
+            descriptor,
+            fcntl.F_ADD_SEALS,
+            fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE,
+        )
+        os.lseek(descriptor, 0, os.SEEK_SET)
+        os.set_inheritable(descriptor, True)
+        try:
+            process = launch_parent_bound_process(
+                [
+                    SETPRIV_PATH,
+                    "--reuid=" + str(uid),
+                    "--regid=" + str(gid),
+                    "--clear-groups",
+                    "--bounding-set=-all,+net_admin",
+                    "--inh-caps=-all,+net_admin",
+                    "--ambient-caps=-all,+net_admin",
+                    "--no-new-privs",
+                    "--pdeathsig=TERM",
+                    "--",
+                    SINGBOX_PATH,
+                    "run",
+                    "--disable-color",
+                    "-c",
+                    "/dev/fd/" + str(descriptor),
+                ],
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
+                close_fds=True,
+                pass_fds=(descriptor, *rule_set_descriptors),
+                env=dict(SAFE_ENVIRONMENT),
+                shell=False,
+                start_new_session=True,
+                cwd="/",
+            )
+            process._ozero_log_capture = BoundedSingboxLog(process)
+        except (OSError, subprocess.SubprocessError):
+            raise HelperError("The packaged sing-box runtime could not be started") from None
+    finally:
+        os.close(descriptor)
+        for rule_set_descriptor in rule_set_descriptors:
+            os.close(rule_set_descriptor)
+    start_ticks = proc_start_ticks(process.pid)
+    if start_ticks is None:
+        terminate_started_process(process)
+        raise HelperError("The sing-box process could not be tracked")
+    return process, start_ticks
+
+
+def wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event=None):
+    deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
+    while True:
+        if verify_tunnel_process_privileges(process.pid, start_ticks, uid, gid, SINGBOX_PATH, "sing-box"):
+            return True
+        if process.poll() is not None or STOP_REQUESTED:
+            return False
+        if cancel_event is not None and cancel_event.is_set():
+            return False
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.05)
+
+
+def start_singbox_run_lease(lease_id, uid, gid, request, cancel_event):
+    validate_installation(require_singbox=True)
+    with lease_lock():
+        policy_tun_state = validate_singbox_run_leases(uid, request["bridgeInterface"])
+        process, start_ticks = start_singbox_process(uid, gid, request["config"])
+    try:
+        if not wait_for_singbox_process_privileges(process, start_ticks, uid, gid, cancel_event):
+            failure_message = "sing-box exited before its identity could be verified"
+            capture = getattr(process, "_ozero_log_capture", None)
+            if isinstance(capture, BoundedSingboxLog):
+                detail = capture.diagnostic()
+                if detail:
+                    failure_message += ": " + detail
+            raise HelperError(failure_message)
+    except BaseException as start_failure:
+        process_stopped = process.poll() is not None
+        try:
+            terminate_started_process(process)
+        except BaseException as cleanup_failure:
+            start_failure.add_note("sing-box process cleanup also failed")
+            start_failure.__context__ = cleanup_failure
+            process_stopped = process.poll() is not None
+        else:
+            process_stopped = process.poll() is not None
+        if process_stopped:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("Policy TUN cleanup also failed")
+                start_failure.__context__ = cleanup_failure
+        raise
+
+    def cleanup_singbox_run():
+        process_failure = None
+        try:
+            terminate_started_process(process)
+        except BaseException as failure:
+            process_failure = failure
+        if process.poll() is not None:
+            try:
+                cleanup_singbox_policy_tun(policy_tun_state["uuid"], uid)
+            except BaseException as failure:
+                if process_failure is None:
+                    process_failure = failure
+                else:
+                    process_failure.add_note("Policy TUN cleanup also failed")
+                    process_failure.__context__ = failure
+        if process_failure is not None:
+            raise process_failure
+
+    return SessionBrokerLease(
+        {"ready": "READY", "pid": process.pid},
+        cleanup_singbox_run,
+        monitor_managed_process(lease_id, uid, process, "singbox-run"),
+    )
+
+
+def validate_broker_stop_owner(lease_id, uid):
+    state = read_state(lease_id)
+    if state is not None and state["uid"] != uid:
+        raise HelperError("The route lease belongs to another user")
+
+
+def start_session_lease(lease_id, uid, gid, request, cancel_event, on_exit):
+    # SessionBroker already validated the payload; validated requests have another shape.
+    mode = request["mode"]
+    if cancel_event.is_set() or STOP_REQUESTED:
+        raise HelperError("Start cancelled")
+    cleanup = lambda: stop_owned_lease(lease_id, uid)
+    if mode == "routes":
+        with lease_lock():
+            start_routes(lease_id, uid, request, cancel_event)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "fptn-tun":
+        with lease_lock():
+            start_fptn_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "urnetwork-tun":
+        with lease_lock():
+            start_urnetwork_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "singbox-tun":
+        with lease_lock():
+            start_singbox_tun(lease_id, uid, gid, request)
+        return SessionBrokerLease({}, cleanup)
+    if mode == "singbox-run":
+        return start_singbox_run_lease(lease_id, uid, gid, request, cancel_event)
+    if mode == "tgwss-underlay":
+        relay = TgwssRelaySession(request["socketMark"])
+        result = {"ready": "READY", "port": relay.port, "token": relay.token}
+        return SessionBrokerLease(result, relay.close, relay.monitor)
+    if mode == "tgwss-warp-egress":
+        with lease_lock():
+            start_tgwss_underlay_routes(
+                lease_id, uid, request["parentLeaseId"], request["interfaceName"],
+            )
+        relay = None
+
+        def cleanup_warp_egress_tgwss():
+            failure = None
+            if relay is not None:
+                try:
+                    relay.close()
+                except BaseException as close_failure:
+                    failure = close_failure
+            try:
+                stop_owned_lease(lease_id, uid)
+            except BaseException as route_failure:
+                if failure is None:
+                    failure = route_failure
+                else:
+                    failure.add_note("TGWSS route cleanup also failed")
+                    failure.__context__ = route_failure
+            if failure is not None:
+                raise failure
+
+        try:
+            relay = TgwssRelaySession(request["socketMark"])
+            result = {"ready": "READY", "port": relay.port, "token": relay.token}
+            return SessionBrokerLease(
+                result,
+                cleanup_warp_egress_tgwss,
+                relay.monitor,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_warp_egress_tgwss()
+            except BaseException as cleanup_failure:
+                start_failure.add_note("TGWSS startup rollback also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
+    if mode == "warp":
+        validate_installation(require_warp=True)
+        validate_warp_runtime()
+        with lease_lock():
+            process, _ = start_warp_lease(lease_id, uid, gid, request, cancel_event)
+        return SessionBrokerLease(
+            {"ready": "READY"},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode),
+        )
+    if mode == "byedpi":
+        validate_installation(require_bydpi=True)
+        validate_bydpi_binary()
+        with lease_lock():
+            process, start_ticks = create_bydpi_lease(lease_id, uid, gid, request)
+        try:
+            ready = wait_for_managed_process_ready(
+                lease_id, uid, gid, process, start_ticks, mode, request["listenPort"], cancel_event,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("ByeDPI startup cleanup also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
+        return SessionBrokerLease(
+            {"ready": ready, "pid": process.pid},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode),
+        )
+    if mode == "hev":
+        validate_installation(require_hev=True)
+        validate_hev_binary(request["runtimeSha256"])
+        validate_hev_signal_stack_preflight()
+        with lease_lock():
+            process, start_ticks = create_hev_lease(lease_id, uid, gid, request)
+        try:
+            ready = wait_for_managed_process_ready(
+                lease_id, uid, gid, process, start_ticks, mode, request["interfaceName"], cancel_event,
+            )
+        except BaseException as start_failure:
+            try:
+                cleanup_failed_managed_start(lease_id, uid, mode, process, start_ticks)
+            except BaseException as cleanup_failure:
+                start_failure.add_note("HEV startup cleanup also failed")
+                start_failure.__context__ = cleanup_failure
+            raise
+        return SessionBrokerLease(
+            {"ready": ready},
+            cleanup,
+            monitor_managed_process(lease_id, uid, process, mode, request["interfaceName"]),
+        )
+    raise HelperError("Request mode is unsupported")
+
+
+def stop_session_lease(lease_id, uid, lease):
+    if lease is not None:
+        lease.stop()
+    else:
+        with FAILED_START_CLEANUPS_LOCK:
+            failed_start = FAILED_START_CLEANUPS.get(lease_id)
+        if failed_start is not None:
+            if failed_start[0] != uid:
+                raise HelperError("The failed startup belongs to another user")
+            cleanup_failed_managed_start(lease_id, uid, failed_start[1], failed_start[2], failed_start[3])
+        else:
+            stop_owned_lease(lease_id, uid)
+
+
+def log_session_startup_failure(failure):
+    broker = SessionBroker(0, 0, -1, None, error_output=sys.stderr, persistent_recovery=False)
+    broker._emit_diagnostic("request", failure)

@@ -44,6 +44,24 @@ ANDROID_MODULES = (
 )
 HELPER = "desktop/linux/ozero-net-helper"
 CORE = "desktop/linux/helper-src/core.template"
+CORE_PARTS = tuple(
+    f"desktop/linux/helper-src/core-{name}.template"
+    for name in (
+        "installation-state",
+        "request-and-broker-manifests",
+        "route-leases",
+        "vpn-handover",
+        "route-plan",
+        "tun-routes-and-dns",
+        "warp-lease",
+        "process-launch",
+        "lease-supervision",
+        "tgwss-relay",
+        "session-broker",
+        "session-start",
+    )
+)
+CORE_SOURCES = (CORE, *CORE_PARTS)
 PYTHON_MODULES = (
     "desktop/linux/helper-src/protocol.py",
     "desktop/linux/helper-src/lease_state.py",
@@ -53,7 +71,7 @@ PYTHON_MODULES = (
     "desktop/linux/helper-src/warp_validation.py",
 )
 POLICY_PROBE = "desktop/src/main/resources/linux_policy_probe.py"
-PYTHON_TARGETS = (CORE, *PYTHON_MODULES, POLICY_PROBE)
+PYTHON_TARGETS = (*CORE_SOURCES, *PYTHON_MODULES, POLICY_PROBE)
 GO_TARGETS = (
     "desktop/scripts/native/masque/ready-hook/main.go",
     "desktop/windows/tgwss-underlay/main_windows.go",
@@ -80,7 +98,7 @@ EXCLUSIONS = (
     "buildSrc (build tooling, not production runtime)",
     "tests and test fixtures",
     "generated outputs and vendored/runtime SDK binaries",
-    "desktop/linux/ozero-net-helper (mapped to core.template and helper-src modules)",
+    "desktop/linux/ozero-net-helper (mapped to core.template, core-*.template parts and helper-src modules)",
     "upstream ByeDPI git submodule sources",
     "scripts/.github build and packaging tools (not shipped runtime code)",
 )
@@ -651,23 +669,35 @@ def add_jacoco_lines(report: Path, lines: dict, branches: dict) -> None:
                     branches[key].append((covered, total))
 
 
+def helper_marker(path: str) -> bytes:
+    return f"@@OZERO_HELPER_{Path(path).name.split('.', 1)[0].upper().replace('-', '_')}@@\n".encode()
+
+
 def helper_mapping(repo: Path) -> dict[int, tuple[str, int]]:
-    markers = {f"@@OZERO_HELPER_{Path(path).stem.upper()}@@\n".encode(): path for path in PYTHON_MODULES}
+    pending = {helper_marker(path): path for path in (*CORE_PARTS, *PYTHON_MODULES)}
     assembled = []
     mapping = {}
-    for number, line in enumerate((repo / CORE).read_bytes().splitlines(keepends=True), 1):
-        module = markers.pop(line, None)
-        if module is None:
-            if b"@@OZERO_HELPER_" in line:
-                raise ValueError(f"unexpected helper marker at {CORE}:{number}")
-            mapping[len(assembled) + 1] = (CORE, number)
-            assembled.append(line)
-        else:
-            for index, content in enumerate((repo / module).read_bytes().splitlines(keepends=True), 1):
-                mapping[len(assembled) + 1] = (module, index)
-                assembled.append(content)
+
+    def expand(source: str) -> None:
+        for number, line in enumerate((repo / source).read_bytes().splitlines(keepends=True), 1):
+            nested = pending.get(line)
+            if nested is None or (nested in CORE_PARTS and source != CORE):
+                if b"@@OZERO_HELPER_" in line:
+                    raise ValueError(f"unexpected helper marker at {source}:{number}")
+                mapping[len(assembled) + 1] = (source, number)
+                assembled.append(line)
+                continue
+            del pending[line]
+            if nested in CORE_PARTS:
+                expand(nested)
+            else:
+                for index, content in enumerate((repo / nested).read_bytes().splitlines(keepends=True), 1):
+                    mapping[len(assembled) + 1] = (nested, index)
+                    assembled.append(content)
             assembled.extend((b"\n", b"\n"))
-    if markers or b"".join(assembled) != (repo / HELPER).read_bytes():
+
+    expand(CORE)
+    if pending or b"".join(assembled) != (repo / HELPER).read_bytes():
         raise ValueError("generated helper does not match its sources")
     return mapping
 
@@ -771,7 +801,7 @@ def add_python_lines(report: Path, lines: dict, branches: dict) -> set[str]:
     for key in canonical:
         if key[0] == POLICY_PROBE:
             continue
-        if key not in seen[HELPER] or (key[0] != CORE and key not in seen[key[0]]):
+        if key not in seen[HELPER] or (key[0] not in CORE_SOURCES and key not in seen[key[0]]):
             raise ValueError(f"generated and direct Python statements disagree at {key}")
     for key, (hit, outcomes) in canonical.items():
         lines[key].append(hit)
