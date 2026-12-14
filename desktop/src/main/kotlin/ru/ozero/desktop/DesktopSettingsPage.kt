@@ -194,9 +194,8 @@ private fun SettingsEngineDestinationsSection(manualEngineId: String?, onNavigat
         desktopString("settings_warp_summary") + " · WireGuard / AmneziaWG · MASQUE",
         // Opens on the transport a manual WARP choice uses.
         onClick = {
-            onNavigate(
-                if (manualEngineId == DesktopEngineOption.MASQUE.name) SettingsDestination.Masque else SettingsDestination.Warp,
-            )
+            val masque = manualEngineId == DesktopEngineOption.MASQUE.name
+            onNavigate(if (masque) SettingsDestination.Masque else SettingsDestination.Warp)
         },
         testTag = DesktopSettingsNavTestTags.WARP,
     )
