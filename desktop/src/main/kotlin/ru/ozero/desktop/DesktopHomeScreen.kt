@@ -288,7 +288,8 @@ private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, co
     if (expert) {
         val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
             !session.connection.snapshot.operationPending &&
-            !session.otherSession.active && !session.otherSession.operationPending &&
+            !session.otherSession.active &&
+            !session.otherSession.operationPending &&
             session.otherSession.state == DesktopVpnController.State.STOPPED &&
             session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
         DesktopLiveTrafficCard(

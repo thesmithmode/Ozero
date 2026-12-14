@@ -108,7 +108,10 @@ internal fun DesktopLiveTrafficCard(
                 ) {
                     // Only the totals may move below the chart controls.
                     Row(
-                        modifier = Modifier.testTag("desktop_traffic_periods").horizontalChipScroll(rememberScrollState()),
+                        modifier =
+                        Modifier
+                            .testTag("desktop_traffic_periods")
+                            .horizontalChipScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                     ) {
                         DesktopChartTimeframe.entries.forEach { timeframe ->

@@ -157,7 +157,8 @@ internal fun SingboxProfileSettingsScreen(
             state = subscriptionState,
             actions = subscriptionActions,
             selection = selection,
-            enabled = canImport && subscriptionState.refreshingSubscriptionId == null &&
+            enabled = canImport &&
+                subscriptionState.refreshingSubscriptionId == null &&
                 subscriptionState.subscriptionStoreAvailable,
         )
     }
