@@ -63,12 +63,20 @@ kotlin {
     }
 }
 
-// The desktop UI shows the Android app's own string resources (all UI languages), so the
-// texts stay identical to Android. They are copied from app/ at build time, never duplicated.
+// The desktop UI shows the Android app's own string resources (all UI languages) and preset
+// subscriptions, so they stay identical to Android. They are copied from app/ at build time.
 val androidStringsOutput = layout.buildDirectory.dir("generated/android-strings")
 val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
-    from(layout.projectDirectory.dir("../app/src/main/res")) { include("values*/strings*.xml") }
-    into(androidStringsOutput.map { it.dir("ozero-android-strings") })
+    from(layout.projectDirectory.dir("../app/src/main/res")) {
+        include("values*/strings*.xml")
+        into("ozero-android-strings")
+    }
+    // Android's preset sing-box subscriptions (Sing-box → «Восстановить по умолчанию»).
+    from(layout.projectDirectory.dir("../app/src/main/assets/singbox")) {
+        include("preset_groups.json")
+        into("ozero-android-assets/singbox")
+    }
+    into(androidStringsOutput)
     val indexRoot = androidStringsOutput.get().asFile.resolve("ozero-android-strings")
     doLast {
         val names = indexRoot.walkTopDown()
