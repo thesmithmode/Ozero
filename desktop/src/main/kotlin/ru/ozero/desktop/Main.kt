@@ -109,6 +109,7 @@ import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
@@ -2837,7 +2838,7 @@ internal fun OzeroDesktopApp(
                         val config = org.json.JSONObject()
                             .put("configToml", masterDnsConfig.configToml)
                             .put("resolvers", org.json.JSONArray(masterDnsConfig.resolvers))
-                            .put("socksPort", java.net.ServerSocket(0).use { it.localPort })
+                            .put("socksPort", DesktopLoopbackPorts.allocate())
                             .toString()
                         connectProxyEngine(
                             DesktopProxyEngineFactory.MASTER_DNS_ID,

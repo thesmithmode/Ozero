@@ -1,10 +1,10 @@
 package ru.ozero.desktop.engines.masterdns
 
-import java.net.ServerSocket
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetProxy
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 
 internal fun createMasterDnsPolicyTargetFactory(
@@ -19,7 +19,7 @@ internal fun createMasterDnsPolicyTargetFactory(
         val config = JSONObject()
             .put("configToml", configToml)
             .put("resolvers", JSONArray(resolvers))
-            .put("socksPort", ServerSocket(0).use { it.localPort })
+            .put("socksPort", DesktopLoopbackPorts.allocate())
             .toString()
         PolicyTunTargetProxy.start(engine, config, upstreamHosts, "masterdns")
     }

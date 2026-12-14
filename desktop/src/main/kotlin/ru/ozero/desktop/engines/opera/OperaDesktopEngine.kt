@@ -1,8 +1,6 @@
 package ru.ozero.desktop.engines.opera
 
-import java.net.InetAddress
 import java.net.InetSocketAddress
-import java.net.ServerSocket
 import java.net.Socket
 import java.nio.file.Files
 import java.nio.file.Path
@@ -12,6 +10,7 @@ import ru.ozero.desktop.settings.DesktopEngineOutputLogger
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
 /**
@@ -37,11 +36,17 @@ class OperaDesktopEngine internal constructor(
         }
         require(runtime.isSupportedPlatform()) { "Opera desktop runtime supports Linux and Windows x86_64 only" }
         Files.createDirectories(workingRoot)
+        return DesktopLoopbackPorts.withFreshPort(
+            allocate = runtime.reserveEphemeralPort,
+            isTaken = runtime.isPortTaken,
+        ) { port -> startOn(config, port) }
+    }
+
+    private fun startOn(config: OperaDesktopConfig, port: Int): ProxyEngineSession {
         val workDir = Files.createTempDirectory(workingRoot, "opera-")
         var serverCsv: Path? = null
         var process: Process? = null
         try {
-            val port = runtime.reserveEphemeralPort()
             serverCsv = createServerCsv(config, workDir)
             val command = buildCommand(config, port, serverCsv)
             val launched = runtime.launch(command, workDir)
@@ -159,6 +164,7 @@ internal class OperaDesktopRuntime(
     val stopProcess: (Process) -> Unit,
     val isWindows: () -> Boolean,
     val isSupportedPlatform: () -> Boolean,
+    val isPortTaken: (Int) -> Boolean = { false },
 ) {
     companion object {
         fun system(): OperaDesktopRuntime = OperaDesktopRuntime(
@@ -168,15 +174,14 @@ internal class OperaDesktopRuntime(
                     .redirectErrorStream(true)
                     .let(::startParentBoundProcess)
             },
-            reserveEphemeralPort = {
-                ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
-            },
+            reserveEphemeralPort = DesktopLoopbackPorts::allocate,
             isSocks5Ready = ::probeSocks5,
             nanoTime = System::nanoTime,
             sleep = Thread::sleep,
             stopProcess = ::stopProcess,
             isWindows = { System.getProperty("os.name").lowercase(java.util.Locale.ROOT).contains("windows") },
             isSupportedPlatform = ::isSupportedPlatform,
+            isPortTaken = DesktopLoopbackPorts::isTaken,
         )
 
         private fun probeSocks5(port: Int): Boolean = Socket().use { socket ->
