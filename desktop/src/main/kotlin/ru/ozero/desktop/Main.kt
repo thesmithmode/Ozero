@@ -229,7 +229,10 @@ fun main(args: Array<String>) {
                     .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
                     ?: "Unknown"
                 recordWindowsHealthcheckStage("package:failed type=$failureType")
-                DesktopApplicationExceptionLogging.recordCaught("Windows installed VPN", "Package smoke", failure)
+                // The stage file stays type-only for public CI logs; the private log keeps the full chain.
+                runCatching {
+                    DesktopLogStore().appendFailure("Windows installed VPN", "Package smoke failed", failure)
+                }
                 kotlin.system.exitProcess(1)
             }
             return
