@@ -1,0 +1,132 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupActionKind
+import ru.ozero.shared.routingui.RoutingGroupOps
+import ru.ozero.shared.routingui.RoutingPresets
+
+/**
+ * Holds the v3 routing config shown by the «Маршрутизация» screen and persists every accepted change.
+ * A change that the store or the platform rejects leaves the previous config in place with an error.
+ */
+internal class DesktopRoutingEditorState(
+    private val store: DesktopRoutingPolicyStore,
+    osName: String = System.getProperty("os.name").orEmpty(),
+) {
+    /** Windows keeps the kill switch on, so a direct route cannot exist there. */
+    val directAllowed: Boolean = !osName.startsWith("Windows", ignoreCase = true)
+    private val defaultConfig = DesktopRoutingPolicyStore.defaultConfig(osName)
+
+    var config: RoutingConfig by mutableStateOf(defaultConfig)
+        private set
+    var error: String? by mutableStateOf(null)
+        private set
+
+    /** False while the stored file is unreadable; connecting is refused until a valid config is saved. */
+    var valid: Boolean by mutableStateOf(true)
+        private set
+
+    init {
+        runCatching { store.loadConfig() }
+            .onSuccess { config = it }
+            .onFailure {
+                valid = false
+                error = LOAD_FAILED
+            }
+    }
+
+    fun setEnabled(id: String, enabled: Boolean): Boolean {
+        if (enabled && config.groups.firstOrNull { it.id == id }?.sources?.isEmpty() == true) {
+            error = EMPTY_GROUP_MESSAGE
+            return false
+        }
+        return commit { RoutingGroupOps.setEnabled(config, id, enabled) }
+    }
+
+    fun move(id: String, delta: Int): Boolean = commit { RoutingGroupOps.move(config, id, delta) }
+
+    fun remove(id: String): Boolean = commit { RoutingGroupOps.remove(config, id) }
+
+    /** Adds a disabled «Новая группа» (no placeholder rule, N-21) and returns it for editing. */
+    fun add(): RoutingGroup? {
+        var added: RoutingGroup? = null
+        commit { RoutingGroupOps.addGroup(config).also { added = it.second }.first }
+        return added
+    }
+
+    fun update(group: RoutingGroup): Boolean = commit {
+        DesktopRoutingConfigJson.validateGroup(group)
+        RoutingGroupOps.update(config, group)
+    }
+
+    fun setFinal(action: RoutingGroupAction): Boolean = commit { config.copy(finalAction = action) }
+
+    fun setPrivateDirect(enabled: Boolean): Boolean = commit { config.copy(privateDirect = enabled) }
+
+    fun applyRussiaPreset(): Boolean = commit { RoutingPresets.russia() }
+
+    fun applyFullTunnelPreset(): Boolean = commit { RoutingPresets.fullTunnel() }
+
+    fun showMessage(message: String?) {
+        error = message
+    }
+
+    /** Replaces the config with v1/v2/v3 JSON; invalid input leaves the stored file untouched. */
+    fun importJson(json: String): Boolean = commit { DesktopRoutingConfigJson.fromJson(json) }
+
+    fun exportJson(): String = DesktopRoutingConfigJson.toJson(config)
+
+    /**
+     * Rejected changes (invalid group, direct route on Windows) never reach memory. An accepted change
+     * that cannot be written stays on screen and blocks connecting until a later save succeeds, so the
+     * runtime never starts with rules other than the ones shown.
+     */
+    private fun commit(change: () -> RoutingConfig): Boolean {
+        val next = runCatching { change().also(::checkPlatform) }.getOrElse {
+            error = message(it)
+            return false
+        }
+        config = next
+        return runCatching { store.saveConfig(next) }.fold(
+            onSuccess = {
+                valid = true
+                error = null
+                true
+            },
+            onFailure = {
+                valid = false
+                error = it.message?.takeIf(String::isNotBlank) ?: SAVE_FAILED
+                false
+            },
+        )
+    }
+
+    private fun checkPlatform(next: RoutingConfig) {
+        if (directAllowed) return
+        val direct = next.finalAction.kind == RoutingGroupActionKind.DIRECT ||
+            next.enabledGroups.any { it.action.kind == RoutingGroupActionKind.DIRECT }
+        require(!direct) { RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE }
+    }
+
+    private fun message(failure: Throwable): String = when (failure.message) {
+        RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DIRECT_UNAVAILABLE_MESSAGE
+        null, "" -> INVALID_CHANGE
+        else -> failure.message.orEmpty()
+    }
+
+    companion object {
+        const val LOAD_FAILED = "Не удалось загрузить правила маршрутизации."
+        const val SAVE_FAILED = "Не удалось сохранить правила маршрутизации."
+        const val INVALID_CHANGE = "Изменение правил маршрутизации отклонено."
+        const val EMPTY_GROUP_MESSAGE = "Добавьте в группу хотя бы один список, домен, адрес или процесс, чтобы включить её."
+        const val DIRECT_UNAVAILABLE_MESSAGE =
+            "На Windows прямой маршрут недоступен: kill switch пропускает трафик только через VPN."
+    }
+}

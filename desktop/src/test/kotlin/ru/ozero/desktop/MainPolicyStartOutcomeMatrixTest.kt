@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.runtime.mutableStateOf
 import java.io.IOException
+import java.nio.file.Files
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -23,7 +24,8 @@ import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopRoutingEditorState
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -32,14 +34,14 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
-import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
-import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
     private val policy by lazy { DesktopRoutingPolicyStore() }
-    private val valid = mutableStateOf(true)
-    private val editor = mutableStateOf(DesktopRoutingPolicyAdapter.toEditor(DesktopRoutingPolicyStore.defaultPolicy()))
+    private var routingState: DesktopRoutingEditorState? = null
+    private val routing: DesktopRoutingEditorState
+        get() = routingState ?: DesktopRoutingEditorState(policy, "Linux").also { routingState = it }
     private val capabilities = ByeDpiDesktopCapabilities(true, true, true, "")
     private val profile = mutableStateOf<SingboxDesktopProfile?>(null)
     private val preferences = mutableStateOf(DesktopUserPreferences())
@@ -73,7 +75,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         targets: List<PolicyTunTarget> = emptyList(),
     ): CompletableFuture<*> {
         val dependencies =
-            arrayOf("1.1.1.1", runtime, valid, editor, capabilities, profile, preferences, masque, dns, byeDpi)
+            arrayOf("1.1.1.1", routing, runtime, capabilities, profile, preferences, masque, dns, byeDpi)
         val result = if (engine == null) {
             helper("startPolicyTargets").invoke(null, *dependencies, targets, false, false, false, "1.1.1.1")
         } else {
@@ -114,9 +116,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
     fun `unavailable targets abort before proxy start and report whether disposal succeeded`(failClose: Boolean) {
-        editor.value = DesktopRoutingPolicyAdapter.toEditor(
-            DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList(), "warp"),
-        )
+        assertTrue(routing.setFinal(RoutingGroupAction.engine("warp")))
         DesktopPolicyRuntime(policy) { error("Unexpected classifier") }.use { runtime ->
             val failure = start(runtime, Engine(failClose)).outcome() as DesktopEngineStartOutcome.Failed
             assertEquals(!failClose, failure.cleanupComplete)
@@ -128,7 +128,11 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
 
     @Test
     fun `invalid editor releases supplied resources in reverse order without reaching the classifier`() {
-        valid.value = false
+        // An unreadable routing file leaves the editor invalid until a valid config is saved.
+        Files.createDirectories(DesktopPaths.current.routingPolicy().parent)
+        Files.writeString(DesktopPaths.current.routingPolicy(), "{broken")
+        routingState = DesktopRoutingEditorState(policy, "Linux")
+        assertFalse(routing.valid)
         val message = "Исправьте ошибки правил маршрутизации перед подключением."
         DesktopPolicyRuntime(policy) { error("Unexpected classifier") }.use { runtime ->
             val expected = DesktopEngineStartOutcome.Failed(true, message)

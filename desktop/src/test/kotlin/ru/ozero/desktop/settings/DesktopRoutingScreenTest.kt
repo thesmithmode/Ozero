@@ -1,0 +1,292 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.size
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ComposeUiTest
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextContains
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import java.nio.file.Path
+import java.time.Instant
+import java.time.ZoneOffset
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RuleSetFetcher
+import ru.ozero.desktop.vpn.routing.RuleSetStatus
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingNetwork
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.shared.routingui.RemoteRuleSet
+import ru.ozero.shared.routingui.RuleSetKind
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopRoutingScreenTest {
+    @TempDir
+    lateinit var root: Path
+
+    private val ruleSetBytes = "SRS".toByteArray() + ByteArray(64) { it.toByte() }
+    private var now = Instant.parse("2026-12-14T10:00:00Z")
+    private fun store() = DesktopRoutingPolicyStore(root.resolve("config/routing-policy.json"))
+    private fun ruleSets(fetcher: RuleSetFetcher = RuleSetFetcher { _, _ -> ruleSetBytes }) =
+        DesktopRuleSetStore(root.resolve("state/ozero/rulesets"), null, fetcher) { now }
+
+    private fun ComposeUiTest.show(
+        state: DesktopRoutingEditorState,
+        ruleSets: DesktopRuleSetStore = ruleSets(),
+        checker: DesktopRoutingChecker = DesktopRoutingChecker { config, value -> RoutingCheckResult(config.groups.firstOrNull(), RoutingGroupAction.Direct, listOf(value)) },
+        processes: List<DesktopRunningProcess> = emptyList(),
+        exported: MutableList<String> = mutableListOf(),
+        modes: MutableList<DesktopSplitTunnelMode> = mutableListOf(),
+    ) {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(1000.dp, 6000.dp)) {
+                    DesktopRoutingScreen(
+                        state = state,
+                        availableEngineIds = listOf("warp", "masque"),
+                        ruleSets = ruleSets,
+                        checker = checker,
+                        runningProcesses = { processes },
+                        selectedMode = DesktopSplitTunnelMode.ALL,
+                        onModeChange = { modes += it },
+                        onExport = { exported += it },
+                        zone = ZoneOffset.ofHours(1),
+                    )
+                }
+            }
+        }
+        waitForIdle()
+    }
+
+    private fun ComposeUiTest.field(label: String) = onNode(hasSetTextAction() and hasText(label))
+
+    private fun ComposeUiTest.inside(tag: String, text: String) =
+        onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
+
+    @Test
+    fun `group list toggles, reorders, removes and sets the default route`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val modes = mutableListOf<DesktopSplitTunnelMode>()
+        show(state, modes = modes)
+        onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + "ru-google").performClick()
+        waitForIdle()
+        assertFalse(store().loadConfig().groups.single { it.id == "ru-google" }.enabled)
+        onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + "ru-ads").performClick()
+        waitForIdle()
+        assertTrue(store().loadConfig().groups.first().enabled)
+        onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "engine_warp").performClick()
+        waitForIdle()
+        assertEquals(RoutingGroupAction.engine("warp"), store().loadConfig().finalAction)
+        onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "block").performClick()
+        waitForIdle()
+        assertEquals(RoutingGroupAction.Block, store().loadConfig().finalAction)
+        onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).performClick()
+        waitForIdle()
+        assertFalse(store().loadConfig().privateDirect)
+        onNodeWithText("Всё через VPN").performClick()
+        waitForIdle()
+        assertEquals(RoutingPresets.fullTunnel(), store().loadConfig())
+        onNodeWithText("Групп пока нет: весь трафик идёт по маршруту по умолчанию.").assertExists()
+        onNodeWithText("Пресет «Россия»").performClick()
+        waitForIdle()
+        assertEquals(RoutingPresets.russia(), store().loadConfig())
+        inside(DesktopRoutingScreenTags.GROUP + "ru-ads", "↓").performClick()
+        waitForIdle()
+        assertEquals(listOf("ru-malware", "ru-ads"), store().loadConfig().groups.take(2).map { it.id })
+        inside(DesktopRoutingScreenTags.GROUP + "ru-ads", "↑").performClick()
+        waitForIdle()
+        assertEquals("ru-ads", store().loadConfig().groups.first().id)
+        inside(DesktopRoutingScreenTags.GROUP + "ru-ads", "Удалить").performClick()
+        waitForIdle()
+        assertFalse(store().loadConfig().groups.any { it.id == "ru-ads" })
+        onNodeWithText("Обход локальной сети").performClick()
+        assertEquals(listOf(DesktopSplitTunnelMode.BYPASS_LAN), modes)
+    }
+
+    @Test
+    fun `group editor builds a group from the catalog, typed values and a picked process`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertTrue(state.applyFullTunnelPreset())
+        val telegram = DesktopRunningProcess("telegram-desktop", "/opt/Telegram/telegram-desktop")
+        show(state, processes = listOf(telegram, DesktopRunningProcess("curl", "/usr/bin/curl")))
+        onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+        field("Название").performTextReplacement("Мессенджеры")
+        onNodeWithTag(DesktopRoutingScreenTags.CATALOG_SEARCH).performTextInput("telegram")
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.CATALOG_ENTRY + "geosite:telegram").performClick()
+        field("Домены с поддоменами").performTextInput("t.me")
+        field("Порты (443 или 1000:2000)").performTextInput("443")
+        onNodeWithText("Выбрать из запущенных процессов").performClick()
+        waitForIdle()
+        field("Поиск процесса").performTextInput("telegram")
+        waitForIdle()
+        onNodeWithText("curl — /usr/bin/curl").assertDoesNotExist()
+        onNodeWithText("telegram-desktop — /opt/Telegram/telegram-desktop").performClick()
+        field("Поиск процесса").performTextReplacement("nothing")
+        waitForIdle()
+        onNodeWithText("Процессы не найдены").assertExists()
+        onNodeWithText("Скрыть список процессов").performClick()
+        inside(DesktopRoutingScreenTags.EDITOR, "Блокировать").performClick()
+        onNodeWithText("Через VPN").performClick()
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        val group = store().loadConfig().groups.single()
+        assertEquals("Мессенджеры", group.name)
+        assertTrue(group.enabled)
+        assertEquals(RoutingGroupAction.Block, group.action)
+        assertEquals(listOf("geosite:telegram"), group.sources.ruleSets)
+        assertEquals(listOf("t.me"), group.sources.domainSuffixes)
+        assertEquals(listOf(443), group.sources.ports)
+        assertEquals(listOf("telegram-desktop"), group.sources.processNames)
+        onNodeWithText("Блокировать · списков: 1, доменов: 1, портов: 1, процессов: 1").assertExists()
+
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performClick()
+        waitForIdle()
+        field("Домены (точное совпадение)").performTextInput("bad domain")
+        onNodeWithText("Сохранить").performClick()
+        waitForIdle()
+        onNodeWithText("Неверный домен: bad domain").assertExists()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        assertEquals(group, store().loadConfig().groups.single())
+
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performClick()
+        waitForIdle()
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Удалить").performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        assertTrue(store().loadConfig().groups.isEmpty())
+    }
+
+    @Test
+    fun `check, rule-set refresh and import export cards`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val exported = mutableListOf<String>()
+        show(state, exported = exported)
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performTextInput("t.me")
+        onNodeWithText("Проверить").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextContains("Группа «Реклама» → Напрямую", substring = true)
+        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+        onNodeWithText("Загружено: 0, из пакета: 0, нет: ${RoutingPresets.russia().let { ruleSets().status(it).size }}").assertExists()
+        onNodeWithText("Обновить").performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Обновлены: 14.12.2026 11:00")
+        onNodeWithText("Показать списки").performClick()
+        onNodeWithText("Telegram: загружен · 1 КБ").assertExists()
+        onNodeWithText("Скрыть списки").performClick()
+
+        onNodeWithTag(RoutingPolicyEditorTags.EXPORT).performClick()
+        assertEquals(listOf(DesktopRoutingConfigJson.toJson(state.config)), exported)
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).assertIsNotEnabled()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("{")
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
+        waitForIdle()
+        onNodeWithText("Routing policy JSON is invalid").assertExists()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
+        onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
+        waitForIdle()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
+        assertEquals(RoutingPresets.fullTunnel(), store().loadConfig())
+    }
+
+    @Test
+    fun `failed checks and refreshes are reported`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(
+            state,
+            ruleSets = ruleSets { _, _ -> throw java.io.IOException("offline") },
+            checker = DesktopRoutingChecker { _, _ -> throw IllegalArgumentException("Введите домен, например telegram.org") },
+        )
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performTextInput("???")
+        onNodeWithText("Проверить").performClick()
+        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Введите домен, например telegram.org")
+        onNodeWithText("Обновить").performClick()
+        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("не удалось:", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+    }
+
+    @Test
+    fun `windows hides direct choices`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+        onNodeWithText("Пресет «Россия»").assertDoesNotExist()
+        onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").assertDoesNotExist()
+        onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
+        assertTrue(onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "auto").fetchSemanticsNode().config[SemanticsProperties.Selected])
+        onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performClick()
+        waitForIdle()
+        inside(DesktopRoutingScreenTags.EDITOR, "Напрямую").assertDoesNotExist()
+        val added = state.config.groups.single()
+        onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + added.id).performClick()
+        waitForIdle()
+        onNodeWithText(DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE).assertExists()
+    }
+
+    @Test
+    fun `labels and summaries`() {
+        assertEquals("Движок WARP", routingActionLabel(RoutingGroupAction.engine("warp")))
+        assertEquals(
+            listOf("Sing-box", "Opera", "MASQUE", "MasterDNS", "WARP", "FPTN", "URnetwork", "ByeDPI → Sing-box", "custom"),
+            listOf("singbox", "opera", "masque", "masterdns", "warp", "fptn", "urnetwork", "byedpi-singbox", "custom").map(::desktopEngineLabel),
+        )
+        val group = RoutingGroup(
+            "g", "Всё", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(
+                remoteRuleSets = listOf(RemoteRuleSet("r", "https://example.com/r.srs", RuleSetKind.IP)),
+                ipCidrs = listOf("10.0.0.0/8"), portRanges = listOf("1:2"), processPaths = listOf("/bin/a"),
+                userIds = listOf(0), networks = listOf(RoutingNetwork.UDP),
+            ),
+        )
+        assertEquals("Текущий движок · списков: 1, подсетей: 1, портов: 1, процессов: 1, UID: 1, протоколов: 1", routingGroupSummary(group))
+        assertEquals("Текущий движок · пусто", routingGroupSummary(RoutingGroup("e", "E", false, RoutingGroupAction.Auto)))
+        assertEquals("Ни одна группа не совпала → маршрут по умолчанию: Блокировать", routingCheckMessage(RoutingCheckResult(null, RoutingGroupAction.Block)))
+        assertEquals(
+            "Группа «Всё» → Текущий движок\nНе загружены списки: geosite:a — нажмите «Обновить».",
+            routingCheckMessage(RoutingCheckResult(group, RoutingGroupAction.Auto, listOf("geosite:a"))),
+        )
+        val statuses = listOf(
+            RuleSetStatus("a.srs", "A", RuleSetStatus.Source.CACHE, now, 2048, "x"),
+            RuleSetStatus("b.srs", "B", RuleSetStatus.Source.PACKAGE, null, 1, null),
+            RuleSetStatus("c.srs", "C", RuleSetStatus.Source.MISSING, null, null, null),
+        )
+        assertEquals(listOf("A: загружен · 2 КБ", "B: из пакета · 1 КБ", "C: не загружен"), statuses.map(::ruleSetStatusLine))
+        assertEquals("Загружено: 1, из пакета: 1, нет: 1", ruleSetSummary(statuses))
+        assertEquals(RoutingConfig(), RoutingConfig())
+    }
+}

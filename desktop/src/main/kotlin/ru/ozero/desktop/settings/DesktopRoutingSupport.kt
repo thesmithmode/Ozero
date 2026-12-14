@@ -1,0 +1,65 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
+import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.desktop.vpn.routing.RuleSetDomainMatcher
+import ru.ozero.desktop.vpn.routing.RuleSetUpdateReport
+import ru.ozero.desktop.vpn.routing.SingboxRuleSetDomainMatcher
+import ru.ozero.shared.routingui.RoutingConfig
+
+/**
+ * «Проверить домен/процесс»: a value with a path separator, an `.exe` suffix or without a dot is a
+ * process; anything else is a domain checked against groups and the rule-set files in use.
+ */
+internal class DesktopRoutingValueChecker(
+    private val files: RoutingRuleSetFiles,
+    private val withMatcher: ((RuleSetDomainMatcher) -> RoutingCheckResult) -> RoutingCheckResult,
+) : DesktopRoutingChecker {
+    override fun check(config: RoutingConfig, value: String): RoutingCheckResult {
+        val trimmed = value.trim()
+        return if (isProcess(trimmed)) {
+            RoutingConfigInspector.checkProcess(config, trimmed)
+        } else {
+            withMatcher { matcher -> RoutingConfigInspector.checkDomain(config, trimmed, files, matcher) }
+        }
+    }
+
+    companion object {
+        fun isProcess(value: String): Boolean =
+            '/' in value || '\\' in value || value.endsWith(".exe", ignoreCase = true) || '.' !in value
+
+        /** Production checker: rule-set lookups run the bundled sing-box (`rule-set match`). */
+        fun bundled(files: RoutingRuleSetFiles) = DesktopRoutingValueChecker(files) { block ->
+            BundledSingboxRuntime.extract().use { runtime -> block(SingboxRuleSetDomainMatcher(runtime.executable, runtime.runtimeDirectory)) }
+        }
+    }
+}
+
+/** Daily rule-set refresh: downloads when the last successful update is older than a day. */
+internal object DesktopRuleSetScheduler {
+    const val CHECK_INTERVAL_MILLIS = 60L * 60 * 1000
+
+    fun runIfDue(store: DesktopRuleSetStore, config: () -> RoutingConfig?): RuleSetUpdateReport? {
+        if (!store.isUpdateDue()) return null
+        return config()?.let(store::update)
+    }
+}
+
+/** Checks hourly while the app runs; failures keep the previous lists and are retried next hour. */
+@Composable
+internal fun DesktopRuleSetAutoUpdate(store: DesktopRuleSetStore, config: () -> RoutingConfig?) {
+    LaunchedEffect(store) {
+        while (true) {
+            withContext(Dispatchers.IO) { runCatching { DesktopRuleSetScheduler.runIfDue(store, config) } }
+            delay(DesktopRuleSetScheduler.CHECK_INTERVAL_MILLIS)
+        }
+    }
+}

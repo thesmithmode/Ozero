@@ -1,0 +1,143 @@
+package ru.ozero.desktop.settings
+
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingPresets
+
+class DesktopRoutingEditorStateTest {
+    @TempDir
+    lateinit var root: Path
+
+    private val file get() = root.resolve("ozero").resolve("routing-policy.json")
+    private fun store() = DesktopRoutingPolicyStore(file)
+
+    private val telegram = RoutingGroup(
+        "tg", "Telegram", true, RoutingGroupAction.Auto, RoutingGroupSources(domainSuffixes = listOf("telegram.org")),
+    )
+
+    @Test
+    fun `missing file shows the platform default and nothing is written until an edit`() {
+        val linux = DesktopRoutingEditorState(store(), "Linux")
+        assertEquals(RoutingPresets.russia(), linux.config)
+        assertTrue(linux.valid)
+        assertTrue(linux.directAllowed)
+        assertFalse(Files.exists(file))
+        val windows = DesktopRoutingEditorState(store(), "Windows 11")
+        assertEquals(RoutingPresets.fullTunnel(), windows.config)
+        assertFalse(windows.directAllowed)
+    }
+
+    @Test
+    fun `unreadable file keeps the editor invalid and untouched until the first successful save`() {
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "{")
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertFalse(state.valid)
+        assertEquals(DesktopRoutingEditorState.LOAD_FAILED, state.error)
+        assertEquals("{", Files.readString(file))
+        assertTrue(state.setFinal(RoutingGroupAction.Block))
+        assertTrue(state.valid)
+        assertNull(state.error)
+        assertEquals(RoutingGroupAction.Block, store().loadConfig().finalAction)
+    }
+
+    @Test
+    fun `group operations persist in order`() {
+        store().saveConfig(RoutingConfig(groups = listOf(telegram), finalAction = RoutingGroupAction.Direct))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val added = checkNotNull(state.add())
+        assertEquals(listOf("tg", added.id), store().loadConfig().groups.map { it.id })
+        assertTrue(state.move(added.id, -1))
+        assertEquals(listOf(added.id, "tg"), store().loadConfig().groups.map { it.id })
+        assertTrue(state.setEnabled("tg", false))
+        assertFalse(store().loadConfig().groups.last().enabled)
+        assertTrue(state.update(added.copy(name = "Работа", enabled = true, sources = RoutingGroupSources(domains = listOf("corp.example")))))
+        assertEquals("Работа", store().loadConfig().groups.first().name)
+        assertTrue(state.remove(added.id))
+        assertEquals(listOf("tg"), store().loadConfig().groups.map { it.id })
+        assertTrue(state.setPrivateDirect(false))
+        assertFalse(store().loadConfig().privateDirect)
+        assertTrue(state.applyFullTunnelPreset())
+        assertEquals(RoutingPresets.fullTunnel(), store().loadConfig())
+        assertTrue(state.applyRussiaPreset())
+        assertEquals(RoutingPresets.russia(), store().loadConfig())
+    }
+
+    @Test
+    fun `an empty group cannot be enabled and invalid groups are rejected without touching memory`() {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val added = state.add()!!
+        val before = state.config
+        assertFalse(state.setEnabled(added.id, true))
+        assertEquals(DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE, state.error)
+        assertEquals(before, state.config)
+        assertFalse(state.update(added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Not Canonical.example")))))
+        assertEquals("Domains must be canonical", state.error)
+        assertEquals(before, state.config)
+        assertFalse(state.update(added.copy(id = "unknown")))
+        assertEquals(before, state.config)
+        assertTrue(state.valid)
+    }
+
+    @Test
+    fun `windows rejects every direct route because the kill switch stays on`() {
+        val state = DesktopRoutingEditorState(store(), "Windows 10")
+        assertFalse(state.setFinal(RoutingGroupAction.Direct))
+        assertEquals(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE, state.error)
+        assertFalse(state.applyRussiaPreset())
+        assertEquals(RoutingPresets.fullTunnel(), state.config)
+        assertTrue(state.setFinal(RoutingGroupAction.engine("warp")))
+        assertNull(state.error)
+    }
+
+    @Test
+    fun `a failed write stays on screen, blocks connecting and is saved by the next successful change`() {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertTrue(state.setFinal(RoutingGroupAction.Auto))
+        Files.delete(file)
+        Files.createDirectory(file)
+        assertFalse(state.setFinal(RoutingGroupAction.Block))
+        assertFalse(state.valid)
+        assertEquals("Routing policy path is not a regular file", state.error)
+        assertEquals(RoutingGroupAction.Block, state.config.finalAction)
+        Files.delete(file)
+        assertTrue(state.setPrivateDirect(false))
+        assertTrue(state.valid)
+        val saved = store().loadConfig()
+        assertEquals(RoutingGroupAction.Block, saved.finalAction)
+        assertFalse(saved.privateDirect)
+    }
+
+    @Test
+    fun `import accepts v2 and v3 JSON, export round-trips, invalid import keeps the file`() {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        val v3 = RoutingConfig(groups = listOf(telegram), finalAction = RoutingGroupAction.Direct, privateDirect = false)
+        assertTrue(state.importJson(DesktopRoutingConfigJson.toJson(v3)))
+        assertEquals(v3, store().loadConfig())
+        assertEquals(DesktopRoutingConfigJson.toJson(v3), state.exportJson())
+        val bytes = Files.readAllBytes(file)
+        assertFalse(state.importJson("{invalid"))
+        assertEquals("Routing policy JSON is invalid", state.error)
+        assertArrayEquals(bytes, Files.readAllBytes(file))
+        assertTrue(state.importJson(DesktopRoutingPolicyJsonFixtures.V2_ENGINE_DEFAULT))
+        assertEquals(RoutingGroupAction.Auto, store().loadConfig().finalAction)
+        state.showMessage("готово")
+        assertEquals("готово", state.error)
+    }
+}
+
+internal object DesktopRoutingPolicyJsonFixtures {
+    val V2_ENGINE_DEFAULT: String = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
+}

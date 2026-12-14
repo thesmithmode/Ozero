@@ -148,8 +148,13 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopServersScreen
-import ru.ozero.desktop.settings.DesktopSplitTunnelScreen
-import ru.ozero.desktop.settings.DesktopRoutingPolicyAdapter
+import ru.ozero.desktop.settings.DesktopRoutingEditorState
+import ru.ozero.desktop.settings.DesktopRoutingScreen
+import ru.ozero.desktop.settings.DesktopRoutingValueChecker
+import ru.ozero.desktop.settings.DesktopRuleSetAutoUpdate
+import ru.ozero.desktop.settings.DesktopRunningProcesses
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
@@ -347,6 +352,8 @@ private fun runDesktopApplication() = application {
     val proxyConnection = remember { DesktopProxyConnection() }
     val routingPolicyStore = remember { DesktopRoutingPolicyStore() }
     val policyRuntime = remember(routingPolicyStore) { DesktopPolicyRuntime(routingPolicyStore) }
+    val ruleSetUpdates = remember { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
+    DesktopRuleSetAutoUpdate(ruleSetUpdates) { runCatching { routingPolicyStore.loadConfig() }.getOrNull() }
     val byeDpiRuntime = remember { LinuxDesktopVpnRuntime() }
     val fptnConnection = remember { FptnDesktopConnection() }
     val urNetworkConnection = remember {
@@ -522,29 +529,8 @@ internal fun OzeroDesktopApp(
     val initialOnboarding = ui.initialOnboarding
     val warpRuntimeSupport = ui.warpRuntimeSupport ?: rememberDesktopWarpRuntimeSupport()
     var selectedTab by navigationState.selectedTabState
-    val loadedRoutingPolicy = remember(routingPolicyStore) { runCatching { routingPolicyStore.load() } }
-    var routingPolicy by remember(routingPolicyStore) {
-        mutableStateOf(
-            DesktopRoutingPolicyAdapter.toEditor(
-                loadedRoutingPolicy.getOrElse {
-                    DesktopRoutingPolicyStore.defaultPolicy()
-                }
-            )
-        )
-    }
-    var routingMatchModes by remember(routingPolicyStore) {
-        mutableStateOf(
-            DesktopRoutingPolicyAdapter.matchModes(
-                loadedRoutingPolicy.getOrElse {
-                    DesktopRoutingPolicyStore.defaultPolicy()
-                }
-            )
-        )
-    }
-    var routingPolicyError by remember {
-        mutableStateOf(if (loadedRoutingPolicy.isFailure) "Не удалось загрузить правила маршрутизации." else null)
-    }
-    var routingPolicyValid by remember(routingPolicyStore) { mutableStateOf(loadedRoutingPolicy.isSuccess) }
+    val routingEditor = remember(routingPolicyStore) { DesktopRoutingEditorState(routingPolicyStore) }
+    val ruleSetStore = remember { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
     var onboarding by remember { mutableStateOf(initialOnboarding) }
     val preferencesStore = remember { DesktopPreferencesStore() }
     var userPreferences by remember(preferencesStore) {
@@ -2050,10 +2036,7 @@ internal fun OzeroDesktopApp(
     }
 
     fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
-        return DesktopPolicyEnginePlan.requiredTargetIds(
-            activeEngineId,
-            DesktopRoutingPolicyAdapter.fromEditor(routingPolicy),
-        )
+        return RoutingConfigInspector.requiredEngineIds(routingEditor.config, activeEngineId)
     }
 
     fun configuredProxyEngineIds(): List<String> = DesktopPolicyEnginePlan.configuredProxyTargetIds(
@@ -2198,7 +2181,7 @@ internal fun OzeroDesktopApp(
         ipv6Enabled: Boolean = false,
         dnsServerAddress: String = policyDnsServerAddress,
     ): CompletableFuture<DesktopEngineStartOutcome> {
-        if (!routingPolicyValid) {
+        if (!routingEditor.valid) {
             runCatching { (engine as? AutoCloseable)?.close() }
             return CompletableFuture.completedFuture(
                 DesktopEngineStartOutcome.Failed(true, "Исправьте ошибки правил маршрутизации перед подключением."),
@@ -2295,7 +2278,7 @@ internal fun OzeroDesktopApp(
         ipv6Enabled: Boolean = false,
         dnsServerAddress: String = policyDnsServerAddress,
     ): CompletableFuture<DesktopEngineStartOutcome> {
-        if (!routingPolicyValid) {
+        if (!routingEditor.valid) {
             val cleaned = runCatching {
                 targets.asReversed().forEach(AutoCloseable::close)
                 true
@@ -2436,7 +2419,7 @@ internal fun OzeroDesktopApp(
     }
     val switchSessions = switchSessionsByOwner.values.toList()
     val startIdleDesktopEngine: DesktopEngineStarter = { engineId, consentHandover, warpProfileForAttempt ->
-        if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
+        if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
             failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
         } else {
             when (engineId) {
@@ -2871,7 +2854,7 @@ internal fun OzeroDesktopApp(
         warpCancellation?.let(warpFirstConnectCancellation::set)
         coroutineScope.future {
             try {
-                if (engineId != DesktopEngineOption.BYEDPI.name && !routingPolicyValid) {
+                if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
                     return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
                 }
                 engineSwitch.connect(engineId, switchSessions) {
@@ -3542,71 +3525,26 @@ internal fun OzeroDesktopApp(
                             onSaveSelection = saveDesktopServerSelection,
                             onClearSelection = clearDesktopServerSelection,
                         )
-                        DesktopTab.SplitTunnel -> DesktopSplitTunnelScreen(
+                        DesktopTab.SplitTunnel -> DesktopRoutingScreen(
                             modifier = Modifier.weight(1f),
                             scrollState = splitTunnelScrollState,
-                            selectedMode = userPreferences.splitTunnelMode,
-                            routingPolicy = routingPolicy,
-                            routingMatchModes = routingMatchModes,
+                            state = routingEditor,
                             availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
                                 .filterNot {
                                     it == "singbox" &&
                                         "byedpi-singbox" in proxyConnectionSnapshot.liveEngineIds
                                 },
-                            routingPolicyError = routingPolicyError,
-                            onRoutingPolicyChange = { editorPolicy ->
-                                routingPolicy = editorPolicy
+                            ruleSets = ruleSetStore,
+                            checker = remember(ruleSetStore) { DesktopRoutingValueChecker.bundled(ruleSetStore) },
+                            runningProcesses = DesktopRunningProcesses::list,
+                            selectedMode = userPreferences.splitTunnelMode,
+                            onExport = { json ->
                                 runCatching {
-                                    val desktopPolicy = DesktopRoutingPolicyAdapter.fromEditor(
-                                        editorPolicy,
-                                        routingMatchModes,
-                                    )
-                                    routingPolicyStore.save(desktopPolicy)
-                                    routingPolicyError = null
-                                    routingPolicyValid = true
-                                }.onFailure { failure ->
-                                    routingPolicyValid = false
-                                    routingPolicyError =
-                                        failure.message ?: "Не удалось сохранить правила маршрутизации."
-                                }
-                            },
-                            onRoutingMatchModesChange = { matchModes ->
-                                routingMatchModes = matchModes
-                                runCatching {
-                                    routingPolicyStore.save(
-                                        DesktopRoutingPolicyAdapter.fromEditor(routingPolicy, matchModes)
-                                    )
-                                    routingPolicyError = null
-                                    routingPolicyValid = true
-                                }.onFailure { failure ->
-                                    routingPolicyValid = false
-                                    routingPolicyError = failure.message ?: "Не удалось сохранить группы маршрутизации."
-                                }
-                            },
-                            onImportRoutingPolicy = { json ->
-                                runCatching {
-                                    val imported = DesktopRoutingPolicyAdapter.parse(json)
-                                    routingPolicyStore.save(imported)
-                                    routingPolicy = DesktopRoutingPolicyAdapter.toEditor(imported)
-                                    routingMatchModes = DesktopRoutingPolicyAdapter.matchModes(imported)
-                                    routingPolicyError = null
-                                    routingPolicyValid = true
-                                }.onFailure { failure ->
-                                    routingPolicyError =
-                                        failure.message ?: "Не удалось импортировать правила маршрутизации."
-                                }
-                            },
-                            onExportRoutingPolicy = { editorPolicy ->
-                                runCatching {
-                                    val json = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(
-                                        DesktopRoutingPolicyAdapter.fromEditor(editorPolicy, routingMatchModes),
-                                    )
                                     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
-                                    routingPolicyError = "JSON политики скопирован в буфер обмена."
-                                }.onFailure { failure ->
-                                    routingPolicyError =
-                                        failure.message ?: "Не удалось экспортировать правила маршрутизации."
-                                }
+                                }.fold(
+                                    onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
+                                    onFailure = { routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.") },
+                                )
                             },
                             error = splitTunnelError,
                             onModeChange = { mode ->
