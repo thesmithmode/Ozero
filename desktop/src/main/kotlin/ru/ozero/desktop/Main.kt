@@ -136,6 +136,11 @@ import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
+import ru.ozero.desktop.settings.DesktopGfVpnActions
+import ru.ozero.desktop.settings.DesktopGfVpnController
+import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
@@ -506,6 +511,7 @@ internal fun OzeroDesktopApp(
     val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberScrollState()
     val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
     val masterDnsSettingsScrollState = ui.masterDnsSettingsScrollState ?: rememberScrollState()
+    val gfVpnSettingsScrollState = rememberScrollState()
     val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
     val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
     val splitTunnelScrollState = ui.splitTunnelScrollState ?: rememberScrollState()
@@ -598,6 +604,18 @@ internal fun OzeroDesktopApp(
     val loadedFptnToken = remember(fptnTokenStore) { runCatching { fptnTokenStore.load() } }
     var fptnRawToken by remember(fptnTokenStore) {
         mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+    }
+    val gfVpnController = remember { DesktopGfVpnController() }
+    val loadedGfVpnSettings = remember(gfVpnController) { gfVpnController.load() }
+    var gfVpnSettings by remember(gfVpnController) {
+        mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
+    }
+    val gfVpnNodes = remember(gfVpnSettings) { gfVpnController.nodes(gfVpnSettings) }
+    var gfVpnLatencies by remember { mutableStateOf<Map<String, Long?>>(emptyMap()) }
+    var gfVpnBusy by remember { mutableStateOf(false) }
+    var gfVpnMessage by remember { mutableStateOf<String?>(null) }
+    var gfVpnError by remember {
+        mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)
     }
     val masterDnsConfigStore = remember { DesktopMasterDnsConfigStore() }
     val loadedMasterDnsConfig = remember(masterDnsConfigStore) { runCatching { masterDnsConfigStore.load() } }
@@ -1925,6 +1943,82 @@ internal fun OzeroDesktopApp(
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
     }
+    val saveGfVpnSettings: (GfVpnV2Settings) -> Unit = { updated ->
+        gfVpnController.save(updated)
+            .onSuccess {
+                gfVpnSettings = it
+                gfVpnLatencies = emptyMap()
+                gfVpnError = null
+                gfVpnMessage = "Настройки gfVPN сохранены."
+            }
+            .onFailure { gfVpnError = "Не удалось сохранить настройки gfVPN." }
+    }
+    val refreshGfVpn: () -> Unit = {
+        val current = gfVpnSettings
+        gfVpnBusy = true
+        gfVpnError = null
+        gfVpnMessage = "Обновление подписок…"
+        CompletableFuture.supplyAsync { gfVpnController.refresh(current) }.whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                gfVpnBusy = false
+                val refreshed = result?.getOrNull()
+                if (refreshed != null) {
+                    gfVpnSettings = refreshed.first
+                    gfVpnLatencies = emptyMap()
+                    gfVpnMessage = "Подписки обновлены: серверов — " + gfVpnController.nodes(refreshed.first).size + "."
+                    gfVpnError = refreshed.second.takeIf { it.isNotEmpty() }?.joinToString(separator = "; ")
+                } else {
+                    gfVpnMessage = null
+                    gfVpnError = (failure ?: result?.exceptionOrNull())?.message
+                        ?: "Не удалось обновить подписки gfVPN."
+                }
+            }
+        }
+    }
+    val measureGfVpn: () -> Unit = {
+        val current = gfVpnSettings
+        gfVpnBusy = true
+        gfVpnMessage = "Проверка задержки…"
+        CompletableFuture.supplyAsync { gfVpnController.measure(current) }.whenComplete { result, _ ->
+            SwingUtilities.invokeLater {
+                gfVpnBusy = false
+                gfVpnLatencies = result.orEmpty()
+                gfVpnMessage = null
+            }
+        }
+    }
+    val selectGfVpnNode: (String) -> Unit = { selection ->
+        saveGfVpnSettings(gfVpnSettings.copy(selection = selection))
+    }
+    val setGfVpnAutoEnabled: (Boolean) -> Unit = { enabled ->
+        val priority = if (enabled) {
+            (userPreferences.engineAutoPriority + DesktopEngineOption.GFVPN.name).distinct()
+        } else {
+            userPreferences.engineAutoPriority
+                .filterNot { it == DesktopEngineOption.GFVPN.name }
+                .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+        }
+        val updated = userPreferences.copy(engineAutoPriority = priority)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess {
+                userPreferences = updated
+                gfVpnError = null
+            }
+            .onFailure { gfVpnError = "Не удалось сохранить Auto-приоритет gfVPN." }
+    }
+    val gfVpnSessionActive = proxyConnectionSnapshot.engineId == GFVPN_ENGINE_ID
+    val gfVpnConnectionState = if (gfVpnSessionActive) {
+        when {
+            proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
+            proxyConnectionSnapshot.operationPending &&
+                proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED ->
+                DesktopVpnController.State.STARTING
+            else -> proxyConnectionSnapshot.state
+        }
+    } else {
+        DesktopVpnController.State.STOPPED
+    }
+    val gfVpnOperationPending = gfVpnSessionActive && proxyConnectionSnapshot.operationPending
     val awaitingWarp = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
     val desktopEngineReadiness = DesktopEngineReadiness(
         warpSupported = warpRuntimeSupport.canConnect,
@@ -1935,6 +2029,8 @@ internal fun OzeroDesktopApp(
         masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
         fptnConfigured = fptnToken != null && selectedFptnServer != null,
         urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
+        gfVpnSupported = gfVpnController.supported,
+        gfVpnConfigured = gfVpnNodes.isNotEmpty(),
     )
     val desktopEngineAvailable: (String) -> Boolean = desktopEngineReadiness::isAvailable
     val desktopEngineSupported: (String) -> Boolean = desktopEngineReadiness::isSupported
@@ -2726,6 +2822,20 @@ internal fun OzeroDesktopApp(
                         )
                     }
                 }
+                DesktopEngineOption.GFVPN.name -> gfVpnController.prepareStart(gfVpnSettings).fold(
+                    onSuccess = { plan ->
+                        connectPolicyProxyEngine(
+                            plan.engine,
+                            plan.configJson,
+                            plan.upstreamHosts,
+                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                            GFVPN_ENGINE_ID,
+                            consentHandover,
+                            userPreferences.ipv6Enabled,
+                        )
+                    },
+                    onFailure = { failedBeforeStart(it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE) },
+                )
                 else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
             }
         }
@@ -2974,6 +3084,20 @@ internal fun OzeroDesktopApp(
     }
     val startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> = {
         startDesktopEngineAttempt(it, false)
+    }
+    val connectGfVpn: () -> Unit = {
+        gfVpnError = null
+        startDesktopEngine(DesktopEngineOption.GFVPN.name).whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                gfVpnError = when {
+                    failure != null -> failure.message ?: "Не удалось подключить gfVPN."
+                    result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
+                    result is DesktopEngineStartOutcome.Failed -> result.message
+                    else -> "Не удалось подключить gfVPN."
+                }
+                proxyConnectionSnapshot = policyRuntime.snapshot()
+            }
+        }
     }
     val connectMasterDns: () -> Unit = {
         masterDnsError = null
@@ -3888,6 +4012,31 @@ internal fun OzeroDesktopApp(
                                 onClear = clearMasqueProfile,
                                 onTransport = saveMasqueTransport,
                                 onAutoEnabled = setMasqueAutoEnabled,
+                            )
+                        } else if (settingsDestination == SettingsDestination.GfVpn) {
+                            DesktopGfVpnSettingsScreen(
+                                modifier = Modifier.weight(1f),
+                                scrollState = gfVpnSettingsScrollState,
+                                settings = gfVpnSettings,
+                                nodes = gfVpnNodes,
+                                latencies = gfVpnLatencies,
+                                autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
+                                message = gfVpnMessage ?: GfVpnV2Runtime.UNSUPPORTED_MESSAGE
+                                    .takeUnless { gfVpnController.supported },
+                                error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
+                                    .takeIf { gfVpnSessionActive },
+                                busy = gfVpnBusy,
+                                state = gfVpnConnectionState,
+                                operationPending = gfVpnOperationPending,
+                                actions = DesktopGfVpnActions(
+                                    onSave = saveGfVpnSettings,
+                                    onRefresh = refreshGfVpn,
+                                    onMeasure = measureGfVpn,
+                                    onSelect = selectGfVpnNode,
+                                    onAutoEnabled = setGfVpnAutoEnabled,
+                                    onConnect = connectGfVpn,
+                                    onDisconnect = disconnectMasterDns,
+                                ),
                             )
                         } else if (settingsDestination == SettingsDestination.MasterDns) {
                             DesktopMasterDnsSettingsScreen(

@@ -77,6 +77,26 @@ class DesktopEngineReadinessTest {
     }
 
     @Test
+    fun `gfvpn v2 is supported on its runtime platform and available only with configured servers`() {
+        val unsupported = DesktopEngineReadiness(gfVpnConfigured = true)
+        assertEquals(false, unsupported.isSupported(DesktopEngineOption.GFVPN.name))
+        assertEquals(false, unsupported.isAvailable(DesktopEngineOption.GFVPN.name))
+        assertEquals(null, unsupported.setupMessage(DesktopEngineOption.GFVPN.name))
+
+        val empty = DesktopEngineReadiness(gfVpnSupported = true)
+        assertEquals(true, empty.isSupported(DesktopEngineOption.GFVPN.name))
+        assertEquals(false, empty.isAvailable(DesktopEngineOption.GFVPN.name))
+        val setup = "Добавьте ссылку на сервер или подписку в настройках gfVPN."
+        assertEquals(setup, empty.setupMessage(DesktopEngineOption.GFVPN.name))
+        assertEquals(setup, empty.unavailableReason(listOf("GFVPN"), "x"))
+
+        val ready = empty.copy(gfVpnConfigured = true)
+        assertEquals(true, ready.isAvailable(DesktopEngineOption.GFVPN.name))
+        assertEquals(null, ready.setupMessage(DesktopEngineOption.GFVPN.name))
+        assertEquals(null, ready.unavailableReason(listOf("GFVPN"), "x"))
+    }
+
+    @Test
     fun `unavailable reason names the first blocker of the selected engines`() {
         val none = DesktopEngineReadiness()
         assertEquals(

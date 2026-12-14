@@ -23,6 +23,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
@@ -165,9 +166,11 @@ private fun SettingsConnectionSection(
 }
 
 /** Short reason under an engine row whose desktop runtime is missing; null when the engine works. */
-internal fun desktopEngineRowUnavailableNote(destination: SettingsDestination): String? = when (destination) {
-    SettingsDestination.GfVpn ->
-        if (GfVpnDesktopRuntimeSupport.AVAILABLE) null else "gfVPN пока недоступен в ПК-версии."
+internal fun desktopEngineRowUnavailableNote(
+    destination: SettingsDestination,
+    gfVpnSupported: Boolean = GfVpnV2Runtime.bundled().supported,
+): String? = when (destination) {
+    SettingsDestination.GfVpn -> if (gfVpnSupported) null else GfVpnV2Runtime.UNSUPPORTED_MESSAGE
     SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + "."
     else -> null
 }
