@@ -458,8 +458,9 @@ class OzeroDesktopAppNavigationTest {
         assertEquals("en", DesktopPreferencesStore().load().languageTag)
 
         withApp {
-            clickDock("Настройки")
-            // The settings page itself now uses the English Android resources.
+            // The dock and the settings page now use the English Android resources.
+            assertTrue(onAllNodesWithText("Главная").fetchSemanticsNodes().isEmpty())
+            clickDock(ru.ozero.desktop.settings.DesktopStrings.get("tab_settings", "en"))
             assertTrue(onAllNodesWithText("Connection").fetchSemanticsNodes().isNotEmpty())
             assertTrue(onAllNodesWithText("Подключение").fetchSemanticsNodes().isEmpty())
         }
