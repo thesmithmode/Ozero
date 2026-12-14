@@ -1024,6 +1024,7 @@ jobs:
     runs-on: ubuntu-22.04
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
       (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
     timeout-minutes: 35
     permissions:
@@ -1194,6 +1195,7 @@ jobs:
         id: upload-linux-deb-candidate
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -1353,6 +1355,7 @@ jobs:
       - name: Verify GitHub HTTPS over installed WARP before and after reconnect
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
         timeout-minutes: 6
         run: |
@@ -1501,6 +1504,7 @@ jobs:
       needs.linux-deb.outputs.candidate_artifact_id != '' &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
       )
     timeout-minutes: 30
@@ -2163,6 +2167,7 @@ jobs:
       !cancelled() &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PC') ||
         (github.event_name == 'workflow_call' && inputs.desktop-ref != '')

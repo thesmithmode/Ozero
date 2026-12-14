@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - PC
+      - PC-grok-bot
 
 permissions:
   contents: read
