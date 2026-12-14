@@ -22,6 +22,9 @@ import java.util.EnumSet
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingPresets
 
 class DesktopRoutingPolicyStore(
     file: Path = DesktopPaths.current.routingPolicy(),
@@ -37,6 +40,37 @@ class DesktopRoutingPolicyStore(
         if (!Files.exists(policyFile, LinkOption.NOFOLLOW_LINKS)) return defaultPolicy()
         validateRegularFile(policyFile)
         return decode(readBounded(policyFile, "Routing policy file"))
+    }
+
+    /**
+     * Loads routing model v3. Older v1/v2 files are migrated in memory (and written back as v3 on the next
+     * [saveConfig]); a missing file yields the platform default: the «Россия» preset on Linux, full tunnel on
+     * Windows where Direct routing is unavailable under the kill switch.
+     */
+    @Synchronized
+    @Throws(IOException::class)
+    fun loadConfig(): RoutingConfig {
+        validatePathComponents(policyFile, requireLeaf = false)
+        if (!Files.exists(policyFile, LinkOption.NOFOLLOW_LINKS)) return defaultConfig()
+        validateRegularFile(policyFile)
+        val json = decodeUtf8(readBounded(policyFile, "Routing policy file"))
+        return try {
+            DesktopRoutingConfigJson.fromJson(json)
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("Routing policy JSON is invalid", failure)
+        }
+    }
+
+    @Synchronized
+    @Throws(IOException::class)
+    fun saveConfig(config: RoutingConfig) {
+        val bytes = try {
+            DesktopRoutingConfigJson.toJson(config).toByteArray(StandardCharsets.UTF_8)
+        } catch (failure: IllegalArgumentException) {
+            throw IOException("Routing policy cannot be encoded", failure)
+        }
+        ensurePrivateDirectory()
+        writeAtomically(policyFile, bytes)
     }
 
     @Synchronized
@@ -78,6 +112,17 @@ class DesktopRoutingPolicyStore(
         }
     } catch (failure: IllegalArgumentException) {
         throw IOException("Routing policy cannot be encoded", failure)
+    }
+
+    private fun decodeUtf8(bytes: ByteArray): String = try {
+        StandardCharsets.UTF_8.newDecoder()
+            .onMalformedInput(CodingErrorAction.REPORT)
+            .onUnmappableCharacter(CodingErrorAction.REPORT)
+            .decode(ByteBuffer.wrap(bytes))
+            .toString()
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("Routing", "Parse stored routing policy", failure)
+        throw IOException("Routing policy JSON is not valid UTF-8")
     }
 
     private fun decode(bytes: ByteArray): DesktopRoutingPolicy {
@@ -260,6 +305,9 @@ class DesktopRoutingPolicyStore(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
+
+        fun defaultConfig(osName: String = System.getProperty("os.name").orEmpty()): RoutingConfig =
+            if (osName.startsWith("Windows", ignoreCase = true)) RoutingPresets.fullTunnel() else RoutingPresets.russia()
 
         fun defaultPolicy(): DesktopRoutingPolicy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.ENGINE,

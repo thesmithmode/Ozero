@@ -1,0 +1,150 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.Tag
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.shared.routingui.RemoteRuleSet
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingNetwork
+import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.shared.routingui.RuleSetCatalog
+import ru.ozero.shared.routingui.RuleSetEntry
+import ru.ozero.shared.routingui.RuleSetKind
+
+/**
+ * Generated v3 configs must be accepted by the real bundled sing-box (`check`), with real binary
+ * rule-sets compiled by the same binary, for both a helper Bridge target and a loopback SOCKS engine.
+ */
+class SingboxRoutingV3BundledCheckTest {
+    @Test
+    fun `v3 build without rule-set files still yields a parseable config`() {
+        val json = SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget(), probeHosts = listOf("ipapi.co"))
+        val root = JSONObject(json)
+        assertFalse(root.getJSONObject("route").has("rule_set"))
+        assertTrue(root.getJSONObject("dns").getBoolean("reverse_mapping"))
+        val servers = root.getJSONObject("dns").getJSONArray("servers")
+        assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, servers.getJSONObject(2).getString("tag"))
+        assertFalse(servers.getJSONObject(2).has("detour"), "direct DNS must use physical egress")
+        val direct = (0 until root.getJSONArray("outbounds").length()).map { root.getJSONArray("outbounds").getJSONObject(it) }
+            .single { it.getString("tag") == "direct" }
+        assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, direct.getString("domain_resolver"))
+        assertEquals("direct", root.getJSONObject("route").getString("final"))
+        SingboxPolicyTunConfig.parse(json, socksTarget())
+    }
+
+    @Test
+    fun `full tunnel v3 build has no direct DNS`() {
+        val json = SingboxPolicyTunConfig.build(RoutingPresets.fullTunnel(), warpBridge())
+        val root = JSONObject(json)
+        assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
+        assertFalse(root.getJSONObject("dns").has("reverse_mapping"))
+        assertEquals("engine", root.getJSONObject("route").getString("final"))
+        SingboxPolicyTunConfig.parse(json, warpBridge())
+    }
+
+    @Tag("native")
+    @Test
+    fun `bundled sing-box accepts the russia preset with every catalog list for bridge and SOCKS targets`() {
+        withRuntime { executable, directory ->
+            val files = compileRuleSets(executable, directory)
+            val everything = RoutingConfig(
+                groups = RoutingPresets.russia().groups.map { if (it.sources.isEmpty()) it else it.copy(enabled = true) } +
+                    RoutingGroup(
+                        "catalog", "Весь каталог", true, RoutingGroupAction.Direct,
+                        RoutingGroupSources(
+                            ruleSets = RuleSetCatalog.entries.map(RuleSetEntry::id),
+                            remoteRuleSets = listOf(RemoteRuleSet("custom", "https://example.com/c.srs", RuleSetKind.DOMAIN)),
+                            domainKeywords = listOf("kw"), domainRegexes = listOf("^ads\\."), ports = listOf(443),
+                            portRanges = listOf("1000:2000"), networks = listOf(RoutingNetwork.UDP), protocols = listOf("quic"),
+                            processPaths = listOf("/usr/bin/curl"), userIds = listOf(1000),
+                        ),
+                    ),
+                finalAction = RoutingGroupAction.Direct,
+            )
+            for (target in listOf(warpBridge(), socksTarget())) {
+                for (config in listOf(RoutingPresets.russia(), everything, RoutingPresets.fullTunnel())) {
+                    val json = SingboxPolicyTunConfig.build(config, target, ruleSetFiles = files, probeHosts = listOf("ipapi.co", "ifconfig.co"))
+                    SingboxPolicyTunConfig.parse(json, target)
+                    assertCheck(executable, directory, json)
+                }
+            }
+        }
+    }
+
+    private fun compileRuleSets(executable: Path, directory: Path): RoutingRuleSetFiles {
+        val sets = directory.resolve("rulesets")
+        Files.createDirectories(sets)
+        fun compile(name: String, ip: Boolean): String {
+            val source = sets.resolve("$name.json")
+            val rule = if (ip) """{"ip_cidr":["203.0.113.0/24"]}""" else """{"domain_suffix":["example.net"]}"""
+            Files.writeString(source, """{"version":3,"rules":[$rule]}""")
+            val output = sets.resolve(name)
+            run(executable, directory, "rule-set", "compile", "--output", output.toString(), source.toString())
+            return output.toString()
+        }
+        val catalog = RuleSetCatalog.entries.associate { it.id to compile(it.cacheFileName, it.kind == RuleSetKind.IP) }
+        val remoteFile = compile("remote-custom.srs", false)
+        return object : RoutingRuleSetFiles {
+            override fun catalogPath(entry: RuleSetEntry) = catalog[entry.id]
+            override fun remotePath(remote: RemoteRuleSet) = if (remote.id == "custom") remoteFile else null
+        }
+    }
+
+    private fun assertCheck(executable: Path, directory: Path, json: String) {
+        val config = Files.createTempFile(directory, "policy-v3-", ".json")
+        Files.writeString(config, json)
+        run(executable, directory, "check", "-c", config.toString())
+    }
+
+    private fun run(executable: Path, directory: Path, vararg args: String) {
+        val process = ProcessBuilder(listOf(executable.toString()) + args)
+            .directory(directory.toFile())
+            .redirectErrorStream(true)
+            .apply { environment()["LD_LIBRARY_PATH"] = directory.toString() }
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS)) { "sing-box timed out" }
+        assertEquals(0, process.exitValue(), output)
+    }
+
+    private fun withRuntime(block: (Path, Path) -> Unit) {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val missing = listOf("/native/singbox/linux-x86_64/sing-box", "/native/singbox/linux-x86_64/libcronet.so")
+            .filter { javaClass.getResource(it) == null }
+        if (System.getenv("CI").equals("true", ignoreCase = true)) {
+            assertTrue(missing.isEmpty(), "Не застейджен bundled sing-box runtime: $missing")
+        }
+        assumeTrue(missing.isEmpty(), "Не застейджен bundled sing-box runtime: $missing")
+        BundledSingboxRuntime.extract().use { runtime -> block(runtime.executable, runtime.runtimeDirectory) }
+    }
+
+    private fun socksTarget() = object : DesktopPolicyTunOutboundTarget {
+        override val engineId = "opera"
+        override val upstreamHosts = listOf("opera.example")
+        override val isBridge = false
+        override val interfaceName: String? = null
+        override val host = "127.0.0.1"
+        override val port = 24000
+        override val parentHelperLeaseId: String? = null
+        override fun outboundJson(): JSONObject = JSONObject()
+            .put("type", "socks").put("tag", "engine").put("server", host).put("server_port", port)
+    }
+
+    private fun warpBridge() = DesktopPolicyTunBridgeTarget(
+        engineId = "warp",
+        interfaceName = "ozero5ac374258",
+        upstreamHosts = listOf("162.159.192.1"),
+        parentHelperLeaseId = "12345678-1234-4234-8234-123456789abc",
+    )
+}
