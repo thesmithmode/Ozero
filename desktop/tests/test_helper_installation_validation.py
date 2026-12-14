@@ -5,6 +5,7 @@ import stat
 import types
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -19,6 +20,9 @@ def file_info(mode, uid=0):
 
 
 class HelperInstallationValidationTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_installed_file_requires_trusted_regular_file_and_executable_modes(self):
         regular = file_info(stat.S_IFREG | 0o755)
         with mock.patch.object(helper.os, "lstat", return_value=regular), \

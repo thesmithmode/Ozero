@@ -5,6 +5,7 @@ import unittest
 from unittest import mock
 
 from desktop.tests.helper_source_module import load_helper_with_sources
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 helper = load_helper_with_sources(module_name="helper_startup_boundaries")
@@ -12,6 +13,9 @@ LEASE_ID = "12345678-1234-4234-8234-123456789abc"
 
 
 class TunnelStartupTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_vanished_lease_does_not_hide_an_active_tunnel(self):
         for start in (helper.start_warp_lease, helper.start_fptn_tun, helper.start_urnetwork_tun):
             with self.subTest(start=start), mock.patch.object(helper.os.path, "lexists", return_value=False), \

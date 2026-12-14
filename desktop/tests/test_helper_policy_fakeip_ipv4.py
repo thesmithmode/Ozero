@@ -3,9 +3,13 @@ import unittest
 from unittest import mock
 
 from desktop.tests.test_helper_policy_fakeip_ipv6 import LEASE, helper, journal, policy_request
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 class PolicyFakeIpV4Test(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_explicit_synthetic_host_cannot_precede_policy_tunnel_even_when_lan_bypass_is_off(self):
         for dual in (False, True):
             for lan in (False, True):
