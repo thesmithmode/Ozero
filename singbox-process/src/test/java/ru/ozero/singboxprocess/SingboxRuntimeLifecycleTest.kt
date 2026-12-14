@@ -50,7 +50,7 @@ class SingboxRuntimeLifecycleTest {
     }
 
     @Test
-    fun `a live server requires both callback references and retains ownership while they are restored`() = runBlocking {
+    fun `a live server requires both callback references and keeps ownership while they are restored`() = runBlocking {
         startTun()
         val runtime = SingboxRuntime::class.java
         val callbacks = listOf("platformInterface", "commandServerHandler").map { name ->
