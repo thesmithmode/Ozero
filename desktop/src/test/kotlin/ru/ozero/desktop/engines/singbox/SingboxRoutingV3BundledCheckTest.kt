@@ -77,13 +77,14 @@ class SingboxRoutingV3BundledCheckTest {
                     val json = SingboxPolicyTunConfig.build(config, target, ruleSetFiles = files, probeHosts = listOf("ipapi.co", "ifconfig.co"))
                     SingboxPolicyTunConfig.parse(json, target)
                     assertCheck(executable, directory, json)
+                    assertHelperAccepts(directory, json)
                 }
             }
         }
     }
 
     private fun compileRuleSets(executable: Path, directory: Path): RoutingRuleSetFiles {
-        val sets = directory.resolve("rulesets")
+        val sets = directory.resolve("ozero/rulesets")
         Files.createDirectories(sets)
         fun compile(name: String, ip: Boolean): String {
             val source = sets.resolve("$name.json")
@@ -99,6 +100,33 @@ class SingboxRoutingV3BundledCheckTest {
             override fun catalogPath(entry: RuleSetEntry) = catalog[entry.id]
             override fun remotePath(remote: RemoteRuleSet) = if (remote.id == "custom") remoteFile else null
         }
+    }
+
+    /** The root helper must accept exactly what the desktop generates, including its cached rule-sets. */
+    private fun assertHelperAccepts(directory: Path, json: String) {
+        val helper = Path.of("linux/ozero-net-helper").toAbsolutePath()
+        assumeTrue(Files.isRegularFile(helper))
+        val config = Files.createTempFile(directory, "helper-v3-", ".json")
+        Files.writeString(config, json)
+        val program = """
+            import importlib.machinery, importlib.util, json, os, sys
+            loader = importlib.machinery.SourceFileLoader("helper", sys.argv[1])
+            spec = importlib.util.spec_from_loader(loader.name, loader)
+            helper = importlib.util.module_from_spec(spec)
+            loader.exec_module(helper)
+            text = open(sys.argv[2], encoding="utf-8").read()
+            request = helper.validate_singbox_run_request({"version": helper.PLAN_VERSION, "mode": "singbox-run", "config": text})
+            rewritten, fds = helper.materialize_singbox_rule_sets(request["config"], os.getuid())
+            for fd in fds:
+                os.close(fd)
+            print("ok")
+        """.trimIndent()
+        val process = ProcessBuilder("python3", "-c", program, helper.toString(), config.toString())
+            .redirectErrorStream(true)
+            .start()
+        val output = process.inputStream.bufferedReader().readText()
+        check(process.waitFor(30, TimeUnit.SECONDS)) { "helper validation timed out" }
+        assertEquals(0, process.exitValue(), output)
     }
 
     private fun assertCheck(executable: Path, directory: Path, json: String) {

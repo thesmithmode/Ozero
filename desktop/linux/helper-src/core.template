@@ -5048,7 +5048,29 @@ SINGBOX_LOOPBACK_SOCKS_HOSTS = {"127.0.0.1", "::1"}
 SINGBOX_MAX_OUTBOUNDS = 16
 SINGBOX_MAX_ROUTE_RULES = 1024
 SINGBOX_MAX_MATCH_VALUES = 512
-SINGBOX_MATCH_FIELDS = {"process_name", "process_path", "domain", "domain_suffix", "ip_cidr"}
+SINGBOX_MATCH_FIELDS = {
+    "process_name",
+    "process_path",
+    "domain",
+    "domain_suffix",
+    "domain_keyword",
+    "domain_regex",
+    "ip_cidr",
+    "ip_is_private",
+    "port",
+    "port_range",
+    "network",
+    "protocol",
+    "user_id",
+}
+SINGBOX_INTEGER_MATCH_FIELDS = {"port": 65535, "user_id": 4294967295}
+SINGBOX_SNIFF_PROTOCOLS = {"http", "tls", "quic", "stun", "dns", "bittorrent", "dtls", "ssh", "rdp", "ntp"}
+SINGBOX_DNS_MATCH_FIELDS = {"domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set"}
+SINGBOX_BUNDLED_RULE_SET_DIRECTORY = "/usr/lib/ozero/rulesets"
+SINGBOX_USER_RULE_SET_SUFFIX = "/ozero/rulesets"
+SINGBOX_RULE_SET_FILE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._!@-]{0,126}\.srs")
+SINGBOX_MAX_RULE_SETS = 128
+SINGBOX_MAX_RULE_SET_BYTES = 32 * 1024 * 1024
 SINGBOX_BRIDGE_ENGINE_MODES = {"warp", "fptn-tun", "urnetwork-tun"}
 
 
@@ -6053,6 +6075,7 @@ def start_singbox_process(uid, gid, config_json):
     The validated config reaches sing-box through an inherited sealed memfd, so no
     caller-writable path is read with network-admin rights.
     """
+    config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
     descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
         os.write(descriptor, config_json.encode("utf-8"))
@@ -6086,7 +6109,7 @@ def start_singbox_process(uid, gid, config_json):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 close_fds=True,
-                pass_fds=(descriptor,),
+                pass_fds=(descriptor, *rule_set_descriptors),
                 env=dict(SAFE_ENVIRONMENT),
                 shell=False,
                 start_new_session=True,
@@ -6097,6 +6120,8 @@ def start_singbox_process(uid, gid, config_json):
             raise HelperError("The packaged sing-box runtime could not be started") from None
     finally:
         os.close(descriptor)
+        for rule_set_descriptor in rule_set_descriptors:
+            os.close(rule_set_descriptor)
     start_ticks = proc_start_ticks(process.pid)
     if start_ticks is None:
         terminate_started_process(process)
