@@ -3536,8 +3536,10 @@ internal fun OzeroDesktopApp(
                         result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
                             val message = "Не удалось подключиться: ${result.lastFailure}"
                             val alternative = DesktopEngineOption.URNETWORK.name
-                            if (manualEngineId == null && alternative in priority &&
-                                desktopEngineSupported(alternative) && !userPreferences.urNetworkTermsAccepted
+                            if (manualEngineId == null &&
+                                alternative in priority &&
+                                desktopEngineSupported(alternative) &&
+                                !userPreferences.urNetworkTermsAccepted
                             ) {
                                 "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
                                     "и ознакомьтесь с условиями."
@@ -3706,10 +3708,11 @@ internal fun OzeroDesktopApp(
                                     manualEngineId = userPreferences.manualEngineId,
                                     engineAutoPriority = userPreferences.engineAutoPriority,
                                     supportedEngineIds = supportedEngineIds,
-                                    selectedEngineAvailable = !awaitingWarp && (
-                                        userPreferences.manualEngineId?.let(desktopEngineAvailable)
-                                            ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
-                                        ),
+                                    selectedEngineAvailable = !awaitingWarp &&
+                                        (
+                                            userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                                                ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
+                                            ),
                                     selectedEngineSupported = userPreferences.manualEngineId
                                         ?.let(desktopEngineSupported) == true,
                                     engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
@@ -3719,7 +3722,8 @@ internal fun OzeroDesktopApp(
                                             it != activeEngineId && desktopEngineAvailable(it)
                                         } == true,
                                 ),
-                                autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
+                                autoConnectAtLaunch =
+                                autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
                                 showCancelConnect = autoConnectPending ||
                                     access == DesktopHomeAccess.Checking ||
                                     warpRegistrationInProgress ||
