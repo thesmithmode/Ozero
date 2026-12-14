@@ -23,8 +23,20 @@ class DesktopRoutingSupportTest {
 
     private val config = RoutingConfig(
         groups = listOf(
-            RoutingGroup("p", "Процесс", true, RoutingGroupAction.Direct, RoutingGroupSources(processNames = listOf("curl", "app.exe"))),
-            RoutingGroup("d", "Домен", true, RoutingGroupAction.Block, RoutingGroupSources(domainSuffixes = listOf("ads.example"))),
+            RoutingGroup(
+                "p",
+                "Процесс",
+                true,
+                RoutingGroupAction.Direct,
+                RoutingGroupSources(processNames = listOf("curl", "app.exe")),
+            ),
+            RoutingGroup(
+                "d",
+                "Домен",
+                true,
+                RoutingGroupAction.Block,
+                RoutingGroupSources(domainSuffixes = listOf("ads.example")),
+            ),
         ),
     )
 
@@ -52,7 +64,14 @@ class DesktopRoutingSupportTest {
     fun `scheduler downloads only when a day passed and a config is readable`() {
         var now = Instant.parse("2026-12-14T10:00:00Z")
         val fetched = mutableListOf<String>()
-        val store = DesktopRuleSetStore(root.resolve("ozero/rulesets"), null, RuleSetFetcher { url, _ -> fetched += url; throw java.io.IOException("offline") }) { now }
+        val store =
+            DesktopRuleSetStore(
+                root.resolve("ozero/rulesets"), null,
+                RuleSetFetcher { url, _ ->
+                    fetched += url
+                    throw java.io.IOException("offline")
+                }
+            ) { now }
         assertNull(DesktopRuleSetScheduler.runIfDue(store) { null })
         assertTrue(fetched.isEmpty())
         val report = DesktopRuleSetScheduler.runIfDue(store) { RoutingConfig() }

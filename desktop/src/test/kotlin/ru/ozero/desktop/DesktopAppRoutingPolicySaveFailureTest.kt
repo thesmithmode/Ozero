@@ -23,7 +23,6 @@ import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.shared.routingui.RoutingGroupAction
 
 @OptIn(ExperimentalTestApi::class)
@@ -86,7 +85,10 @@ class DesktopAppRoutingPolicySaveFailureTest {
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, directOption)
                     directOption.performClick()
                     settle()
-                    assertEquals(initialConfig.copy(finalAction = RoutingGroupAction.Direct), routingPolicyStore.loadConfig())
+                    assertEquals(
+                        initialConfig.copy(finalAction = RoutingGroupAction.Direct),
+                        routingPolicyStore.loadConfig(),
+                    )
                     saveError.assertDoesNotExist()
                     assertEquals(
                         0,

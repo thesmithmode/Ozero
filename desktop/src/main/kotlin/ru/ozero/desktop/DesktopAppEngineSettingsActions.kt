@@ -217,7 +217,8 @@ internal val DesktopAppState.setMasterDnsAutoEnabled: (Boolean) -> Unit get() = 
         .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
 }
 
-internal val DesktopAppState.masterDnsSessionActive get() = proxyConnectionSnapshot.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID
+internal val DesktopAppState.masterDnsSessionActive get() = proxyConnectionSnapshot.engineId ==
+    DesktopProxyEngineFactory.MASTER_DNS_ID
 
 internal val DesktopAppState.masterDnsConnectionState get() = if (masterDnsSessionActive) {
     when {
@@ -231,7 +232,8 @@ internal val DesktopAppState.masterDnsConnectionState get() = if (masterDnsSessi
     DesktopVpnController.State.STOPPED
 }
 
-internal val DesktopAppState.masterDnsOperationPending get() = masterDnsSessionActive && proxyConnectionSnapshot.operationPending
+internal val DesktopAppState.masterDnsOperationPending get() = masterDnsSessionActive &&
+    proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.disconnectMasterDns: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
@@ -322,7 +324,8 @@ internal val DesktopAppState.gfVpnConnectionState get() = if (gfVpnSessionActive
     DesktopVpnController.State.STOPPED
 }
 
-internal val DesktopAppState.gfVpnOperationPending get() = gfVpnSessionActive && proxyConnectionSnapshot.operationPending
+internal val DesktopAppState.gfVpnOperationPending get() = gfVpnSessionActive &&
+    proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.awaitingWarp get() = userPreferences.awaitingWarpSupport(warpRuntimeSupport)
 
@@ -345,9 +348,14 @@ internal val DesktopAppState.desktopEngineSupported: (String) -> Boolean get() =
 
 internal val DesktopAppState.manualEngineSetupMessage: (String) -> String? get() = desktopEngineReadiness::setupMessage
 
-internal val DesktopAppState.supportedEngineIds get() = DesktopEngineOption.entries.map { it.name }.filter(desktopEngineSupported).toSet()
+internal val DesktopAppState.supportedEngineIds get() = DesktopEngineOption.entries.map {
+    it.name
+}.filter(desktopEngineSupported).toSet()
 
-internal val DesktopAppState.engineIdsNeedingConfiguration get() = supportedEngineIds.filter { manualEngineSetupMessage(it) != null }.toSet()
+internal val DesktopAppState.engineIdsNeedingConfiguration get() = supportedEngineIds.filter {
+    manualEngineSetupMessage(it) !=
+        null
+}.toSet()
 
 internal val DesktopAppState.engineUnavailableReason get() = if (awaitingWarp) {
     null
@@ -362,12 +370,13 @@ internal fun DesktopAppState.requiredPolicyEngineIds(activeEngineId: String): Se
     return RoutingConfigInspector.requiredEngineIds(routingEditor.config, activeEngineId)
 }
 
-internal fun DesktopAppState.configuredProxyEngineIds(): List<String> = DesktopPolicyEnginePlan.configuredProxyTargetIds(
-    DesktopProxyTargetAvailability(
-        singbox = profile != null,
-        byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
-        opera = userPreferences.operaServerAddress != null,
-        masque = masqueSettings.profile != null,
-        masterDns = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
-    ),
-)
+internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
+    DesktopPolicyEnginePlan.configuredProxyTargetIds(
+        DesktopProxyTargetAvailability(
+            singbox = profile != null,
+            byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
+            opera = userPreferences.operaServerAddress != null,
+            masque = masqueSettings.profile != null,
+            masterDns = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
+        ),
+    )

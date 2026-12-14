@@ -25,7 +25,10 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 
-internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { engineId, consentHandover ->
+internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = {
+        engineId,
+        consentHandover
+    ->
     cancelDesktopIpMetadataLookup()
     val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
     val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }

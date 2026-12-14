@@ -22,7 +22,11 @@ import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
-internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consentHandover, warpProfileForAttempt ->
+internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = {
+        engineId,
+        consentHandover,
+        warpProfileForAttempt
+    ->
     if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
         failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.")
     } else {

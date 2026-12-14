@@ -105,61 +105,65 @@ internal val DesktopAppState.refreshSubscription: (String, Boolean?) -> Unit get
     }
 }
 
-internal val DesktopAppState.refreshSubscriptionBatch: (List<DesktopSubscriptionGroup>, String) -> Unit get() = refreshBatch@{ requested, busyId ->
-    if (refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
-    val groupsToRefresh = requested
-    refreshingSubscriptionId = busyId
-    subscriptionError = null
-    coroutineScope.launch {
-        try {
-            val attemptedAt = System.currentTimeMillis()
-            val refreshedGroups = withContext(Dispatchers.IO) {
-                refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
-                    subscriptionClient.refresh(group, timestamp)
-                }
-            }
-            val refreshedById = refreshedGroups.associateBy(DesktopSubscriptionGroup::id)
-            val updatedGroups = subscriptionGroups.map { refreshedById[it.id] ?: it }
-            val failedCount = refreshedGroups.count {
-                it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null
-            }
-            val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
-            if (persisted.isSuccess) {
-                if (failedCount > 0) {
-                    subscriptionError = if (busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID) {
-                        "Не удалось автоматически обновить подписок: $failedCount из ${groupsToRefresh.size}."
-                    } else {
-                        "Не удалось обновить подписок: $failedCount из ${groupsToRefresh.size}."
+internal val DesktopAppState.refreshSubscriptionBatch:
+    (List<DesktopSubscriptionGroup>, String) -> Unit get() = refreshBatch@{
+            requested,
+            busyId
+        ->
+        if (refreshingSubscriptionId != null || requested.isEmpty()) return@refreshBatch
+        val groupsToRefresh = requested
+        refreshingSubscriptionId = busyId
+        subscriptionError = null
+        coroutineScope.launch {
+            try {
+                val attemptedAt = System.currentTimeMillis()
+                val refreshedGroups = withContext(Dispatchers.IO) {
+                    refreshDesktopSubscriptionBatch(groupsToRefresh, attemptedAt) { group, timestamp ->
+                        subscriptionClient.refresh(group, timestamp)
                     }
                 }
-                val latestPreferences = withContext(Dispatchers.IO) {
-                    runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
+                val refreshedById = refreshedGroups.associateBy(DesktopSubscriptionGroup::id)
+                val updatedGroups = subscriptionGroups.map { refreshedById[it.id] ?: it }
+                val failedCount = refreshedGroups.count {
+                    it.lastAttemptAt == attemptedAt && it.lastRefreshErrorCode != null
                 }
-                val selectedId = latestPreferences.selectedSingboxSubscriptionId()
-                val selectedWasRefreshed = selectedId != null &&
-                    groupsToRefresh.any { old ->
-                        old.profiles.any { it.id == selectedId }
+                val persisted = withContext(Dispatchers.IO) { runCatching { subscriptionStore.save(updatedGroups) } }
+                if (persisted.isSuccess) {
+                    if (failedCount > 0) {
+                        subscriptionError = if (busyId == AUTO_SUBSCRIPTIONS_REFRESH_ID) {
+                            "Не удалось автоматически обновить подписок: $failedCount из ${groupsToRefresh.size}."
+                        } else {
+                            "Не удалось обновить подписок: $failedCount из ${groupsToRefresh.size}."
+                        }
                     }
-                val selectedStillExists = selectedId != null &&
-                    updatedGroups.any { current ->
-                        current.profiles.any { it.id == selectedId }
+                    val latestPreferences = withContext(Dispatchers.IO) {
+                        runCatching { preferencesStore.load() }.getOrDefault(userPreferences)
                     }
-                if (selectedWasRefreshed && !selectedStillExists) {
-                    profile = null
-                    val updatedPreferences = latestPreferences.copy(selectedServerId = null)
-                    runCatching { preferencesStore.save(updatedPreferences) }
-                        .onSuccess { userPreferences = updatedPreferences }
-                        .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                    val selectedId = latestPreferences.selectedSingboxSubscriptionId()
+                    val selectedWasRefreshed = selectedId != null &&
+                        groupsToRefresh.any { old ->
+                            old.profiles.any { it.id == selectedId }
+                        }
+                    val selectedStillExists = selectedId != null &&
+                        updatedGroups.any { current ->
+                            current.profiles.any { it.id == selectedId }
+                        }
+                    if (selectedWasRefreshed && !selectedStillExists) {
+                        profile = null
+                        val updatedPreferences = latestPreferences.copy(selectedServerId = null)
+                        runCatching { preferencesStore.save(updatedPreferences) }
+                            .onSuccess { userPreferences = updatedPreferences }
+                            .onFailure { profileSaveError = "Обновите выбор sing-box: сервер из подписки изменился." }
+                    }
+                    subscriptionGroups = updatedGroups
+                } else {
+                    subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
                 }
-                subscriptionGroups = updatedGroups
-            } else {
-                subscriptionError = "Не удалось безопасно сохранить обновлённые подписки."
+            } finally {
+                if (refreshingSubscriptionId == busyId) refreshingSubscriptionId = null
             }
-        } finally {
-            if (refreshingSubscriptionId == busyId) refreshingSubscriptionId = null
         }
     }
-}
 
 internal val DesktopAppState.refreshAllSubscriptions: () -> Unit get() = {
     refreshSubscriptionBatch(subscriptionGroups, ALL_SUBSCRIPTIONS_REFRESH_ID)

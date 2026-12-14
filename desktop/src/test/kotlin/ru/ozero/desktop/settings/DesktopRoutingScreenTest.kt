@@ -62,7 +62,9 @@ class DesktopRoutingScreenTest {
     private fun ComposeUiTest.show(
         state: DesktopRoutingEditorState,
         ruleSets: DesktopRuleSetStore = ruleSets(),
-        checker: DesktopRoutingChecker = DesktopRoutingChecker { config, value -> RoutingCheckResult(config.groups.firstOrNull(), RoutingGroupAction.Direct, listOf(value)) },
+        checker: DesktopRoutingChecker = DesktopRoutingChecker { config, value ->
+            RoutingCheckResult(config.groups.firstOrNull(), RoutingGroupAction.Direct, listOf(value))
+        },
         processes: List<DesktopRunningProcess> = emptyList(),
         exported: MutableList<String> = mutableListOf(),
         modes: MutableList<DesktopSplitTunnelMode> = mutableListOf(),
@@ -199,12 +201,24 @@ class DesktopRoutingScreenTest {
         show(state, exported = exported)
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("t.me")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextContains("Группа «Реклама» → Напрямую", substring = true)
-        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
-        onNodeWithText("Загружено: 0, из пакета: 0, нет: ${RoutingPresets.russia().let { ruleSets().status(it).size }}").assertExists()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(
+            DesktopRoutingScreenTags.CHECK_RESULT,
+        ).assertTextContains("Группа «Реклама» → Напрямую", substring = true)
+        onNodeWithTag(
+            DesktopRoutingScreenTags.RULE_SETS,
+        ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+        onNodeWithText(
+            "Загружено: 0, из пакета: 0, нет: ${RoutingPresets.russia().let {
+                ruleSets().status(it).size
+            }}"
+        ).assertExists()
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Обновлены: 14.12.2026 11:00")
         onNodeWithText("Показать списки").performScrollTo().performClick()
         onNodeWithText("Telegram: загружен · 1 КБ").assertExists()
@@ -218,7 +232,9 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
         onNodeWithText("Routing policy JSON is invalid").assertExists()
-        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performScrollTo().performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
+        onNodeWithTag(
+            RoutingPolicyEditorTags.IMPORT_JSON,
+        ).performScrollTo().performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
@@ -231,15 +247,23 @@ class DesktopRoutingScreenTest {
         show(
             state,
             ruleSets = ruleSets { _, _ -> throw java.io.IOException("offline") },
-            checker = DesktopRoutingChecker { _, _ -> throw IllegalArgumentException("Введите домен, например telegram.org") },
+            checker = DesktopRoutingChecker { _, _ ->
+                throw IllegalArgumentException("Введите домен, например telegram.org")
+            },
         )
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("???")
         onNodeWithText("Проверить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 5_000) { onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty() }
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
         onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Введите домен, например telegram.org")
         onNodeWithText("Обновить").performScrollTo().performClick()
-        waitUntil(timeoutMillis = 10_000) { onAllNodesWithText("не удалось:", substring = true).fetchSemanticsNodes().isNotEmpty() }
-        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("не удалось:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(
+            DesktopRoutingScreenTags.RULE_SETS,
+        ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
     }
 
     @Test
@@ -249,7 +273,11 @@ class DesktopRoutingScreenTest {
         onNodeWithText("Пресет «Россия»").assertDoesNotExist()
         onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").assertDoesNotExist()
         onNodeWithTag(DesktopRoutingScreenTags.PRIVATE_DIRECT).assertIsNotEnabled()
-        assertTrue(onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "auto").fetchSemanticsNode().config[SemanticsProperties.Selected])
+        assertTrue(
+            onNodeWithTag(
+                DesktopRoutingScreenTags.FINAL_ACTION + "auto",
+            ).fetchSemanticsNode().config[SemanticsProperties.Selected],
+        )
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
         waitForIdle()
         inside(DesktopRoutingScreenTags.EDITOR, "Напрямую").assertDoesNotExist()
@@ -263,8 +291,28 @@ class DesktopRoutingScreenTest {
     fun `labels and summaries`() {
         assertEquals("Движок WARP", routingActionLabel(RoutingGroupAction.engine("warp")))
         assertEquals(
-            listOf("Sing-box", "Opera", "MASQUE", "MasterDNS", "WARP", "FPTN", "URnetwork", "ByeDPI → Sing-box", "custom"),
-            listOf("singbox", "opera", "masque", "masterdns", "warp", "fptn", "urnetwork", "byedpi-singbox", "custom").map(::desktopEngineLabel),
+            listOf(
+                "Sing-box",
+                "Opera",
+                "MASQUE",
+                "MasterDNS",
+                "WARP",
+                "FPTN",
+                "URnetwork",
+                "ByeDPI → Sing-box",
+                "custom",
+            ),
+            listOf(
+                "singbox",
+                "opera",
+                "masque",
+                "masterdns",
+                "warp",
+                "fptn",
+                "urnetwork",
+                "byedpi-singbox",
+                "custom",
+            ).map(::desktopEngineLabel),
         )
         val group = RoutingGroup(
             "g", "Всё", true, RoutingGroupAction.Auto,
@@ -274,9 +322,18 @@ class DesktopRoutingScreenTest {
                 userIds = listOf(0), networks = listOf(RoutingNetwork.UDP),
             ),
         )
-        assertEquals("Текущий движок · списков: 1, подсетей: 1, портов: 1, процессов: 1, UID: 1, протоколов: 1", routingGroupSummary(group))
-        assertEquals("Текущий движок · пусто", routingGroupSummary(RoutingGroup("e", "E", false, RoutingGroupAction.Auto)))
-        assertEquals("Ни одна группа не совпала → маршрут по умолчанию: Блокировать", routingCheckMessage(RoutingCheckResult(null, RoutingGroupAction.Block)))
+        assertEquals(
+            "Текущий движок · списков: 1, подсетей: 1, портов: 1, процессов: 1, UID: 1, протоколов: 1",
+            routingGroupSummary(group),
+        )
+        assertEquals(
+            "Текущий движок · пусто",
+            routingGroupSummary(RoutingGroup("e", "E", false, RoutingGroupAction.Auto)),
+        )
+        assertEquals(
+            "Ни одна группа не совпала → маршрут по умолчанию: Блокировать",
+            routingCheckMessage(RoutingCheckResult(null, RoutingGroupAction.Block)),
+        )
         assertEquals(
             "Группа «Всё» → Текущий движок\nНе загружены списки: geosite:a — нажмите «Обновить».",
             routingCheckMessage(RoutingCheckResult(group, RoutingGroupAction.Auto, listOf("geosite:a"))),
@@ -286,7 +343,10 @@ class DesktopRoutingScreenTest {
             RuleSetStatus("b.srs", "B", RuleSetStatus.Source.PACKAGE, null, 1, null),
             RuleSetStatus("c.srs", "C", RuleSetStatus.Source.MISSING, null, null, null),
         )
-        assertEquals(listOf("A: загружен · 2 КБ", "B: из пакета · 1 КБ", "C: не загружен"), statuses.map(::ruleSetStatusLine))
+        assertEquals(
+            listOf("A: загружен · 2 КБ", "B: из пакета · 1 КБ", "C: не загружен"),
+            statuses.map(::ruleSetStatusLine),
+        )
         assertEquals("Загружено: 1, из пакета: 1, нет: 1", ruleSetSummary(statuses))
         assertEquals(RoutingConfig(), RoutingConfig())
     }

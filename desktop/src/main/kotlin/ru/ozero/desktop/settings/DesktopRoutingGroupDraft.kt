@@ -48,7 +48,9 @@ internal data class DesktopRoutingGroupDraft(
             line.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw IllegalArgumentException("Неверный порт: $line")
         }
         val sources = original.sources.copy(
-            ruleSets = original.sources.ruleSets.filter { it in ruleSets } + (ruleSets - original.sources.ruleSets.toSet()).sorted(),
+            ruleSets =
+            original.sources.ruleSets.filter { it in ruleSets } +
+                (ruleSets - original.sources.ruleSets.toSet()).sorted(),
             domains = canonical(domains, "домен", DesktopRoutingConfigJson::canonicalDomain),
             domainSuffixes = canonical(domainSuffixes, "суффикс домена", DesktopRoutingConfigJson::canonicalDomain),
             domainKeywords = RoutingGroupOps.lines(domainKeywords).distinct(),
@@ -77,7 +79,9 @@ internal data class DesktopRoutingGroupDraft(
     }
 
     private fun canonical(text: String, what: String, normalize: (String) -> String?): List<String> =
-        RoutingGroupOps.lines(text).map { normalize(it) ?: throw IllegalArgumentException("Неверный $what: $it") }.distinct()
+        RoutingGroupOps.lines(text).map {
+            normalize(it) ?: throw IllegalArgumentException("Неверный $what: $it")
+        }.distinct()
 
     private fun appendLine(text: String, value: String): String {
         val lines = RoutingGroupOps.lines(text)

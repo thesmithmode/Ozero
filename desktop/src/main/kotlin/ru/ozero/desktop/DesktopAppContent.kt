@@ -359,7 +359,9 @@ internal fun DesktopAppState.DesktopAppContent() {
                                     Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
                                 }.fold(
                                     onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
-                                    onFailure = { routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.") },
+                                    onFailure = {
+                                        routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.")
+                                    },
                                 )
                             },
                             error = splitTunnelError,

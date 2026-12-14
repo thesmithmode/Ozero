@@ -67,9 +67,14 @@ class SingboxRoutingV3BundledCheckTest {
                         "catalog", "Весь каталог", true, RoutingGroupAction.Direct,
                         RoutingGroupSources(
                             ruleSets = RuleSetCatalog.entries.map(RuleSetEntry::id),
-                            remoteRuleSets = listOf(RemoteRuleSet("custom", "https://example.com/c.srs", RuleSetKind.DOMAIN)),
+                            remoteRuleSets = listOf(
+                                RemoteRuleSet("custom", "https://example.com/c.srs", RuleSetKind.DOMAIN),
+                            ),
                             domainKeywords = listOf("kw"), domainRegexes = listOf("^ads\\."), ports = listOf(443),
-                            portRanges = listOf("1000:2000"), networks = listOf(RoutingNetwork.UDP), protocols = listOf("quic"),
+                            portRanges = listOf(
+                                "1000:2000",
+                            ),
+                            networks = listOf(RoutingNetwork.UDP), protocols = listOf("quic"),
                             processPaths = listOf("/usr/bin/curl"), userIds = listOf(1000),
                         ),
                     ),
@@ -77,7 +82,12 @@ class SingboxRoutingV3BundledCheckTest {
             )
             for (target in listOf(warpBridge(), socksTarget())) {
                 for (config in listOf(RoutingPresets.russia(), everything, RoutingPresets.fullTunnel())) {
-                    val json = SingboxPolicyTunConfig.build(config, target, ruleSetFiles = files, probeHosts = listOf("ipapi.co", "ifconfig.co"))
+                    val json = SingboxPolicyTunConfig.build(
+                        config,
+                        target,
+                        ruleSetFiles = files,
+                        probeHosts = listOf("ipapi.co", "ifconfig.co"),
+                    )
                     SingboxPolicyTunConfig.parse(json, target)
                     assertCheck(executable, directory, json)
                     assertHelperAccepts(directory, json)

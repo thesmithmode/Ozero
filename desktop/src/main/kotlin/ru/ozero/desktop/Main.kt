@@ -380,9 +380,35 @@ internal fun OzeroDesktopApp(
     val initialOnboarding = ui.initialOnboarding
     val warpRuntimeSupport = ui.warpRuntimeSupport ?: rememberDesktopWarpRuntimeSupport()
     val policyProbe = LocalDesktopPolicyProbe.current
-    val state = remember(connection, warpConnection, byeDpiRuntime, fptnConnection, desktopTrafficStatsStore, autoConnectCoordinator, urNetworkConnection, policyRuntime, routingPolicyStore, desktopLogStore, navigationState) {
-        DesktopAppState(connection, warpConnection, byeDpiRuntime, fptnConnection, desktopTrafficStatsStore, autoConnectCoordinator, urNetworkConnection, policyRuntime, routingPolicyStore, desktopLogStore, navigationState, initialOnboarding)
-    }
+    val state =
+        remember(
+            connection,
+            warpConnection,
+            byeDpiRuntime,
+            fptnConnection,
+            desktopTrafficStatsStore,
+            autoConnectCoordinator,
+            urNetworkConnection,
+            policyRuntime,
+            routingPolicyStore,
+            desktopLogStore,
+            navigationState,
+        ) {
+            DesktopAppState(
+                connection,
+                warpConnection,
+                byeDpiRuntime,
+                fptnConnection,
+                desktopTrafficStatsStore,
+                autoConnectCoordinator,
+                urNetworkConnection,
+                policyRuntime,
+                routingPolicyStore,
+                desktopLogStore,
+                navigationState,
+                initialOnboarding,
+            )
+        }
     val coroutineScope = rememberCoroutineScope { state.coroutineExceptionHandler }
     state.ui = ui
     state.settingsScrollState = settingsScrollState
@@ -424,7 +450,9 @@ internal fun OzeroDesktopApp(
                 if (saved != null) {
                     runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
                         .onSuccess { profile = it }
-                        .onFailure { subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop." }
+                        .onFailure {
+                            subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop."
+                        }
                 }
             }
         }

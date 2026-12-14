@@ -144,7 +144,9 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             val message = "Routing policy path is not a regular file"
             onNodeWithText(message).assertExists()
             Files.delete(path)
-            onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "block").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag(
+                DesktopRoutingScreenTags.FINAL_ACTION + "block",
+            ).performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertDoesNotExist()
             val stored = DesktopRoutingPolicyStore().loadConfig()
@@ -153,7 +155,9 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
 
             Files.move(path, path.resolveSibling("original-policy.json"))
             Files.createDirectory(path)
-            onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag(
+                DesktopRoutingScreenTags.FINAL_ACTION + "direct",
+            ).performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertExists()
             Files.delete(path)

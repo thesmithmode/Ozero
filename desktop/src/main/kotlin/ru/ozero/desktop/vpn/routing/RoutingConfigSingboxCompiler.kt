@@ -113,31 +113,53 @@ object RoutingConfigSingboxCompiler {
             }
         }
         val finalTarget = target(config.finalAction)
-        val bridgeUsed = compiledGroups.any { it.target.isBridge } || finalTarget.isBridge || (probeHosts.isNotEmpty() && activeEngine.isBridge)
+        val bridgeUsed =
+            compiledGroups.any { it.target.isBridge } ||
+                finalTarget.isBridge ||
+                (probeHosts.isNotEmpty() && activeEngine.isBridge)
         require(!bridgeUsed || resolveServerTag != null) {
             "Bridge routing requires an upstream DNS server tag that resolves FakeIP addresses to real records"
         }
 
         val routeRules = JSONArray()
-        if (bridgeUsed) routeRules.put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
-        if (probeHosts.isNotEmpty()) routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
+        if (bridgeUsed) {
+            routeRules.put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
+        }
+        if (probeHosts.isNotEmpty()) {
+            routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
+        }
         compiledGroups.forEach { compiled ->
             if (compiled.group.matchAll) {
-                routeRules.put(route(JSONObject().apply { compiled.predicates.forEach { (key, value) -> put(key, value) } }, compiled.target))
+                routeRules.put(
+                    route(
+                        JSONObject().apply {
+                            compiled.predicates.forEach { (key, value) -> put(key, value) }
+                        },
+                        compiled.target
+                    )
+                )
             } else {
-                compiled.predicates.forEach { (key, value) -> routeRules.put(route(JSONObject().put(key, value), compiled.target)) }
+                compiled.predicates.forEach { (key, value) ->
+                    routeRules.put(route(JSONObject().put(key, value), compiled.target))
+                }
             }
         }
         if (config.privateDirect && directAllowed) {
-            routeRules.put(route(JSONObject().put("ip_is_private", true), DesktopRoutingEngineOutbound(directOutboundTag)))
+            routeRules.put(
+                route(JSONObject().put("ip_is_private", true), DesktopRoutingEngineOutbound(directOutboundTag)),
+            )
         }
         routeRules.put(route(JSONObject(), finalTarget))
-        require(routeRules.length() <= MAX_ROUTE_RULES) { "Routing groups expand beyond the Linux policy router rule limit" }
+        require(routeRules.length() <= MAX_ROUTE_RULES) {
+            "Routing groups expand beyond the Linux policy router rule limit"
+        }
 
         val dnsRules = JSONArray()
         var usesDirectDns = false
         if (probeHosts.isNotEmpty()) {
-            dnsRules.put(JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag))
+            dnsRules.put(
+                JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag),
+            )
         }
         compiledGroups.forEach { compiled ->
             val domainPredicates = compiled.predicates.filter { (key, value) ->
@@ -159,14 +181,22 @@ object RoutingConfigSingboxCompiler {
             val server = if (direct) directDnsServerTag else fakeipServerTag
             usesDirectDns = usesDirectDns || direct
             if (compiled.group.matchAll) {
-                dnsRules.put(JSONObject().apply { domainPredicates.forEach { (k, v) -> put(k, v) } }.put("action", "route").put("server", server))
+                dnsRules.put(
+                    JSONObject().apply {
+                        domainPredicates.forEach { (k, v) -> put(k, v) }
+                    }.put("action", "route").put("server", server)
+                )
             } else {
-                domainPredicates.forEach { (k, v) -> dnsRules.put(JSONObject().put(k, v).put("action", "route").put("server", server)) }
+                domainPredicates.forEach { (k, v) ->
+                    dnsRules.put(JSONObject().put(k, v).put("action", "route").put("server", server))
+                }
             }
         }
         val finalDirect = config.finalAction.kind == RoutingGroupActionKind.DIRECT && directAllowed
         usesDirectDns = usesDirectDns || finalDirect
-        dnsRules.put(JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag))
+        dnsRules.put(
+            JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag),
+        )
         if (!usesDirectDns) {
             // Without a direct resolver every name goes to FakeIP; keep the single catch-all rule.
             while (dnsRules.length() > 1) dnsRules.remove(0)

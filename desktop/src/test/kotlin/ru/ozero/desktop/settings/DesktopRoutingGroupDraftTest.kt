@@ -54,7 +54,11 @@ class DesktopRoutingGroupDraftTest {
     fun `editing keeps hidden selectors, list order and a user-disabled switch`() {
         val original = RoutingGroup(
             "g", "G", false, RoutingGroupAction.Block,
-            RoutingGroupSources(ruleSets = listOf("geosite:youtube", "geosite:telegram"), networks = listOf(RoutingNetwork.UDP), protocols = listOf("quic")),
+            RoutingGroupSources(
+                ruleSets = listOf("geosite:youtube", "geosite:telegram"),
+                networks = listOf(RoutingNetwork.UDP),
+                protocols = listOf("quic"),
+            ),
             matchAll = true,
         )
         val draft = DesktopRoutingGroupDraft(original)
@@ -65,11 +69,18 @@ class DesktopRoutingGroupDraftTest {
         assertEquals(listOf("geosite:telegram", "geosite:discord"), group.sources.ruleSets)
         assertEquals(listOf(RoutingNetwork.UDP), group.sources.networks)
         assertEquals(listOf("quic"), group.sources.protocols)
-        val enabled = DesktopRoutingGroupDraft(original.copy(enabled = true)).copy(actionKind = RoutingGroupActionKind.DIRECT).toGroup()
+        val enabled = DesktopRoutingGroupDraft(
+            original.copy(enabled = true),
+        ).copy(actionKind = RoutingGroupActionKind.DIRECT).toGroup()
         assertTrue(enabled.enabled)
         assertEquals(RoutingGroupAction.Direct, enabled.action)
-        assertEquals(RoutingGroupAction.Auto, DesktopRoutingGroupDraft(original).copy(actionKind = RoutingGroupActionKind.AUTO).toGroup().action)
-        val cleared = DesktopRoutingGroupDraft(original.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("a.example"))))
+        assertEquals(
+            RoutingGroupAction.Auto,
+            DesktopRoutingGroupDraft(original).copy(actionKind = RoutingGroupActionKind.AUTO).toGroup().action,
+        )
+        val cleared = DesktopRoutingGroupDraft(
+            original.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("a.example"))),
+        )
             .copy(domains = "").toGroup()
         assertFalse(cleared.enabled, "a group without sources is switched off")
     }
@@ -85,9 +96,14 @@ class DesktopRoutingGroupDraftTest {
     @Test
     fun `invalid input names the offending value`() {
         val draft = DesktopRoutingGroupDraft(empty)
-        fun message(change: DesktopRoutingGroupDraft) = assertThrows(IllegalArgumentException::class.java) { change.toGroup() }.message
+        fun message(change: DesktopRoutingGroupDraft) = assertThrows(IllegalArgumentException::class.java) {
+            change.toGroup()
+        }.message
         assertEquals("Введите название группы", message(draft.copy(name = " ")))
-        assertEquals("Выберите движок", message(draft.copy(actionKind = RoutingGroupActionKind.ENGINE, engineId = null)))
+        assertEquals(
+            "Выберите движок",
+            message(draft.copy(actionKind = RoutingGroupActionKind.ENGINE, engineId = null)),
+        )
         assertEquals("Неверный домен: bad domain", message(draft.copy(domains = "bad domain")))
         assertEquals("Неверный суффикс домена: -", message(draft.copy(domainSuffixes = "-")))
         assertEquals("Неверный IP-адрес или подсеть: 300.1.1.1", message(draft.copy(ipCidrs = "300.1.1.1")))

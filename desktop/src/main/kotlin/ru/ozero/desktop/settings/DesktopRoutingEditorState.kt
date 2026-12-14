@@ -125,7 +125,8 @@ internal class DesktopRoutingEditorState(
         const val LOAD_FAILED = "Не удалось загрузить правила маршрутизации."
         const val SAVE_FAILED = "Не удалось сохранить правила маршрутизации."
         const val INVALID_CHANGE = "Изменение правил маршрутизации отклонено."
-        const val EMPTY_GROUP_MESSAGE = "Добавьте в группу хотя бы один список, домен, адрес или процесс, чтобы включить её."
+        const val EMPTY_GROUP_MESSAGE =
+            "Добавьте в группу хотя бы один список, домен, адрес или процесс, чтобы включить её."
         const val DIRECT_UNAVAILABLE_MESSAGE =
             "На Windows прямой маршрут недоступен: kill switch пропускает трафик только через VPN."
     }
