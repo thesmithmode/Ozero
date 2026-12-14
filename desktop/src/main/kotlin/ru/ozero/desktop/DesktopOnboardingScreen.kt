@@ -53,6 +53,9 @@ import kotlinx.coroutines.launch
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopStrings
+import ru.ozero.desktop.settings.desktopLanguageLabelKey
+import ru.ozero.desktop.settings.desktopString
 
 internal fun shouldShowDesktopOnboarding(
     paths: DesktopPaths = DesktopPaths.current,
@@ -75,7 +78,16 @@ internal fun shouldShowDesktopOnboarding(
         ).all { Files.notExists(it, NOFOLLOW_LINKS) }
 }.getOrDefault(false)
 
-private enum class SetupPage { Intro, Backup, Permissions, Mode }
+/** Same pages and order as Android OnboardingContent: language, why, backup, permissions, mode. */
+private enum class SetupPage { Language, Intro, Backup, Permissions, Mode }
+
+/**
+ * Android onboarding_body_3 lists Android-only permissions (notifications, VpnService, battery);
+ * on a PC the system network service or helper is what needs rights, so only this text differs.
+ */
+internal const val DESKTOP_ONBOARDING_PERMISSIONS_BODY =
+    "Для настройки VPN нужны системные права. Ozero использует установленную сетевую службу " +
+        "или системный помощник. Запускайте приложение от обычного пользователя."
 
 @Composable
 internal fun DesktopOnboardingScreen(
@@ -83,6 +95,8 @@ internal fun DesktopOnboardingScreen(
     importBusy: Boolean,
     importMessage: String?,
     onImport: () -> Unit,
+    languageTag: String? = null,
+    onLanguageSelect: (String?) -> Unit = {},
     onComplete: (DesktopAppMode) -> Boolean,
 ) {
     val pager = rememberPagerState(pageCount = { SetupPage.entries.size })
@@ -99,16 +113,15 @@ internal fun DesktopOnboardingScreen(
             modifier = Modifier.fillMaxWidth().weight(1f),
         ) { index ->
             when (SetupPage.entries[index]) {
+                SetupPage.Language -> SetupLanguage(languageTag, onLanguageSelect)
                 SetupPage.Intro -> SetupExplanation(
-                    "Зачем Ozero",
-                    "Ozero помогает выбрать маршрут для трафика. Обфускация работает " +
-                        "на устройстве или через публичную инфраструктуру третьих лиц.",
+                    desktopString("onboarding_title_1"),
+                    desktopString("onboarding_body_1"),
                 )
                 SetupPage.Backup -> SetupBackup(importBusy, importMessage, onImport)
                 SetupPage.Permissions -> SetupExplanation(
-                    "Запрос необходимых разрешений",
-                    "Для настройки VPN нужны системные права. Ozero использует установленную сетевую службу " +
-                        "или системный помощник. Запускайте приложение от обычного пользователя.",
+                    desktopString("onboarding_title_3"),
+                    DESKTOP_ONBOARDING_PERMISSIONS_BODY,
                 )
                 SetupPage.Mode -> SetupMode(mode) { mode = it }
             }
@@ -142,14 +155,14 @@ private fun SetupNavigation(finish: Boolean, enabled: Boolean, onSkip: () -> Uni
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val buttons: @Composable (Modifier) -> Unit = { modifier ->
             OutlinedButton(onClick = onSkip, enabled = enabled, modifier = modifier.testTag("onboarding_skip")) {
-                Text("Пропустить")
+                Text(desktopString("onboarding_skip"))
             }
             Button(
                 onClick = onContinue,
                 enabled = enabled,
                 modifier = modifier.testTag(if (finish) "onboarding_finish" else "onboarding_next"),
             ) {
-                Text(if (finish) "Начать" else "Далее")
+                Text(desktopString(if (finish) "onboarding_finish" else "onboarding_next"))
             }
         }
         if (maxWidth < 360.dp || LocalDensity.current.fontScale > 1f) {
@@ -179,12 +192,10 @@ private fun SetupExplanation(title: String, description: String) {
 @Composable
 private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("Загрузка из резервной копии", style = MaterialTheme.typography.headlineMedium)
+        Text(desktopString("onboarding_title_2"), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Если у вас есть зашифрованная копия Ozero для ПК, можно восстановить настройки и профили. " +
-                "Импорт заменит текущие данные. Автоподключение останется выключенным. " +
-                "Для URnetwork нужно отдельно принять условия.",
+            desktopString("onboarding_body_2"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -194,7 +205,7 @@ private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("onboarding_import"),
         ) {
-            Text("Импортировать из резервной копии")
+            Text(desktopString("onboarding_import_backup"))
         }
         if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         if (message != null) {
@@ -206,10 +217,10 @@ private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
 @Composable
 private fun SetupMode(mode: DesktopAppMode, onSelect: (DesktopAppMode) -> Unit) {
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text("Выберите режим", style = MaterialTheme.typography.headlineMedium)
+        Text(desktopString("onboarding_mode_title"), style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Можно изменить в любой момент в Настройках.",
+            desktopString("onboarding_mode_body"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -234,9 +245,15 @@ private fun SetupModeCard(mode: DesktopAppMode, selected: Boolean, onSelect: (De
         ),
     )
     val features = if (simple) {
-        listOf("Автоматический выбор маршрутов", "Оптимально для большинства пользователей")
+        listOf(
+            desktopString("onboarding_mode_simple_feature_auto"),
+            desktopString("onboarding_mode_simple_feature_default"),
+        )
     } else {
-        listOf("Ручная настройка правил и маршрутов", "Для опытных пользователей")
+        listOf(
+            desktopString("onboarding_mode_expert_feature_manual"),
+            desktopString("onboarding_mode_expert_feature_advanced"),
+        )
     }
     Card(
         modifier = Modifier.fillMaxWidth()
@@ -250,10 +267,13 @@ private fun SetupModeCard(mode: DesktopAppMode, selected: Boolean, onSelect: (De
                 RadioButton(selected = selected, onClick = { onSelect(mode) })
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(mode.title, style = MaterialTheme.typography.headlineSmall)
+                    Text(
+                        desktopString(if (simple) "settings_app_mode_simple" else "settings_app_mode_expert"),
+                        style = MaterialTheme.typography.headlineSmall,
+                    )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        mode.hint,
+                        desktopString(if (simple) "settings_app_mode_simple_hint" else "settings_app_mode_expert_hint"),
                         style = MaterialTheme.typography.bodyLarge,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -304,14 +324,45 @@ private fun SetupModeHint() {
             Spacer(modifier = Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "Подсказка",
+                    text = desktopString("onboarding_mode_hint_title"),
                     style = MaterialTheme.typography.titleMedium,
                 )
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "В любой момент вы можете сменить режим в Настройках приложения.",
+                    text = desktopString("onboarding_mode_hint_body"),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SetupLanguage(currentTag: String?, onSelect: (String?) -> Unit) {
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
+        Text(desktopString("onboarding_language_title"), style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            desktopString("onboarding_language_body"),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        Spacer(Modifier.height(16.dp))
+        DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }.forEach { tag ->
+            Row(
+                modifier = Modifier.fillMaxWidth()
+                    .selectable(selected = currentTag == tag, onClick = { onSelect(tag) }, role = Role.RadioButton)
+                    .padding(vertical = 8.dp)
+                    .testTag("onboarding_locale_" + (tag ?: "system")),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = currentTag == tag, onClick = { onSelect(tag) })
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    desktopString(desktopLanguageLabelKey(tag)),
+                    style = MaterialTheme.typography.bodyLarge,
+                    modifier = Modifier.padding(start = 12.dp),
                 )
             }
         }

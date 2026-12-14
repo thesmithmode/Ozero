@@ -3151,6 +3151,12 @@ internal fun OzeroDesktopApp(
                                 onboarding = false
                             }.isSuccess
                     },
+                    languageTag = userPreferences.languageTag,
+                    onLanguageSelect = { tag ->
+                        val updated = userPreferences.copy(languageTag = tag)
+                        runCatching { preferencesStore.save(updated, onboardingPending = true) }
+                            .onSuccess { userPreferences = updated }
+                    },
                 )
                 return@Surface
             }
