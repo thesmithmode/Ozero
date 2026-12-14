@@ -93,7 +93,7 @@ class DesktopAppAppearancePreferenceTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
-                openSettings()
+                openSettings("Settings")
                 scrollToEnd(settingsScrollState)
                 // Restored English UI: the Android "Language" row opens the same list.
                 onAllNodesWithText("Language").filterToOne(hasClickAction()).performClick()
@@ -123,8 +123,8 @@ class DesktopAppAppearancePreferenceTest {
         assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
     }
 
-    private fun ComposeUiTest.openSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+    private fun ComposeUiTest.openSettings(label: String = "Настройки") {
+        onAllNodesWithText(label).filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

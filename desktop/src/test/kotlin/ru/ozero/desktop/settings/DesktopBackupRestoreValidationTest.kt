@@ -111,7 +111,7 @@ class DesktopBackupRestoreValidationTest {
     @Test
     fun `legacy priority containing only unavailable engines falls back without dropping the selected tab`() {
         val password = "archive test password".toCharArray()
-        val preferences = JSONObject().put("lastTabId", "servers").put("engineAutoPriority", "GFVPN,TGWSS")
+        val preferences = JSONObject().put("lastTabId", "servers").put("engineAutoPriority", "TGWSS")
         val document = versionSixDocument().put("preferences", preferences)
         val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
         assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, restored.preferences.engineAutoPriority)

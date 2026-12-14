@@ -168,8 +168,10 @@ internal val DesktopAppState.editWarpProfile: (WarpEditDraft) -> Boolean get() =
 
 internal val DesktopAppState.deleteWarpProfile: (String) -> Unit get() = { id ->
     val remaining = warpProfiles.filterNot { it.id == id }
+    // Read before saving: once the list is committed, the selection already resolves to a remaining profile.
+    val deletedSelected = selectedWarpProfileId == id
     saveWarpProfiles(remaining) {
-        if (selectedWarpProfileId == id) saveWarpProfileSelection(remaining.firstOrNull()?.id)
+        if (deletedSelected) saveWarpProfileSelection(remaining.firstOrNull()?.id)
     }
 }
 
