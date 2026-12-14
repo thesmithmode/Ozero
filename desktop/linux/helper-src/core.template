@@ -1514,8 +1514,10 @@ def describe_fakeip_address_conflict(interface_name):
             if not isinstance(address, dict) or address.get("family") != "inet":
                 continue
             local = address.get("local")
+            prefix = address.get("prefixlen", 32)
             try:
-                overlaps_fakeip = ipaddress.ip_address(local) in fakeip_range
+                # A wider on-link prefix (for example 198.0.0.1/8) also captures FakeIP answers.
+                overlaps_fakeip = ipaddress.ip_network(f"{local}/{int(prefix)}", strict=False).overlaps(fakeip_range)
             except (TypeError, ValueError):
                 continue
             if overlaps_fakeip:

@@ -184,17 +184,113 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
 }
 
+internal data class LinuxConflictingVpnProduct(val name: String, val disconnectHint: String)
+
+private data class LinuxVpnProductPattern(
+    val owners: Set<String>,
+    val interfacePrefixes: List<String>,
+    val product: LinuxConflictingVpnProduct,
+)
+
+private val LINUX_VPN_PRODUCTS = listOf(
+    LinuxVpnProductPattern(
+        setOf("tailscaled", "tailscale"),
+        listOf("tailscale"),
+        LinuxConflictingVpnProduct(
+            "Tailscale",
+            "Отключите exit node (tailscale set --exit-node=) или выполните tailscale down",
+        ),
+    ),
+    LinuxVpnProductPattern(
+        setOf("warp-svc"),
+        listOf("CloudflareWARP"),
+        LinuxConflictingVpnProduct("Cloudflare WARP", "Выполните warp-cli disconnect"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("mullvad-daemon"),
+        listOf("wg0-mullvad"),
+        LinuxConflictingVpnProduct("Mullvad", "Выполните mullvad disconnect"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("nordvpnd"),
+        listOf("nordlynx"),
+        LinuxConflictingVpnProduct("NordVPN", "Выполните nordvpn disconnect"),
+    ),
+    LinuxVpnProductPattern(setOf("karing"), emptyList(), LinuxConflictingVpnProduct("Karing", "Отключите VPN в Karing")),
+    LinuxVpnProductPattern(
+        setOf("hiddify", "hiddifycli", "hiddifycore", "hiddify-core"),
+        emptyList(),
+        LinuxConflictingVpnProduct("Hiddify", "Отключите VPN в Hiddify"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("nekoray", "nekobox", "nekobox_core", "nekoray_core"),
+        emptyList(),
+        LinuxConflictingVpnProduct("NekoRay/NekoBox", "Выключите режим TUN в NekoRay/NekoBox"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("mihomo", "clash", "clash-meta", "verge-mihomo", "clash-verge"),
+        listOf("Mihomo", "Meta"),
+        LinuxConflictingVpnProduct("Clash/Mihomo", "Выключите режим TUN в клиенте Clash/Mihomo"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("sing-box"),
+        emptyList(),
+        LinuxConflictingVpnProduct("sing-box", "Остановите сторонний sing-box с TUN"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("xray", "v2ray", "v2rayn"),
+        emptyList(),
+        LinuxConflictingVpnProduct("Xray/V2Ray", "Остановите сторонний Xray/V2Ray с TUN"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("amneziavpn", "amneziavpn-service", "amneziawg-go"),
+        listOf("amn"),
+        LinuxConflictingVpnProduct("AmneziaVPN", "Отключите VPN в AmneziaVPN"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("openvpn"),
+        emptyList(),
+        LinuxConflictingVpnProduct("OpenVPN", "Отключите OpenVPN в NetworkManager или остановите службу openvpn"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("wireguard", "wireguard-go"),
+        listOf("wg"),
+        LinuxConflictingVpnProduct("WireGuard", "Выполните sudo wg-quick down <интерфейс> или отключите его в NetworkManager"),
+    ),
+    LinuxVpnProductPattern(
+        setOf("zerotier-one"),
+        listOf("zt"),
+        LinuxConflictingVpnProduct("ZeroTier", "Отключите маршрут по умолчанию в ZeroTier (allowDefault=0)"),
+    ),
+)
+
+/** Names a third-party VPN from the helper's interface and owner process so the user knows what to switch off. */
+internal fun linuxConflictingVpnProduct(interfaceName: String?, owner: String?): LinuxConflictingVpnProduct? {
+    val ownerName = owner?.substringBefore(' ')?.lowercase()
+    LINUX_VPN_PRODUCTS.firstOrNull { ownerName != null && ownerName in it.owners }?.let { return it.product }
+    if (interfaceName == null) return null
+    return LINUX_VPN_PRODUCTS.firstOrNull { pattern ->
+        pattern.interfacePrefixes.any { interfaceName.startsWith(it) }
+    }?.product
+}
+
 private fun routeConflictFailureText(params: JSONObject): String {
     val interfaceName = params.optString("interface").takeIf { it.isNotBlank() }
     val owner = params.optString("owner").takeIf { it.isNotBlank() }
+    val product = linuxConflictingVpnProduct(interfaceName, owner)
     val conflict = buildString {
         append("Обнаружен конфликт маршрутизации")
+        if (product != null) append(" с VPN ${product.name}")
         if (interfaceName != null) append(" через интерфейс $interfaceName")
         if (owner != null) append(" (владелец: $owner)")
         append(".")
     }
-    return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение. " +
-        "Ozero оставил его маршруты без изменений."
+    if (product == null) {
+        return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение. " +
+            "Ozero оставил его маршруты без изменений."
+    }
+    return "$conflict ${product.disconnectHint} и повторите подключение. " +
+        "Ozero не отключает чужие VPN без вашего согласия и оставил его маршруты без изменений."
 }
 
 internal fun linuxHelperInstallHint(failure: Throwable): String? {

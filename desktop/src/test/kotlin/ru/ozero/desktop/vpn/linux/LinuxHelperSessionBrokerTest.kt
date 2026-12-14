@@ -82,6 +82,34 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `route conflicts name well-known third-party VPNs with a safe manual action`() {
+        val tailscale = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "tailscale0").put("owner", "tailscaled"),
+        )
+        assertTrue(tailscale.contains("с VPN Tailscale"), tailscale)
+        assertTrue(tailscale.contains("tailscale down"), tailscale)
+        assertTrue(tailscale.contains("без вашего согласия"), tailscale)
+        val karing = linuxHelperFailureText("ROUTE_CONFLICT", JSONObject().put("interface", "tun0").put("owner", "karing"))
+        assertTrue(karing.contains("Karing"), karing)
+        assertEquals("WireGuard", linuxConflictingVpnProduct("wg0", null)?.name)
+        assertEquals("WireGuard", linuxConflictingVpnProduct("vpn0", "wireguard")?.name)
+        assertEquals("Cloudflare WARP", linuxConflictingVpnProduct("CloudflareWARP", null)?.name)
+        assertEquals("Mullvad", linuxConflictingVpnProduct("x", "mullvad-daemon")?.name)
+        assertEquals("NordVPN", linuxConflictingVpnProduct("nordlynx", null)?.name)
+        assertEquals("Clash/Mihomo", linuxConflictingVpnProduct("Mihomo", null)?.name)
+        assertEquals("Hiddify", linuxConflictingVpnProduct("tun0", "hiddify")?.name)
+        assertEquals("NekoRay/NekoBox", linuxConflictingVpnProduct("tun0", "nekobox_core")?.name)
+        assertEquals("sing-box", linuxConflictingVpnProduct("tun0", "sing-box")?.name)
+        assertEquals("Xray/V2Ray", linuxConflictingVpnProduct("tun0", "xray")?.name)
+        assertEquals("AmneziaVPN", linuxConflictingVpnProduct("amn0", null)?.name)
+        assertEquals("OpenVPN", linuxConflictingVpnProduct("tun0", "openvpn")?.name)
+        assertEquals("ZeroTier", linuxConflictingVpnProduct("ztabcdef", null)?.name)
+        assertEquals(null, linuxConflictingVpnProduct("tun7", "unknown-daemon"))
+        assertEquals(null, linuxConflictingVpnProduct(null, null))
+    }
+
+    @Test
     fun `specific helper failure codes map to distinct Russian explanations`() {
         val codes = listOf(
             "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT",
