@@ -55,14 +55,14 @@ class MainPrivateHelpersTest {
     fun `healthcheck stage appends complete stage records and tolerates write errors`() {
         val path = Files.createTempFile("health-stage", ".log")
         try {
-            invokeMainHelper("appendWindowsHealthcheckStage", path, "main-entered")
-            invokeMainHelper("appendWindowsHealthcheckStage", path, "service-ready")
+            appendWindowsHealthcheckStage(path, "main-entered")
+            appendWindowsHealthcheckStage(path, "service-ready")
             assertEquals(
                 "main-entered${System.lineSeparator()}service-ready${System.lineSeparator()}",
                 Files.readString(path),
             )
 
-            invokeMainHelper("appendWindowsHealthcheckStage", path.resolve("missing"), "ignored")
+            appendWindowsHealthcheckStage(path.resolve("missing"), "ignored")
             assertEquals(2, Files.readAllLines(path).size)
         } finally {
             Files.deleteIfExists(path)
@@ -124,7 +124,7 @@ class MainPrivateHelpersTest {
         )
 
         cases.forEach { (input, expected) ->
-            assertEquals(expected, invokeMainHelper("masterDnsResolverHost", input))
+            assertEquals(expected, masterDnsResolverHost(input))
         }
     }
 
@@ -197,7 +197,7 @@ class MainPrivateHelpersTest {
     }
 
     private fun selectionId(profile: SingboxDesktopProfile): String =
-        invokeMainHelper("desktopSelectionId", profile) as String
+        profile.desktopSelectionId()
 
     private fun invokeChainSetup(
         profile: SingboxDesktopProfile,
@@ -222,15 +222,4 @@ class MainPrivateHelpersTest {
         val consentHandover: Boolean,
         val ipv6Enabled: Boolean,
     )
-
-    private fun invokeMainHelper(name: String, vararg arguments: Any): Any? {
-        val owner = Class.forName("ru.ozero.desktop.MainKt")
-        val method = owner.declaredMethods.single { it.name == name }
-        method.isAccessible = true
-        return try {
-            method.invoke(null, *arguments)
-        } catch (failure: java.lang.reflect.InvocationTargetException) {
-            throw failure.targetException
-        }
-    }
 }
