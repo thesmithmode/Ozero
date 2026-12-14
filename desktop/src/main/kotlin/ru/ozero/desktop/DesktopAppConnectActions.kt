@@ -1,0 +1,418 @@
+package ru.ozero.desktop
+
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.swing.JOptionPane
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.async
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.future.future
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.supervisorScope
+import kotlinx.coroutines.withContext
+import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.resolveDesktopWarpProfile
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
+
+internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = { engineId, consentHandover ->
+    cancelDesktopIpMetadataLookup()
+    val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
+    val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
+    warpCancellation?.let(warpFirstConnectCancellation::set)
+    coroutineScope.future {
+        try {
+            if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
+                return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+            }
+            engineSwitch.connect(engineId, switchSessions) {
+                if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
+                    if (!warpRuntimeSupport.canConnect) {
+                        return@connect DesktopEngineStartOutcome.Failed(
+                            true,
+                            warpRuntimeSupport.connectionUnavailableReason,
+                        )
+                    }
+                    val selected = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
+                    if (selected != null) {
+                        selected
+                    } else {
+                        if (warpRegistrationJob?.isActive == true) {
+                            return@connect DesktopEngineStartOutcome.Failed(
+                                true,
+                                "Регистрация WARP уже выполняется.",
+                            )
+                        }
+                        withContext(Dispatchers.Main) {
+                            warpRegistrationInProgress = true
+                            warpRegistrationProgress = null
+                            warpRegistrationCurrent = 0
+                            warpRegistrationTotal = 0
+                            warpProfileError = null
+                        }
+                        try {
+                            supervisorScope {
+                                val registration = async {
+                                    warpFirstConnect.resolve(
+                                        selectedProfile = {
+                                            resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
+                                        },
+                                        saveProfile = ::persistRegisteredWarpProfile,
+                                    ) { progress ->
+                                        warpRegistrationProgress = progress
+                                        val parts = progress.split('/')
+                                        warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                                        warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                                    }
+                                }
+                                warpRegistrationJob = registration
+                                registration.await()
+                            }
+                        } catch (cancelled: CancellationException) {
+                            if (warpRegistrationJob?.isCancelled == true) {
+                                return@connect DesktopEngineStartOutcome.Cancelled
+                            }
+                            throw cancelled
+                        } catch (failure: Exception) {
+                            recordDesktopFailure("WARP", "Profile registration failed", failure)
+                            return@connect DesktopEngineStartOutcome.Failed(
+                                true,
+                                "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.",
+                            )
+                        } finally {
+                            withContext(NonCancellable + Dispatchers.Main) {
+                                warpRegistrationInProgress = false
+                                warpRegistrationProgress = null
+                                warpRegistrationJob = null
+                                warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+                            }
+                        }
+                    }
+                } else {
+                    null
+                }
+                val currentWarpProfile = if (engineId == DesktopEngineOption.WARP.name) {
+                    val latest = resolveDesktopWarpProfile(
+                        warpProfiles,
+                        preferredWarpProfileId,
+                    )
+                    if (latest?.id != warpProfileForAttempt?.id) return@connect DesktopEngineStartOutcome.Cancelled
+                    latest
+                } else {
+                    null
+                }
+                if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
+                val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
+                    attemptedEngineId = engineId,
+                    singboxUsesByeDpiChain = engineId == DesktopEngineOption.SINGBOX.name &&
+                        userPreferences.desktopProxyChainEnabled,
+                    byeDpiUsesSingboxChain = engineId == DesktopEngineOption.BYEDPI.name &&
+                        System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+                        shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
+                )
+                val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
+                if (started != DesktopEngineStartOutcome.Started) return@connect started
+
+                val finalized = finalizeDesktopPolicyStart(
+                    runtime = policyRuntime,
+                    expectedPolicyEngineId = expectedPolicyEngineId,
+                    probe = policyProbe,
+                    advance = { session, result ->
+                        DesktopEngineSessionVerifier.markVerified(
+                            attemptedEngineId = engineId,
+                            activePolicyEngineId = policyRuntime.snapshot().engineId,
+                            expectedPolicyEngineId = expectedPolicyEngineId,
+                            markPolicyRuntime = { policyRuntime.markVerified(session, result) },
+                            markWarp = warpConnection::markVerified,
+                            markFptn = fptnConnection::markVerified,
+                            markByeDpi = byeDpiRuntime::markVerified,
+                            markUrNetwork = urNetworkConnection::markVerified,
+                        )
+                    },
+                    disconnect = { session ->
+                        disconnectDesktopStartupOwner(
+                            policyRuntime,
+                            session,
+                            engineId,
+                            expectedPolicyEngineId,
+                            engineSwitch,
+                            switchSessionsByOwner,
+                        )
+                    },
+                    onActive = active@{ result ->
+                        if (result != null || expectedPolicyEngineId == null) {
+                            recordDesktopEvent(
+                                if (result is LinuxPolicyProbeResult.Unavailable) {
+                                    DesktopLogStore.Level.WARN
+                                } else {
+                                    DesktopLogStore.Level.INFO
+                                },
+                                engineId,
+                                when (result) {
+                                    is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
+                                    is LinuxPolicyProbeResult.Unavailable -> result.message
+                                    else -> "Локальный режим ByeDPI без внешнего VPN."
+                                },
+                            )
+                            return@active
+                        }
+                        lateinit var lookupJob: Job
+                        lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
+                            try {
+                                val metadata = desktopIpInfoProvider.fetch().getOrNull()
+                                withContext(Dispatchers.IO) {
+                                    runCatching {
+                                        desktopLogStore.append(
+                                            if (metadata == null) {
+                                                DesktopLogStore.Level.WARN
+                                            } else {
+                                                DesktopLogStore.Level.INFO
+                                            },
+                                            "Connection",
+                                            if (metadata == null) {
+                                                "Connection IP metadata unavailable"
+                                            } else {
+                                                "Connection IP metadata retrieved"
+                                            },
+                                        )
+                                    }
+                                }
+                                withContext(Dispatchers.Main) {
+                                    if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
+                                        desktopConnectionIpMetadata =
+                                            DesktopConnectionIpMetadata(engineId, metadata)
+                                    }
+                                }
+                            } finally {
+                                desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)
+                                desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                            }
+                        }
+                        desktopIpMetadataLookupEngineId.set(engineId)
+                        desktopIpMetadataLookupJob.set(lookupJob)
+                        lookupJob.start()
+                    },
+                )
+                if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
+                if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
+                    recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
+                    return@connect finalized
+                }
+                if (finalized !is DesktopEngineStartOutcome.Started) {
+                    val failure =
+                        IllegalStateException("The active VPN session changed before startup was finalized")
+                    withContext(Dispatchers.IO) {
+                        runCatching {
+                            desktopLogStore.appendFailure(
+                                "Connection",
+                                "Active VPN session verification failed",
+                                failure,
+                            )
+                        }
+                    }
+                    withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
+                    return@connect finalized
+                }
+                finalized
+            }
+        } finally {
+            if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
+        }
+    }.whenComplete { result, _ ->
+        val failedOutcome = result as? DesktopEngineStartOutcome.Failed
+        if (!consentHandover && failedOutcome != null) {
+            val activeConflict = desktopRouteConflictPrompt(engineId, failedOutcome)
+            if (failedOutcome.cleanupComplete && activeConflict != null) {
+                SwingUtilities.invokeLater {
+                    handoverPrompt = activeConflict
+                    handoverRetryError = null
+                    handoverRetryInProgress = false
+                }
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
+    startDesktopEngineAttempt(it, false)
+}
+
+internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
+    gfVpnError = null
+    startDesktopEngine(DesktopEngineOption.GFVPN.name).whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            gfVpnError = when {
+                failure != null -> failure.message ?: "Не удалось подключить gfVPN."
+                result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
+                result is DesktopEngineStartOutcome.Failed -> result.message
+                else -> "Не удалось подключить gfVPN."
+            }
+            proxyConnectionSnapshot = policyRuntime.snapshot()
+        }
+    }
+}
+
+internal val DesktopAppState.connectMasterDns: () -> Unit get() = {
+    masterDnsError = null
+    startDesktopEngine(DesktopEngineOption.MASTERDNS.name).whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            masterDnsError = when {
+                failure != null -> failure.message ?: "Не удалось подключить MasterDNS."
+                result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
+                result is DesktopEngineStartOutcome.Failed -> result.message
+                else -> "Не удалось подключить MasterDNS."
+            }
+            proxyConnectionSnapshot = policyRuntime.snapshot()
+        }
+    }
+}
+
+internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
+    byeDpiFailure = null
+    val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)
+    byeDpiOperationPending = true
+    start.whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            byeDpiOperationPending = false
+            byeDpiState = if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
+                proxyConnectionSnapshot.state
+            } else {
+                byeDpiRuntime.state
+            }
+            byeDpiFailure = when {
+                failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI."
+                result is DesktopEngineStartOutcome.Started -> null
+                result == DesktopEngineStartOutcome.Cancelled -> null
+                result is DesktopEngineStartOutcome.Failed -> result.message
+                result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
+                else -> "Не удалось запустить ByeDPI."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.connectFptn: () -> Unit get() = {
+    startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            fptnSnapshot = fptnConnection.snapshot()
+            fptnImportError = when {
+                failure != null -> failure.message ?: "Не удалось безопасно подключить FPTN."
+                result is DesktopEngineStartOutcome.Started -> null
+                result == DesktopEngineStartOutcome.Cancelled -> null
+                result is DesktopEngineStartOutcome.Failed -> result.message
+                result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
+                else -> "Не удалось подключить FPTN."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDesktopEngine@{
+    if (!autoConnectPending) {
+        val manualEngineId = userPreferences.manualEngineId
+        val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+        if (setupMessage != null) {
+            profileError = setupMessage
+            recordDesktopEvent(
+                DesktopLogStore.Level.WARN,
+                desktopEngineLogLabel(manualEngineId),
+                "connect_blocked reason=engine_not_configured engine=$manualEngineId",
+            )
+            return@connectDesktopEngine
+        }
+        if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
+            val accepted = JOptionPane.showConfirmDialog(
+                null,
+                "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
+                "Условия URnetwork",
+                JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.INFORMATION_MESSAGE,
+            ) == JOptionPane.OK_OPTION
+            if (!accepted) return@connectDesktopEngine
+            val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+            if (runCatching { preferencesStore.save(updated) }.isFailure) {
+                profileError = "Не удалось сохранить подтверждение условий URnetwork."
+                return@connectDesktopEngine
+            }
+            userPreferences = updated
+        }
+        val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
+        autoConnectPending = true
+        profileError = null
+        autoConnectCoordinator.connect(
+            priority = priority,
+            eligible = { candidate ->
+                desktopEngineAvailable(candidate) &&
+                    (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+            },
+            allowFallback = manualEngineId == null,
+            noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
+                priority = priority,
+                manualEngineId = manualEngineId,
+                warpCanConnect = warpRuntimeSupport.canConnect,
+                warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
+            ),
+            start = startDesktopEngine,
+            cancelEngine = { engineId ->
+                val cleanupCancelled = engineSwitch.cancelDuringCleanup()
+                val engineCancelled = when (engineId) {
+                    DesktopEngineOption.WARP.name -> cancelWarpConnect()
+                    DesktopEngineOption.FPTN.name ->
+                        fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+                    DesktopEngineOption.BYEDPI.name ->
+                        policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+                    DesktopEngineOption.URNETWORK.name ->
+                        policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+                    DesktopEngineOption.SINGBOX.name ->
+                        policyRuntime.cancelConnect() || connection.cancelConnect()
+                    else -> policyRuntime.cancelConnect()
+                }
+                cleanupCancelled || engineCancelled
+            },
+        ).whenComplete { result, failure ->
+            SwingUtilities.invokeLater {
+                autoConnectPending = false
+                profileError = when {
+                    failure != null ->
+                        "Не удалось получить безопасный результат подключения. " +
+                            "Очистите текущий сеанс перед повтором."
+                    result is DesktopAutoConnectCoordinator.Result.Connected -> null
+                    result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
+                    result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
+                        val message = "Не удалось подключиться: ${result.lastFailure}"
+                        val alternative = DesktopEngineOption.URNETWORK.name
+                        if (manualEngineId == null &&
+                            alternative in priority &&
+                            desktopEngineSupported(alternative) &&
+                            !userPreferences.urNetworkTermsAccepted
+                        ) {
+                            "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
+                                "и ознакомьтесь с условиями."
+                        } else {
+                            message
+                        }
+                    }
+                    result is DesktopAutoConnectCoordinator.Result.Blocked ->
+                        result.message
+                    result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
+                        "Auto-подключение уже выполняется."
+                    else -> "Не удалось подключиться."
+                }
+                profileError?.let { message ->
+                    recordDesktopEvent(DesktopLogStore.Level.WARN, desktopEngineLogLabel(manualEngineId), message)
+                }
+            }
+        }
+    }
+}

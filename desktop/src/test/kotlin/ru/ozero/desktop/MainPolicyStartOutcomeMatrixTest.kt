@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -15,24 +16,33 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
+import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.shared.routingui.RoutingGroupAction
 
@@ -65,25 +75,50 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         }
     }
 
-    private fun helper(name: String) = Class.forName("ru.ozero.desktop.MainKt").declaredMethods
-        .single { it.name == "OzeroDesktopApp\$$name" }
-        .apply { isAccessible = true }
+    private val coordinators = CopyOnWriteArrayList<DesktopAutoConnectCoordinator>()
+
+    @AfterEach
+    fun closeCoordinators() {
+        coordinators.forEach(DesktopAutoConnectCoordinator::close)
+    }
+
+    private fun appState(runtime: DesktopPolicyRuntime): DesktopAppState {
+        val coordinator = DesktopAutoConnectCoordinator().also(coordinators::add)
+        return DesktopAppState(
+            SingboxDesktopConnection(),
+            DesktopWarpConnection(),
+            LinuxDesktopVpnRuntime(),
+            FptnDesktopConnection(),
+            DesktopTrafficStatsStore(),
+            coordinator,
+            UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test")),
+            runtime,
+            policy,
+            DesktopLogStore(),
+            DesktopAppNavigationState(),
+            false,
+            capabilities,
+            routing,
+        ).apply {
+            profile = this@MainPolicyStartOutcomeMatrixTest.profile.value
+            userPreferences = preferences.value
+            masqueSettings = masque.value
+            masterDnsConfig = dns.value
+            byeDpiSettings = byeDpi.value
+        }
+    }
 
     private fun start(
         runtime: DesktopPolicyRuntime,
         engine: DesktopProxyEngine? = null,
         targets: List<PolicyTunTarget> = emptyList(),
     ): CompletableFuture<*> {
-        val dependencies =
-            arrayOf("1.1.1.1", routing, runtime, capabilities, profile, preferences, masque, dns, byeDpi)
-        val result = if (engine == null) {
-            helper("startPolicyTargets").invoke(null, *dependencies, targets, false, false, false, "1.1.1.1")
+        val state = appState(runtime)
+        return if (engine == null) {
+            state.startPolicyTargets(targets, false, false, false, "1.1.1.1")
         } else {
-            helper("connectPolicyProxyEngine").invoke(
-                null, *dependencies, engine, "{}", listOf("192.0.2.7"), false, engine.id, false, false, "1.1.1.1",
-            )
+            state.connectPolicyProxyEngine(engine, "{}", listOf("192.0.2.7"), false, engine.id, false, false, "1.1.1.1")
         }
-        return result as CompletableFuture<*>
     }
 
     private fun CompletableFuture<*>.outcome() = get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome
@@ -236,9 +271,13 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         dns.value = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
         val configured = listOf("byedpi-singbox", "opera", "masque", "masterdns")
         val prepared = setOf("warp", "opera")
-        val factories = helper("configuredProxyTargetFactories").invoke(
-            null, capabilities, profile, preferences, masque, dns, byeDpi, configured.toSet() + "warp", prepared, false,
-        ) as List<*>
-        assertEquals(configured - prepared, factories.map { (it as PolicyTunTargetFactory).engineId })
+        DesktopPolicyRuntime(policy) { error("Unexpected classifier") }.use { runtime ->
+            val factories = appState(runtime).configuredProxyTargetFactories(
+                configured.toSet() + "warp",
+                prepared,
+                false,
+            )
+            assertEquals(configured - prepared, factories.map(PolicyTunTargetFactory::engineId))
+        }
     }
 }
