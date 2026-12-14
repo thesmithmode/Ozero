@@ -72,7 +72,8 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         engine: DesktopProxyEngine? = null,
         targets: List<PolicyTunTarget> = emptyList(),
     ): CompletableFuture<*> {
-        val dependencies = arrayOf("1.1.1.1", runtime, valid, editor, capabilities, profile, preferences, masque, dns, byeDpi)
+        val dependencies =
+            arrayOf("1.1.1.1", runtime, valid, editor, capabilities, profile, preferences, masque, dns, byeDpi)
         val result = if (engine == null) {
             helper("startPolicyTargets").invoke(null, *dependencies, targets, false, false, false, "1.1.1.1")
         } else {
@@ -152,7 +153,10 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         assertTrue(runtime.stopAndClose())
         val target = DesktopPolicyRuntimeTestTarget("warp", 25001, events, failFirstClose = true)
         val failure = start(runtime, targets = listOf(target)).outcome()
-        assertEquals(DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target."), failure)
+        assertEquals(
+            DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target."),
+            failure,
+        )
         assertEquals(1, target.closeCount.get())
         target.close()
         assertEquals(2, target.closeCount.get())
@@ -166,7 +170,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
 
     @ParameterizedTest
     @ValueSource(booleans = [false, true])
-    fun `classifier cancellation releases both proxy and bridge resources without publishing a failure`(proxy: Boolean) {
+    fun `classifier cancellation releases proxy and bridge resources without publishing failure`(proxy: Boolean) {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         DesktopPolicyRuntime(policy) {

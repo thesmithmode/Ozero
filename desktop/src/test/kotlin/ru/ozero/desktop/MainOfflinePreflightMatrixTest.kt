@@ -155,7 +155,8 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
             broker.use {
-                val fixture = DesktopAppTestFixture(home, policy, urNetworkConnection = connection, policyRuntime = runtime)
+                val fixture =
+                    DesktopAppTestFixture(home, policy, urNetworkConnection = connection, policyRuntime = runtime)
                 app(fixture = fixture) {
                     click(onNodeWithContentDescription("Подключить VPN"))
                     awaitState { events.size == 3 && !connection.snapshot().cleanupPending }

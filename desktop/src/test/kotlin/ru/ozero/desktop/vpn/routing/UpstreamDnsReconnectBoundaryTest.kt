@@ -43,7 +43,9 @@ class UpstreamDnsReconnectBoundaryTest {
             eight + alias("a8.test", "a9.test"),
             listOf(record(host, 5, name("origin.test") + byteArrayOf(0))),
             listOf(record(host, 28, ByteArray(15))),
-            listOf(record("a".repeat(63) + "." + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(63), 1, ipv4)),
+            listOf(
+                record("a".repeat(63) + "." + "b".repeat(63) + "." + "c".repeat(63) + "." + "d".repeat(63), 1, ipv4),
+            ),
         )) {
             assertThrows(IllegalArgumentException::class.java) { addresses(packet(invalid)) }
             assertEquals(listOf("10.20.30.40"), addresses(clean))

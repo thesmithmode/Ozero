@@ -58,7 +58,9 @@ class LinuxWarpStartupStopRetryTest {
     }
 
     private fun requests(process: FakeBrokerProcess): List<JSONObject> =
-        process.requestBytes.toString(Charsets.UTF_8).lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+        process.requestBytes.toString(
+            Charsets.UTF_8,
+        ).lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
 
     @Test
     fun `broker rejection before lease publication exposes failed rollback for disconnect retry`() {

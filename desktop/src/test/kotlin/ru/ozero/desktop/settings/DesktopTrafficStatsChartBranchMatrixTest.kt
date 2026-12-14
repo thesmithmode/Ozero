@@ -60,7 +60,9 @@ class DesktopTrafficStatsChartBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.")
+        onNodeWithText(
+            "Текущий WARP-сеанс подключён, но runtime этой платформы не предоставляет доступные счётчики трафика.",
+        )
             .assertExists()
         onNodeWithText("Текущий WARP-сеанс").assertDoesNotExist()
         onNodeWithText("↓ 512 B").assertDoesNotExist()

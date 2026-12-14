@@ -758,7 +758,7 @@ class DesktopHomeScreenTest {
         }
 
     @Test
-    fun `auto connect ignores cancelled launch and uses the latest callback when availability changes`() = runComposeUiTest {
+    fun `auto connect ignores cancelled launch and uses latest callback on availability change`() = runComposeUiTest {
         mainClock.autoAdvance = false
         data class Launch(val requested: Boolean, val available: Boolean, val generation: Int)
 
@@ -853,7 +853,11 @@ class DesktopHomeScreenTest {
             val events = mutableListOf<String>()
             setContent {
                 home(
-                    state = if (primary.value) DesktopVpnController.State.VERIFIED else DesktopVpnController.State.STOPPED,
+                    state = if (primary.value) {
+                        DesktopVpnController.State.VERIFIED
+                    } else {
+                        DesktopVpnController.State.STOPPED
+                    },
                     operationPending = pending.value,
                     otherSessionActive = secondary.value,
                     otherSessionOperationPending = otherPending.value,
@@ -1006,7 +1010,11 @@ class DesktopHomeScreenTest {
                                 state = DesktopVpnController.State.STOPPED,
                                 operationPending = false,
                             ),
-                            liveTraffic = DesktopLiveTraffic(hasTrafficSample = true, rxBytes = 1_048_576, txBytes = 2048),
+                            liveTraffic = DesktopLiveTraffic(
+                                hasTrafficSample = true,
+                                rxBytes = 1_048_576,
+                                txBytes = 2048,
+                            ),
                         ),
                         controls = DesktopHomePageControls(
                             appMode = mode,

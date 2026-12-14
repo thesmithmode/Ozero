@@ -109,9 +109,12 @@ class WindowsWarpPolicyRecoveryMatrixTest {
             faults["routes.open"] = failure
             faults["routes.clear"] = blocked
             events.clear()
-            assertSame(failure, assertThrows(RouteConfigurationException::class.java) {
-                service.attachWarpPolicy(caller, lease, attachment, policy)
-            })
+            assertSame(
+                failure,
+                assertThrows(RouteConfigurationException::class.java) {
+                    service.attachWarpPolicy(caller, lease, attachment, policy)
+                }
+            )
             assertSame(blocked, failure.suppressed.single())
             assertThrows(IllegalArgumentException::class.java) {
                 service.attachWarpPolicy(caller, lease, UUID.randomUUID(), policy)
@@ -152,9 +155,12 @@ class WindowsWarpPolicyRecoveryMatrixTest {
         assertTrue(events.isEmpty())
         val fault = IOException("journal unavailable")
         faults["routes.pending"] = fault
-        assertSame(fault, assertThrows(IOException::class.java) {
-            service.attachWarpPolicy(caller, lease, attachment, policy)
-        })
+        assertSame(
+            fault,
+            assertThrows(IOException::class.java) {
+                service.attachWarpPolicy(caller, lease, attachment, policy)
+            }
+        )
         assertEquals(listOf("routes.pending"), events)
         service.attachWarpPolicy(caller, lease, attachment, policy)
         service.stop(caller, lease)
@@ -236,9 +242,12 @@ class WindowsWarpPolicyRecoveryMatrixTest {
         val failure = RouteConfigurationException("partial", pendingCleanup = AutoCloseable { record("partial.close") })
         faults["routes.open"] = failure
         events.clear()
-        assertSame(failure, assertThrows(RouteConfigurationException::class.java) {
-            service.attachWarpPolicy(caller, lease, attachment, policy)
-        })
+        assertSame(
+            failure,
+            assertThrows(RouteConfigurationException::class.java) {
+                service.attachWarpPolicy(caller, lease, attachment, policy)
+            }
+        )
         assertEquals(listOf("routes.pending", "routes.open", "partial.close", "routes.clear"), events)
         assertTrue(failure.suppressed.isEmpty())
         service.attachWarpPolicy(caller, lease, attachment, policy)

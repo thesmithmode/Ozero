@@ -100,7 +100,9 @@ class SingboxPolicyTunConfigAdmissionTest {
             mutate(valid) { remove("inbounds") },
             mutate(valid) { put("inbounds", JSONArray()) },
             mutate(valid) { put("inbounds", JSONArray().put("tun")) },
-            mutate(valid) { put("inbounds", JSONArray().put(getJSONArray("inbounds").get(0)).put(getJSONArray("inbounds").get(0))) },
+            mutate(valid) {
+                put("inbounds", JSONArray().put(getJSONArray("inbounds").get(0)).put(getJSONArray("inbounds").get(0)))
+            },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("type", "mixed") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("interface_name", "eth0") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).remove("address") },

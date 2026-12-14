@@ -17,8 +17,14 @@ class WindowsEgressGuardLeaseTeardownTest {
 
     private val lifecycle = WindowsGuardLifecycle(active) {
         WindowsEgressGuard.SemaphoreLease(
-            releaseSemaphore = { events += "release"; releaseResult },
-            closeHandle = { events += "close"; 1 },
+            releaseSemaphore = {
+                events += "release"
+                releaseResult
+            },
+            closeHandle = {
+                events += "close"
+                1
+            },
         )
     }
 

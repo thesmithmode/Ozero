@@ -678,7 +678,8 @@ class DesktopBackupArchiveTest {
         cases.forEachIndexed { index, entry ->
             val document = versionSixDocument(JSONArray().put(first).put(entry))
             val bytes = legacyArchive(document.toString(), 6, password)
-            val failure = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+            val failure =
+                assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
             assertEquals("Backup WARP profile is invalid", failure.message, "case $index")
         }
     }

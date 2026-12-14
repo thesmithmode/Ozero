@@ -150,7 +150,9 @@ class WindowsNetworkLeaseRollbackOwnershipTest {
         val verified = mutableListOf<String>()
         onTransition = { event ->
             assertThrows(IllegalStateException::class.java) { start() }
-            assertThrows(IllegalStateException::class.java) { service.recoverBeforeAcceptingClients { throw AssertionError("unexpected recovery") } }
+            assertThrows(IllegalStateException::class.java) {
+                service.recoverBeforeAcceptingClients { throw AssertionError("unexpected recovery") }
+            }
             if (event == "release" || event == "clear") {
                 assertThrows(IllegalStateException::class.java) { service.stop(owner, id) }
                 assertThrows(IllegalStateException::class.java) { service.stopForServiceShutdown() }

@@ -151,7 +151,9 @@ class SingboxDesktopConnectionLifecycleCoverageMatrixTest {
             return ProxyEngineSession("127.0.0.1", 1080) { sessionCloseCount.incrementAndGet() }
         }
 
-        override fun close() { engineCloseCount.incrementAndGet() }
+        override fun close() {
+            engineCloseCount.incrementAndGet()
+        }
     }
 
     private class MatrixController(

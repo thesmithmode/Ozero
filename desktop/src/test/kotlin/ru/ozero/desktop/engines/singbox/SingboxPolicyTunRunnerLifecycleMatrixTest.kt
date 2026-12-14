@@ -103,7 +103,13 @@ class SingboxPolicyTunRunnerLifecycleMatrixTest {
 
         assertTrue(failed.message.contains("fake launch failure"))
         assertEquals(
-            listOf("device.create", "process.stop", "device.close", "launch-failed.session.close", "launch-failed.engine.close"),
+            listOf(
+                "device.create",
+                "process.stop",
+                "device.close",
+                "launch-failed.session.close",
+                "launch-failed.engine.close",
+            ),
             events,
         )
         assertFalse(events.contains("routes.activate"))
@@ -149,7 +155,11 @@ class SingboxPolicyTunRunnerLifecycleMatrixTest {
         starter.join(2_000)
 
         assertFalse(starter.isAlive)
-        assertTrue((result as? SingboxPolicyTunRunner.State.Failed)?.message.orEmpty().contains("interface did not become ready"))
+        assertTrue(
+            (result as? SingboxPolicyTunRunner.State.Failed)?.message.orEmpty().contains(
+                "interface did not become ready",
+            ),
+        )
         assertTrue(interruptedAfterStart)
         assertFalse(runner.hasPendingCleanup())
         assertTrue(events.indexOf("process.stop") < events.indexOf("device.close"))
