@@ -113,7 +113,7 @@ class DesktopHomeScreenTest {
         val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
         val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
         assertTrue(power.bottom - power.top >= 96.dp)
-        assertTrue(power.bottom <= onNodeWithText("IP-адрес").getUnclippedBoundsInRoot().top)
+        assertTrue(power.bottom <= onNodeWithText("Выходной узел").getUnclippedBoundsInRoot().top)
         assertTrue(chart.bottom - chart.top >= 96.dp && chart.bottom <= periods.top)
         for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
             val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -140,7 +140,7 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("SINGBOX").assertIsDisplayed()
         onNodeWithText("IP не определён").assertExists()
-        onNodeWithText("IP-адрес").assertExists()
+        onNodeWithText("Выходной узел").assertExists()
     }
 
     @Test
@@ -160,7 +160,7 @@ class DesktopHomeScreenTest {
         }
 
         val power = onNodeWithTag("power_disc").fetchSemanticsNode().boundsInRoot
-        val ipTitle = onNodeWithText("IP-адрес").fetchSemanticsNode().boundsInRoot
+        val ipTitle = onNodeWithText("Выходной узел").fetchSemanticsNode().boundsInRoot
         assertTrue(ipTitle.top >= power.bottom)
         onNodeWithText("203.0.113.8").assertIsDisplayed()
         onNodeWithText("🇺🇸").assertIsDisplayed()
@@ -186,7 +186,7 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("198.51.100.9").assertIsDisplayed()
         onNodeWithText("a1").assertIsDisplayed()
-        onNodeWithText("IP-адрес").assertIsDisplayed()
+        onNodeWithText("Выходной узел").assertIsDisplayed()
         onAllNodesWithText("null").assertCountEquals(0)
     }
 
