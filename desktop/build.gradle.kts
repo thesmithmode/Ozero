@@ -63,6 +63,26 @@ kotlin {
     }
 }
 
+// The desktop UI shows the Android app's own string resources (all UI languages), so the
+// texts stay identical to Android. They are copied from app/ at build time, never duplicated.
+val androidStringsOutput = layout.buildDirectory.dir("generated/android-strings")
+val syncAndroidStrings = tasks.register<Sync>("syncAndroidStrings") {
+    from(layout.projectDirectory.dir("../app/src/main/res")) { include("values*/strings*.xml") }
+    into(androidStringsOutput.map { it.dir("ozero-android-strings") })
+    val indexRoot = androidStringsOutput.get().asFile.resolve("ozero-android-strings")
+    doLast {
+        val names = indexRoot.walkTopDown()
+            .filter { it.isFile && it.name.endsWith(".xml") }
+            .map { it.relativeTo(indexRoot).invariantSeparatorsPath }
+            .sorted()
+            .toList()
+        indexRoot.resolve("index.txt").writeText(names.joinToString("\n"))
+    }
+}
+sourceSets.named("main") {
+    resources.srcDir(files(androidStringsOutput).builtBy(syncAndroidStrings))
+}
+
 // The shared sing-box config/format/parser sources are plain Kotlin. Pull in only their
 // small engine-core model dependencies; the Android services and Room implementation stay
 // outside the desktop source set.

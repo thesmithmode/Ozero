@@ -22,14 +22,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
-import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
-import ru.ozero.desktop.settings.DesktopKillSwitchInfo
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopEngineOption
+import ru.ozero.desktop.settings.DesktopKillSwitchRow
+import ru.ozero.desktop.settings.desktopLanguageLabelKey
+import ru.ozero.desktop.settings.desktopString
 
 @Composable
 internal fun SettingsPage(
@@ -48,7 +49,7 @@ internal fun SettingsPage(
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    // Mirrors app/.../ui/settings/SettingsScreen.kt: same section order, labels and row styles.
+    // Mirrors app/.../ui/settings/SettingsScreen.kt: same section order, Android string resources and row styles.
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -66,7 +67,7 @@ internal fun SettingsPage(
             onNavigate = onNavigate,
         )
         SettingsEngineDestinationsSection(onNavigate)
-        SettingsNetworkAndAutoStartSection(
+        SettingsNetworkAndSecuritySection(
             networkSettings = networkSettings,
             autoStartEnabled = autoStartEnabled,
             autoStartUnavailableReason = autoStartUnavailableReason,
@@ -76,10 +77,24 @@ internal fun SettingsPage(
             onNavigate = onNavigate,
         )
         SettingsHistoryAndBackupSection(preferencesError, onNavigate)
-        SettingsAppearanceSection(appearance)
+        SettingsNavRow(
+            desktopString("settings_language_title"),
+            desktopString(desktopLanguageLabelKey(appearance.languageTag)),
+            onClick = { onNavigate(SettingsDestination.Language) },
+            testTag = DesktopSettingsNavTestTags.LANGUAGE,
+        )
+        SettingsDivider()
         SettingsAboutSection(onNavigate)
     }
 }
+
+/**
+ * Desktop has no Proxy runtime yet: every desktop engine is started behind the policy TUN.
+ * The Android choice is shown with the reason instead of a silently dead control.
+ */
+internal const val DESKTOP_PROXY_MODE_UNAVAILABLE =
+    "В ПК-версии пока доступен только режим TUN: движки запускаются за системным TUN, " +
+        "отдельный локальный SOCKS5 для ручной настройки приложений ещё не реализован."
 
 @Composable
 private fun SettingsConnectionSection(
@@ -89,27 +104,35 @@ private fun SettingsConnectionSection(
     onOpenServers: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    val unavailableOnDesktop = "Недоступно в ПК-версии."
-    SettingsSectionHeader("Подключение")
-    SettingsSubsectionLabel("Режим трафика")
+    SettingsSectionHeader(desktopString("settings_section_connection"))
+    SettingsSubsectionLabel(desktopString("settings_traffic_mode_title"))
     Text(
-        text = "TUN перехватывает трафик системы. Proxy запускает локальный SOCKS5 на этом устройстве; " +
-            "после подключения адрес и порт появятся на главном экране для ручной настройки приложений. " +
-            unavailableOnDesktop,
+        text = DESKTOP_PROXY_MODE_UNAVAILABLE,
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     )
-    SettingsRadioRow(selected = true, label = "TUN / VPN", enabled = false, onClick = {})
-    SettingsRadioRow(selected = false, label = "Proxy / SOCKS", enabled = false, onClick = {})
-    SettingsSubsectionLabel("Выбор движка")
+    SettingsRadioRow(
+        selected = true,
+        label = desktopString("settings_traffic_mode_tun"),
+        onClick = {},
+        testTag = "desktop-settings-traffic-tun",
+    )
+    SettingsRadioRow(
+        selected = false,
+        label = desktopString("settings_traffic_mode_proxy"),
+        enabled = false,
+        onClick = {},
+        testTag = "desktop-settings-traffic-proxy",
+    )
+    SettingsSubsectionLabel(desktopString("settings_manual_engine_title"))
     Text(
-        text = "Авто — Ozero сам выберет лучший",
+        text = desktopString("settings_manual_engine_summary"),
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     )
     SettingsRadioRow(
         selected = manualEngineId == null,
-        label = "Авто",
+        label = desktopString("settings_manual_engine_auto"),
         onClick = { onManualEngineSelect(null) },
         testTag = "desktop-settings-engine-auto",
     )
@@ -122,85 +145,93 @@ private fun SettingsConnectionSection(
             testTag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
     }
-    SettingsNavRow("Серверы / Double-hop", "Выбор entry/exit пары и предпросмотр", onClick = onOpenServers)
+    SettingsNavRow(
+        desktopString("settings_servers_title"),
+        desktopString("settings_servers_summary"),
+        onClick = onOpenServers,
+    )
     if (appMode == DesktopAppMode.EXPERT) {
         SettingsNavRow(
-            "Auto-режим",
-            "Порядок попыток подключения движков",
+            desktopString("settings_auto_mode_open_title"),
+            desktopString("settings_auto_mode_open_summary"),
             onClick = { onNavigate(SettingsDestination.AutoMode) },
         )
     }
+}
+
+/** Short reason under an engine row whose desktop runtime is missing; null when the engine works. */
+internal fun desktopEngineRowUnavailableNote(destination: SettingsDestination): String? = when (destination) {
+    SettingsDestination.GfVpn ->
+        if (GfVpnDesktopRuntimeSupport.AVAILABLE) null else "gfVPN пока недоступен в ПК-версии."
+    SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + "."
+    else -> null
 }
 
 @Composable
 private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) -> Unit) {
     SettingsDivider()
     SettingsNavRow(
-        "ByeDPI args",
-        if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-            "Самостоятельный запуск или цепочка с Sing-box"
-        } else {
-            "Настройки обхода ТСПУ"
-        },
+        desktopString("settings_byedpi_title"),
+        desktopString("settings_byedpi_summary"),
         onClick = { onNavigate(SettingsDestination.ByeDpi) },
     )
     SettingsNavRow(
-        "URnetwork",
-        "P2P mesh — exit-node",
+        desktopString("settings_urnetwork_title"),
+        desktopString("settings_urnetwork_summary"),
         onClick = { onNavigate(SettingsDestination.Urnetwork) },
         testTag = DesktopSettingsNavTestTags.URNETWORK,
     )
     SettingsNavRow(
-        "WARP",
-        "Cloudflare WARP — авто-конфиг",
+        desktopString("settings_warp_title"),
+        desktopString("settings_warp_summary"),
         onClick = { onNavigate(SettingsDestination.Warp) },
         testTag = DesktopSettingsNavTestTags.WARP,
     )
     SettingsNavRow(
-        "WARP 2 (MASQUE)",
-        "Сначала зарегистрируйте профиль Cloudflare WARP, затем подключитесь. " +
-            "В режиме «Авто» приложение пробует HTTP/3, затем HTTP/2.",
+        desktopString("masque_title"),
+        desktopString("masque_summary"),
         onClick = { onNavigate(SettingsDestination.Masque) },
         testTag = DesktopSettingsNavTestTags.MASQUE,
     )
     SettingsNavRow(
-        "MasterDNS",
-        "DNS-туннель — экстренный fallback при недоступности обычных протоколов.",
+        desktopString("settings_masterdns_title"),
+        desktopString("settings_masterdns_summary"),
         onClick = { onNavigate(SettingsDestination.MasterDns) },
     )
     SettingsNavRow(
-        "FPTN",
-        "SNI Reality туннель — обфускация TLS-handshake",
+        desktopString("settings_fptn_title"),
+        desktopString("settings_fptn_summary"),
         onClick = { onNavigate(SettingsDestination.Fptn) },
     )
     SettingsNavRow(
-        "Sing-box",
-        "VLESS/VMess/Trojan — полный sing-box клиент",
+        desktopString("settings_singbox_title"),
+        desktopString("settings_singbox_summary"),
         onClick = { onNavigate(SettingsDestination.Singbox) },
         testTag = DesktopSettingsNavTestTags.SINGBOX,
     )
     SettingsNavRow(
         "Telegram WSS",
-        "Когда WSS доступен, Telegram использует WSS. Если WSS недоступен, Telegram работает через WARP, " +
-            "как и остальной трафик.",
+        desktopString("tgwss_summary"),
         onClick = { onNavigate(SettingsDestination.TelegramWss) },
+        note = desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss),
     )
     SettingsNavRow(
         "Opera Proxy",
-        "VPN и SOCKS5 через Opera. TCP и DNS через Cloudflare DoH; остальной UDP не поддерживается.",
+        desktopString("settings_opera_summary"),
         onClick = { onNavigate(SettingsDestination.Opera) },
         testTag = DesktopSettingsNavTestTags.OPERA,
     )
     SettingsNavRow(
         "gfVPN",
-        "gfVPN пока недоступен в ПК-версии.",
+        desktopString("gfvpn_summary"),
         onClick = { onNavigate(SettingsDestination.GfVpn) },
+        note = desktopEngineRowUnavailableNote(SettingsDestination.GfVpn),
     )
     SettingsDivider()
 }
 
 @Composable
-private fun SettingsNetworkAndAutoStartSection(
+private fun SettingsNetworkAndSecuritySection(
     networkSettings: DesktopNetworkSettings,
     autoStartEnabled: Boolean,
     autoStartUnavailableReason: String?,
@@ -209,33 +240,38 @@ private fun SettingsNetworkAndAutoStartSection(
     onOpenSplitTunnel: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
-    SettingsSectionHeader("Сеть")
+    SettingsSectionHeader(desktopString("settings_section_network"))
     SettingsSwitchRow(
-        title = "IPv6",
-        summary = desktopIpv6Summary(networkSettings.ipv6.available),
+        title = desktopString("settings_ipv6_title"),
+        summary = if (networkSettings.ipv6.available) {
+            desktopString("settings_ipv6_summary")
+        } else {
+            desktopIpv6Summary(available = false)
+        },
         checked = networkSettings.ipv6.enabled,
         enabled = true,
         onCheckedChange = networkSettings.ipv6.onToggle,
         switchTestTag = "desktop-ipv6-toggle",
     )
+    // Desktop-only until the Karing-style routing section takes over policy-TUN DNS (direct and tunnel DNS).
     DesktopDnsSettingsEntry(networkSettings.dnsPresetId) { onNavigate(SettingsDestination.Dns) }
     SettingsNavRow(
-        "Раздельное туннелирование",
-        "Выбор приложений и режим Split-tunnel",
+        desktopString("settings_allowed_apps_title"),
+        desktopString("settings_allowed_apps_open_summary"),
         onClick = onOpenSplitTunnel,
     )
     SettingsDivider()
-    SettingsSectionHeader("Безопасность")
+    SettingsSectionHeader(desktopString("settings_section_security"))
     SettingsSwitchRow(
-        title = "Автозапуск при загрузке",
+        title = desktopString("settings_auto_start_title"),
         summary = autoStartError
             ?: autoStartUnavailableReason
-            ?: "VPN включится автоматически после входа в систему",
+            ?: desktopString("settings_auto_start_summary"),
         checked = autoStartEnabled,
         enabled = autoStartUnavailableReason == null,
         onCheckedChange = onAutoStartToggle,
     )
-    DesktopKillSwitchInfo()
+    DesktopKillSwitchRow()
     SettingsDivider()
 }
 
@@ -245,8 +281,8 @@ private fun SettingsHistoryAndBackupSection(
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     SettingsNavRow(
-        "История сессий",
-        "Сохранённые VPN-сессии со статистикой трафика",
+        desktopString("stats_history_title"),
+        desktopString("stats_history_summary"),
         onClick = { onNavigate(SettingsDestination.TrafficStats) },
     )
     if (preferencesError != null) {
@@ -258,26 +294,10 @@ private fun SettingsHistoryAndBackupSection(
     }
     SettingsDivider()
     SettingsNavRow(
-        "Экспорт / Импорт",
-        "Сохранить или восстановить все настройки",
+        desktopString("backup_title"),
+        desktopString("backup_summary"),
         onClick = { onNavigate(SettingsDestination.Backup) },
     )
-    SettingsDivider()
-}
-
-@Composable
-private fun SettingsAppearanceSection(
-    appearance: DesktopSettingsAppearance,
-) {
-    DesktopColorModeSettingsScreen(
-        selectedMode = appearance.colorMode,
-        onModeSelected = appearance.onColorModeSelected,
-    )
-    appearance.colorModeSaveError?.let {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            InfoCard(it)
-        }
-    }
     SettingsDivider()
 }
 
@@ -287,11 +307,11 @@ private fun SettingsAboutSection(onNavigate: (SettingsDestination) -> Unit) {
         onClick = { onNavigate(SettingsDestination.Logs) },
         modifier = Modifier.padding(horizontal = 16.dp).fillMaxWidth(),
     ) {
-        Text("Логи")
+        Text(desktopString("settings_logs"))
     }
     SettingsDivider()
-    SettingsSectionHeader("О приложении")
-    SettingsNavRow("О приложении", "", onClick = { onNavigate(SettingsDestination.About) })
+    SettingsSectionHeader(desktopString("settings_section_about"))
+    SettingsNavRow(desktopString("about_title"), "", onClick = { onNavigate(SettingsDestination.About) })
 }
 
 @Composable
@@ -391,7 +411,13 @@ private fun SettingsSwitchRow(
 }
 
 @Composable
-internal fun SettingsNavRow(title: String, summary: String, onClick: () -> Unit, testTag: String? = null) {
+internal fun SettingsNavRow(
+    title: String,
+    summary: String,
+    onClick: () -> Unit,
+    testTag: String? = null,
+    note: String? = null,
+) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -405,6 +431,9 @@ internal fun SettingsNavRow(title: String, summary: String, onClick: () -> Unit,
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
         )
+        if (note != null) {
+            Text(text = note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
+        }
     }
 }
 
@@ -418,12 +447,13 @@ private fun DesktopAppModeSection(
             .fillMaxWidth()
             .selectableGroup(),
     ) {
-        SettingsSectionHeader("Режим интерфейса")
+        SettingsSectionHeader(desktopString("settings_app_mode_title"))
         DesktopAppMode.entries.forEach { mode ->
+            val key = if (mode == DesktopAppMode.SIMPLE) "settings_app_mode_simple" else "settings_app_mode_expert"
             SettingsRadioRow(
                 selected = currentMode == mode,
-                label = mode.title,
-                hint = mode.hint,
+                label = desktopString(key),
+                hint = desktopString(key + "_hint"),
                 onClick = { onSelect(mode) },
             )
         }
@@ -444,6 +474,7 @@ internal fun SettingsDestinationPage(
         SettingsDestination.AutoMode,
         SettingsDestination.ByeDpi,
         SettingsDestination.Dns,
+        SettingsDestination.Language,
         SettingsDestination.Fptn,
         SettingsDestination.Masque,
         SettingsDestination.MasterDns,

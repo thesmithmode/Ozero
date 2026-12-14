@@ -13,14 +13,12 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageBehaviorTest {
     @Test
     fun `expert settings expose every engine and route destinations through callbacks`() = runComposeUiTest {
         val selectedModes = mutableStateListOf<DesktopAppMode>()
-        val selectedColors = mutableStateListOf<DesktopColorMode>()
         val selectedEngines = mutableStateListOf<String?>()
         val destinations = mutableStateListOf<SettingsDestination>()
         var serversOpened = 0
@@ -34,9 +32,6 @@ class DesktopSettingsPageBehaviorTest {
                     appearance = DesktopSettingsAppearance(
                         appMode = DesktopAppMode.EXPERT,
                         onAppModeSelected = selectedModes::add,
-                        colorMode = DesktopColorMode.DARK,
-                        colorModeSaveError = "Не удалось сохранить оформление",
-                        onColorModeSelected = selectedColors::add,
                     ),
                     manualEngineId = null,
                     onManualEngineSelect = selectedEngines::add,
@@ -64,17 +59,20 @@ class DesktopSettingsPageBehaviorTest {
         onNodeWithText("Серверы / Double-hop").performScrollTo().performClick()
         onNodeWithText("Раздельное туннелирование").performScrollTo().performClick()
         onNodeWithText("История сессий").performScrollTo().performClick()
-        val themeBounds = onNodeWithText("Светлая").performScrollTo().fetchSemanticsNode().boundsInRoot
-        assertEquals(modeBounds.left, themeBounds.left)
-        assertEquals(modeBounds.right, themeBounds.right)
-        onNodeWithText("Светлая").performClick()
-        onNodeWithText("Не удалось сохранить оформление").performScrollTo().assertIsDisplayed()
+        // Android has no theme section (OzeroTheme is always dark); the language row takes the same full width.
+        onNodeWithText("Тема оформления").assertDoesNotExist()
+        onNodeWithText("Светлая").assertDoesNotExist()
+        val languageBounds = onNodeWithText("Язык").performScrollTo().fetchSemanticsNode().boundsInRoot
+        assertEquals(modeBounds.left, languageBounds.left)
+        onNodeWithText("Язык").performClick()
 
         runOnIdle {
             assertEquals(listOf(DesktopAppMode.EXPERT), selectedModes)
             assertEquals(listOf("BYEDPI"), selectedEngines)
-            assertEquals(listOf(DesktopColorMode.LIGHT), selectedColors)
-            assertEquals(listOf(SettingsDestination.Backup, SettingsDestination.TrafficStats), destinations)
+            assertEquals(
+                listOf(SettingsDestination.Backup, SettingsDestination.TrafficStats, SettingsDestination.Language),
+                destinations,
+            )
             assertEquals(1, serversOpened)
             assertEquals(1, splitTunnelOpened)
             assertEquals(0, autoStartChanges)
@@ -93,9 +91,6 @@ class DesktopSettingsPageBehaviorTest {
                     appearance = DesktopSettingsAppearance(
                         appMode = DesktopAppMode.SIMPLE,
                         onAppModeSelected = {},
-                        colorMode = DesktopColorMode.SYSTEM,
-                        colorModeSaveError = null,
-                        onColorModeSelected = {},
                     ),
                     manualEngineId = "GFVPN",
                     onManualEngineSelect = {},
@@ -119,8 +114,10 @@ class DesktopSettingsPageBehaviorTest {
         onNodeWithText("Автозапуск при загрузке").performScrollTo().assertIsDisplayed()
         onNodeWithText("Не удалось сохранить автозапуск").performScrollTo().assertIsDisplayed()
         val toggles = onAllNodes(isToggleable())
-        assertEquals(2, toggles.fetchSemanticsNodes().size)
+        // IPv6, autostart and the Android Killswitch switch (fixed on desktop, see DesktopKillSwitchRow).
+        assertEquals(3, toggles.fetchSemanticsNodes().size)
         toggles[1].performScrollTo().assertIsNotEnabled()
+        toggles[2].performScrollTo().assertIsNotEnabled()
         runOnIdle {
             assertEquals(emptyList<SettingsDestination>(), destinations)
             assertEquals(0, autoStartChanges)

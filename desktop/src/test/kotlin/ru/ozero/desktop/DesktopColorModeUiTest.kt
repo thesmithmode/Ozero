@@ -1,15 +1,12 @@
 package ru.ozero.desktop
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
 import androidx.compose.runtime.SideEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import kotlin.math.pow
@@ -18,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopColorMode
-import ru.ozero.desktop.settings.DesktopColorModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 @OptIn(ExperimentalTestApi::class)
@@ -27,24 +23,10 @@ class DesktopColorModeUiTest {
     lateinit var temporaryDirectory: Path
 
     @Test
-    fun `inline color mode choices persist system light and dark preferences`() = runComposeUiTest {
+    fun `stored color mode values stay readable although the desktop UI is always dark like Android`() {
         val preferencesStore = DesktopPreferencesStore(temporaryDirectory.resolve("color-mode.properties"))
-        var selectedMode by mutableStateOf(preferencesStore.load().colorMode)
-        setContent {
-            OzeroDesktopTheme(selectedMode) {
-                DesktopColorModeSettingsScreen(
-                    selectedMode = selectedMode,
-                    onModeSelected = { mode ->
-                        preferencesStore.save(preferencesStore.load().copy(colorMode = mode))
-                        selectedMode = mode
-                    },
-                )
-            }
-        }
-
         listOf(DesktopColorMode.SYSTEM, DesktopColorMode.LIGHT, DesktopColorMode.DARK).forEach { mode ->
-            onNodeWithText(mode.title).performClick()
-            waitForIdle()
+            preferencesStore.save(preferencesStore.load().copy(colorMode = mode))
 
             assertEquals(mode, preferencesStore.load().colorMode)
         }
@@ -79,7 +61,7 @@ class DesktopColorModeUiTest {
                         contrastRatio(palette.StateDanger, palette.Bg0),
                     )
                 }
-                DesktopColorModeSettingsScreen(DesktopColorMode.LIGHT, {})
+                Text(DesktopColorMode.LIGHT.title)
             }
         }
 
@@ -117,7 +99,7 @@ class DesktopColorModeUiTest {
                         contrastRatio(palette.StateDanger, palette.Bg0),
                     )
                 }
-                DesktopColorModeSettingsScreen(DesktopColorMode.DARK, {})
+                Text(DesktopColorMode.DARK.title)
             }
         }
 

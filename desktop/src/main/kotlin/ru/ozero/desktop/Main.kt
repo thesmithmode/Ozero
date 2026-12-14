@@ -127,6 +127,8 @@ import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
 import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopAboutScreen
+import ru.ozero.desktop.settings.DesktopLanguageScreen
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopAutoModeSettingsScreen
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
@@ -670,7 +672,6 @@ internal fun OzeroDesktopApp(
         )
     }
     var appMode by remember { mutableStateOf(userPreferences.appMode) }
-    var colorModeSaveError by remember { mutableStateOf<String?>(null) }
     var settingsDestination by navigationState.settingsDestinationState
     var profile by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by remember { mutableStateOf<String?>(null) }
@@ -3248,7 +3249,7 @@ internal fun OzeroDesktopApp(
         )
     }
 
-    OzeroDesktopTheme(userPreferences.colorMode) {
+    OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(
             modifier = Modifier.fillMaxSize(),
             color = OzeroDesktopPalette.Bg0,
@@ -3620,19 +3621,7 @@ internal fun OzeroDesktopApp(
                                                 profileSaveError = "Не удалось сохранить режим интерфейса."
                                             }
                                     },
-                                    colorMode = userPreferences.colorMode,
-                                    colorModeSaveError = colorModeSaveError,
-                                    onColorModeSelected = { mode ->
-                                        val updated = userPreferences.copy(colorMode = mode)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess {
-                                                userPreferences = updated
-                                                colorModeSaveError = null
-                                            }
-                                            .onFailure {
-                                                colorModeSaveError = "Не удалось сохранить тему оформления."
-                                            }
-                                    },
+                                    languageTag = userPreferences.languageTag,
                                 ),
                                 manualEngineId = userPreferences.manualEngineId,
                                 onManualEngineSelect = { engineId ->
@@ -4068,6 +4057,21 @@ internal fun OzeroDesktopApp(
                                 busy = desktopBackupBusy,
                                 onExport = exportDesktopBackup,
                                 onImport = importDesktopBackup,
+                            )
+                        } else if (settingsDestination == SettingsDestination.Language) {
+                            DesktopLanguageScreen(
+                                modifier = Modifier.weight(1f),
+                                currentTag = userPreferences.languageTag,
+                                saveError = profileSaveError,
+                                onSelect = { tag ->
+                                    val updated = userPreferences.copy(languageTag = tag)
+                                    runCatching { preferencesStore.save(updated) }
+                                        .onSuccess {
+                                            userPreferences = updated
+                                            profileSaveError = null
+                                        }
+                                        .onFailure { profileSaveError = "Не удалось сохранить язык интерфейса." }
+                                },
                             )
                         } else {
                             SettingsDestinationPage(

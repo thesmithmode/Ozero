@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 @OptIn(ExperimentalTestApi::class)
@@ -118,9 +117,6 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     ) = DesktopSettingsAppearance(
         appMode = appMode,
         onAppModeSelected = onModeSelected,
-        colorMode = DesktopColorMode.SYSTEM,
-        colorModeSaveError = null,
-        onColorModeSelected = {},
     )
 
     private fun networkSettings() = DesktopNetworkSettings(
