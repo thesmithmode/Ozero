@@ -38,7 +38,8 @@ object DesktopRoutingConfigJson {
         } catch (_: JSONException) {
             throw IllegalArgumentException("Routing policy JSON is invalid")
         }
-        val version = root.opt("version") as? Int ?: throw IllegalArgumentException("Routing policy version is unsupported")
+        val version =
+            root.opt("version") as? Int ?: throw IllegalArgumentException("Routing policy version is unsupported")
         return when (version) {
             1, 2 -> fromLegacy(DesktopRoutingPolicyJson.fromJson(json))
             SCHEMA_VERSION -> parseV3(root)
@@ -52,8 +53,11 @@ object DesktopRoutingConfigJson {
             .sortedWith(compareByDescending<IndexedValue<DesktopRoutingRule>> { it.value.priority }.thenBy { it.index })
             .map { (_, rule) ->
                 // N-21: the old editor inserted a disabled placeholder rule with a fake process name.
-                val placeholder = !rule.enabled && rule.processNames == listOf(N21_PLACEHOLDER) &&
-                    rule.processPaths.isEmpty() && rule.domains.isEmpty() && rule.domainSuffixes.isEmpty() &&
+                val placeholder = !rule.enabled &&
+                    rule.processNames == listOf(N21_PLACEHOLDER) &&
+                    rule.processPaths.isEmpty() &&
+                    rule.domains.isEmpty() &&
+                    rule.domainSuffixes.isEmpty() &&
                     rule.ipCidrs.isEmpty()
                 RoutingGroup(
                     id = rule.id,
@@ -134,8 +138,27 @@ object DesktopRoutingConfigJson {
 
     private fun parseAction(value: JSONObject): RoutingGroupAction {
         val kind = enumValue<RoutingGroupActionKind>(value.stringValue("kind"))
-        requireExactKeys(value, if (kind == RoutingGroupActionKind.ENGINE) setOf("kind", "engineId") else setOf("kind"), "Routing action")
-        return RoutingGroupAction(kind, if (kind == RoutingGroupActionKind.ENGINE) value.stringValue("engineId") else null)
+        requireExactKeys(
+            value,
+            if (kind ==
+                RoutingGroupActionKind.ENGINE
+            ) {
+                setOf("kind", "engineId")
+            } else {
+                setOf("kind")
+            },
+            "Routing action"
+        )
+        return RoutingGroupAction(
+            kind,
+            if (kind ==
+                RoutingGroupActionKind.ENGINE
+            ) {
+                value.stringValue("engineId")
+            } else {
+                null
+            }
+        )
     }
 
     private fun actionJson(action: RoutingGroupAction): JSONObject =
@@ -150,7 +173,11 @@ object DesktopRoutingConfigJson {
                 val item = remote.get(index) as? JSONObject
                     ?: throw IllegalArgumentException("Remote rule-set has an invalid type")
                 requireExactKeys(item, setOf("id", "url", "kind"), "Remote rule-set")
-                RemoteRuleSet(item.stringValue("id"), item.stringValue("url"), enumValue<RuleSetKind>(item.stringValue("kind")))
+                RemoteRuleSet(
+                    item.stringValue("id"),
+                    item.stringValue("url"),
+                    enumValue<RuleSetKind>(item.stringValue("kind")),
+                )
             },
             domains = value.strings("domains"),
             domainSuffixes = value.strings("domainSuffixes"),
@@ -196,11 +223,19 @@ object DesktopRoutingConfigJson {
      */
     fun validateGroup(group: RoutingGroup) {
         val sources = group.sources
-        require(sources.domains.all { DesktopRoutingPolicyJson.normalizeDomain(it) == it }) { "Domains must be canonical" }
+        require(
+            sources.domains.all {
+                DesktopRoutingPolicyJson.normalizeDomain(it) == it
+            }
+        ) { "Domains must be canonical" }
         require(sources.domainSuffixes.all { DesktopRoutingPolicyJson.normalizeDomain(it) == it }) {
             "Domain suffixes must be canonical"
         }
-        require(sources.ipCidrs.all { DesktopRoutingPolicyJson.normalizeIpCidr(it) == it }) { "IP networks must be canonical CIDR prefixes" }
+        require(
+            sources.ipCidrs.all {
+                DesktopRoutingPolicyJson.normalizeIpCidr(it) == it
+            }
+        ) { "IP networks must be canonical CIDR prefixes" }
         require(sources.domainKeywords.all { keyword -> keyword.none { it.isWhitespace() || it.isISOControl() } }) {
             "Domain keywords must not contain whitespace"
         }
@@ -209,7 +244,9 @@ object DesktopRoutingConfigJson {
                 regex.length <= MAX_REGEX_LENGTH && runCatching { Regex(regex) }.isSuccess
             },
         ) { "Domain regex is invalid" }
-        require(sources.processNames.all(DesktopRoutingPolicyJson::isProcessName)) { "Process names must be file names" }
+        require(sources.processNames.all(DesktopRoutingPolicyJson::isProcessName)) {
+            "Process names must be file names"
+        }
         require(sources.processPaths.all(DesktopRoutingPolicyJson::isProcessPath)) { "Process paths must be absolute" }
     }
 
@@ -221,12 +258,20 @@ object DesktopRoutingConfigJson {
     /** Canonicalises a CIDR or single IP (which becomes /32 or /128); returns null when invalid. */
     fun canonicalCidr(value: String): String? {
         val trimmed = value.trim()
-        val withPrefix = if ('/' in trimmed) trimmed else if (':' in trimmed) "$trimmed/128" else "$trimmed/32"
+        val withPrefix = if ('/' in trimmed) {
+            trimmed
+        } else if (':' in trimmed) {
+            "$trimmed/128"
+        } else {
+            "$trimmed/32"
+        }
         return runCatching { DesktopRoutingPolicyJson.normalizeIpCidr(withPrefix) }.getOrNull()
     }
 
     private inline fun <reified T : Enum<T>> enumValue(value: String): T =
-        runCatching { enumValueOf<T>(value) }.getOrElse { throw IllegalArgumentException("Routing policy enum value is unsupported") }
+        runCatching {
+            enumValueOf<T>(value)
+        }.getOrElse { throw IllegalArgumentException("Routing policy enum value is unsupported") }
 
     private fun requireExactKeys(value: JSONObject, allowed: Set<String>, description: String) {
         require(value.keySet() == allowed) { "$description has missing or unsupported fields" }

@@ -63,7 +63,8 @@ internal object DesktopRoutingScreenTags {
     const val CATALOG_ENTRY = "desktop_routing_catalog_"
     const val FINAL_ACTION = "desktop_routing_final_"
 
-    fun actionKey(action: RoutingGroupAction): String = action.engineId?.let { "engine_$it" } ?: action.kind.name.lowercase()
+    fun actionKey(action: RoutingGroupAction): String =
+        action.engineId?.let { "engine_$it" } ?: action.kind.name.lowercase()
 }
 
 /** What «Проверить домен/процесс» runs; it may start sing-box, so the screen calls it off the UI thread. */
@@ -92,7 +93,9 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
 
 internal fun routingCheckMessage(result: RoutingCheckResult): String {
     val target = routingActionLabel(result.action)
-    val head = result.group?.let { "Группа «${it.name}» → $target" } ?: "Ни одна группа не совпала → маршрут по умолчанию: $target"
+    val head =
+        result.group?.let { "Группа «${it.name}» → $target" }
+            ?: "Ни одна группа не совпала → маршрут по умолчанию: $target"
     val missing = result.missingRuleSets.takeIf { it.isNotEmpty() }
         ?.let { "\nНе загружены списки: ${it.joinToString(", ")} — нажмите «Обновить»." }
     return head + missing.orEmpty()
@@ -101,14 +104,26 @@ internal fun routingCheckMessage(result: RoutingCheckResult): String {
 internal fun routingGroupSummary(group: RoutingGroup): String {
     val s = group.sources
     val parts = buildList {
-        if (s.ruleSets.isNotEmpty() || s.remoteRuleSets.isNotEmpty()) add("списков: ${s.ruleSets.size + s.remoteRuleSets.size}")
+        if (s.ruleSets.isNotEmpty() ||
+            s.remoteRuleSets.isNotEmpty()
+        ) {
+            add("списков: ${s.ruleSets.size + s.remoteRuleSets.size}")
+        }
         val domains = s.domains.size + s.domainSuffixes.size + s.domainKeywords.size + s.domainRegexes.size
         if (domains > 0) add("доменов: $domains")
         if (s.ipCidrs.isNotEmpty()) add("подсетей: ${s.ipCidrs.size}")
         if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) add("портов: ${s.ports.size + s.portRanges.size}")
-        if (s.processNames.isNotEmpty() || s.processPaths.isNotEmpty()) add("процессов: ${s.processNames.size + s.processPaths.size}")
+        if (s.processNames.isNotEmpty() ||
+            s.processPaths.isNotEmpty()
+        ) {
+            add("процессов: ${s.processNames.size + s.processPaths.size}")
+        }
         if (s.userIds.isNotEmpty()) add("UID: ${s.userIds.size}")
-        if (s.networks.isNotEmpty() || s.protocols.isNotEmpty()) add("протоколов: ${s.networks.size + s.protocols.size}")
+        if (s.networks.isNotEmpty() ||
+            s.protocols.isNotEmpty()
+        ) {
+            add("протоколов: ${s.networks.size + s.protocols.size}")
+        }
     }
     val sources = parts.joinToString(", ").ifEmpty { "пусто" }
     return "${routingActionLabel(group.action)} · $sources"
@@ -134,7 +149,9 @@ internal fun DesktopRoutingScreen(
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     Column(
-        modifier = modifier.fillMaxSize().verticalScroll(scrollState).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
+        modifier = modifier.fillMaxSize().verticalScroll(
+            scrollState,
+        ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
@@ -181,7 +198,12 @@ internal fun DesktopRoutingScreen(
                 color = OzeroDesktopPalette.Text2,
             )
             val groups = state.config.groups
-            if (groups.isEmpty()) Text("Групп пока нет: весь трафик идёт по маршруту по умолчанию.", color = OzeroDesktopPalette.Text2)
+            if (groups.isEmpty()) {
+                Text(
+                    "Групп пока нет: весь трафик идёт по маршруту по умолчанию.",
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
             groups.forEachIndexed { index, group ->
                 GroupRow(
                     group = group,
@@ -233,10 +255,14 @@ private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String
     var json by remember { mutableStateOf("") }
     SectionCard("Импорт и экспорт") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { expanded = !expanded }, modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT)) {
+            TextButton(onClick = {
+                expanded = !expanded
+            }, modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT)) {
                 Text("Импортировать")
             }
-            TextButton(onClick = { onExport(state.exportJson()) }, modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT)) {
+            TextButton(onClick = {
+                onExport(state.exportJson())
+            }, modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT)) {
                 Text("Экспортировать")
             }
         }
@@ -293,7 +319,8 @@ private fun ActionChips(
                 selected = action == selected,
                 onClick = { onSelect(action) },
                 label = { Text(routingActionLabel(action)) },
-                modifier = tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier,
+                modifier =
+                tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier,
             )
         }
     }
@@ -320,7 +347,11 @@ private fun GroupRow(
         )
         Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
             Text(group.name, fontWeight = FontWeight.Medium)
-            Text(routingGroupSummary(group), style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+            Text(
+                routingGroupSummary(group),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
         }
         TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
         TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
@@ -383,7 +414,11 @@ private fun GroupEditor(
                 modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CATALOG_SEARCH),
             )
             val matches = RuleSetCatalog.search(catalogQuery)
-            val shown = (matches.filter { it.id in draft.ruleSets } + matches.filterNot { it.id in draft.ruleSets }).take(MAX_CATALOG_ROWS)
+            val shown = (
+                matches.filter {
+                    it.id in draft.ruleSets
+                } + matches.filterNot { it.id in draft.ruleSets }
+                ).take(MAX_CATALOG_ROWS)
             shown.forEach { entry ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(
@@ -395,11 +430,17 @@ private fun GroupEditor(
                 }
             }
             if (matches.size > shown.size) {
-                Text("Ещё ${matches.size - shown.size} — уточните поиск", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+                Text(
+                    "Ещё ${matches.size - shown.size} — уточните поиск",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
             }
             ListField("Домены (точное совпадение)", draft.domains) { onDraftChange(draft.copy(domains = it)) }
             ListField("Домены с поддоменами", draft.domainSuffixes) { onDraftChange(draft.copy(domainSuffixes = it)) }
-            ListField("Ключевые слова в домене", draft.domainKeywords) { onDraftChange(draft.copy(domainKeywords = it)) }
+            ListField("Ключевые слова в домене", draft.domainKeywords) {
+                onDraftChange(draft.copy(domainKeywords = it))
+            }
             ListField("Регулярные выражения", draft.domainRegexes) { onDraftChange(draft.copy(domainRegexes = it)) }
             ListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
             ListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
@@ -417,7 +458,10 @@ private fun GroupEditor(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                val filtered = list.filter { processQuery.isBlank() || processQuery.trim().lowercase() in it.path.lowercase() }
+                val filtered = list.filter {
+                    processQuery.isBlank() ||
+                        processQuery.trim().lowercase() in it.path.lowercase()
+                }
                 filtered.take(MAX_PROCESS_ROWS).forEach { process ->
                     TextButton(onClick = { onDraftChange(draft.withProcess(process)) }) {
                         Text("${process.name} — ${process.path}")
@@ -493,12 +537,17 @@ private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone
     var expanded by remember { mutableStateOf(false) }
     SectionCard("Списки правил") {
         Text(
-            lastUpdate?.let { "Обновлены: ${ruleSetDateFormat.format(it.atZone(zone))}" } ?: "Ещё не обновлялись — используются списки из пакета.",
+            lastUpdate?.let { "Обновлены: ${ruleSetDateFormat.format(it.atZone(zone))}" }
+                ?: "Ещё не обновлялись — используются списки из пакета.",
             modifier = Modifier.testTag(DesktopRoutingScreenTags.RULE_SETS),
         )
         Text(ruleSetSummary(statuses), style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
         TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Скрыть списки" else "Показать списки") }
-        if (expanded) statuses.forEach { status -> Text(ruleSetStatusLine(status), style = MaterialTheme.typography.bodySmall) }
+        if (expanded) {
+            statuses.forEach { status ->
+                Text(ruleSetStatusLine(status), style = MaterialTheme.typography.bodySmall)
+            }
+        }
         Button(
             enabled = !busy,
             onClick = {
@@ -527,8 +576,10 @@ private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone
 
 internal fun ruleSetSummary(statuses: List<RuleSetStatus>): String {
     val counts = statuses.groupingBy { it.source }.eachCount()
-    return "Загружено: ${counts[RuleSetStatus.Source.CACHE] ?: 0}, из пакета: ${counts[RuleSetStatus.Source.PACKAGE] ?: 0}, " +
-        "нет: ${counts[RuleSetStatus.Source.MISSING] ?: 0}"
+    val cached = counts[RuleSetStatus.Source.CACHE] ?: 0
+    val packaged = counts[RuleSetStatus.Source.PACKAGE] ?: 0
+    val missing = counts[RuleSetStatus.Source.MISSING] ?: 0
+    return "Загружено: $cached, из пакета: $packaged, нет: $missing"
 }
 
 internal fun ruleSetStatusLine(status: RuleSetStatus): String {

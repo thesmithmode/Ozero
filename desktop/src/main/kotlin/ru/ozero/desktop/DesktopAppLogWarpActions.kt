@@ -48,7 +48,8 @@ internal val DesktopAppState.desktopDnsSettings get() = DesktopDnsSettings(
     },
 )
 
-internal val DesktopAppState.warpSessionBusy get() = warpConnectionSnapshot.operationPending || warpConnectionSnapshot.sessionPresent
+internal val DesktopAppState.warpSessionBusy get() = warpConnectionSnapshot.operationPending ||
+    warpConnectionSnapshot.sessionPresent
 
 internal val DesktopAppState.checkOperaServers: (String) -> Unit get() = { regionName ->
     val region = OperaDesktopRegion.entries.firstOrNull { it.name == regionName }
@@ -104,7 +105,9 @@ internal val DesktopAppState.savedProfileId get() = userPreferences.selectedServ
     userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
 }
 
-internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(
+    SINGBOX_PROFILE_ID_PREFIX,
+)
 
 internal val DesktopAppState.profileId get() = run {
     profile?.sourceJson?.let { source ->
@@ -119,7 +122,11 @@ internal val DesktopAppState.savedDesktopServerId get() = userPreferences.select
     userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
 }
 
-internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = { level, component, message ->
+internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = {
+        level,
+        component,
+        message
+    ->
     coroutineScope.launch(Dispatchers.IO) {
         try {
             desktopLogStore.append(level, component, message)
@@ -137,7 +144,11 @@ internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String,
     }
 }
 
-internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -> Unit get() = { component, message, failure ->
+internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -> Unit get() = {
+        component,
+        message,
+        failure
+    ->
     coroutineScope.launch(Dispatchers.IO) {
         try {
             DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
@@ -256,7 +267,9 @@ internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() =
     }
 }
 
-internal suspend fun DesktopAppState.persistRegisteredWarpProfile(generatedProfile: DesktopWarpProfile): DesktopWarpProfileSlot {
+internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
+    generatedProfile: DesktopWarpProfile,
+): DesktopWarpProfileSlot {
     val currentProfiles = warpProfiles
     val existing = currentProfiles.firstOrNull {
         it.profile.runtimeConfig() == generatedProfile.runtimeConfig()
@@ -281,7 +294,9 @@ internal suspend fun DesktopAppState.persistRegisteredWarpProfile(generatedProfi
     return slot
 }
 
-internal suspend fun DesktopAppState.registerAndSaveWarpProfile(onProgress: ((String) -> Unit)? = null): DesktopWarpProfileSlot =
+internal suspend fun DesktopAppState.registerAndSaveWarpProfile(
+    onProgress: ((String) -> Unit)? = null,
+): DesktopWarpProfileSlot =
     warpFirstConnect.register(::persistRegisteredWarpProfile, onProgress)
 
 internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {

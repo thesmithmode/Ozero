@@ -45,7 +45,11 @@ class DesktopRoutingConfigJsonTest {
     @Test
     fun `v3 round-trips every field`() {
         val config =
-            RoutingConfig(groups = listOf(full, RoutingPresets.russia().groups.first()), finalAction = RoutingGroupAction.Block, privateDirect = false)
+            RoutingConfig(
+                groups = listOf(full, RoutingPresets.russia().groups.first()),
+                finalAction = RoutingGroupAction.Block,
+                privateDirect = false,
+            )
         val json = DesktopRoutingConfigJson.toJson(config)
         assertEquals(3, JSONObject(json).getInt("version"))
         assertEquals(config, DesktopRoutingConfigJson.fromJson(json))
@@ -59,9 +63,19 @@ class DesktopRoutingConfigJsonTest {
             defaultAction = DesktopRoutingAction.ENGINE,
             defaultEngineId = "warp",
             rules = listOf(
-                DesktopRoutingRule(id = "low", priority = 1, enabled = true, domains = listOf("a.ru"), action = DesktopRoutingAction.DIRECT),
                 DesktopRoutingRule(
-                    id = "high", priority = 7, enabled = true, processNames = listOf("curl"), ipCidrs = listOf("1.0.0.0/8"),
+                    id = "low",
+                    priority = 1,
+                    enabled = true,
+                    domains = listOf("a.ru"),
+                    action = DesktopRoutingAction.DIRECT,
+                ),
+                DesktopRoutingRule(
+                    id = "high", priority = 7, enabled = true,
+                    processNames = listOf(
+                        "curl",
+                    ),
+                    ipCidrs = listOf("1.0.0.0/8"),
                     action = DesktopRoutingAction.ENGINE, engineId = "masque", matchMode = DesktopRoutingMatchMode.ANY,
                 ),
                 DesktopRoutingRule(
@@ -83,7 +97,12 @@ class DesktopRoutingConfigJsonTest {
         assertEquals(RoutingGroupAction.Direct, config.groups[1].action)
         assertTrue(config.groups[2].sources.isEmpty(), "N-21 placeholder must not survive migration")
         assertEquals(RoutingGroupAction.Block, config.groups[2].action)
-        assertEquals(RoutingGroupAction.Auto, DesktopRoutingConfigJson.fromLegacy(DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())).finalAction)
+        assertEquals(
+            RoutingGroupAction.Auto,
+            DesktopRoutingConfigJson.fromLegacy(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+            ).finalAction,
+        )
     }
 
     @Test
@@ -133,7 +152,12 @@ class DesktopRoutingConfigJsonTest {
         bad { sources(it).put("networks", org.json.JSONArray().put("SCTP")) }
         bad { sources(it).put("remoteRuleSets", org.json.JSONArray().put("x")) }
         bad {
-            sources(it).put("remoteRuleSets", org.json.JSONArray().put(JSONObject().put("id", "a").put("url", "https://e.com/a.srs")))
+            sources(
+                it,
+            ).put(
+                "remoteRuleSets",
+                org.json.JSONArray().put(JSONObject().put("id", "a").put("url", "https://e.com/a.srs")),
+            )
         }
         bad { group(it).put("sources", "x") }
     }

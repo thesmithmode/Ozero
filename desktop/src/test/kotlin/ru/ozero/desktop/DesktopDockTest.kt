@@ -218,7 +218,9 @@ class DesktopDockTest {
             assertEquals("Opera Proxy", titles["opera"])
         }
         SettingsDestination.entries.forEach { destination ->
-            destination.titleKey?.let { assertEquals(destination.title, ru.ozero.desktop.settings.DesktopStrings.get(it, "ru")) }
+            destination.titleKey?.let {
+                assertEquals(destination.title, ru.ozero.desktop.settings.DesktopStrings.get(it, "ru"))
+            }
         }
     }
 }

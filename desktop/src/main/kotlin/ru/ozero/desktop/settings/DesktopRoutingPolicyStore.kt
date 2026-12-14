@@ -307,7 +307,11 @@ class DesktopRoutingPolicyStore(
         )
 
         fun defaultConfig(osName: String = System.getProperty("os.name").orEmpty()): RoutingConfig =
-            if (osName.startsWith("Windows", ignoreCase = true)) RoutingPresets.fullTunnel() else RoutingPresets.russia()
+            if (osName.startsWith("Windows", ignoreCase = true)) {
+                RoutingPresets.fullTunnel()
+            } else {
+                RoutingPresets.russia()
+            }
 
         fun defaultPolicy(): DesktopRoutingPolicy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.ENGINE,

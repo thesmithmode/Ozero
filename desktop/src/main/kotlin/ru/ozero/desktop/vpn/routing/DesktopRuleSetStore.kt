@@ -43,7 +43,11 @@ fun interface RuleSetFetcher {
                 throw IOException("Rule-set download interrupted", interrupted)
             }
             response.body().use { body ->
-                if (response.statusCode() != 200) throw IOException("Rule-set download failed: HTTP ${response.statusCode()}")
+                if (response.statusCode() !=
+                    200
+                ) {
+                    throw IOException("Rule-set download failed: HTTP ${response.statusCode()}")
+                }
                 body.readNBytes(maxBytes + 1)
             }
         }
@@ -106,7 +110,10 @@ class DesktopRuleSetStore(
     fun wanted(config: RoutingConfig): List<Pair<String, String>> {
         val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
         val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { it.cacheFileName to it.url }
-        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remoteFileName(it) to it.url }
+        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map {
+            remoteFileName(it) to
+                it.url
+        }
         return catalog + remote
     }
 
@@ -131,7 +138,10 @@ class DesktopRuleSetStore(
                 }
                 files.put(
                     fileName,
-                    JSONObject().put("sha256", sha256).put("size", bytes.size).put("url", url).put("updatedAt", clock().toString()),
+                    JSONObject().put(
+                        "sha256",
+                        sha256,
+                    ).put("size", bytes.size).put("url", url).put("updatedAt", clock().toString()),
                 )
                 updated += fileName
             } catch (failure: IOException) {
@@ -152,7 +162,12 @@ class DesktopRuleSetStore(
         val files = readState().optJSONObject(FILES) ?: JSONObject()
         val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
         val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { entry ->
-            status(entry.cacheFileName, entry.title, files, entry.takeIf { it.bundled }?.let { bundledDirectory?.resolve(it.fileName) })
+            status(
+                entry.cacheFileName, entry.title, files,
+                entry.takeIf {
+                    it.bundled
+                }?.let { bundledDirectory?.resolve(it.fileName) }
+            )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
             status(remoteFileName(remote), remote.url, files, null)
@@ -177,7 +192,11 @@ class DesktopRuleSetStore(
     }
 
     private fun readState(): JSONObject = try {
-        if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) JSONObject(Files.readString(stateFile)) else JSONObject()
+        if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
+            JSONObject(Files.readString(stateFile))
+        } else {
+            JSONObject()
+        }
     } catch (_: Exception) {
         JSONObject()
     }
@@ -210,7 +229,10 @@ class DesktopRuleSetStore(
             if (osName.startsWith("Linux", ignoreCase = true)) Path.of(LINUX_BUNDLED_DIRECTORY) else null
 
         fun isRuleSet(bytes: ByteArray): Boolean =
-            bytes.size >= 3 && bytes[0] == 'S'.code.toByte() && bytes[1] == 'R'.code.toByte() && bytes[2] == 'S'.code.toByte()
+            bytes.size >= 3 &&
+                bytes[0] == 'S'.code.toByte() &&
+                bytes[1] == 'R'.code.toByte() &&
+                bytes[2] == 'S'.code.toByte()
 
         private fun validFile(path: Path): String? = try {
             if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 3..MAX_BYTES.toLong()) {

@@ -34,7 +34,15 @@ class DesktopRoutingConfigStoreTest {
         store.save(
             DesktopRoutingPolicy(
                 DesktopRoutingAction.DIRECT,
-                listOf(DesktopRoutingRule(id = "r", priority = 1, enabled = true, domains = listOf("a.ru"), action = DesktopRoutingAction.BLOCK)),
+                listOf(
+                    DesktopRoutingRule(
+                        id = "r",
+                        priority = 1,
+                        enabled = true,
+                        domains = listOf("a.ru"),
+                        action = DesktopRoutingAction.BLOCK,
+                    ),
+                ),
             ),
         )
         val migrated = store.loadConfig()
@@ -43,7 +51,13 @@ class DesktopRoutingConfigStoreTest {
         val edited = migrated.copy(
             groups =
             migrated.groups +
-                RoutingGroup("tg", "Telegram", true, RoutingGroupAction.Auto, RoutingGroupSources(ruleSets = listOf("geosite:telegram"))),
+                RoutingGroup(
+                    "tg",
+                    "Telegram",
+                    true,
+                    RoutingGroupAction.Auto,
+                    RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+                ),
             privateDirect = true,
         )
         store.saveConfig(edited)

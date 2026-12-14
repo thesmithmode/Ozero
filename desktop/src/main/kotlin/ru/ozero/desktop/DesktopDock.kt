@@ -57,7 +57,8 @@ internal fun DesktopDock(
             mode, selectedTab, onSelected,
             compact = compact,
             // Short Russian labels are a desktop-only fit for narrow windows; other languages keep Android's labels.
-        shortLabels = mode == DesktopAppMode.EXPERT && labelWidth < 390.dp && LocalDesktopLanguageTag.current == "ru",
+            shortLabels =
+            mode == DesktopAppMode.EXPERT && labelWidth < 390.dp && LocalDesktopLanguageTag.current == "ru",
             available = maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2 -
                 OzeroDesktopTokens.DockHorizontalPadding * 2,
         )

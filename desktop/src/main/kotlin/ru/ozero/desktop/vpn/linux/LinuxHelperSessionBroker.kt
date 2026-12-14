@@ -216,7 +216,11 @@ private val LINUX_VPN_PRODUCTS = listOf(
         listOf("nordlynx"),
         LinuxConflictingVpnProduct("NordVPN", "Выполните nordvpn disconnect"),
     ),
-    LinuxVpnProductPattern(setOf("karing"), emptyList(), LinuxConflictingVpnProduct("Karing", "Отключите VPN в Karing")),
+    LinuxVpnProductPattern(
+        setOf("karing"),
+        emptyList(),
+        LinuxConflictingVpnProduct("Karing", "Отключите VPN в Karing"),
+    ),
     LinuxVpnProductPattern(
         setOf("hiddify", "hiddifycli", "hiddifycore", "hiddify-core"),
         emptyList(),
@@ -255,7 +259,10 @@ private val LINUX_VPN_PRODUCTS = listOf(
     LinuxVpnProductPattern(
         setOf("wireguard", "wireguard-go"),
         listOf("wg"),
-        LinuxConflictingVpnProduct("WireGuard", "Выполните sudo wg-quick down <интерфейс> или отключите его в NetworkManager"),
+        LinuxConflictingVpnProduct(
+            "WireGuard",
+            "Выполните sudo wg-quick down <интерфейс> или отключите его в NetworkManager",
+        ),
     ),
     LinuxVpnProductPattern(
         setOf("zerotier-one"),

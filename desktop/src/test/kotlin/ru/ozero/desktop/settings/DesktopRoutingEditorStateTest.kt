@@ -63,7 +63,15 @@ class DesktopRoutingEditorStateTest {
         assertEquals(listOf(added.id, "tg"), store().loadConfig().groups.map { it.id })
         assertTrue(state.setEnabled("tg", false))
         assertFalse(store().loadConfig().groups.last().enabled)
-        assertTrue(state.update(added.copy(name = "Работа", enabled = true, sources = RoutingGroupSources(domains = listOf("corp.example")))))
+        assertTrue(
+            state.update(
+                added.copy(
+                    name = "Работа",
+                    enabled = true,
+                    sources = RoutingGroupSources(domains = listOf("corp.example")),
+                ),
+            ),
+        )
         assertEquals("Работа", store().loadConfig().groups.first().name)
         assertTrue(state.remove(added.id))
         assertEquals(listOf("tg"), store().loadConfig().groups.map { it.id })
@@ -83,10 +91,16 @@ class DesktopRoutingEditorStateTest {
         assertFalse(state.setEnabled(added.id, true))
         assertEquals(DesktopRoutingEditorState.EMPTY_GROUP_MESSAGE, state.error)
         assertEquals(before, state.config)
-        assertFalse(state.update(added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Upper.example")))))
+        assertFalse(
+            state.update(added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Upper.example")))),
+        )
         assertEquals("Domains must be canonical", state.error)
         assertEquals(before, state.config)
-        assertFalse(state.update(added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Not Canonical.example")))))
+        assertFalse(
+            state.update(
+                added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Not Canonical.example"))),
+            ),
+        )
         assertEquals("Domain selector is invalid", state.error)
         assertEquals(before, state.config)
         assertFalse(state.update(added.copy(id = "unknown")))
@@ -126,7 +140,8 @@ class DesktopRoutingEditorStateTest {
     @Test
     fun `import accepts v2 and v3 JSON, export round-trips, invalid import keeps the file`() {
         val state = DesktopRoutingEditorState(store(), "Linux")
-        val v3 = RoutingConfig(groups = listOf(telegram), finalAction = RoutingGroupAction.Direct, privateDirect = false)
+        val v3 =
+            RoutingConfig(groups = listOf(telegram), finalAction = RoutingGroupAction.Direct, privateDirect = false)
         assertTrue(state.importJson(DesktopRoutingConfigJson.toJson(v3)))
         assertEquals(v3, store().loadConfig())
         assertEquals(DesktopRoutingConfigJson.toJson(v3), state.exportJson())
@@ -142,5 +157,7 @@ class DesktopRoutingEditorStateTest {
 }
 
 internal object DesktopRoutingPolicyJsonFixtures {
-    val V2_ENGINE_DEFAULT: String = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
+    val V2_ENGINE_DEFAULT: String = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson.toJson(
+        DesktopRoutingPolicyStore.defaultPolicy(),
+    )
 }

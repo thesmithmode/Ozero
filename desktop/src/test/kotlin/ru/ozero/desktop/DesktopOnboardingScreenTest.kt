@@ -172,7 +172,9 @@ class DesktopOnboardingScreenTest {
         }
         onNodeWithText("Можно изменить позже в настройках").assertIsDisplayed()
         onNodeWithTag("onboarding_locale_system").assertIsSelected()
-        DesktopStrings.SUPPORTED_TAGS.forEach { onNodeWithTag("onboarding_locale_" + it.ifEmpty { "system" }).performScrollTo() }
+        DesktopStrings.SUPPORTED_TAGS.forEach {
+            onNodeWithTag("onboarding_locale_" + it.ifEmpty { "system" }).performScrollTo()
+        }
         onNodeWithTag("onboarding_locale_en").performScrollTo().performClick()
         onNodeWithTag("onboarding_locale_en").assertIsSelected()
         onNodeWithText(DesktopStrings.get("onboarding_language_title", "en")).performScrollTo().assertIsDisplayed()

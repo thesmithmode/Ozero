@@ -184,7 +184,15 @@ class DesktopRuleSetStoreTest {
             }
         )
         BundledSingboxRuntime.extract().use { runtime ->
-            val process = ProcessBuilder(runtime.executable.toString(), "rule-set", "match", "-f", "binary", path.toString(), "telegram.org")
+            val process = ProcessBuilder(
+                runtime.executable.toString(),
+                "rule-set",
+                "match",
+                "-f",
+                "binary",
+                path.toString(),
+                "telegram.org",
+            )
                 .redirectErrorStream(true)
                 .apply { environment()["LD_LIBRARY_PATH"] = runtime.runtimeDirectory.toString() }
                 .start()

@@ -68,7 +68,8 @@ object RoutingConfigInspector {
         files: RoutingRuleSetFiles,
         matcher: RuleSetDomainMatcher,
     ): RoutingCheckResult {
-        val host = requireNotNull(DesktopRoutingConfigJson.canonicalDomain(domain)) { "Введите домен, например telegram.org" }
+        val host =
+            requireNotNull(DesktopRoutingConfigJson.canonicalDomain(domain)) { "Введите домен, например telegram.org" }
         val missing = mutableListOf<String>()
         config.enabledGroups.forEach { group ->
             val sources = group.sources
@@ -77,7 +78,9 @@ object RoutingConfigInspector {
                 sources.domains.takeIf { it.isNotEmpty() }?.let { host in it },
                 sources.domainSuffixes.takeIf { it.isNotEmpty() }?.let { list -> list.any { suffixMatches(host, it) } },
                 sources.domainKeywords.takeIf { it.isNotEmpty() }?.let { list -> list.any { it in host } },
-                sources.domainRegexes.takeIf { it.isNotEmpty() }?.let { list -> list.any { Regex(it).containsMatchIn(host) } },
+                sources.domainRegexes.takeIf {
+                    it.isNotEmpty()
+                }?.let { list -> list.any { Regex(it).containsMatchIn(host) } },
             )
             if (matches(group, kinds)) return RoutingCheckResult(group, group.action, missing.distinct())
         }
@@ -116,7 +119,11 @@ object RoutingConfigInspector {
             .map { it.url to files.remotePath(it) }
         var matched = false
         (catalog + remote).forEach { (name, path) ->
-            if (path == null) missing += name else if (!matched && matcher.matches(path, host)) matched = true
+            if (path == null) {
+                missing += name
+            } else if (!matched && matcher.matches(path, host)) {
+                matched = true
+            }
         }
         return matched
     }

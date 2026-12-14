@@ -38,7 +38,9 @@ internal class DesktopRoutingValueChecker(
 
         /** Production checker: rule-set lookups run the bundled sing-box (`rule-set match`). */
         fun bundled(files: RoutingRuleSetFiles) = DesktopRoutingValueChecker(files) { block ->
-            BundledSingboxRuntime.extract().use { runtime -> block(SingboxRuleSetDomainMatcher(runtime.executable, runtime.runtimeDirectory)) }
+            BundledSingboxRuntime.extract().use { runtime ->
+                block(SingboxRuleSetDomainMatcher(runtime.executable, runtime.runtimeDirectory))
+            }
         }
     }
 }

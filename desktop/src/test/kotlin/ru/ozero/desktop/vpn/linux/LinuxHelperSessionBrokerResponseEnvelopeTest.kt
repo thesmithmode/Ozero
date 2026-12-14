@@ -148,7 +148,11 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             Triple("ENGINE_START_FAILED", JSONObject().put("engine", "warp"), "WARP (AmneziaWG)"),
             Triple("WARP_HANDSHAKE_TIMEOUT", JSONObject(), "рукопожатие"),
             Triple("ENGINE_START_FAILED", JSONObject().put("engine", "unknown-engine"), "unsupported error code"),
-            Triple("ENGINE_START_FAILED", JSONObject().put("engine", "warp").put("extra", "x"), "unsupported error code"),
+            Triple(
+                "ENGINE_START_FAILED",
+                JSONObject().put("engine", "warp").put("extra", "x"),
+                "unsupported error code",
+            ),
         )
         for ((code, params, expected) in cases) {
             val process = FakeBrokerProcess(startError = "failed", startErrorCode = code, startErrorParams = params)

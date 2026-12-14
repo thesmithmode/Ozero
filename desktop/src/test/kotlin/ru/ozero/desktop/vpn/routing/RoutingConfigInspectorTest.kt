@@ -26,15 +26,33 @@ class RoutingConfigInspectorTest {
     @TempDir
     lateinit var root: Path
 
-    private fun group(id: String, action: RoutingGroupAction, sources: RoutingGroupSources, enabled: Boolean = true, matchAll: Boolean = false) =
+    private fun group(
+        id: String,
+        action: RoutingGroupAction,
+        sources: RoutingGroupSources,
+        enabled: Boolean = true,
+        matchAll: Boolean = false,
+    ) =
         RoutingGroup(id, id, enabled, action, sources, matchAll = matchAll)
 
     private val remote = RemoteRuleSet("mine", "https://example.com/mine.srs", RuleSetKind.DOMAIN)
     private val remoteIp = RemoteRuleSet("ips", "https://example.com/ips.srs", RuleSetKind.IP)
 
     private val files = object : RoutingRuleSetFiles {
-        override fun catalogPath(entry: RuleSetEntry): String? = if (entry.id == "geosite:telegram") "/lists/telegram.srs" else null
-        override fun remotePath(remote: RemoteRuleSet): String? = if (remote.id == "mine") "/lists/mine.srs" else "/lists/ips.srs"
+        override fun catalogPath(entry: RuleSetEntry): String? = if (entry.id ==
+            "geosite:telegram"
+        ) {
+            "/lists/telegram.srs"
+        } else {
+            null
+        }
+        override fun remotePath(remote: RemoteRuleSet): String? = if (remote.id ==
+            "mine"
+        ) {
+            "/lists/mine.srs"
+        } else {
+            "/lists/ips.srs"
+        }
     }
 
     @Test
@@ -42,7 +60,12 @@ class RoutingConfigInspectorTest {
         val config = RoutingConfig(
             groups = listOf(
                 group("a", RoutingGroupAction.engine("warp"), RoutingGroupSources(domains = listOf("a.example"))),
-                group("b", RoutingGroupAction.engine("fptn"), RoutingGroupSources(domains = listOf("b.example")), enabled = false),
+                group(
+                    "b",
+                    RoutingGroupAction.engine("fptn"),
+                    RoutingGroupSources(domains = listOf("b.example")),
+                    enabled = false,
+                ),
                 group("c", RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("c.example"))),
             ),
             finalAction = RoutingGroupAction.engine("masque"),
@@ -54,17 +77,33 @@ class RoutingConfigInspectorTest {
     @Test
     fun `domain checks follow sing-box matcher semantics and group order`() {
         val asked = mutableListOf<Pair<String, String>>()
-        val matcher = RuleSetDomainMatcher { path, domain -> asked += path to domain; path == "/lists/telegram.srs" && domain.endsWith("t.me") }
+        val matcher = RuleSetDomainMatcher { path, domain ->
+            asked += path to domain
+            path == "/lists/telegram.srs" &&
+                domain.endsWith("t.me")
+        }
         val config = RoutingConfig(
             groups = listOf(
-                group("off", RoutingGroupAction.Block, RoutingGroupSources(domains = listOf("example.com")), enabled = false),
+                group(
+                    "off",
+                    RoutingGroupAction.Block,
+                    RoutingGroupSources(domains = listOf("example.com")),
+                    enabled = false,
+                ),
                 group("exact", RoutingGroupAction.Block, RoutingGroupSources(domains = listOf("ads.example.com"))),
                 group("suffix", RoutingGroupAction.Direct, RoutingGroupSources(domainSuffixes = listOf("yandex.ru"))),
-                group("keyword", RoutingGroupAction.engine("warp"), RoutingGroupSources(domainKeywords = listOf("google"))),
+                group(
+                    "keyword",
+                    RoutingGroupAction.engine("warp"),
+                    RoutingGroupSources(domainKeywords = listOf("google")),
+                ),
                 group("regex", RoutingGroupAction.Auto, RoutingGroupSources(domainRegexes = listOf("^cdn[0-9]+\\."))),
                 group(
                     "lists", RoutingGroupAction.engine("fptn"),
-                    RoutingGroupSources(ruleSets = listOf("geosite:telegram", "geoip:telegram", "geosite:youtube"), remoteRuleSets = listOf(remote, remoteIp)),
+                    RoutingGroupSources(
+                        ruleSets = listOf("geosite:telegram", "geoip:telegram", "geosite:youtube"),
+                        remoteRuleSets = listOf(remote, remoteIp),
+                    ),
                 ),
                 group("ip", RoutingGroupAction.Block, RoutingGroupSources(ipCidrs = listOf("10.0.0.0/8"))),
             ),
@@ -90,22 +129,59 @@ class RoutingConfigInspectorTest {
 
     @Test
     fun `AND groups need every selector kind to match and unchecked kinds never match`() {
-        val both = group("both", RoutingGroupAction.Block, RoutingGroupSources(domains = listOf("a.example"), domainSuffixes = listOf("example")), matchAll = true)
-        val withProcess = group("proc", RoutingGroupAction.Block, RoutingGroupSources(domains = listOf("b.example"), processNames = listOf("curl")), matchAll = true)
+        val both =
+            group(
+                "both",
+                RoutingGroupAction.Block,
+                RoutingGroupSources(domains = listOf("a.example"), domainSuffixes = listOf("example")),
+                matchAll = true,
+            )
+        val withProcess =
+            group(
+                "proc",
+                RoutingGroupAction.Block,
+                RoutingGroupSources(domains = listOf("b.example"), processNames = listOf("curl")),
+                matchAll = true,
+            )
         val config = RoutingConfig(groups = listOf(withProcess, both))
-        assertEquals("both", RoutingConfigInspector.checkDomain(config, "a.example", files, RuleSetDomainMatcher.Unavailable).group?.id)
-        assertNull(RoutingConfigInspector.checkDomain(config, "b.example", files, RuleSetDomainMatcher.Unavailable).group)
+        assertEquals(
+            "both",
+            RoutingConfigInspector.checkDomain(config, "a.example", files, RuleSetDomainMatcher.Unavailable).group?.id,
+        )
+        assertNull(
+            RoutingConfigInspector.checkDomain(config, "b.example", files, RuleSetDomainMatcher.Unavailable).group,
+        )
         val lists = group("lists", RoutingGroupAction.Block, RoutingGroupSources(ruleSets = listOf("geosite:telegram")))
-        assertNull(RoutingConfigInspector.checkDomain(RoutingConfig(listOf(lists)), "t.me", files, RuleSetDomainMatcher.Unavailable).group)
+        assertNull(
+            RoutingConfigInspector.checkDomain(
+                RoutingConfig(listOf(lists)),
+                "t.me",
+                files,
+                RuleSetDomainMatcher.Unavailable,
+            ).group,
+        )
     }
 
     @Test
     fun `process checks match file names and absolute paths`() {
         val config = RoutingConfig(
             groups = listOf(
-                group("names", RoutingGroupAction.engine("warp"), RoutingGroupSources(processNames = listOf("telegram-desktop", "Telegram.exe"))),
-                group("paths", RoutingGroupAction.Direct, RoutingGroupSources(processPaths = listOf("/usr/bin/curl", "C:\\Apps\\app.exe"))),
-                group("both", RoutingGroupAction.Block, RoutingGroupSources(processNames = listOf("wget"), processPaths = listOf("/opt/wget")), matchAll = true),
+                group(
+                    "names",
+                    RoutingGroupAction.engine("warp"),
+                    RoutingGroupSources(processNames = listOf("telegram-desktop", "Telegram.exe")),
+                ),
+                group(
+                    "paths",
+                    RoutingGroupAction.Direct,
+                    RoutingGroupSources(processPaths = listOf("/usr/bin/curl", "C:\\Apps\\app.exe")),
+                ),
+                group(
+                    "both",
+                    RoutingGroupAction.Block,
+                    RoutingGroupSources(processNames = listOf("wget"), processPaths = listOf("/opt/wget")),
+                    matchAll = true,
+                ),
             ),
             finalAction = RoutingGroupAction.Auto,
         )
@@ -136,7 +212,14 @@ class RoutingConfigInspectorTest {
             val source = root.resolve("list.json")
             Files.writeString(source, """{"version":3,"rules":[{"domain_suffix":["telegram.org"]}]}""")
             val compiled = root.resolve("list.srs")
-            val compile = ProcessBuilder(runtime.executable.toString(), "rule-set", "compile", source.toString(), "-o", compiled.toString())
+            val compile = ProcessBuilder(
+                runtime.executable.toString(),
+                "rule-set",
+                "compile",
+                source.toString(),
+                "-o",
+                compiled.toString(),
+            )
                 .redirectErrorStream(true).start()
             val compileOutput = compile.inputStream.bufferedReader().readText()
             check(compile.waitFor(30, TimeUnit.SECONDS))

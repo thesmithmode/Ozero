@@ -68,7 +68,6 @@ internal typealias DesktopEngineStarter =
     (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
 internal typealias DesktopEngineAttemptStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
 
-
 internal class DesktopAppState(
     val connection: SingboxDesktopConnection,
     val warpConnection: DesktopWarpConnection,

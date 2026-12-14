@@ -40,7 +40,10 @@ class DesktopSingboxPresetsTest {
             presets,
         )
         val existing = listOf(DesktopSubscriptionGroup(id = "user", name = "Mine", url = " https://a.example/s "))
-        assertEquals(listOf(DesktopSingboxPresetGroup("b", "https://b.example/s")), DesktopSingboxPresets.missing(existing, presets))
+        assertEquals(
+            listOf(DesktopSingboxPresetGroup("b", "https://b.example/s")),
+            DesktopSingboxPresets.missing(existing, presets),
+        )
         assertEquals(presets, DesktopSingboxPresets.missing(emptyList(), presets))
     }
 
@@ -56,7 +59,9 @@ class DesktopSingboxPresetsTest {
             OzeroDesktopTheme {
                 Column {
                     SingboxRestoreDefaults(
-                        subscriptions = listOf(DesktopSubscriptionGroup(id = "p", name = "a", url = "https://a.example/s")),
+                        subscriptions = listOf(
+                            DesktopSubscriptionGroup(id = "p", name = "a", url = "https://a.example/s"),
+                        ),
                         enabled = enabled,
                         onAddSubscription = { name, url -> added += name to url },
                         presets = presets,
@@ -65,7 +70,8 @@ class DesktopSingboxPresetsTest {
             }
         }
 
-        onNodeWithText("Восстанавливает удалённые стандартные подписки, не затрагивая добавленные вами").assertIsDisplayed()
+        onNodeWithText("Восстанавливает удалённые стандартные подписки, не затрагивая добавленные вами")
+            .assertIsDisplayed()
         onNodeWithTag("singbox_restore_defaults_button").performClick()
         onNodeWithText("Восстановить подписки").assertIsDisplayed()
         onNodeWithText("Отмена").performClick()

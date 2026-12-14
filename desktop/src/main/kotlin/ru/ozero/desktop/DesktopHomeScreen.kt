@@ -394,7 +394,11 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text(desktopString("ip_card_title"), style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+            Text(
+                desktopString("ip_card_title"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
             if (info == null) {
                 Text(
                     "IP не определён",
@@ -422,7 +426,10 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
             // Android IpCardExitNodeValue: «город, страна» with «Страна неизвестна» when the country is missing.
             if (info != null) {
                 Text(
-                    listOfNotNull(info.city, info.country ?: desktopString("ip_card_country_unknown")).joinToString(", "),
+                    listOfNotNull(
+                        info.city,
+                        info.country ?: desktopString("ip_card_country_unknown"),
+                    ).joinToString(", "),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text3,
                 )
@@ -456,7 +463,11 @@ private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier
             )
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text(desktopString("main_proxy_endpoint_type"), style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
+                    Text(
+                        desktopString("main_proxy_endpoint_type"),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OzeroDesktopPalette.Text,
+                    )
                     Text(
                         // Android's string has the loopback host built in; desktop shows the real bind host.
                         desktopString("main_proxy_endpoint_host").replace("127.0.0.1", endpoint.host),
