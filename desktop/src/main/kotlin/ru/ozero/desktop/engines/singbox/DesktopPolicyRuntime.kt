@@ -11,6 +11,11 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
@@ -18,8 +23,17 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 /** Owns the policy classifier, all selected engine targets, and their shared route lease. */
 internal class DesktopPolicyRuntime(
     private val policyStore: DesktopRoutingPolicyStore,
+    private val ruleSetFiles: RoutingRuleSetFiles,
     private val runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
 ) : AutoCloseable {
+    constructor(
+        policyStore: DesktopRoutingPolicyStore,
+        runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
+    ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), runnerFactory)
+
+    private fun legacyProbePolicy(): DesktopRoutingPolicy =
+        runCatching { policyStore.load() }.getOrElse { DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()) }
+
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
@@ -160,13 +174,17 @@ internal class DesktopPolicyRuntime(
                     }
                 }
                 activeRunner = runnerFactory()
-                val policy = policyStore.load()
+                val routing = policyStore.loadConfig()
+                // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
+                val policy = legacyProbePolicy()
                 val config = SingboxPolicyTunConfig.build(
-                    policy,
+                    routing,
                     liveTargets.first(),
                     liveTargets,
                     ipv6Enabled,
                     dnsServerAddress,
+                    ruleSetFiles = ruleSetFiles,
+                    probeHosts = PROBE_HOSTS,
                 )
                 targetOwnershipTransferred = true
                 val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
@@ -278,13 +296,17 @@ internal class DesktopPolicyRuntime(
                 }
                 if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                 activeRunner = runnerFactory()
-                val policy = policyStore.load()
+                val routing = policyStore.loadConfig()
+                // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
+                val policy = legacyProbePolicy()
                 val config = SingboxPolicyTunConfig.build(
-                    policy,
+                    routing,
                     liveTargets.first(),
                     liveTargets,
                     ipv6Enabled,
                     dnsServerAddress,
+                    ruleSetFiles = ruleSetFiles,
+                    probeHosts = PROBE_HOSTS,
                 )
                 targetOwnershipTransferred = true
                 val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
@@ -529,3 +551,7 @@ private fun addSuppressedFailure(primary: Throwable, secondary: Throwable?) {
 
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
+
+/** Connectivity-probe hosts; every routing config sends them through the active engine. */
+internal val PROBE_HOSTS: List<String> =
+    DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
