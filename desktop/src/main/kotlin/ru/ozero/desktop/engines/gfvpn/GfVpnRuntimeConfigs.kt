@@ -142,7 +142,10 @@ object GfVpnRuntimeConfigs {
     fun hysteria(node: GfVpnNode, socksPort: Int, credentials: SocksCredentials): String {
         require(node.protocol == GfVpnProtocol.HYSTERIA2) { "Node is not a hysteria2 node" }
         val host = if (':' in node.host) "[" + node.host + "]" else node.host
-        val tls = JSONObject().put("sni", node.sni.ifEmpty { node.host }).put("insecure", node.insecure)
+        // hysteria2 checks pinSHA256 only after skipping CA verification, so a pin implies insecure CA mode.
+        val tls = JSONObject()
+            .put("sni", node.sni.ifEmpty { node.host })
+            .put("insecure", node.insecure || node.pinSha256.isNotEmpty())
         if (node.pinSha256.isNotEmpty()) tls.put("pinSHA256", node.pinSha256)
         val config = JSONObject()
             .put("server", host + ":" + node.portSpec)

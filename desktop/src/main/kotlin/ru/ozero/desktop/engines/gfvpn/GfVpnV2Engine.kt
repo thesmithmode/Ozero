@@ -88,8 +88,8 @@ class GfVpnV2Engine(
             builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
             val launched = processStarter(builder)
             process = launched
-            val lastLine = drainOutput(launched)
-            awaitSocks(launched, port, credentials, lastLine)
+            val output = RuntimeOutput(launched)
+            awaitSocks(launched, port, credentials, output)
             activeNode = node
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
@@ -121,30 +121,12 @@ class GfVpnV2Engine(
         return file
     }
 
-    private fun drainOutput(process: Process): Array<String> {
-        val last = arrayOf("")
-        Thread({
-            try {
-                process.inputStream.bufferedReader(StandardCharsets.UTF_8).forEachLine { line ->
-                    if (line.isNotBlank()) last[0] = line.take(MAX_LOG_LINE)
-                }
-            } catch (_: IOException) {
-                // Process closed its output.
-            }
-        }, "ozero-gfvpn-output").apply {
-            isDaemon = true
-            start()
-        }
-        return last
-    }
-
-    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials, lastLine: Array<String>) {
+    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials, output: RuntimeOutput) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
         while (System.nanoTime() < deadline) {
             if (!process.isAlive) {
-                throw IllegalStateException(
-                    "Runtime завершился при запуске: " + lastLine[0].ifBlank { "код " + process.exitValue() }
-                )
+                val reason = output.lastLineAfterExit().ifBlank { "код " + process.exitValue() }
+                throw IllegalStateException("Runtime завершился при запуске: " + reason)
             }
             if (probeAuthenticatedSocks(port, credentials)) return
             Thread.sleep(POLL_INTERVAL_MS)
@@ -175,8 +157,33 @@ class GfVpnV2Engine(
         return nodes to json.optString("selection", GfVpnNodeSelector.AUTO)
     }
 
+    /** Drains merged stdout/stderr and keeps the last line so startup failures can name their cause. */
+    private class RuntimeOutput(process: Process) {
+        @Volatile
+        private var lastLine: String = ""
+
+        private val reader = Thread({
+            try {
+                process.inputStream.bufferedReader(StandardCharsets.UTF_8).forEachLine { line ->
+                    if (line.isNotBlank()) lastLine = line.take(MAX_LOG_LINE)
+                }
+            } catch (_: IOException) {
+                // The runtime closed its output.
+            }
+        }, "ozero-gfvpn-output").apply {
+            isDaemon = true
+            start()
+        }
+
+        fun lastLineAfterExit(): String {
+            reader.join(OUTPUT_JOIN_MS)
+            return lastLine
+        }
+    }
+
     companion object {
         const val ID: String = "GFVPN"
+        private const val OUTPUT_JOIN_MS = 1_000L
         const val DEFAULT_STARTUP_TIMEOUT_MS: Long = 20_000
         const val DEFAULT_SHUTDOWN_TIMEOUT_MS: Long = 3_000
         const val DEFAULT_MAX_ATTEMPTS: Int = 5

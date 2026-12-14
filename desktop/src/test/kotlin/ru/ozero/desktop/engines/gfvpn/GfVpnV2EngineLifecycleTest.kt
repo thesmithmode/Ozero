@@ -1,0 +1,209 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicReference
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assumptions.assumeTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+
+/** Process lifecycle of gfVPN v2 with real child processes (scripts and, when staged, real Xray). */
+class GfVpnV2EngineLifecycleTest {
+    @TempDir
+    lateinit var tempDir: Path
+
+    private val uuid = "b831381d-6324-4d53-ad4f-8cda48b30811"
+    private val vless = "vless://$uuid@127.0.0.1:9?type=tcp&security=none#DE one"
+    private val hy2 = "hy2://pw@127.0.0.1:9#NL hy"
+
+    @BeforeEach
+    fun linuxOnly() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true), "POSIX scripts need Linux")
+    }
+
+    private fun script(name: String, body: String): Path {
+        val file = tempDir.resolve(name)
+        Files.writeString(file, "#!/bin/sh\n$body\n")
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rwx------"))
+        return file
+    }
+
+    private fun engine(
+        binaries: (GfVpnRuntimeKind) -> Path?,
+        probe: GfVpnLatencyProbe = GfVpnLatencyProbe { 1L },
+        startupTimeoutMs: Long = 3_000,
+        shutdownTimeoutMs: Long = 500,
+        maxAttempts: Int = GfVpnV2Engine.DEFAULT_MAX_ATTEMPTS,
+    ) = GfVpnV2Engine(binaries, tempDir.resolve("work"), probe, startupTimeoutMs, shutdownTimeoutMs, maxAttempts)
+
+    @Test
+    fun runtimeThatExitsReportsItsLastLogLineAndCleansUp() {
+        val failing = script("xray", "echo 'Failed to start: bad config' ; exit 3")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine({ failing }).start(GfVpnV2Engine.configJson(listOf(vless)))
+        }
+        assertTrue(failure.message!!.contains("Failed to start: bad config"), failure.message)
+        Files.list(tempDir.resolve("work")).use { assertEquals(0L, it.count()) }
+    }
+
+    @Test
+    fun runtimeThatExitsSilentlyReportsExitCode() {
+        val failing = script("xray", "exit 7")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine({ failing }).start(GfVpnV2Engine.configJson(listOf(vless)))
+        }
+        assertTrue(failure.message!!.contains("7"), failure.message)
+    }
+
+    @Test
+    fun runtimeThatNeverListensTimesOutAndIsKilledEvenIfItIgnoresTerm() {
+        val stubborn = script("xray", "trap '' TERM\nwhile true; do sleep 1; done")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine({ stubborn }, startupTimeoutMs = 400, shutdownTimeoutMs = 200)
+                .start(GfVpnV2Engine.configJson(listOf(vless)))
+        }
+        assertTrue(failure.message!!.contains("SOCKS5"), failure.message)
+    }
+
+    @Test
+    fun missingRuntimeFailsOverToNextCandidate() {
+        val xray = GfVpnRuntimeConfigsTest.binary("ozero.gfvpn.xray", "xray")
+        assumeTrue(xray != null, "Xray runtime is staged only on Linux x64")
+        val probe = GfVpnLatencyProbe { node -> if (node.protocol == GfVpnProtocol.HYSTERIA2) 1L else 50L }
+        val engine = engine({ kind ->
+            if (kind ==
+                GfVpnRuntimeKind.XRAY
+            ) {
+                xray
+            } else {
+                null
+            }
+        }, probe, startupTimeoutMs = 15_000)
+        val session = engine.start(GfVpnV2Engine.configJson(listOf(hy2, vless)))
+        try {
+            assertEquals("DE one", engine.activeNode?.name)
+            assertTrue(session.isAlive())
+            assertTrue(GfVpnV2Engine.probeAuthenticatedSocks(session.port, session.socksCredentials!!))
+        } finally {
+            session.close()
+        }
+        assertNull(engine.activeNode)
+        session.onExit!!.toCompletableFuture().get(5, TimeUnit.SECONDS)
+        assertFalse(session.isAlive())
+        Files.list(tempDir.resolve("work")).use { assertEquals(0L, it.count()) }
+    }
+
+    @Test
+    fun allCandidatesFailingReportsLastReason() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            engine({ null }).start(GfVpnV2Engine.configJson(listOf(hy2, vless)))
+        }
+        assertTrue(failure.message!!.startsWith("Не удалось подключиться"), failure.message)
+        val notExecutable = tempDir.resolve("plain").also { Files.writeString(it, "x") }
+        assertThrows(IllegalStateException::class.java) {
+            engine({ notExecutable }).start(GfVpnV2Engine.configJson(listOf(vless)))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            engine({ tempDir }).start(GfVpnV2Engine.configJson(listOf(vless)))
+        }
+    }
+
+    @Test
+    fun attemptsAreBounded() {
+        val counter = AtomicReference(0)
+        val failing = script("xray", "exit 1")
+        val links = (1..4).map { "vless://$uuid@127.0.0.1:$it?type=tcp#n$it" }
+        assertThrows(IllegalStateException::class.java) {
+            engine({
+                counter.updateAndGet { it + 1 }
+                failing
+            }, maxAttempts = 2).start(GfVpnV2Engine.configJson(links))
+        }
+        assertEquals(2, counter.get())
+    }
+
+    @Test
+    fun selectionWithoutMatchesAndUnreachableNodesFailBeforeStarting() {
+        assertThrows(IllegalStateException::class.java) {
+            engine({ null }).start(GfVpnV2Engine.configJson(listOf(vless), "country:JP"))
+        }
+        assertThrows(IllegalStateException::class.java) {
+            engine({ null }, probe = { null }).start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
+        }
+    }
+
+    @Test
+    fun invalidConfigsAreRejected() {
+        val engine = engine({ null })
+        listOf(
+            "not json",
+            "{}",
+            "{\"links\":[]}",
+            "{\"links\":[\"ss://x\", 5]}",
+            "{\"links\":[\"" + "a".repeat(4 * 1024 * 1024) + "\"]}",
+        ).forEach { config ->
+            assertThrows(IllegalArgumentException::class.java) { engine.start(config) }
+        }
+        assertThrows(IllegalArgumentException::class.java) { engine({ null }, startupTimeoutMs = 0) }
+        assertThrows(IllegalArgumentException::class.java) { engine({ null }, shutdownTimeoutMs = 700_000) }
+        assertThrows(IllegalArgumentException::class.java) { engine({ null }, maxAttempts = 0) }
+        assertEquals("GFVPN", engine.id)
+    }
+
+    @Test
+    fun interruptedStartStopsTheRuntime() {
+        val waiting = script("xray", "while true; do sleep 1; done")
+        val result = CompletableFuture<Throwable>()
+        val thread = Thread {
+            try {
+                engine({ waiting }, startupTimeoutMs = 30_000).start(GfVpnV2Engine.configJson(listOf(vless)))
+                result.complete(null)
+            } catch (failure: Throwable) {
+                result.complete(failure)
+            }
+        }
+        thread.start()
+        Thread.sleep(500)
+        thread.interrupt()
+        val failure = result.get(10, TimeUnit.SECONDS)
+        assertTrue(failure is IllegalStateException && failure.message!!.contains("прерван"), failure.toString())
+    }
+
+    @Test
+    fun socksProbeRejectsNonSocksAndWrongCredentials() {
+        val creds = ru.ozero.desktop.vpn.core.SocksCredentials("u", "p")
+        val closed = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        assertFalse(GfVpnV2Engine.probeAuthenticatedSocks(closed, creds))
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            val replies = listOf(byteArrayOf(5, 0), byteArrayOf(4, 2), byteArrayOf(5), byteArrayOf(5, 2, 1, 1))
+            val serverThread = Thread {
+                replies.forEach { reply ->
+                    runCatching {
+                        server.accept().use { socket ->
+                            socket.getInputStream().readNBytes(3)
+                            socket.getOutputStream().write(reply)
+                            socket.getOutputStream().flush()
+                            if (reply.size > 2) socket.getInputStream().readNBytes(5)
+                        }
+                    }
+                }
+            }.apply {
+                isDaemon = true
+                start()
+            }
+            repeat(replies.size) { assertFalse(GfVpnV2Engine.probeAuthenticatedSocks(server.localPort, creds)) }
+            serverThread.join(5_000)
+        }
+    }
+}
