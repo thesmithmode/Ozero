@@ -13,6 +13,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.LinuxPolicyTunReadiness
 
@@ -21,13 +22,21 @@ internal fun interface DesktopPolicyProbe {
 }
 
 internal val LocalDesktopPolicyProbe = staticCompositionLocalOf<DesktopPolicyProbe?> {
-    if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-        DesktopPolicyProbe { session ->
-            LinuxPolicyTunReadiness().verify(session.policy, session.engineId, session.dnsServerAddress)
-        }
-    } else {
-        null
+    desktopPolicyProbeFor(System.getProperty("os.name").orEmpty())
+}
+
+internal fun desktopPolicyProbeFor(
+    operatingSystem: String,
+    linux: () -> LinuxPolicyTunReadiness = ::LinuxPolicyTunReadiness,
+    windows: () -> DesktopInternetVerifier = ::DesktopInternetVerifier,
+): DesktopPolicyProbe? = when {
+    operatingSystem.startsWith("Linux", ignoreCase = true) -> DesktopPolicyProbe { session ->
+        linux().verify(session.policy, session.engineId, session.dnsServerAddress)
     }
+    operatingSystem.startsWith("Windows", ignoreCase = true) -> DesktopPolicyProbe { session ->
+        windows().verify(session.policy, session.engineId)
+    }
+    else -> null
 }
 
 private suspend fun DesktopPolicyRuntime.probeSession(
