@@ -10,7 +10,7 @@ class DesktopSubscriptionStartupContractTest {
     fun `desktop startup loads saved subscriptions without adding bundled sources`() {
         val mainSourceFile = locateMainSource()
         val mainSource = mainSourceFile.readText()
-        val loadStart = mainSource.indexOf("val loadedSubscriptionGroups = remember(subscriptionStore)")
+        val loadStart = mainSource.indexOf("val loadedSubscriptionGroups = run {")
         assertTrue(loadStart >= 0)
         val stateStart = mainSource.indexOf("var subscriptionGroups", loadStart)
         assertTrue(stateStart > loadStart)
@@ -24,7 +24,7 @@ class DesktopSubscriptionStartupContractTest {
     private fun locateMainSource(): File {
         var directory = File(System.getProperty("user.dir") ?: ".").absoluteFile
         repeat(5) {
-            val candidate = File(directory, "src/main/kotlin/ru/ozero/desktop/Main.kt")
+            val candidate = File(directory, "src/main/kotlin/ru/ozero/desktop/DesktopAppState.kt")
             if (candidate.isFile) return candidate
             directory = directory.parentFile ?: return@repeat
         }
