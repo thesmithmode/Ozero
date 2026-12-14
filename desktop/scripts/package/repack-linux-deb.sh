@@ -24,6 +24,9 @@ byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/
 singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/sing-box"
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
+rulesets_list="$repo_root/desktop/rulesets/bundled.txt"
+rulesets_fetcher="$repo_root/desktop/scripts/rulesets/fetch_rulesets.py"
+rulesets_source="${OZERO_RULESETS_DIR:-$repo_root/desktop/build/rulesets}"
 
 temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$temporary_root" && -w "$temporary_root" ]] || fail "temporary directory is not writable: $temporary_root"
@@ -34,6 +37,30 @@ for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_so
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
+# Routing rule-sets (.srs) are packaged into /usr/lib/ozero/rulesets; fetch them once if not staged.
+if [[ ! -f "$rulesets_source/manifest.json" ]]; then
+  python3 "$rulesets_fetcher" --list "$rulesets_list" --output "$rulesets_source" || fail "could not fetch bundled rule-sets"
+fi
+python3 - "$rulesets_list" "$rulesets_source" <<'PY' || fail "bundled rule-sets do not match desktop/rulesets/bundled.txt"
+import hashlib
+import json
+import pathlib
+import sys
+
+listing = [line.split()[0] for line in pathlib.Path(sys.argv[1]).read_text(encoding="utf-8").splitlines()
+           if line.strip() and not line.startswith("#")]
+source = pathlib.Path(sys.argv[2])
+manifest = json.loads((source / "manifest.json").read_text(encoding="utf-8"))
+if sorted(manifest) != sorted(listing):
+    raise SystemExit("rule-set manifest does not list exactly the bundled rule-sets")
+for name in listing:
+    path = source / name
+    if path.is_symlink() or not path.is_file():
+        raise SystemExit("rule-set is missing or a symlink: " + name)
+    data = path.read_bytes()
+    if not data.startswith(b"SRS") or len(data) != manifest[name]["size"] or hashlib.sha256(data).hexdigest() != manifest[name]["sha256"]:
+        raise SystemExit("rule-set does not match its manifest: " + name)
+PY
 [[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
 for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
@@ -367,6 +394,15 @@ install -m 0755 "$byedpi_source" "$package_root/usr/libexec/ozero/ciadpi"
 install -m 0755 "$singbox_source" "$package_root/usr/libexec/ozero/sing-box"
 install -m 0644 "$singbox_license_source" "$package_root/usr/libexec/ozero/SING-BOX-LICENSE.txt"
 install -m 0644 "$policy_source" "$package_root/usr/share/polkit-1/actions/org.ozero.vpn.policy"
+for directory in "$package_root/usr/lib" "$package_root/usr/lib/ozero" "$package_root/usr/lib/ozero/rulesets"; do
+  [[ ! -L "$directory" ]] || fail "package contains a symlink in a required path: ${directory#"$package_root"}"
+done
+install -d -m 0755 "$package_root/usr/lib/ozero/rulesets"
+while read -r ruleset_name _; do
+  [[ -z "$ruleset_name" || "$ruleset_name" == \#* ]] && continue
+  install -m 0644 "$rulesets_source/$ruleset_name" "$package_root/usr/lib/ozero/rulesets/$ruleset_name"
+done < "$rulesets_list"
+install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/rulesets/manifest.json"
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
 candidate="$scratch/repacked.deb"
@@ -396,6 +432,10 @@ expected = {
     "./usr/libexec/ozero/sing-box": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/SING-BOX-LICENSE.txt": ("-rw-r--r--", "root/root"),
     "./usr/share/polkit-1/actions/org.ozero.vpn.policy": ("-rw-r--r--", "root/root"),
+    "./usr/lib/ozero/rulesets": ("drwxr-xr-x", "root/root"),
+    "./usr/lib/ozero/rulesets/manifest.json": ("-rw-r--r--", "root/root"),
+    "./usr/lib/ozero/rulesets/geosite-ru-blocked.srs": ("-rw-r--r--", "root/root"),
+    "./usr/lib/ozero/rulesets/geoip-ru-blocked.srs": ("-rw-r--r--", "root/root"),
 }
 found = {path: [] for path in expected}
 for line in listing:

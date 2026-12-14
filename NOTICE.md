@@ -24,3 +24,9 @@ Native library `libbyedpi.so` built from [hufrea/byedpi](https://github.com/hufr
 ## hev-socks5-tunnel
 
 Native library `libhev-socks5-tunnel.so` from [heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) under MIT.
+
+## Routing rule-sets (desktop)
+
+- Binary sing-box rule-sets in `/usr/lib/ozero/rulesets` (list: `desktop/rulesets/bundled.txt`) are downloaded unmodified from [runetfreedom/russia-v2ray-rules-dat](https://github.com/runetfreedom/russia-v2ray-rules-dat) (`release` branch) under GPL-3.0. Their upstream sources include [v2fly/domain-list-community](https://github.com/v2fly/domain-list-community) (MIT), antifilter.download / community.antifilter.download and re:filter lists; attribution is kept through these source links. The desktop app refreshes the same files daily into the user state directory.
+- Optional malware/phishing/cryptominer lists are downloaded on demand (not packaged) from [KaringX/karing-ruleset](https://github.com/KaringX/karing-ruleset) (`sing` branch, `geo/`). The repository declares no license file; the lists are treated as CC BY-SA 4.0-style community data with attribution and are not redistributed in the package.
+- The «Россия» routing preset follows the group logic of Karing's `assets/datas/preset/ru.json` ([KaringX/karing](https://github.com/KaringX/karing)); no Karing code or data files are copied.
