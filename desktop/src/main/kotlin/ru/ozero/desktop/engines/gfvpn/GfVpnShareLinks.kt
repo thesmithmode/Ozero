@@ -29,7 +29,7 @@ object GfVpnShareLinks {
         require(trimmed.length in 1..MAX_LINK_LENGTH) { "Ссылка пуста или слишком длинная" }
         val scheme = trimmed.substringBefore("://", "").lowercase(Locale.ROOT)
         require(scheme in SCHEMES) { "Неподдерживаемый тип ссылки" }
-        return when (scheme) {
+        val node = when (scheme) {
             "vmess" -> parseVmess(trimmed)
             "vless" -> parseVless(UriParts.of(trimmed))
             "trojan" -> parseTrojan(UriParts.of(trimmed))
@@ -39,6 +39,7 @@ object GfVpnShareLinks {
                 GfVpnWireGuardLinks.fromLink(uri.user, uri.host, uri.port, uri.query, uri.name)
             }
         }
+        return node.copy(link = trimmed)
     }
 
     /**

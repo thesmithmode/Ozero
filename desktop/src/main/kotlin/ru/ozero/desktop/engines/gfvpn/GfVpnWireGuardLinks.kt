@@ -26,7 +26,7 @@ object GfVpnWireGuardLinks {
         val endpoint =
             values["peer.endpoint"] ?: throw IllegalArgumentException("В конфигурации WireGuard нет Endpoint")
         val (host, port) = splitHostPort(endpoint)
-        return wireGuardNode(
+        val node = wireGuardNode(
             name = name,
             host = host,
             port = port,
@@ -36,6 +36,20 @@ object GfVpnWireGuardLinks {
             reserved = values["peer.reserved"] ?: values["interface.reserved"],
             mtu = values["interface.mtu"],
         )
+        return node.copy(link = toLink(node))
+    }
+
+    /** Serializes a WireGuard node as a v2rayNG-style wireguard:// link. */
+    fun toLink(node: GfVpnNode): String {
+        fun enc(value: String) = java.net.URLEncoder.encode(value, Charsets.UTF_8).replace("+", "%20")
+        val host = if (':' in node.host) "[" + node.host + "]" else node.host
+        val query = buildList {
+            add("publickey=" + enc(node.publicKey))
+            add("address=" + enc(node.localAddresses.joinToString(",")))
+            if (node.reserved.isNotEmpty()) add("reserved=" + node.reserved.joinToString(","))
+            if (node.mtu > 0) add("mtu=" + node.mtu)
+        }.joinToString("&")
+        return "wireguard://" + enc(node.secret) + "@" + host + ":" + node.port + "?" + query + "#" + enc(node.name)
     }
 
     /** Builds a node from wireguard:// (v2rayNG) or wg:// (Hiddify) link parts. */

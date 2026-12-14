@@ -54,6 +54,8 @@ data class GfVpnNode(
     val reserved: List<Int> = emptyList(),
     val mtu: Int = 0,
     val countryCode: String? = null,
+    /** Original share link, kept so caches and settings can store nodes as standard links. */
+    val link: String = "",
 ) {
     init {
         require(host.isNotBlank()) { "gfVPN node host is required" }

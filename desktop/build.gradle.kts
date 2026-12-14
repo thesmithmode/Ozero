@@ -1,4 +1,8 @@
+import java.io.File
 import java.math.BigDecimal
+import java.net.URI
+import java.security.MessageDigest
+import java.util.zip.ZipFile
 import java.nio.file.Files
 import org.gradle.testing.jacoco.tasks.JacocoCoverageVerification
 import org.gradle.testing.jacoco.tasks.JacocoReport
@@ -218,6 +222,82 @@ tasks.named<JacocoCoverageVerification>("jacocoTestCoverageVerification") {
     }
 }
 
+// gfVPN v2 runtimes: pinned official releases, verified by SHA-256 and staged into the gitignored
+// resource folder. The binaries are never committed; the e2e tests and the .deb use this staged copy.
+data class GfVpnRuntimeDownload(val url: String, val sha256: String, val fileName: String)
+
+val gfVpnRuntimeDownloads = listOf(
+    GfVpnRuntimeDownload(
+        "https://github.com/XTLS/Xray-core/releases/download/v26.11.9/Xray-linux-64.zip",
+        "b651f7e1d9966ee2c1b1ee1bf8b52c72771824d3065dce96bbc8bcc19ed95f82",
+        "Xray-linux-64.zip",
+    ),
+    GfVpnRuntimeDownload(
+        "https://github.com/apernet/hysteria/releases/download/app/v2.14.0/hysteria-linux-amd64",
+        "fc25edff9948708cb00a4ff01f3bccde677660aca050133bb1ad46c6860362d2",
+        "hysteria-linux-amd64",
+    ),
+    GfVpnRuntimeDownload(
+        "https://raw.githubusercontent.com/apernet/hysteria/app/v2.14.0/LICENSE.md",
+        "b279cfdac4db4b077f0660b5d8156d50a8bc7bd410036dc356499af43c4e84f5",
+        "hysteria-LICENSE.md",
+    ),
+)
+val gfVpnRuntimeOutput = layout.projectDirectory.dir("src/main/resources/native/gfvpn/linux-x86_64").asFile
+val gfVpnRuntimeCache = layout.buildDirectory.dir("gfvpn-runtime-downloads").get().asFile
+
+val stageGfVpnRuntimes by tasks.registering {
+    description = "Downloads pinned Xray-core and hysteria2 releases for gfVPN v2 and verifies SHA-256."
+    val downloads = gfVpnRuntimeDownloads
+    val output = gfVpnRuntimeOutput
+    val cache = gfVpnRuntimeCache
+    inputs.property("gfVpnRuntimeDownloads", downloads.joinToString { it.url + "@" + it.sha256 })
+    outputs.dir(output)
+    onlyIf { System.getProperty("os.name").startsWith("Linux", ignoreCase = true) }
+    doLast {
+        fun sha256(file: File): String = MessageDigest.getInstance("SHA-256").let { digest ->
+            file.inputStream().use { input ->
+                val buffer = ByteArray(1 shl 16)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    digest.update(buffer, 0, count)
+                }
+            }
+            digest.digest().joinToString("") { "%02x".format(it) }
+        }
+        cache.mkdirs()
+        val verified = downloads.associate { download ->
+            val target = cache.resolve(download.fileName)
+            if (!target.isFile || sha256(target) != download.sha256) {
+                val partial = cache.resolve(download.fileName + ".part")
+                URI(download.url).toURL().openStream().use { input ->
+                    partial.outputStream().use { input.copyTo(it) }
+                }
+                val actual = sha256(partial)
+                check(actual == download.sha256) {
+                    "SHA-256 mismatch for " + download.url + ": expected " + download.sha256 + ", got " + actual
+                }
+                check(partial.renameTo(target)) { "Cannot move " + partial }
+            }
+            download.fileName to target
+        }
+        output.mkdirs()
+        ZipFile(verified.getValue("Xray-linux-64.zip")).use { zip ->
+            mapOf("xray" to "xray", "LICENSE" to "XRAY-LICENSE").forEach { (entryName, outName) ->
+                val entry = checkNotNull(zip.getEntry(entryName)) { "Xray archive has no " + entryName }
+                zip.getInputStream(entry).use { input -> output.resolve(outName).outputStream().use { input.copyTo(it) } }
+            }
+        }
+        verified.getValue("hysteria-linux-amd64").copyTo(output.resolve("hysteria"), overwrite = true)
+        verified.getValue("hysteria-LICENSE.md").copyTo(output.resolve("HYSTERIA-LICENSE.md"), overwrite = true)
+        listOf("xray", "hysteria").forEach { check(output.resolve(it).setExecutable(true, true)) }
+    }
+}
+
+tasks.named("processResources") { dependsOn(stageGfVpnRuntimes) }
+tasks.test { dependsOn(stageGfVpnRuntimes) }
+
 val desktopRuntimeFiles = when {
     System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> listOf(
         "native/windows-x86_64/hev-socks5-tunnel.exe",
@@ -279,6 +359,10 @@ val desktopRuntimeFiles = when {
         "native/masterdns/linux-x86_64/LICENSE.txt",
         "native/opera/linux-x86_64/opera-proxy",
         "native/opera/linux-x86_64/LICENSE",
+        "native/gfvpn/linux-x86_64/xray",
+        "native/gfvpn/linux-x86_64/XRAY-LICENSE",
+        "native/gfvpn/linux-x86_64/hysteria",
+        "native/gfvpn/linux-x86_64/HYSTERIA-LICENSE.md",
         "native/masque/linux-x86_64/usque",
         "native/masque/linux-x86_64/ozero-masque-ready",
         "native/masque/linux-x86_64/LICENSE.md",

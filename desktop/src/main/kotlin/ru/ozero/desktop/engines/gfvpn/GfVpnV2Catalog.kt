@@ -1,0 +1,76 @@
+package ru.ozero.desktop.engines.gfvpn
+
+/** A node remembered from a refreshable source, stored as its standard share link. */
+data class GfVpnCachedLink(val link: String, val source: String, val country: String? = null)
+
+/** User settings for gfVPN v2. Empty backend URL disables the get_config source. */
+data class GfVpnV2Settings(
+    val manualLinks: String = "",
+    val subscriptionUrls: List<String> = emptyList(),
+    val backendSpec: String = "",
+    val backendApiKey: String = "",
+    val selection: String = GfVpnNodeSelector.AUTO,
+    val cachedLinks: List<GfVpnCachedLink> = emptyList(),
+    val lastRefreshMs: Long = 0,
+) {
+    override fun toString(): String = "GfVpnV2Settings(<redacted>)"
+}
+
+/** Result of refreshing subscriptions and get_config. Failed sources keep their previous nodes. */
+data class GfVpnRefreshResult(val settings: GfVpnV2Settings, val errors: List<String>)
+
+/** Merges manual links with cached source nodes and refreshes the configured sources. */
+class GfVpnV2Catalog(
+    private val subscriptions: GfVpnSubscriptionSource = GfVpnSubscriptionSource(),
+    private val backend: GfVpnBackendSource = GfVpnBackendSource(),
+) {
+    fun nodes(settings: GfVpnV2Settings): List<GfVpnNode> {
+        val manual = GfVpnShareLinks.parseAll(settings.manualLinks)
+        val cached = settings.cachedLinks.mapNotNull { entry ->
+            runCatching {
+                val node = GfVpnShareLinks.parse(entry.link)
+                entry.country?.let(GfVpnCountries::normalize)?.let { node.copy(countryCode = it) } ?: node
+            }.getOrNull()
+        }
+        return (manual + cached).distinctBy(GfVpnNode::key).take(GfVpnShareLinks.MAX_NODES)
+    }
+
+    fun refresh(settings: GfVpnV2Settings, nowMs: Long): GfVpnRefreshResult {
+        val errors = mutableListOf<String>()
+        val sources = settings.subscriptionUrls.filter(String::isNotBlank).map { url -> SUBSCRIPTION + url.trim() }
+            .let { if (settings.backendSpec.isNotBlank()) it + BACKEND else it }
+        val refreshed = sources.flatMap { source ->
+            try {
+                fetch(source, settings).map { node -> GfVpnCachedLink(node.link, source, node.countryCode) }
+            } catch (failure: Exception) {
+                errors += sourceLabel(source) + ": " + (failure.message ?: failure.javaClass.simpleName)
+                settings.cachedLinks.filter { it.source == source }
+            }
+        }
+        return GfVpnRefreshResult(settings.copy(cachedLinks = refreshed, lastRefreshMs = nowMs), errors)
+    }
+
+    /** Config for [GfVpnV2Engine]; null when no usable node is configured. */
+    fun engineConfig(settings: GfVpnV2Settings): String? {
+        val links = nodes(settings).map(GfVpnNode::link).filter(String::isNotEmpty)
+        return if (links.isEmpty()) null else GfVpnV2Engine.configJson(links, settings.selection)
+    }
+
+    /** Servers whose traffic must bypass the policy TUN so the runtime can reach them directly. */
+    fun upstreamHosts(settings: GfVpnV2Settings): List<String> = nodes(settings).map(GfVpnNode::host).distinct()
+
+    private fun fetch(source: String, settings: GfVpnV2Settings): List<GfVpnNode> =
+        if (source == BACKEND) {
+            backend.fetch(GfVpnBackendSpec.parse(settings.backendSpec, settings.backendApiKey))
+        } else {
+            subscriptions.fetch(source.removePrefix(SUBSCRIPTION))
+        }
+
+    private fun sourceLabel(source: String): String =
+        if (source == BACKEND) "get_config" else "Подписка " + source.removePrefix(SUBSCRIPTION)
+
+    companion object {
+        const val SUBSCRIPTION: String = "sub:"
+        const val BACKEND: String = "backend"
+    }
+}
