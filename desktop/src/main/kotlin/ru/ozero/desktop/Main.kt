@@ -4,21 +4,14 @@ import ru.ozero.desktop.session.DesktopByeDpiTrafficSource
 import ru.ozero.desktop.session.DesktopConnectionMonitor
 import ru.ozero.desktop.session.DesktopEngineSnapshots
 import ru.ozero.desktop.session.DesktopTrafficHistoryTracker
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -42,16 +35,11 @@ import androidx.compose.ui.window.Window
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
-import java.awt.FileDialog
-import java.awt.Frame
-import java.awt.GridLayout
 import java.awt.Toolkit
 import java.awt.datatransfer.StringSelection
 import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
-import java.io.File
-import java.io.FilenameFilter
 import java.security.MessageDigest
 import java.util.Arrays
 import java.util.Locale
@@ -62,10 +50,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import javax.swing.JPasswordField
-import javax.swing.JLabel
 import javax.swing.JOptionPane
-import javax.swing.JPanel
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
@@ -200,121 +185,6 @@ import ru.ozero.enginewarp.WarpEditDraft
 private typealias DesktopEngineStarter =
     (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
 private typealias DesktopEngineAttemptStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
-
-private fun startByeDpiSingboxChainWithOutcome(
-    profile: SingboxDesktopProfile,
-    connection: DesktopPolicyRuntime,
-    bypassLan: Boolean,
-    byeDpiConfigJson: String = "{\"socksPort\":0}",
-    additionalTargetFactories: List<PolicyTunTargetFactory> = emptyList(),
-    consentHandover: Boolean = false,
-    ipv6Enabled: Boolean = false,
-    dnsServerAddress: String = "1.1.1.1",
-): CompletableFuture<DesktopEngineStartOutcome> {
-    var head: BundledByeDpiRuntime? = null
-    var tailRuntime: BundledSingboxRuntime? = null
-    var chain: DesktopProxyChainEngine? = null
-    return try {
-        val headRuntime = BundledByeDpiRuntime().also { head = it }
-        check(headRuntime.availability().availableForFullTunnel) { headRuntime.availability().reason }
-        val singboxRuntime = BundledSingboxRuntime.extract().also { tailRuntime = it }
-        val singbox = singboxRuntime.createEngine(profile)
-        chain = DesktopProxyChainEngine(
-            head = headRuntime,
-            tail = singbox,
-            headConfigJson = byeDpiConfigJson,
-            tailConfigJson = profile.sourceJson,
-            ownedResources = listOf(singboxRuntime),
-        )
-        head = null
-        tailRuntime = null
-        val engineChain = checkNotNull(chain)
-        connection.connectWithOutcome(
-            engineChain,
-            "",
-            profile.upstreamHosts,
-            bypassLan,
-            routingEngineId = "byedpi-singbox",
-            additionalTargetFactories = additionalTargetFactories,
-            consentHandover = consentHandover,
-            ipv6Enabled = ipv6Enabled,
-            dnsServerAddress = dnsServerAddress,
-        ).thenApply { result ->
-            when (result) {
-                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
-                DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
-                DesktopProxyConnection.StartOutcome.Rejected -> {
-                    val closed = runCatching {
-                        engineChain.close()
-                        true
-                    }.getOrDefault(false)
-                    if (closed) {
-                        DesktopEngineStartOutcome.Rejected
-                    } else {
-                        DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
-                    }
-                }
-                is DesktopProxyConnection.StartOutcome.Failed -> {
-                    val details = linuxHelperFailureDetails(result.failure)
-                    DesktopEngineStartOutcome.Failed(
-                        result.cleanupComplete,
-                        result.message,
-                        details?.errorCode,
-                        details?.conflictInterface,
-                        details?.conflictOwner,
-                        details?.handoverManager,
-                    )
-                }
-            }
-        }
-    } catch (failure: Throwable) {
-        val cleaned = runCatching {
-            if (chain != null) {
-                chain?.close()
-            } else {
-                head?.close()
-                tailRuntime?.close()
-            }
-            true
-        }.getOrDefault(false)
-        CompletableFuture.completedFuture(
-            DesktopEngineStartOutcome.Failed(
-                cleanupComplete = cleaned,
-                message = failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box.",
-            ),
-        )
-    }
-}
-
-private class OwnedSingboxProxyEngine(
-    runtime: BundledSingboxRuntime,
-    profile: SingboxDesktopProfile,
-) : ru.ozero.desktop.vpn.core.DesktopProxyEngine, AutoCloseable {
-    private val runtimeOwner = runtime
-    private val delegate = runtime.createEngine(profile)
-    override val id: String = "singbox"
-
-    override fun start(configJson: String) = delegate.start(configJson)
-
-    override fun close() {
-        closeOwnedSingboxResources(delegate::close, runtimeOwner::close)
-    }
-}
-
-private fun closeOwnedSingboxResources(closeEngine: () -> Unit, closeRuntime: () -> Unit) {
-    var failure: Throwable? = null
-    try {
-        closeEngine()
-    } catch (error: Throwable) {
-        failure = error
-    }
-    try {
-        closeRuntime()
-    } catch (error: Throwable) {
-        if (failure == null) failure = error else failure?.addSuppressed(error)
-    }
-    failure?.let { throw IllegalStateException("The sing-box proxy runtime did not close cleanly", it) }
-}
 
 fun main(args: Array<String>) {
     recordWindowsHealthcheckStage("main-entered")
@@ -4160,208 +4030,8 @@ internal fun OzeroDesktopApp(
     }
 }
 
-private fun chooseFptnTokenFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Импорт токена FPTN", FileDialog.LOAD)
-    dialog.isVisible = true
-    val selected = dialog.file ?: return null
-    val directory = dialog.directory ?: return null
-    return File(directory, selected)
-}
-
-internal fun chooseSingboxProfileFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Импорт профиля sing-box", FileDialog.LOAD).apply {
-        filenameFilter = FilenameFilter { _, name -> name.endsWith(".json", ignoreCase = true) }
-    }
-    dialog.isVisible = true
-    val selected = dialog.file ?: return null
-    val directory = dialog.directory ?: return null
-    return File(directory, selected)
-}
-
-private fun chooseDesktopBackupFile(mode: Int): File? {
-    val isExport = mode == FileDialog.SAVE
-    val dialog = FileDialog(
-        null as Frame?,
-        if (isExport) "Экспорт настроек Ozero" else "Восстановление настроек Ozero",
-        mode,
-    ).apply {
-        filenameFilter = FilenameFilter { _, name ->
-            name.endsWith(".ozero-backup", ignoreCase = true) ||
-                name.endsWith(".properties", ignoreCase = true)
-        }
-        if (isExport) file = "ozero-desktop.ozero-backup"
-    }
-    dialog.isVisible = true
-    val selected = dialog.file ?: return null
-    val directory = dialog.directory ?: return null
-    return File(directory, selected)
-}
-
-private fun chooseDesktopLogExportFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Экспорт журнала Ozero", FileDialog.SAVE).apply {
-        file = "ozero.log"
-        filenameFilter = FilenameFilter { _, name -> name.endsWith(".log", ignoreCase = true) }
-    }
-    dialog.isVisible = true
-    val selected = dialog.file ?: return null
-    val directory = dialog.directory ?: return null
-    return File(directory, selected)
-}
-
-internal fun chooseWarpProfileFile(): File? {
-    val dialog = FileDialog(null as Frame?, "Импорт WARP .conf", FileDialog.LOAD).apply {
-        filenameFilter = FilenameFilter { _, name -> name.endsWith(".conf", ignoreCase = true) }
-    }
-    dialog.isVisible = true
-    val selected = dialog.file ?: return null
-    val directory = dialog.directory ?: return null
-    return File(directory, selected)
-}
-
-internal interface DesktopBackupDialogLauncher {
-    fun chooseBackupFile(save: Boolean): File?
-    fun requestPassword(confirm: Boolean): CharArray?
-}
-
-internal object SystemDesktopBackupDialogLauncher : DesktopBackupDialogLauncher {
-    override fun chooseBackupFile(save: Boolean): File? = chooseDesktopBackupFile(save)
-
-    override fun requestPassword(confirm: Boolean): CharArray? = requestDesktopBackupPassword(confirm)
-}
-
-private fun chooseDesktopBackupFile(save: Boolean): File? {
-    val dialog = FileDialog(
-        null as Frame?,
-        if (save) "Сохранить резервную копию Ozero" else "Открыть резервную копию Ozero",
-        if (save) FileDialog.SAVE else FileDialog.LOAD,
-    ).apply {
-        file = "ozero-backup.ozbk"
-        filenameFilter = FilenameFilter { _, name -> name.endsWith(".ozbk", ignoreCase = true) }
-    }
-    dialog.isVisible = true
-    val directory = dialog.directory ?: return null
-    val name = dialog.file ?: return null
-    return File(directory, name)
-}
-
-private fun requestDesktopBackupPassword(confirm: Boolean): CharArray? {
-    val passwordField = JPasswordField(24)
-    val confirmationField = if (confirm) JPasswordField(24) else null
-    val panel = JPanel(GridLayout(if (confirm) 4 else 2, 1, 0, 4)).apply {
-        add(JLabel(if (confirm) "Пароль (не менее 12 символов)" else "Пароль резервной копии"))
-        add(passwordField)
-        if (confirmationField != null) {
-            add(JLabel("Повторите пароль"))
-            add(confirmationField)
-        }
-    }
-    val choice = JOptionPane.showConfirmDialog(
-        null,
-        panel,
-        if (confirm) "Защитить резервную копию" else "Открыть резервную копию",
-        JOptionPane.OK_CANCEL_OPTION,
-        JOptionPane.PLAIN_MESSAGE,
-    )
-    val password = passwordField.password
-    val confirmation = confirmationField?.password
-    passwordField.text = ""
-    confirmationField?.text = ""
-    if (choice != JOptionPane.OK_OPTION) {
-        Arrays.fill(password, '\u0000')
-        confirmation?.let { Arrays.fill(it, '\u0000') }
-        return null
-    }
-    if (password.size !in 12..1024 || (confirmation != null && !password.contentEquals(confirmation))) {
-        Arrays.fill(password, '\u0000')
-        confirmation?.let { Arrays.fill(it, '\u0000') }
-        JOptionPane.showMessageDialog(
-            null,
-            if (confirmation == null) "Пароль должен содержать от 12 до 1024 символов." else "Пароли не совпадают.",
-            "Не удалось проверить пароль",
-            JOptionPane.ERROR_MESSAGE,
-        )
-        return null
-    }
-    confirmation?.let { Arrays.fill(it, '\u0000') }
-    return password
-}
-
 private const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
 private const val WARP_COOLDOWN_POLL_MS = 1_000L
-internal suspend fun finalizeDesktopEngineStart(
-    startedOutcome: DesktopEngineStartOutcome,
-    advanceActiveSession: () -> Boolean,
-    disconnectSessions: suspend () -> Boolean,
-    onSessionActive: suspend () -> Unit,
-): DesktopEngineStartOutcome {
-    if (startedOutcome != DesktopEngineStartOutcome.Started) return startedOutcome
-    if (advanceActiveSession()) {
-        onSessionActive()
-        return startedOutcome
-    }
-    return DesktopEngineStartOutcome.Failed(
-        cleanupComplete = disconnectSessions(),
-        message = "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
-        errorCode = "SESSION_NOT_ACTIVE",
-    )
-}
-
-internal data class DesktopEngineReadiness(
-    val warpSupported: Boolean = false,
-    val byeDpiSupported: Boolean = false,
-    val singboxConfigured: Boolean = false,
-    val operaConfigured: Boolean = false,
-    val masqueConfigured: Boolean = false,
-    val masterDnsConfigured: Boolean = false,
-    val fptnConfigured: Boolean = false,
-    val urNetworkSupported: Boolean = false,
-) {
-    fun isAvailable(engineId: String): Boolean = when (engineId) {
-        DesktopEngineOption.WARP.name -> warpSupported
-        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
-        DesktopEngineOption.SINGBOX.name -> singboxConfigured
-        DesktopEngineOption.OPERA.name -> operaConfigured
-        DesktopEngineOption.MASQUE.name -> masqueConfigured
-        DesktopEngineOption.MASTERDNS.name -> masterDnsConfigured
-        DesktopEngineOption.FPTN.name -> fptnConfigured
-        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
-        else -> false
-    }
-
-    fun isSupported(engineId: String): Boolean = when (engineId) {
-        DesktopEngineOption.WARP.name -> warpSupported
-        DesktopEngineOption.BYEDPI.name -> byeDpiSupported
-        DesktopEngineOption.URNETWORK.name -> urNetworkSupported
-        DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
-        else -> DesktopEngineOption.entries.any { it.name == engineId }
-    }
-
-    fun unavailableReason(engineIds: List<String>, warpUnavailableReason: String): String? {
-        if (engineIds.any(::isAvailable)) return null
-        return engineIds.firstNotNullOfOrNull { engineId ->
-            if (engineId == DesktopEngineOption.WARP.name && !warpSupported) {
-                warpUnavailableReason.takeIf { it.isNotBlank() }
-            } else {
-                setupMessage(engineId)
-            }
-        } ?: NO_AVAILABLE_ENGINE
-    }
-
-    fun setupMessage(engineId: String): String? {
-        if (!isSupported(engineId) || isAvailable(engineId)) return null
-        return when (engineId) {
-            DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
-            DesktopEngineOption.OPERA.name -> "Добавьте адрес сервера Opera Proxy в настройках движка."
-            DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
-            DesktopEngineOption.MASTERDNS.name -> "Настройте конфигурацию и резолверы MasterDNS."
-            DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
-            else -> null
-        }
-    }
-}
-
-private const val NO_AVAILABLE_ENGINE =
-    "Нет доступного протокола: включите или настройте хотя бы один движок в настройках."
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val MAX_DESKTOP_WARP_PROFILES = 50
@@ -4399,21 +4069,4 @@ private fun SingboxDesktopProfile.desktopSelectionId(): String {
         String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
     }
     return SINGBOX_PROFILE_ID_PREFIX + fingerprint
-}
-
-@Composable
-internal fun InfoCard(message: String) {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(20.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
-        border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
-    ) {
-        Text(
-            text = message,
-            modifier = Modifier.padding(18.dp),
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Text2,
-        )
-    }
 }

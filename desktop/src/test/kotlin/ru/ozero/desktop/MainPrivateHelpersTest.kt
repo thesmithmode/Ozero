@@ -24,8 +24,7 @@ class MainPrivateHelpersTest {
         val runtimeFailure = IllegalArgumentException("runtime")
 
         val wrapper = assertThrows(IllegalStateException::class.java) {
-            invokeMainHelper(
-                "closeOwnedSingboxResources",
+            closeOwnedSingboxResources(
                 {
                     events += "engine"
                     throw engineFailure
@@ -47,7 +46,7 @@ class MainPrivateHelpersTest {
     fun `owned sing-box resources close runtime even when engine close succeeds`() {
         val events = mutableListOf<String>()
 
-        invokeMainHelper("closeOwnedSingboxResources", { events += "engine" }, { events += "runtime" })
+        closeOwnedSingboxResources({ events += "engine" }, { events += "runtime" })
 
         assertEquals(listOf("engine", "runtime"), events)
     }
@@ -205,21 +204,16 @@ class MainPrivateHelpersTest {
         runtime: DesktopPolicyRuntime,
         options: ChainOptions,
     ): DesktopEngineStartOutcome {
-        val method = Class.forName("ru.ozero.desktop.MainKt").declaredMethods
-            .single { it.name == "startByeDpiSingboxChainWithOutcome" }
-        method.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        val future = method.invoke(
-            null,
+        val future = startByeDpiSingboxChainWithOutcome(
             profile,
             runtime,
             options.bypassLan,
             "{\"socksPort\":0}",
-            emptyList<Any>(),
+            emptyList(),
             options.consentHandover,
             options.ipv6Enabled,
             "1.1.1.1",
-        ) as java.util.concurrent.CompletableFuture<DesktopEngineStartOutcome>
+        )
         return future.join()
     }
 
