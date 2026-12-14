@@ -152,7 +152,8 @@ private fun UrnetworkAutoFallback(
             },
             style = MaterialTheme.typography.bodySmall,
         )
-        if (!inPriority || (afterWarp && (!termsAccepted || !autoSelected))) {
+        val warpFallbackIncomplete = afterWarp && (!termsAccepted || !autoSelected)
+        if (!inPriority || warpFallbackIncomplete) {
             Button(
                 onClick = {
                     if (termsAccepted) saveFailed = !enableAuto() else showTerms = true
