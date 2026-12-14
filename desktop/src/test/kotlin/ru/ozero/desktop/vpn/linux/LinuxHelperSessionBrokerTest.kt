@@ -82,6 +82,26 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `specific helper failure codes map to distinct Russian explanations`() {
+        val codes = listOf(
+            "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT",
+            "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "DNS_REDIRECT_FAILED",
+        )
+        val generic = linuxHelperFailureText("HELPER_FAILED", JSONObject())
+        val texts = codes.map { linuxHelperFailureText(it, JSONObject()) }
+        texts.forEach { assertTrue(it != generic && it.any { char -> char in 'а'..'я' }, it) }
+        assertEquals(codes.size, texts.toSet().size)
+        assertTrue(linuxHelperFailureText("INSTALLATION_INVALID", JSONObject()).contains("--reinstall"))
+        assertTrue(linuxHelperFailureText("DNS_REDIRECT_FAILED", JSONObject()).contains("nftables"))
+        val warp = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "warp"))
+        assertTrue(warp.contains("WARP (AmneziaWG)"), warp)
+        val byedpi = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "byedpi"))
+        assertTrue(byedpi.contains("ByeDPI"), byedpi)
+        val unknown = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "other"))
+        assertTrue(unknown.contains("туннель"), unknown)
+    }
+
+    @Test
     fun `missing nftables on hosts without systemd-resolved has its own Russian hint`() {
         val params = JSONObject().put("dependency", "nftables")
         val nft = requireNotNull(LinuxHelperDependency.fromCode("DEPENDENCY_MISSING", params))

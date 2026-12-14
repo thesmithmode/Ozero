@@ -158,6 +158,27 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
             "Обновите пакет iproute2 и повторите подключение."
     "WORKER_START_FAILED" -> "Системный помощник не смог запустить операцию. Проверьте журнал и повторите подключение."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
+    "SESSION_ACTIVE" -> "Уже активно другое подключение Ozero. Отключите его и повторите попытку."
+    "STALE_SESSION" ->
+        "Остался интерфейс или процесс прошлого подключения Ozero. Подождите несколько секунд и повторите; " +
+            "если не помогло, перезапустите приложение."
+    "INSTALLATION_INVALID" ->
+        "Файлы Ozero в /usr/libexec/ozero повреждены или имеют небезопасные права. " +
+            "Переустановите пакет: sudo apt install --reinstall ozero."
+    "WARP_HANDSHAKE_TIMEOUT" ->
+        "Сервер WARP не ответил на рукопожатие. Возможно, UDP к Cloudflare блокируется в этой сети; " +
+            "попробуйте другой движок или другую сеть."
+    "ENGINE_START_FAILED" -> {
+        val engine = HELPER_ENGINE_NAMES[params.optString("engine")] ?: "туннель"
+        "Не удалось запустить $engine. Подробности ошибки записаны в журнал."
+    }
+    "VPN_HANDOVER_FAILED" ->
+        "Не удалось временно отключить или вернуть другой VPN. Проверьте его состояние в NetworkManager " +
+            "или systemd; подробности — в журнале."
+    "ROUTE_SETUP_FAILED" -> "Не удалось настроить сетевые маршруты VPN. Подробности ошибки записаны в журнал."
+    "DNS_REDIRECT_FAILED" ->
+        "Не удалось направить DNS в туннель правилом nftables. Проверьте, что пакет nftables установлен " +
+            "и модули nf_tables загружены; подробности — в журнале."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
     else -> "Сетевой помощник не смог выполнить операцию. Проверьте журнал и повторите попытку."
@@ -342,7 +363,16 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
     "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
-    "TOOL_UNSUPPORTED", "WORKER_START_FAILED",
+    "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID",
+    "WARP_HANDSHAKE_TIMEOUT", "ENGINE_START_FAILED", "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "DNS_REDIRECT_FAILED",
+)
+
+private val HELPER_ENGINE_NAMES = mapOf(
+    "warp" to "WARP (AmneziaWG)",
+    "sing-box" to "sing-box",
+    "hev" to "HEV-туннель",
+    "byedpi" to "ByeDPI",
+    "tunnel" to "туннель",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
@@ -367,6 +397,8 @@ private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when
         params.optString("dependency") in setOf("network-manager", "systemd-resolved", "nftables", "iproute2")
     "TOOL_UNSUPPORTED" -> params.keys().asSequence().toSet() == setOf("tool") &&
         params.optString("tool") == "iproute2"
+    "ENGINE_START_FAILED" -> params.keys().asSequence().toSet() == setOf("engine") &&
+        params.optString("engine") in HELPER_ENGINE_NAMES
     else -> params.length() == 0
 }
 
