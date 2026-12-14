@@ -132,6 +132,16 @@ tasks.test {
     useJUnitPlatform()
     listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")
         .forEach { environment(it, "") }
+    // Tests (including the live WARP and MASQUE registrations) must never read or write the developer's
+    // real profile: give every run a fresh, empty home directory under the task's temporary directory.
+    val isolatedHome = temporaryDir.resolve("isolated-home")
+    doFirst {
+        isolatedHome.deleteRecursively()
+        check(isolatedHome.mkdirs()) { "Could not create the isolated test home $isolatedHome" }
+        systemProperty("user.home", isolatedHome.absolutePath)
+        environment("HOME", isolatedHome.absolutePath)
+        environment("USERPROFILE", isolatedHome.absolutePath)
+    }
 }
 
 evaluationDependsOn(":shared-routing-ui")
