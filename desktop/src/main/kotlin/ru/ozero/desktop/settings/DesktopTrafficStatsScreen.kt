@@ -103,8 +103,9 @@ internal fun DesktopTrafficStatsScreen(
                 } else {
                     val status = LocalDesktopSessionStatus.current
                     val message = when {
-                        status == null -> "Текущий WARP-сеанс подключён, но runtime этой платформы " +
-                            "не предоставляет доступные счётчики трафика."
+                        status == null ->
+                            "Текущий WARP-сеанс подключён, но runtime этой платформы " +
+                                "не предоставляет доступные счётчики трафика."
                         liveWarpSnapshot.state == DesktopWarpConnection.State.ACTIVE_UNVERIFIED ->
                             "Проверка подключения WARP… Счётчики трафика недоступны."
                         else -> "WARP · $status. Счётчики трафика недоступны."

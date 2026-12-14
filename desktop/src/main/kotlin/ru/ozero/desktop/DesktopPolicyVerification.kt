@@ -106,9 +106,10 @@ internal suspend fun disconnectDesktopStartupOwner(
     activePolicyEngineId = runtime.snapshot().engineId,
     expectedPolicyEngineId = expectedPolicyEngineId,
 ) {
-    val policyStopped = session == null || withTimeoutOrNull(30_000) {
-        runtime.disconnectSession(session).await()
-    } == true
+    val policyStopped = session == null ||
+        withTimeoutOrNull(30_000) {
+            runtime.disconnectSession(session).await()
+        } == true
     if (!policyStopped) return@disconnectIfCurrentOwner false
     val owner = when (engineId) {
         "WARP", "FPTN", "URNETWORK" -> engineId

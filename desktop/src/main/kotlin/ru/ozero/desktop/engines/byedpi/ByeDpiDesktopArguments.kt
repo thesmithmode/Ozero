@@ -224,7 +224,9 @@ object ByeDpiDesktopArguments {
         value.toIntOrNull()?.let(range::contains) == true
 
     private fun hasCommaSeparatedCharacters(value: String, allowed: String): Boolean =
-        value.isNotEmpty() && !value.startsWith(',') && ",," !in value &&
+        value.isNotEmpty() &&
+            !value.startsWith(',') &&
+            ",," !in value &&
             value.split(',').dropLastWhile(String::isEmpty).all { group -> group.all { it in allowed } }
 
     private fun isInlineValue(value: String, isAllowed: (Char) -> Boolean): Boolean {

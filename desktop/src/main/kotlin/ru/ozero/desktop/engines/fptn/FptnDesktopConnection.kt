@@ -79,7 +79,8 @@ class FptnDesktopConnection(
 
     /** Replaces native runner startup in lifecycle tests; production always uses [startRunner]. */
     @Volatile
-    internal var runnerStarterForTests: ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null
+    internal var runnerStarterForTests:
+        ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null
 
     /** Only the child process is substituted. Lease acquisition and rollback stay in startRunner. */
     @Volatile

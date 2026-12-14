@@ -128,7 +128,10 @@ private fun TelegramChannelLink(enabled: Boolean, onClick: () -> Unit) {
         ).toPath()
     }
     Row(
-        modifier = Modifier.testTag("about_telegram").clickable(enabled = enabled, role = Role.Button, onClick = onClick),
+        modifier =
+        Modifier
+            .testTag("about_telegram")
+            .clickable(enabled = enabled, role = Role.Button, onClick = onClick),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
