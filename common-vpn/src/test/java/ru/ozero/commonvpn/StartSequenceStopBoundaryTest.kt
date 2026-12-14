@@ -143,7 +143,11 @@ class StartSequenceStopBoundaryTest {
         coEvery { engine.buildProxyConfigAwaitingStorage(any()) } returns EngineConfig.WarpProxy(1080)
         every { engine.preflight() } returns EnginePreflight { throw CancellationException("cancelled preflight") }
         every { settings.settings } returns flowOf(
-            model.copy(manualEngine = null, trafficMode = TrafficMode.PROXY, engineAutoPriority = listOf(EngineId.WARP)),
+            model.copy(
+                manualEngine = null,
+                trafficMode = TrafficMode.PROXY,
+                engineAutoPriority = listOf(EngineId.WARP),
+            ),
         )
         val error = assertFailsWith<CancellationException> { coordinator(engine).run() }
         assertEquals("cancelled preflight", error.message)
