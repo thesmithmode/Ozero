@@ -289,6 +289,11 @@ private fun DesktopSubscriptionsSection(
             )
         }
         SubscriptionEditorFields(editor, enabled, state, actions, selection)
+        SingboxRestoreDefaults(
+            subscriptions = subscriptions,
+            enabled = enabled && busyGroupId == null,
+            onAddSubscription = actions.onAddSubscription,
+        )
         state.subscriptionError?.let { ProfileMessageCard(it) }
         if (subscriptions.isEmpty()) {
             ProfileMessageCard("Подписок пока нет. Добавьте URL источника, чтобы загрузить серверы.")
@@ -317,6 +322,45 @@ private fun DesktopSubscriptionsSection(
         }
     }
     SubscriptionDialogs(editor, subscriptions, enabled, actions)
+}
+
+/** Android SingboxAdvancedSettingsScreen «Восстановить по умолчанию»: re-adds deleted preset subscriptions only. */
+@Composable
+internal fun SingboxRestoreDefaults(
+    subscriptions: List<DesktopSubscriptionGroup>,
+    enabled: Boolean,
+    onAddSubscription: (String, String) -> Unit,
+    presets: List<DesktopSingboxPresetGroup> = DesktopSingboxPresets.groups,
+) {
+    var confirm by remember { mutableStateOf(false) }
+    Text(
+        desktopString("singbox_restore_defaults_hint"),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    OutlinedButton(
+        onClick = { confirm = true },
+        enabled = enabled,
+        modifier = Modifier.fillMaxWidth().testTag("singbox_restore_defaults_button"),
+        shape = RoundedCornerShape(16.dp),
+        colors = desktopSurfaceOutlinedButtonColors(),
+    ) { Text(desktopString("singbox_restore_defaults_button")) }
+    if (confirm) {
+        AlertDialog(
+            onDismissRequest = { confirm = false },
+            title = { Text(desktopString("singbox_restore_defaults_title")) },
+            text = { Text(desktopString("singbox_restore_defaults_confirm")) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirm = false
+                    DesktopSingboxPresets.missing(subscriptions, presets).forEach { onAddSubscription(it.name, it.url) }
+                }) { Text(desktopString("singbox_restore_defaults_button")) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirm = false }) { Text(desktopString("singbox_cancel")) }
+            },
+        )
+    }
 }
 
 @Composable
