@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 import os
 import shutil
@@ -22,6 +24,24 @@ NATIVE_PAYLOAD = (
 )
 
 
+def stage_rulesets(source_desktop, desktop):
+    """Stage tiny binary rule-sets with a manifest so repacking needs no network."""
+    (desktop / "rulesets").mkdir(parents=True)
+    shutil.copy2(source_desktop / "rulesets/bundled.txt", desktop / "rulesets/bundled.txt")
+    staged = desktop / "build/rulesets"
+    staged.mkdir(parents=True)
+    manifest = {}
+    for line in (source_desktop / "rulesets/bundled.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, url = line.split()
+        data = b"SRS\x01" + name.encode()
+        (staged / name).write_bytes(data)
+        manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "url": url}
+    (staged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return staged
+
+
 @unittest.skipUnless(shutil.which("dpkg-deb"), "requires a Debian package tool")
 class LinuxDebRecommendationsTest(unittest.TestCase):
     def test_repack_retains_existing_metadata_and_recommends_vpn_integration_tools(self):
@@ -44,6 +64,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     contents = "0" * 64 if relative_path.endswith(".sha256") else "package-metadata-test\n"
                     target.write_text(contents)
                 source_desktop = PACKAGING.parents[1]
+                staged_rulesets = stage_rulesets(source_desktop, desktop)
                 shutil.copytree(source_desktop / "linux", desktop / "linux")
                 shutil.copy2(
                     source_desktop / "scripts/assemble-linux-net-helper.py",
@@ -88,6 +109,23 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     capture_output=True,
                 )
                 assembled_package = package.read_bytes()
+                contents = subprocess.run(
+                    ["dpkg-deb", "--contents", str(package)], check=True, capture_output=True, text=True,
+                ).stdout
+                for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
+                    self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
+                tampered = staged_rulesets / "geosite-telegram.srs"
+                original = tampered.read_bytes()
+                tampered.write_bytes(original + b"x")
+                tampered_repack = subprocess.run(
+                    ["bash", str(scripts / "repack-linux-deb.sh")],
+                    env=package_environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(0, tampered_repack.returncode)
+                self.assertIn("bundled rule-sets do not match", tampered_repack.stderr)
+                tampered.write_bytes(original)
                 protocol_source = desktop / "linux/helper-src/protocol.py"
                 protocol_source.write_bytes(protocol_source.read_bytes() + b"# stale source\n")
                 stale_repack = subprocess.run(
