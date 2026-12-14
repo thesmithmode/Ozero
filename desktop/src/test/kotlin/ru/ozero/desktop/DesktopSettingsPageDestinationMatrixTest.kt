@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
@@ -110,7 +111,8 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithTag("desktop-settings-engine-warp").assertIsDisplayed()
         onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
         onNodeWithTag("desktop-settings-engine-auto").assertIsNotSelected()
-        onNodeWithTag("desktop-settings-engine-gfvpn").assertIsNotEnabled()
+        onNodeWithTag("desktop-settings-engine-gfvpn").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf<String?>("GFVPN"), selectedEngines.toList())
         onNodeWithTag("desktop-settings-engine-tgwss").assertIsNotEnabled()
         onNodeWithText("Auto-режим").assertDoesNotExist()
         onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true).assertExists()

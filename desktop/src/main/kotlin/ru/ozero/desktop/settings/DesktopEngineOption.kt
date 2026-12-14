@@ -15,15 +15,18 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.MASQUE.name,
 )
 
-/** TGWSS remains unselectable until the desktop runtime owns its standalone routing lifecycle. */
+/** gfVPN v2 is manual-only (it needs user-supplied servers); TGWSS remains unselectable until the desktop runtime owns its standalone routing lifecycle. */
 val DESKTOP_SELECTABLE_ENGINE_IDS =
     (
         DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY +
-            listOf(DesktopEngineOption.OPERA.name, DesktopEngineOption.URNETWORK.name)
+            listOf(
+                DesktopEngineOption.OPERA.name,
+                DesktopEngineOption.URNETWORK.name,
+                DesktopEngineOption.GFVPN.name,
+            )
         ).distinct()
 
 val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
-    DesktopEngineOption.GFVPN.name,
     DesktopEngineOption.TGWSS.name,
 )
 

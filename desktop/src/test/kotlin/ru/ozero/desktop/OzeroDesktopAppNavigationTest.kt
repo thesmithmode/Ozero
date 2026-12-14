@@ -38,7 +38,6 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
@@ -177,7 +176,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                         assertTrue(it.isNotEmpty(), "$destination page must render its title")
                     }
                     if (destination == "gfVPN") {
-                        onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE).assertIsDisplayed()
+                        onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
+                        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
                     }
                     if (destination == "DNS для TUN") {
                         onNodeWithText("Общий DNS для движков ПК-версии, подключённых через policy-TUN.")
@@ -503,7 +503,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     fun `unavailable engines reject manual selection but retain their home information routes`() {
         val unavailable = listOf(
             Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
-            Triple(DesktopEngineOption.GFVPN.name, "gfVPN", GfVpnDesktopRuntimeSupport.USER_NOTICE),
         )
         DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         DesktopAppTestFixture(home).use { fixture ->

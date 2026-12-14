@@ -27,7 +27,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
@@ -144,7 +143,6 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
         onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
         for ((engineId, explanation) in listOf(
             "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
-            "GFVPN" to GfVpnDesktopRuntimeSupport.USER_NOTICE,
         )) {
             onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
                 moveTo(centerLeft.copy(x = 2f))

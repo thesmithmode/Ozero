@@ -12,6 +12,8 @@ internal data class DesktopEngineReadiness(
     val masterDnsConfigured: Boolean = false,
     val fptnConfigured: Boolean = false,
     val urNetworkSupported: Boolean = false,
+    val gfVpnSupported: Boolean = false,
+    val gfVpnConfigured: Boolean = false,
 ) {
     fun isAvailable(engineId: String): Boolean = when (engineId) {
         DesktopEngineOption.WARP.name -> warpSupported
@@ -22,6 +24,7 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.MASTERDNS.name -> masterDnsConfigured
         DesktopEngineOption.FPTN.name -> fptnConfigured
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
+        DesktopEngineOption.GFVPN.name -> gfVpnSupported && gfVpnConfigured
         else -> false
     }
 
@@ -29,7 +32,8 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.WARP.name -> warpSupported
         DesktopEngineOption.BYEDPI.name -> byeDpiSupported
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
-        DesktopEngineOption.GFVPN.name, DesktopEngineOption.TGWSS.name -> false
+        DesktopEngineOption.GFVPN.name -> gfVpnSupported
+        DesktopEngineOption.TGWSS.name -> false
         else -> DesktopEngineOption.entries.any { it.name == engineId }
     }
 
@@ -52,6 +56,7 @@ internal data class DesktopEngineReadiness(
             DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
             DesktopEngineOption.MASTERDNS.name -> "Настройте конфигурацию и резолверы MasterDNS."
             DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
+            DesktopEngineOption.GFVPN.name -> "Добавьте ссылку на сервер или подписку в настройках gfVPN."
             else -> null
         }
     }
