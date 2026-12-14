@@ -99,7 +99,10 @@ class SingboxConfigFailureTest {
             restoreProfile()
             val error = BeanSupportError.UNSUPPORTED_SECURITY
             every { ConfigBuilder.supportDecisionCanonical(any()) } returns BeanSupportDecision.Unsupported(error)
-            for ((sni, host) in listOf("" to "", "edge.example" to "", "" to "front.example", "edge.example" to "front.example")) {
+            for ((sni, host) in listOf(
+                "" to "", "edge.example" to "", "" to "front.example",
+                "edge.example" to "front.example"
+            )) {
                 val value = standard.value as VLESSBean
                 value.sni = sni
                 value.host = host
