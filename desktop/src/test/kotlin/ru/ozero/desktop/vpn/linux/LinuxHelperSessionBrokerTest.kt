@@ -90,7 +90,8 @@ class LinuxHelperSessionBrokerTest {
         assertTrue(tailscale.contains("с VPN Tailscale"), tailscale)
         assertTrue(tailscale.contains("tailscale down"), tailscale)
         assertTrue(tailscale.contains("без вашего согласия"), tailscale)
-        val karing = linuxHelperFailureText("ROUTE_CONFLICT", JSONObject().put("interface", "tun0").put("owner", "karing"))
+        val karing =
+            linuxHelperFailureText("ROUTE_CONFLICT", JSONObject().put("interface", "tun0").put("owner", "karing"))
         assertTrue(karing.contains("Karing"), karing)
         assertEquals("WireGuard", linuxConflictingVpnProduct("wg0", null)?.name)
         assertEquals("WireGuard", linuxConflictingVpnProduct("vpn0", "wireguard")?.name)
@@ -472,7 +473,7 @@ class LinuxHelperSessionBrokerTest {
 
     @Test
     fun `helper cannot report readiness before authorization`() {
-        val process = FakeBrokerProcess(sendAuthorized = false)
+        val process = FakeBrokerProcess(authorizationEvent = null)
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
             expectedUid = { 1000L },
@@ -1140,10 +1141,11 @@ class LinuxHelperSessionBrokerTest {
         stopTimeoutCount: Int = 0,
         private val startErrorParams: JSONObject = JSONObject(),
         private val authorizationDelayMillis: Long = 0,
-        private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
         private val startResultOverride: JSONObject? = null,
-        private val authorizationEventOverride: JSONObject? = null,
+        /** The authorization event the fake helper sends first; null models a helper that never authorizes. */
+        private val authorizationEvent: JSONObject? =
+            JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000),
         private val readyEventOverride: JSONObject? = null,
         private val responseOverride: ((JSONObject) -> JSONObject)? = null,
         private val awaitExitBeforeFlush: Boolean = false,
@@ -1247,12 +1249,7 @@ class LinuxHelperSessionBrokerTest {
             }
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
-                if (sendAuthorized) {
-                    send(
-                        authorizationEventOverride
-                            ?: JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000),
-                    )
-                }
+                authorizationEvent?.let(::send)
                 if (sendReady) {
                     send(
                         readyEventOverride ?: JSONObject().put("event", "ready").put("version", 1).put("uid", 1000),

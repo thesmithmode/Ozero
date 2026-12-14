@@ -41,7 +41,9 @@ class DesktopRoutingConfigStoreTest {
         assertEquals(RoutingGroupAction.Direct, migrated.finalAction)
         assertEquals(listOf("r"), migrated.groups.map { it.id })
         val edited = migrated.copy(
-            groups = migrated.groups + RoutingGroup("tg", "Telegram", true, RoutingGroupAction.Auto, RoutingGroupSources(ruleSets = listOf("geosite:telegram"))),
+            groups =
+            migrated.groups +
+                RoutingGroup("tg", "Telegram", true, RoutingGroupAction.Auto, RoutingGroupSources(ruleSets = listOf("geosite:telegram"))),
             privateDirect = true,
         )
         store.saveConfig(edited)
@@ -57,7 +59,9 @@ class DesktopRoutingConfigStoreTest {
         assertThrows(IOException::class.java) { store.loadConfig() }
         Files.write(file, byteArrayOf(0xC3.toByte(), 0x28))
         assertThrows(IOException::class.java) { store.loadConfig() }
-        val bad = RoutingPresets.russia().let { it.copy(groups = it.groups.map { g -> g.copy(sources = g.sources.copy(domains = listOf("UPPER"))) }) }
+        val bad = RoutingPresets.russia().let {
+            it.copy(groups = it.groups.map { g -> g.copy(sources = g.sources.copy(domains = listOf("UPPER"))) })
+        }
         assertThrows(IOException::class.java) { store.saveConfig(bad) }
     }
 }

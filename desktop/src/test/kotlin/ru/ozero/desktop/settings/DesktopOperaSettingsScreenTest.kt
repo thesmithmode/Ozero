@@ -79,8 +79,10 @@ class DesktopOperaSettingsScreenTest {
             onNodeWithText("VPN и SOCKS5 через Opera. TCP и DNS через Cloudflare DoH; остальной UDP не поддерживается.")
                 .assertIsDisplayed()
             onNodeWithText("Использовать в авторежиме").assertIsDisplayed()
-            listOf("Регион", "Европа", "Азия", "Америка", "Выбор сервера", "Автоматически", "Первый доступный",
-                "Случайный", "Самый быстрый", "Серверы региона", "Серверы не найдены").forEach {
+            listOf(
+                "Регион", "Европа", "Азия", "Америка", "Выбор сервера", "Автоматически", "Первый доступный",
+                "Случайный", "Самый быстрый", "Серверы региона", "Серверы не найдены"
+            ).forEach {
                 onNodeWithText(it).assertIsDisplayed()
             }
             // No manual endpoint form: Android offers only the region catalog.

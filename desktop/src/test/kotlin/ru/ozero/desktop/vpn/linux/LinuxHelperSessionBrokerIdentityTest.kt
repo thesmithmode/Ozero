@@ -26,7 +26,7 @@ class LinuxHelperSessionBrokerIdentityTest {
     fun `authorization metadata mismatch terminates untrusted helper before any lease request`() {
         assertRejectedStartup(
             process = FakeBrokerProcess(
-                authorizationEventOverride =
+                authorizationEvent =
                 JSONObject().put("event", "authorized").put("version", 1).put("uid", 1001),
             ),
             expectedFailure = "identity did not match",
@@ -37,7 +37,7 @@ class LinuxHelperSessionBrokerIdentityTest {
     fun `authorization protocol metadata must have exact fields and version`() {
         assertRejectedStartup(
             process = FakeBrokerProcess(
-                authorizationEventOverride = JSONObject()
+                authorizationEvent = JSONObject()
                     .put("event", "authorized")
                     .put("version", 2)
                     .put("uid", 1000),
@@ -46,7 +46,7 @@ class LinuxHelperSessionBrokerIdentityTest {
         )
         assertRejectedStartup(
             process = FakeBrokerProcess(
-                authorizationEventOverride = JSONObject()
+                authorizationEvent = JSONObject()
                     .put("event", "authorized")
                     .put("version", 1)
                     .put("uid", 1000)
@@ -73,7 +73,7 @@ class LinuxHelperSessionBrokerIdentityTest {
         )
         malformedAuthorization.forEach { (event, expectedFailure) ->
             assertRejectedStartup(
-                process = FakeBrokerProcess(authorizationEventOverride = event),
+                process = FakeBrokerProcess(authorizationEvent = event),
                 expectedFailure = expectedFailure,
             )
         }
@@ -125,7 +125,7 @@ class LinuxHelperSessionBrokerIdentityTest {
     @Test
     fun `identity events accept long uid values and verify both startup stages`() {
         val process = FakeBrokerProcess(
-            authorizationEventOverride = JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000L),
+            authorizationEvent = JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000L),
             readyEventOverride = JSONObject().put("event", "ready").put("version", 1).put("uid", 1000L),
         )
         val lookups = AtomicInteger()

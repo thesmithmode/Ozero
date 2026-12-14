@@ -44,7 +44,8 @@ class DesktopRoutingConfigJsonTest {
 
     @Test
     fun `v3 round-trips every field`() {
-        val config = RoutingConfig(groups = listOf(full, RoutingPresets.russia().groups.first()), finalAction = RoutingGroupAction.Block, privateDirect = false)
+        val config =
+            RoutingConfig(groups = listOf(full, RoutingPresets.russia().groups.first()), finalAction = RoutingGroupAction.Block, privateDirect = false)
         val json = DesktopRoutingConfigJson.toJson(config)
         assertEquals(3, JSONObject(json).getInt("version"))
         assertEquals(config, DesktopRoutingConfigJson.fromJson(json))
@@ -131,17 +132,28 @@ class DesktopRoutingConfigJsonTest {
         bad { sources(it).put("processPaths", org.json.JSONArray().put("relative")) }
         bad { sources(it).put("networks", org.json.JSONArray().put("SCTP")) }
         bad { sources(it).put("remoteRuleSets", org.json.JSONArray().put("x")) }
-        bad { sources(it).put("remoteRuleSets", org.json.JSONArray().put(JSONObject().put("id", "a").put("url", "https://e.com/a.srs"))) }
+        bad {
+            sources(it).put("remoteRuleSets", org.json.JSONArray().put(JSONObject().put("id", "a").put("url", "https://e.com/a.srs")))
+        }
         bad { group(it).put("sources", "x") }
     }
 
     @Test
     fun `encoder validates desktop strictness`() {
         val badDomain = full.copy(sources = full.sources.copy(domains = listOf("UPPER.com")))
-        assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.toJson(RoutingConfig(groups = listOf(badDomain))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopRoutingConfigJson.toJson(RoutingConfig(groups = listOf(badDomain)))
+        }
         val huge = RoutingConfig(
             groups = (0 until 256).map { i ->
-                full.copy(id = "g$i", sources = RoutingGroupSources(domainKeywords = (0 until 128).map { "k$it-$i-padding-padding" }))
+                full.copy(
+                    id = "g$i",
+                    sources = RoutingGroupSources(
+                        domainKeywords = (0 until 128).map {
+                            "k$it-$i-padding-padding"
+                        }
+                    )
+                )
             },
         )
         assertThrows(IllegalArgumentException::class.java) { DesktopRoutingConfigJson.toJson(huge) }

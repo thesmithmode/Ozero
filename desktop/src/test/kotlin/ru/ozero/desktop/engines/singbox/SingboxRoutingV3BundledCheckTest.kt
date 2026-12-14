@@ -36,7 +36,9 @@ class SingboxRoutingV3BundledCheckTest {
         val servers = root.getJSONObject("dns").getJSONArray("servers")
         assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, servers.getJSONObject(2).getString("tag"))
         assertFalse(servers.getJSONObject(2).has("detour"), "direct DNS must use physical egress")
-        val direct = (0 until root.getJSONArray("outbounds").length()).map { root.getJSONArray("outbounds").getJSONObject(it) }
+        val direct = (0 until root.getJSONArray("outbounds").length()).map {
+            root.getJSONArray("outbounds").getJSONObject(it)
+        }
             .single { it.getString("tag") == "direct" }
         assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, direct.getString("domain_resolver"))
         assertEquals("direct", root.getJSONObject("route").getString("final"))
@@ -59,7 +61,8 @@ class SingboxRoutingV3BundledCheckTest {
         withRuntime { executable, directory ->
             val files = compileRuleSets(executable, directory)
             val everything = RoutingConfig(
-                groups = RoutingPresets.russia().groups.map { if (it.sources.isEmpty()) it else it.copy(enabled = true) } +
+                groups =
+                RoutingPresets.russia().groups.map { if (it.sources.isEmpty()) it else it.copy(enabled = true) } +
                     RoutingGroup(
                         "catalog", "Весь каталог", true, RoutingGroupAction.Direct,
                         RoutingGroupSources(

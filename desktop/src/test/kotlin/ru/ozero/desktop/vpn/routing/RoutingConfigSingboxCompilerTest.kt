@@ -54,12 +54,21 @@ class RoutingConfigSingboxCompilerTest {
         assertEquals(JSONArray().put("ipapi.co").toString(), rules.first().getJSONArray("domain").toString())
         assertEquals("engine", rules.first().getString("outbound"))
         val blocked = rules.single {
-            it.optJSONArray("rule_set")?.toString() == JSONArray(listOf("rs-geosite-ru-blocked", "rs-geoip-ru-blocked", "rs-geoip-ru-blocked-community")).toString()
+            it.optJSONArray("rule_set")?.toString() ==
+                JSONArray(listOf("rs-geosite-ru-blocked", "rs-geoip-ru-blocked", "rs-geoip-ru-blocked-community")).toString()
         }
         assertEquals("engine", blocked.getString("outbound"))
-        val telegramProcess = rules.single { it.has("process_name") && it.getJSONArray("process_name").toList().contains("telegram-desktop") }
+        val telegramProcess = rules.single {
+            it.has("process_name") &&
+                it.getJSONArray("process_name").toList().contains("telegram-desktop")
+        }
         assertEquals("engine", telegramProcess.getString("outbound"))
-        assertTrue(rules.none { it.optJSONArray("rule_set")?.toList()?.contains("rs-geosite-category-ads") == true }, "disabled groups are not compiled")
+        assertTrue(
+            rules.none {
+                it.optJSONArray("rule_set")?.toList()?.contains("rs-geosite-category-ads") == true
+            },
+            "disabled groups are not compiled"
+        )
         val private = rules[rules.size - 2]
         assertTrue(private.getBoolean("ip_is_private"))
         assertEquals("direct", private.getString("outbound"))
@@ -116,7 +125,12 @@ class RoutingConfigSingboxCompilerTest {
         )
         val out = compile(config)
         assertFalse(out.usesDirectDns)
-        assertEquals(listOf(JSONObject().put("action", "route").put("server", "fake").toString()), out.dnsRules.objects().map { it.toString() })
+        assertEquals(
+            listOf(JSONObject().put("action", "route").put("server", "fake").toString()),
+            out.dnsRules.objects().map {
+                it.toString()
+            }
+        )
         assertEquals("block", out.routeRules.objects().first().getString("outbound"))
     }
 
@@ -138,22 +152,36 @@ class RoutingConfigSingboxCompilerTest {
             processPaths = listOf("/usr/bin/curl"),
             userIds = listOf(1000),
         )
-        val out = compile(RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.Auto, sources)), RoutingGroupAction.Block, false))
+        val out =
+            compile(RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.Auto, sources)), RoutingGroupAction.Block, false))
         val keys = out.routeRules.objects().dropLast(1).map { (it.keySet() - setOf("action", "outbound")).single() }
         assertEquals(
             listOf("rule_set", "domain", "domain_suffix", "domain_keyword", "domain_regex", "ip_cidr", "port", "port_range", "network", "protocol", "process_name", "process_path", "user_id"),
             keys,
         )
         assertEquals(listOf("rs-geosite-telegram", "remote-mine"), out.routeRules.getJSONObject(0).getJSONArray("rule_set").toList())
-        assertEquals(listOf("udp"), out.routeRules.objects().single { it.has("network") }.getJSONArray("network").toList())
-        assertEquals(listOf("/home/u/.local/state/ozero/rulesets/remote-mine.srs"), out.ruleSets.objects().filter { it.getString("tag") == "remote-mine" }.map { it.getString("path") })
+        assertEquals(
+            listOf("udp"),
+            out.routeRules.objects().single {
+                it.has("network")
+            }.getJSONArray("network").toList()
+        )
+        assertEquals(
+            listOf("/home/u/.local/state/ozero/rulesets/remote-mine.srs"),
+            out.ruleSets.objects().filter {
+                it.getString("tag") ==
+                    "remote-mine"
+            }.map { it.getString("path") }
+        )
         assertEquals("block", out.finalTag)
     }
 
     @Test
     fun `AND groups compile to one rule and reach DNS only when purely domain based`() {
-        val mixed = RoutingGroup("m", "M", true, RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("a.com"), processNames = listOf("curl")), matchAll = true)
-        val pure = RoutingGroup("p", "P", true, RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("b.com"), domainSuffixes = listOf("c.com")), matchAll = true)
+        val mixed =
+            RoutingGroup("m", "M", true, RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("a.com"), processNames = listOf("curl")), matchAll = true)
+        val pure =
+            RoutingGroup("p", "P", true, RoutingGroupAction.Direct, RoutingGroupSources(domains = listOf("b.com"), domainSuffixes = listOf("c.com")), matchAll = true)
         val out = compile(RoutingConfig(listOf(mixed, pure), RoutingGroupAction.Auto, false))
         val first = out.routeRules.getJSONObject(0)
         assertTrue(first.has("domain") && first.has("process_name"))
@@ -182,7 +210,8 @@ class RoutingConfigSingboxCompilerTest {
 
     @Test
     fun `bridge targets resolve first and carry preferred_by`() {
-        val config = RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.Auto, RoutingGroupSources(domains = listOf("a.com")))), RoutingGroupAction.Auto, false)
+        val config =
+            RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.Auto, RoutingGroupSources(domains = listOf("a.com")))), RoutingGroupAction.Auto, false)
         val out = compile(config, active = bridge, probe = listOf("ipapi.co"))
         val rules = out.routeRules.objects()
         assertEquals(JSONObject().put("action", "resolve").put("server", "resolve").toString(), rules.first().toString())
@@ -196,11 +225,15 @@ class RoutingConfigSingboxCompilerTest {
 
     @Test
     fun `engine actions need a live outbound and Direct is refused when not allowed`() {
-        val warp = RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.engine("warp"), RoutingGroupSources(ports = listOf(1)))), RoutingGroupAction.Auto, false)
+        val warp =
+            RoutingConfig(listOf(RoutingGroup("g", "G", true, RoutingGroupAction.engine("warp"), RoutingGroupSources(ports = listOf(1)))), RoutingGroupAction.Auto, false)
         assertThrows(IllegalArgumentException::class.java) { compile(warp) }
         val other = DesktopRoutingEngineOutbound("ozero-engine-abc")
         assertEquals("ozero-engine-abc", compile(warp, engines = mapOf("warp" to other)).routeRules.getJSONObject(0).getString("outbound"))
-        val failure = assertThrows(IllegalArgumentException::class.java) { compile(RoutingPresets.russia(), directAllowed = false) }
+        val failure =
+            assertThrows(IllegalArgumentException::class.java) {
+                compile(RoutingPresets.russia(), directAllowed = false)
+            }
         assertEquals(RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE, failure.message)
         // Private-direct is silently dropped where Direct is unavailable (Windows kill switch).
         val windows = compile(RoutingPresets.fullTunnel(), directAllowed = false)
@@ -213,7 +246,9 @@ class RoutingConfigSingboxCompilerTest {
         val groups = (0 until 100).map { i ->
             RoutingGroup("g$i", "G", true, RoutingGroupAction.Auto, RoutingGroupSources(domains = listOf("a$i.com"), domainSuffixes = listOf("b.com"), domainKeywords = listOf("k"), ipCidrs = listOf("10.0.0.0/8"), ports = listOf(1), networks = listOf(RoutingNetwork.TCP), processNames = listOf("p"), processPaths = listOf("/p"), userIds = listOf(1), protocols = listOf("tls"), domainRegexes = listOf("r")))
         }
-        assertThrows(IllegalArgumentException::class.java) { compile(RoutingConfig(groups, RoutingGroupAction.Auto, false)) }
+        assertThrows(IllegalArgumentException::class.java) {
+            compile(RoutingConfig(groups, RoutingGroupAction.Auto, false))
+        }
     }
 
     private fun JSONArray.toList(): List<Any> = (0 until length()).map { get(it) }
