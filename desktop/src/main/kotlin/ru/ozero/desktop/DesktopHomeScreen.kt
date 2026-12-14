@@ -111,6 +111,7 @@ internal fun HomePage(
     val showSwitchEngine = model.controls.showSwitchEngine
     HomeAutoConnect(model.autoConnectAtLaunch, selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
+    val idleUnavailableReason = model.controls.unavailableReason.takeIf { idle && !otherSessionActive }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
         val largeText = LocalDensity.current.fontScale > 1f
@@ -149,7 +150,7 @@ internal fun HomePage(
             }
             HomePowerControl(model, actions, compact, idle)
             HomeConnectionControls(
-                profileError = profileError,
+                profileError = profileError ?: idleUnavailableReason,
                 connectionError = connectionSnapshot.errorMessage,
                 warpSnapshot = warpSnapshot,
                 appMode = appMode,
@@ -366,6 +367,7 @@ internal class DesktopHomePageControls(
     val selectedEngineSupported: Boolean,
     val engineIdsNeedingConfiguration: Set<String>,
     val showSwitchEngine: Boolean,
+    val unavailableReason: String? = null,
 )
 
 internal class DesktopHomePageActions(

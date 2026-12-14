@@ -2064,6 +2064,17 @@ internal fun OzeroDesktopApp(
     val manualEngineSetupMessage: (String) -> String? = desktopEngineReadiness::setupMessage
     val supportedEngineIds = DesktopEngineOption.entries.map { it.name }.filter(desktopEngineSupported).toSet()
     val engineIdsNeedingConfiguration = supportedEngineIds.filter { manualEngineSetupMessage(it) != null }.toSet()
+    val engineUnavailableReason = if (awaitingWarp) {
+        null
+    } else {
+        desktopEngineReadiness.unavailableReason(
+            userPreferences.manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority,
+            warpRuntimeSupport.connectionUnavailableReason,
+        )
+    }
+    LaunchedEffect(engineUnavailableReason) {
+        engineUnavailableReason?.let { recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", it) }
+    }
 
     fun requiredPolicyEngineIds(activeEngineId: String): Set<String> {
         return DesktopPolicyEnginePlan.requiredTargetIds(
@@ -3393,6 +3404,7 @@ internal fun OzeroDesktopApp(
                                     selectedEngineSupported = userPreferences.manualEngineId
                                         ?.let(desktopEngineSupported) == true,
                                     engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
+                                    unavailableReason = engineUnavailableReason,
                                     showSwitchEngine = activeEngineId != null &&
                                         !autoConnectPending &&
                                         userPreferences.manualEngineId?.let {
@@ -4323,6 +4335,17 @@ internal data class DesktopEngineReadiness(
         else -> DesktopEngineOption.entries.any { it.name == engineId }
     }
 
+    fun unavailableReason(engineIds: List<String>, warpUnavailableReason: String): String? {
+        if (engineIds.any(::isAvailable)) return null
+        return engineIds.firstNotNullOfOrNull { engineId ->
+            if (engineId == DesktopEngineOption.WARP.name && !warpSupported) {
+                warpUnavailableReason.takeIf { it.isNotBlank() }
+            } else {
+                setupMessage(engineId)
+            }
+        } ?: NO_AVAILABLE_ENGINE
+    }
+
     fun setupMessage(engineId: String): String? {
         if (!isSupported(engineId) || isAvailable(engineId)) return null
         return when (engineId) {
@@ -4336,6 +4359,8 @@ internal data class DesktopEngineReadiness(
     }
 }
 
+private const val NO_AVAILABLE_ENGINE =
+    "Нет доступного протокола: включите или настройте хотя бы один движок в настройках."
 private const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
 private const val MAX_WARP_PROFILE_BYTES = 65_536
 private const val MAX_DESKTOP_WARP_PROFILES = 50

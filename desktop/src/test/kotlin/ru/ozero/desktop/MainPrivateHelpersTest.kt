@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.session.trafficSessionPhase
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -103,7 +104,7 @@ class MainPrivateHelpersTest {
         )
 
         cases.forEach { (state, expected) ->
-            assertEquals(expected, invokeMainHelper("trafficSessionPhase", state))
+            assertEquals(expected, state.trafficSessionPhase())
         }
     }
 
