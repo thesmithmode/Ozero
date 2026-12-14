@@ -4,16 +4,11 @@ import ru.ozero.desktop.windowsWarpSupport
 import java.net.URI
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -27,27 +22,19 @@ import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
-import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
-import ru.ozero.desktop.engines.warp.DesktopWarpProfile
-import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
-import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.enginewarp.DnsPresets
-import ru.ozero.enginewarp.WarpEditDraft
 
 @OptIn(ExperimentalTestApi::class)
-class WarpProfileSettingsScreenTest {
+internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
     @Test
     fun `profile storage description matches the runtime platform`() {
         val linux = desktopWarpProfileStorageDescription(DesktopWarpPlatform.LINUX_X64)
@@ -62,95 +49,6 @@ class WarpProfileSettingsScreenTest {
         assertTrue("удаляется после отключения" in windows)
         assertTrue("DPAPI" !in unsupported)
         assertTrue("Способ обработки конфигурации зависит от платформы" in unsupported)
-    }
-
-    private val stopped = DesktopWarpConnection.Snapshot(
-        state = DesktopWarpConnection.State.STOPPED,
-        operationPending = false,
-        errorMessage = null,
-        activeProfileName = null,
-        peerHandshakeConfirmed = false,
-        receivedBytes = null,
-        sentBytes = null,
-    )
-
-    private class Calls {
-        val events = mutableListOf<String>()
-        val edits = mutableListOf<WarpEditDraft>()
-        val openedInfoLinks = mutableListOf<URI>()
-        var acceptEdit = false
-    }
-
-    private data class State(
-        val profiles: List<DesktopWarpProfileSlot>,
-        val selected: String?,
-        val snapshot: DesktopWarpConnection.Snapshot,
-        val importError: String? = null,
-        val registering: Boolean = false,
-        val progress: String? = null,
-        val current: Int = 0,
-        val total: Int = 0,
-        val cooldownMs: Long = 0L,
-        val sessionStatus: String? = null,
-        val runtime: DesktopWarpRuntimeSupport? = null,
-    )
-
-    private fun ComposeUiTest.render(
-        initial: State,
-        calls: Calls,
-        canOpenInfoLinks: Boolean = true,
-        serviceAvailable: Boolean = true,
-        openInfoLink: ((URI) -> Unit)? = null,
-    ): (State) -> Unit {
-        var state by mutableStateOf(initial)
-        setContent {
-            Box(Modifier.size(900.dp, 1400.dp)) {
-                CompositionLocalProvider(
-                    LocalDesktopSessionStatus provides state.sessionStatus,
-                    LocalWarpInfoLinkEnvironment provides WarpInfoLinkEnvironment(
-                        canOpenLinks = canOpenInfoLinks,
-                        openLink = openInfoLink ?: { uri ->
-                            calls.openedInfoLinks.add(uri)
-                            Unit
-                        },
-                    ),
-                ) {
-                    OzeroDesktopTheme {
-                        WarpProfileSettingsScreen(
-                            runtimeSupport = state.runtime ?: windowsWarpSupport(serviceAvailable),
-                            profiles = state.profiles,
-                            selectedProfileId = state.selected,
-                            importError = state.importError,
-                            connectionSnapshot = state.snapshot,
-                            registrationInProgress = state.registering,
-                            registrationProgress = state.progress,
-                            registrationCurrent = state.current,
-                            registrationTotal = state.total,
-                            cooldownRemainingMs = state.cooldownMs,
-                            actions = WarpProfileActions(
-                                onGenerate = { calls.events += "generate" },
-                                onCancelGenerate = { calls.events += "cancel" },
-                                onImport = { calls.events += "import" },
-                                onConnect = { calls.events += "connect" },
-                                onDisconnect = { calls.events += "disconnect" },
-                                onCreateCopy = { calls.events += "copy" },
-                                onSelect = { calls.events += "select:$it" },
-                                onRename = { id, name -> calls.events += "rename:$id:$name" },
-                                onEdit = { draft ->
-                                    calls.edits += draft
-                                    calls.acceptEdit
-                                },
-                                onDelete = { calls.events += "delete:$it" },
-                            ),
-                        )
-                    }
-                }
-            }
-        }
-        return { next ->
-            state = next
-            waitForIdle()
-        }
     }
 
     @Test
@@ -185,17 +83,6 @@ class WarpProfileSettingsScreenTest {
         onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
         assertTrue(calls.openedInfoLinks.isEmpty())
     }
-
-    private fun ComposeUiTest.click(
-        text: String,
-        index: Int = 0,
-        substring: Boolean = false,
-    ): SemanticsNodeInteraction =
-        onAllNodesWithText(text, substring = substring)[index].also {
-            it.performScrollTo()
-            it.performClick()
-            waitForIdle()
-        }
 
     @Test
     fun `profile list supports selection, rename, edit, delete, copy, generate, and import`() = runComposeUiTest {
@@ -430,76 +317,6 @@ class WarpProfileSettingsScreenTest {
     }
 
     @Test
-    fun `connection failure is not duplicated as a profile error`() = runComposeUiTest {
-        val calls = Calls()
-        val profile = slot("only", "Only WARP", ipv6 = false)
-        render(
-            State(
-                listOf(profile),
-                "only",
-                stopped.copy(
-                    state = DesktopWarpConnection.State.FAILED,
-                    errorMessage = "The WARP peer did not complete a handshake",
-                ),
-                importError = "The WARP peer did not complete a handshake",
-            ),
-            calls,
-        )
-
-        assertEquals(
-            1,
-            onAllNodesWithText("The WARP peer did not complete a handshake").fetchSemanticsNodes().size,
-        )
-    }
-
-    @Test
-    fun `failed runtime with a lingering session requires cleanup and locks profile management`() = runComposeUiTest {
-        val calls = Calls()
-        val profile = slot("only", "Only WARP", ipv6 = false)
-        render(
-            State(
-                listOf(profile),
-                "only",
-                stopped.copy(
-                    state = DesktopWarpConnection.State.FAILED,
-                    sessionPresent = true,
-                    errorMessage = "Не удалось остановить интерфейс",
-                ),
-            ),
-            calls,
-        )
-
-        onNodeWithText("Состояние: требуется очистка").assertIsDisplayed()
-        onNodeWithText("Не удалось остановить интерфейс").assertIsDisplayed()
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        onNodeWithText("Отключить").assertIsEnabled().performClick()
-        onNodeWithText("Переименовать").assertIsNotEnabled()
-        onNodeWithText("Создать копию").assertIsNotEnabled()
-        assertEquals(listOf("disconnect"), calls.events)
-    }
-
-    @Test
-    fun `registration without progress details uses indeterminate feedback and can be cancelled`() = runComposeUiTest {
-        val calls = Calls()
-        render(
-            State(
-                emptyList(),
-                null,
-                stopped,
-                registering = true,
-                progress = null,
-                current = 0,
-                total = 0,
-            ),
-            calls,
-        )
-
-        onNodeWithText("Получаем конфиг WARP с зеркал… (до 90 секунд)").assertIsDisplayed()
-        click("Отменить генерацию")
-        assertEquals(listOf("cancel"), calls.events)
-    }
-
-    @Test
     fun `confirmed WARP handshake does not override unavailable internet verification`() = runComposeUiTest {
         val calls = Calls()
         val profile = slot("linux", "Linux", ipv6 = false)
@@ -590,153 +407,5 @@ class WarpProfileSettingsScreenTest {
         onNodeWithTag("warp_info_wireguard").performClick()
         assertEquals(1, openAttempts)
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
-    }
-
-    private fun slot(
-        id: String,
-        name: String,
-        ipv6: Boolean,
-        endpoint: String = "198.51.100.1:2408",
-        ipv6Address: String = "2606:4700:110:8a36::2",
-    ): DesktopWarpProfileSlot = DesktopWarpProfileSlot(
-        id = id,
-        name = name,
-        profile = when (
-            val parsed = DesktopWarpProfile.parse(
-                """
-                [Interface]
-                PrivateKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                Address = 10.64.0.2/32${if (ipv6) ", $ipv6Address/128" else ""}
-                DNS = 1.1.1.1
-                MTU = 1280
-                Jc = 5
-                Jmin = 100
-                Jmax = 200
-
-                [Peer]
-                PublicKey = AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE=
-                AllowedIPs = 0.0.0.0/0
-                Endpoint = $endpoint
-                PersistentKeepalive = 25
-                """.trimIndent(),
-            )
-        ) {
-            is DesktopWarpProfileResult.Parsed -> parsed.profile
-            else -> error("Test profile must parse")
-        },
-    )
-
-    @Test
-    fun `draft survives a pending operation and preserves individual peer and interface fields`() = runComposeUiTest {
-        val calls = Calls()
-        val initial = State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped)
-        val update = render(initial, calls)
-        click("Переименовать")
-        onNode(hasSetTextAction() and hasText("Travel")).performTextReplacement("   ")
-        onNodeWithText("Сохранить").assertIsNotEnabled()
-        onNodeWithText("Отмена").performClick()
-        waitForIdle()
-        click("Изменить")
-        val fields = mapOf(
-            "name" to "Mobile", "priv" to "private", "pub" to "public", "addr4" to "192.0.2.1/32",
-            "addr6" to "2001:db8::1/128", "dns" to "192.0.2.53", "endpoint" to "192.0.2.2:443",
-            "peer_pub" to "peer", "keepalive" to "22", "jc" to "3", "jmin" to "10", "jmax" to "50",
-            "s1" to "7", "s2" to "9", "h1" to "11", "h2" to "12", "h3" to "13", "h4" to "14",
-        )
-        fields.forEach { (tag, value) ->
-            onNodeWithTag("warp_edit_$tag").performSemanticsAction(SemanticsActions.SetText) { setText ->
-                assertTrue(setText(AnnotatedString(value)))
-            }
-        }
-        update(initial.copy(snapshot = stopped.copy(operationPending = true)))
-        onNodeWithText("Сохранить").assertIsNotEnabled()
-        assertTrue(calls.edits.isEmpty())
-        update(initial)
-        calls.acceptEdit = true
-        onNodeWithText("Сохранить").assertIsEnabled().performClick()
-        waitForIdle()
-        with(calls.edits.single()) {
-            assertEquals("a", slotId)
-            assertEquals(
-                fields.values.toList(),
-                listOf(
-                    name, privateKey, publicKey, addressV4, addressV6, dns, endpoint, peerPublicKey, keepalive,
-                    jc, jmin, jmax, s1, s2, h1, h2, h3, h4,
-                ),
-            )
-        }
-    }
-
-    @Test
-    fun `runtime discovery changes connection availability without blocking file import`() = runComposeUiTest {
-        val calls = Calls()
-        val runtime = DesktopWarpRuntimeSupport(
-            DesktopWarpRuntimeState.CHECKING,
-            DesktopWarpPlatform.LINUX_X64,
-            emptyList(),
-            "Проверка компонентов",
-        )
-        val initial = State(listOf(slot("a", "Travel", false)), "missing", stopped, runtime = runtime)
-        val update = render(initial, calls)
-        onNodeWithText("Проверка компонентов").assertExists()
-        onNodeWithText("Платформа: Linux x64").assertExists()
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        onNodeWithTag("warp_import_button").assertIsEnabled()
-        val unsupported = runtime.copy(
-            state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY,
-            platform = DesktopWarpPlatform.UNSUPPORTED,
-            missingRequirements = listOf("Компонент недоступен", "Нужна другая платформа"),
-        )
-        update(initial.copy(runtime = unsupported))
-        onNodeWithText("Проверка компонентов").assertDoesNotExist()
-        onNodeWithText("Платформа: неподдерживаемая платформа").assertExists()
-        unsupported.missingRequirements.forEach { onNodeWithText("• $it").assertExists() }
-        onNodeWithText("Подключить").assertIsNotEnabled()
-        click("Импорт из файла .conf")
-        val ready = runtime.copy(state = DesktopWarpRuntimeState.CONNECT_READY)
-        update(initial.copy(runtime = ready))
-        onNodeWithText("Что потребуется для подключения:").assertDoesNotExist()
-        onNodeWithText("Подключить").assertIsEnabled()
-        click("Подключить")
-        assertEquals(listOf("import", "connect"), calls.events)
-    }
-
-    @Test
-    fun `cancelling a failed edit discards its draft and error before reopening another slot`() = runComposeUiTest {
-        val calls = Calls()
-        val profiles = listOf(slot("a", "Home", false), slot("b", "Travel", true))
-        render(State(profiles, "a", stopped), calls)
-        click("Изменить")
-        onNodeWithTag("warp_edit_name").performTextReplacement("Unsaved")
-        onNodeWithText("Сохранить").performClick()
-        val message = "Проверьте значения и сохранение профиля."
-        onNodeWithText(message).assertExists()
-        onNodeWithText("Отмена").performClick()
-        waitForIdle()
-        click("Изменить", 1)
-        onNodeWithText(message).assertDoesNotExist()
-        onNode(hasSetTextAction() and hasText("Travel")).assertExists()
-        calls.acceptEdit = true
-        onNodeWithText("Сохранить").performClick()
-        waitForIdle()
-        assertEquals(listOf("a" to "Unsaved", "b" to "Travel"), calls.edits.map { it.slotId to it.name })
-        assertTrue(calls.events.isEmpty())
-    }
-
-    @Test
-    fun `cooldown rounds up at minute boundaries and unlocks generation without affecting import`() = runComposeUiTest {
-        val calls = Calls()
-        val initial = State(emptyList(), null, stopped, cooldownMs = 60_001L)
-        val update = render(initial, calls)
-        listOf(60_001L to "01:01", 60_000L to "01:00", 1L to "00:01").forEach { (ms, label) ->
-            update(initial.copy(cooldownMs = ms))
-            onNodeWithText("Следующая генерация через $label").assertExists()
-            onNodeWithTag("warp_generate_button").assertIsNotEnabled()
-            onNodeWithTag("warp_import_button_empty").assertIsEnabled()
-        }
-        update(initial.copy(cooldownMs = 0))
-        onNodeWithText("Следующая генерация", substring = true).assertDoesNotExist()
-        click("Сгенерировать")
-        assertEquals(listOf("generate"), calls.events)
     }
 }
