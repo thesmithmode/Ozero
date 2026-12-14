@@ -1,0 +1,103 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.Comparator
+import java.util.Locale
+import ru.ozero.desktop.settings.parentBoundCommand
+import ru.ozero.desktop.settings.startParentBoundProcess
+import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+
+/**
+ * Stages the packaged gfVPN v2 runtimes (Xray-core, hysteria2, and the shared sing-box binary used for
+ * WARP/WireGuard keys) into a private directory on first use and creates the engine over them.
+ */
+class GfVpnV2Runtime internal constructor(
+    private val resourceOpener: (String) -> InputStream?,
+    private val createWorkspace: () -> Path,
+    private val osName: String = System.getProperty("os.name").orEmpty(),
+    private val architecture: String = System.getProperty("os.arch").orEmpty(),
+    private val maxRuntimeBytes: Long = MAX_RUNTIME_BYTES,
+) {
+    val supported: Boolean
+        get() = osName.lowercase(Locale.ROOT).startsWith("linux") &&
+            architecture.lowercase(Locale.ROOT) in X64_ARCHITECTURES
+
+    fun createEngine(processStarter: (ProcessBuilder) -> Process = ::startParentBound): StagedGfVpnV2Engine {
+        if (!supported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
+        val workspace = createWorkspace()
+        val staged = mutableMapOf<GfVpnRuntimeKind, Path?>()
+        val binaries: (GfVpnRuntimeKind) -> Path? = { kind ->
+            synchronized(staged) { staged.getOrPut(kind) { stage(kind, workspace) } }
+        }
+        val engine = GfVpnV2Engine(binaries, workspace.resolve("sessions"), processStarter = processStarter)
+        return StagedGfVpnV2Engine(engine, workspace)
+    }
+
+    private fun stage(kind: GfVpnRuntimeKind, workspace: Path): Path? {
+        val (resource, name) = RESOURCES.getValue(kind)
+        val input = resourceOpener(resource) ?: return null
+        val target = workspace.resolve(name)
+        input.use { source -> Files.newOutputStream(target).use { output -> copyBounded(source, output) } }
+        Files.setPosixFilePermissions(target, PosixFilePermissions.fromString("rwx------"))
+        return target
+    }
+
+    private fun copyBounded(source: InputStream, output: java.io.OutputStream) {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var total = 0L
+        var count = source.read(buffer)
+        while (count >= 0) {
+            total += count
+            if (total > maxRuntimeBytes) throw IOException("Runtime gfVPN превышает допустимый размер")
+            output.write(buffer, 0, count)
+            count = source.read(buffer)
+        }
+        if (total == 0L) throw IOException("Runtime gfVPN в пакете пуст")
+    }
+
+    companion object {
+        const val MAX_RUNTIME_BYTES: Long = 256L * 1024 * 1024
+        const val UNSUPPORTED_MESSAGE: String = "gfVPN v2 на ПК пока доступен только в Linux x64 (.deb)"
+        private val X64_ARCHITECTURES = setOf("amd64", "x86_64", "x64")
+        private val RESOURCES = mapOf(
+            GfVpnRuntimeKind.XRAY to ("/native/gfvpn/linux-x86_64/xray" to "xray"),
+            GfVpnRuntimeKind.HYSTERIA to ("/native/gfvpn/linux-x86_64/hysteria" to "hysteria"),
+            GfVpnRuntimeKind.SINGBOX to ("/native/singbox/linux-x86_64/sing-box" to "sing-box"),
+        )
+
+        /** Production runtime over packaged resources and a private temp directory. */
+        fun bundled(): GfVpnV2Runtime = GfVpnV2Runtime(
+            resourceOpener = { GfVpnV2Runtime::class.java.getResourceAsStream(it) },
+            createWorkspace = {
+                Files.createTempDirectory(
+                    "ozero-gfvpn-",
+                    PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+                )
+            },
+        )
+
+        /** Launches a runtime so it receives SIGTERM if the desktop JVM dies. */
+        fun startParentBound(builder: ProcessBuilder): Process =
+            startParentBoundProcess(builder.command(parentBoundCommand(builder.command())))
+    }
+}
+
+/** gfVPN v2 engine that owns its staged runtimes; closing it removes them. */
+class StagedGfVpnV2Engine internal constructor(
+    val engine: GfVpnV2Engine,
+    private val workspace: Path,
+) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+    override val id: String get() = engine.id
+
+    override fun start(configJson: String): ProxyEngineSession = engine.start(configJson)
+
+    override fun close() {
+        if (!Files.exists(workspace)) return
+        Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+    }
+}
