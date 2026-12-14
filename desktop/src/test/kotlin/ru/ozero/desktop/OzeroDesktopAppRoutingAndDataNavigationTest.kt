@@ -18,6 +18,7 @@ import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Files
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
@@ -25,13 +26,15 @@ import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopRoutingScreenTags
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
-import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
-import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingPolicyEditorTags
 
 @OptIn(ExperimentalTestApi::class)
@@ -68,7 +71,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             onNodeWithText("Routing policy JSON is invalid").assertDoesNotExist()
         }
 
-        assertEquals(DesktopRoutingPolicyStore.defaultPolicy(), DesktopRoutingPolicyStore().load())
+        assertEquals(DesktopRoutingConfigJson.fromJson(validPolicyJson), DesktopRoutingPolicyStore().loadConfig())
     }
 
     @Test
@@ -77,25 +80,34 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val policies = DesktopRoutingPolicyStore()
+        var before = emptyList<RoutingGroup>()
+        var original: RoutingGroup? = null
         withApp {
             clickDock("Туннелирование")
             onNodeWithText("Обход локальной сети").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferences.load().splitTunnelMode)
-            onNodeWithTag(RoutingPolicyEditorTags.ADD_RULE).performSemanticsAction(SemanticsActions.OnClick)
+            before = policies.loadConfig().groups
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            val original = policies.load().rules.single()
-            assertEquals(DesktopRoutingMatchMode.ALL, original.matchMode)
-            clickText("OR")
-            assertEquals(original.copy(matchMode = DesktopRoutingMatchMode.ANY), policies.load().rules.single())
+            val added = policies.loadConfig().groups.last()
+            original = added
+            assertEquals(before, policies.loadConfig().groups.dropLast(1))
+            assertFalse(added.enabled)
+            assertTrue(added.sources.isEmpty())
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + before.first().id)
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(!before.first().enabled, policies.loadConfig().groups.first().enabled)
             back()
             clickDock("Настройки")
             back()
             clickDock("Туннелирование")
-            onNodeWithText("${original.id}:").assertExists()
-            clickText("AND")
-            assertEquals(original, policies.load().rules.single())
-            clickText("OR")
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + before.first().id)
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(before + added, policies.loadConfig().groups)
             back()
             onNodeWithTag("power_disc").assertExists()
         }
@@ -107,12 +119,13 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopSplitTunnelMode.ALL, preferences.load().splitTunnelMode)
-            onNodeWithTag(RoutingPolicyEditorTags.ADD_RULE).performSemanticsAction(SemanticsActions.OnClick)
+            val added = checkNotNull(original)
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            assertEquals(
-                listOf(DesktopRoutingMatchMode.ANY, DesktopRoutingMatchMode.ALL),
-                policies.load().rules.map { it.matchMode },
-            )
+            val groups = policies.loadConfig().groups
+            assertEquals(before.size + 2, groups.size)
+            assertEquals(added, groups[before.size])
         }
     }
 
@@ -124,28 +137,33 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         assertTrue(path.startsWith(home))
         withApp {
             clickDock("Туннелирование")
+            val initial = DesktopRoutingPolicyStore().loadConfig()
             Files.createDirectory(path)
-            onNodeWithTag(RoutingPolicyEditorTags.ADD_RULE).performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
             val message = "Routing policy path is not a regular file"
             onNodeWithText(message).assertExists()
             Files.delete(path)
-            clickText("OR")
+            onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "block").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             onNodeWithText(message).assertDoesNotExist()
-            val stored = DesktopRoutingPolicyStore().load()
-            assertEquals(DesktopRoutingMatchMode.ANY, stored.rules.single().matchMode)
+            val stored = DesktopRoutingPolicyStore().loadConfig()
+            assertEquals(initial.groups.size + 1, stored.groups.size)
+            assertEquals(RoutingGroupAction.Block, stored.finalAction)
 
             Files.move(path, path.resolveSibling("original-policy.json"))
             Files.createDirectory(path)
-            clickText("AND")
+            onNodeWithTag(DesktopRoutingScreenTags.FINAL_ACTION + "direct").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             onNodeWithText(message).assertExists()
             Files.delete(path)
-            onNodeWithTag(RoutingPolicyEditorTags.ADD_RULE).performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertDoesNotExist()
-            val recovered = DesktopRoutingPolicyStore().load().rules
-            assertEquals(2, recovered.size)
-            assertEquals(stored.rules.single().copy(matchMode = DesktopRoutingMatchMode.ALL), recovered.first())
+            val recovered = DesktopRoutingPolicyStore().loadConfig()
+            assertEquals(stored.groups.size + 1, recovered.groups.size)
+            assertEquals(stored.groups, recovered.groups.dropLast(1))
+            assertEquals(RoutingGroupAction.Direct, recovered.finalAction)
         }
     }
 
@@ -160,7 +178,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         withApp {
             clickDock("Туннелирование")
             onNodeWithText(message).assertExists()
-            onNodeWithText("Правил маршрутизации пока нет").assertExists()
+            // The default config is shown (final route «Напрямую» selected) while the file stays untouched.
+            assertTrue(onNodeWithText("Напрямую").fetchSemanticsNode().config[SemanticsProperties.Selected])
             back()
             clickDock("Туннелирование")
             onNodeWithText(message).assertExists()
@@ -168,13 +187,16 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             onNodeWithText("Блокировать").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertDoesNotExist()
-            assertEquals(DesktopRoutingAction.BLOCK, DesktopRoutingPolicyStore().load().defaultAction)
+            assertEquals(RoutingGroupAction.Block, DesktopRoutingPolicyStore().loadConfig().finalAction)
             onNodeWithText("Напрямую").performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            assertEquals(DesktopRoutingAction.DIRECT, DesktopRoutingPolicyStore().load().defaultAction)
-            onNodeWithText("Движок").performSemanticsAction(SemanticsActions.OnClick)
+            assertEquals(RoutingGroupAction.Direct, DesktopRoutingPolicyStore().loadConfig().finalAction)
+            onNodeWithText("Текущий движок").performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            assertEquals(DesktopRoutingPolicyStore.defaultPolicy(), DesktopRoutingPolicyStore().load())
+            assertEquals(
+                DesktopRoutingPolicyStore.defaultConfig("Linux").copy(finalAction = RoutingGroupAction.Auto),
+                DesktopRoutingPolicyStore().loadConfig(),
+            )
         }
     }
 

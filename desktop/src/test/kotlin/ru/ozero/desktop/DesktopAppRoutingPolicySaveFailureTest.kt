@@ -18,13 +18,13 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
-import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAppRoutingPolicySaveFailureTest {
@@ -53,8 +53,8 @@ class DesktopAppRoutingPolicySaveFailureTest {
         DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val policyFile = home.resolve("policy-store").resolve("routing-policy.json")
         val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
-        val initialPolicy = routingPolicyStore.load()
-        routingPolicyStore.save(initialPolicy)
+        val initialConfig = routingPolicyStore.loadConfig().copy(finalAction = RoutingGroupAction.Auto)
+        routingPolicyStore.saveConfig(initialConfig)
         val policyDirectory = policyFile.parent
         val displacedDirectory = policyDirectory.resolveSibling("${policyDirectory.fileName}.saved")
 
@@ -81,14 +81,12 @@ class DesktopAppRoutingPolicySaveFailureTest {
 
                     Files.delete(policyDirectory)
                     Files.move(displacedDirectory, policyDirectory)
-                    assertEquals(initialPolicy, routingPolicyStore.load())
-                    scrollToEnd(splitTunnelScroll)
-                    onNodeWithText("Напрямую").performClick()
+                    assertEquals(initialConfig, routingPolicyStore.loadConfig())
+                    val directOption = onNodeWithText("Напрямую")
+                    scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, directOption)
+                    directOption.performClick()
                     settle()
-                    assertEquals(
-                        DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList()),
-                        routingPolicyStore.load(),
-                    )
+                    assertEquals(initialConfig.copy(finalAction = RoutingGroupAction.Direct), routingPolicyStore.loadConfig())
                     saveError.assertDoesNotExist()
                     assertEquals(
                         0,
@@ -104,7 +102,7 @@ class DesktopAppRoutingPolicySaveFailureTest {
             }
         }
 
-        assertEquals(DesktopRoutingPolicy(DesktopRoutingAction.DIRECT, emptyList()), routingPolicyStore.load())
+        assertEquals(initialConfig.copy(finalAction = RoutingGroupAction.Direct), routingPolicyStore.loadConfig())
     }
 
     private fun ComposeUiTest.settle() {
