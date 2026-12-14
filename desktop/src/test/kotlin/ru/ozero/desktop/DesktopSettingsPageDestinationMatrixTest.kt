@@ -46,7 +46,6 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithText("ByeDPI args").performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.WARP).performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.MASQUE).performScrollTo().performClick()
         onAllNodesWithText("MasterDNS")[1].performScrollTo().performClick()
         onAllNodesWithText("FPTN")[1].performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX).performScrollTo().performClick()
@@ -67,7 +66,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.ByeDpi,
                     SettingsDestination.Urnetwork,
                     SettingsDestination.Warp,
-                    SettingsDestination.Masque,
                     SettingsDestination.MasterDns,
                     SettingsDestination.Fptn,
                     SettingsDestination.Singbox,

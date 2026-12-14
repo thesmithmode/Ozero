@@ -154,6 +154,9 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.DesktopWarpTransport
+import ru.ozero.desktop.settings.DesktopWarpTransportToggle
+import ru.ozero.desktop.settings.desktopWarpTransportManualEngine
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.persistDesktopWarpProfiles
 import ru.ozero.desktop.settings.editDesktopWarpProfile
@@ -3688,6 +3691,23 @@ internal fun OzeroDesktopApp(
                                 onDisconnect = disconnectByeDpi,
                             )
                         } else if (settingsDestination == SettingsDestination.Warp) {
+                            DesktopWarpTransportToggle(
+                                selected = DesktopWarpTransport.WIREGUARD,
+                                onSelect = { transport ->
+                                    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
+                                    val engineId =
+                                        desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
+                                    if (engineId != userPreferences.manualEngineId) {
+                                        val updated = userPreferences.copy(manualEngineId = engineId)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess { userPreferences = updated }
+                                            .onFailure {
+                                                profileSaveError =
+                                                    "Не удалось сохранить выбранный движок в настройках ПК."
+                                            }
+                                    }
+                                },
+                            )
                             WarpProfileSettingsScreen(
                                 runtimeSupport = warpRuntimeSupport,
                                 modifier = Modifier.weight(1f),
@@ -3836,6 +3856,23 @@ internal fun OzeroDesktopApp(
                                 },
                             )
                         } else if (settingsDestination == SettingsDestination.Masque) {
+                            DesktopWarpTransportToggle(
+                                selected = DesktopWarpTransport.MASQUE,
+                                onSelect = { transport ->
+                                    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
+                                    val engineId =
+                                        desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
+                                    if (engineId != userPreferences.manualEngineId) {
+                                        val updated = userPreferences.copy(manualEngineId = engineId)
+                                        runCatching { preferencesStore.save(updated) }
+                                            .onSuccess { userPreferences = updated }
+                                            .onFailure {
+                                                profileSaveError =
+                                                    "Не удалось сохранить выбранный движок в настройках ПК."
+                                            }
+                                    }
+                                },
+                            )
                             DesktopMasqueSettingsScreen(
                                 modifier = Modifier.weight(1f),
                                 scrollState = masqueSettingsScrollState,
