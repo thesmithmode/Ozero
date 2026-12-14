@@ -33,7 +33,18 @@ class DesktopRuleSetStoreTest {
     private val remote = RemoteRuleSet("mine", "https://example.com/mine.srs", RuleSetKind.DOMAIN)
     private val config = RoutingConfig(
         groups = listOf(
-            RoutingGroup("g", "G", true, RoutingGroupAction.Block, RoutingGroupSources(ruleSets = listOf("karing:geosite:malware"), remoteRuleSets = listOf(remote, remote.copy(url = "https://example.com/dup.srs").let { it }).distinctBy { it.id })),
+            RoutingGroup(
+                "g", "G", true, RoutingGroupAction.Block,
+                RoutingGroupSources(
+                    ruleSets = listOf("karing:geosite:malware"),
+                    remoteRuleSets = listOf(
+                        remote,
+                        remote.copy(url = "https://example.com/dup.srs").let {
+                            it
+                        }
+                    ).distinctBy { it.id }
+                )
+            ),
         ),
     )
 
@@ -54,13 +65,22 @@ class DesktopRuleSetStoreTest {
         val telegram = RuleSetCatalog.find("geosite:telegram")!!
         Files.write(bundled.resolve(telegram.fileName), "SRSpackaged".toByteArray())
         val downloads = mutableListOf<String>()
-        val store = store({ url, _ -> downloads += url; "SRSfresh-${url.substringAfterLast('/')}".toByteArray() }, bundled)
+        val store =
+            store({ url, _ ->
+                downloads += url
+                "SRSfresh-${url.substringAfterLast('/')}".toByteArray()
+            }, bundled)
         assertEquals(bundled.resolve(telegram.fileName).toString(), store.catalogPath(telegram))
         assertNull(store.catalogPath(RuleSetCatalog.find("karing:geosite:malware")!!))
         assertNull(store.remotePath(remote))
         assertTrue(store.isUpdateDue())
         assertNull(store.lastUpdate())
-        assertEquals(RuleSetStatus.Source.PACKAGE, store.status(config).first { it.fileName == telegram.fileName }.source)
+        assertEquals(
+            RuleSetStatus.Source.PACKAGE,
+            store.status(config).first {
+                it.fileName == telegram.fileName
+            }.source
+        )
 
         val report = store.update(config)
         assertTrue(report.failed.isEmpty(), report.failed.toString())
@@ -137,7 +157,9 @@ class DesktopRuleSetStoreTest {
 
     @Test
     fun `https fetcher refuses plain http`() {
-        assertThrows(IllegalArgumentException::class.java) { RuleSetFetcher.Https.fetch("http://example.com/a.srs", 10) }
+        assertThrows(IllegalArgumentException::class.java) {
+            RuleSetFetcher.Https.fetch("http://example.com/a.srs", 10)
+        }
     }
 
     /** Live: the real list from runetfreedom downloads, passes the checks and matches telegram.org in sing-box. */
@@ -155,7 +177,12 @@ class DesktopRuleSetStoreTest {
         }
         assertTrue(DesktopRuleSetStore.isRuleSet(bytes))
         val store = store({ url, max -> if (url == telegram.url) bytes else RuleSetFetcher.Https.fetch(url, max) })
-        val path = Path.of(store.catalogPath(telegram) ?: run { store.update(RoutingConfig()); store.catalogPath(telegram)!! })
+        val path = Path.of(
+            store.catalogPath(telegram) ?: run {
+                store.update(RoutingConfig())
+                store.catalogPath(telegram)!!
+            }
+        )
         BundledSingboxRuntime.extract().use { runtime ->
             val process = ProcessBuilder(runtime.executable.toString(), "rule-set", "match", "-f", "binary", path.toString(), "telegram.org")
                 .redirectErrorStream(true)

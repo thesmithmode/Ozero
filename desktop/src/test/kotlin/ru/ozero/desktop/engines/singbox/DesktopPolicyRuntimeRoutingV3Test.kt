@@ -18,6 +18,7 @@ import ru.ozero.shared.routingui.RuleSetEntry
 class DesktopPolicyRuntimeRoutingV3Test {
     private class CapturingProcess : PolicyTunProcess {
         @Volatile var configJson: String? = null
+
         @Volatile private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
 
         override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State {
