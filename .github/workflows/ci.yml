@@ -4,6 +4,7 @@ on:
   push:
     branches:
       - PC
+      - PC-grok-bot
       - dev
   pull_request:
     branches:
@@ -92,6 +93,7 @@ jobs:
               context.ref !== 'refs/heads/main';
             const isPcValidation =
               context.ref === 'refs/heads/PC' ||
+              context.ref === 'refs/heads/PC-grok-bot' ||
               (context.eventName === 'pull_request' && context.payload.pull_request?.base?.ref === 'PC');
             const runCi =
               isPcValidation ||
