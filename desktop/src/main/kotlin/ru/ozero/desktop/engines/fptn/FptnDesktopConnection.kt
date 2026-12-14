@@ -390,43 +390,53 @@ class FptnDesktopConnection(
             check(child.isAlive) { "FPTN host runner exited during route activation" }
             return active
         } catch (failure: Throwable) {
-            if (process != null && runner?.process === process) throw failure
-            var cleanupFailure: Throwable? = null
+            rollbackFailedStart(failure, process, routeLease, tunLease, workspace)
+        }
+    }
+
+    /**
+     * Releases everything a failed [startRunner] acquired. When cleanup itself fails, the still-owned
+     * process and leases stay published as [runner] so a later stop can retry their release.
+     */
+    private fun rollbackFailedStart(
+        failure: Throwable,
+        process: Process?,
+        routeLease: AutoCloseable?,
+        tunLease: AutoCloseable?,
+        workspace: Path,
+    ): Nothing {
+        if (process != null && runner?.process === process) throw failure
+        var cleanupFailure: Throwable? = null
+        try {
+            process?.let { stopProcess(it) }
+        } catch (error: Throwable) {
+            cleanupFailure = error
+        }
+        if (cleanupFailure == null) {
             try {
-                process?.let { stopProcess(it) }
+                routeLease?.close()
+                tunLease?.close()
+                pendingTunLease = null
+                deleteTree(workspace)
             } catch (error: Throwable) {
                 cleanupFailure = error
             }
-            if (cleanupFailure == null) {
-                try {
-                    routeLease?.close()
-                    tunLease?.close()
-                    pendingTunLease = null
-                    deleteTree(workspace)
-                } catch (error: Throwable) {
-                    cleanupFailure = error
-                }
-            }
-            if (cleanupFailure != null) {
-                process?.let { child ->
-                    runner = FptnRunnerSession(
-                        child,
-                        child.inputStream.bufferedReader(StandardCharsets.UTF_8),
-                        child.outputStream,
-                        routeLease ?: NO_ROUTE_LEASE,
-                        tunLease ?: NO_ROUTE_LEASE,
-                        workspace,
-                        null,
-                    )
-                    routeLease = null
-                    pendingTunLease = null
-                    tunLease = null
-                }
-                failure.addSuppressed(cleanupFailure)
-                throw IllegalStateException(CLEANUP_FAILED, failure)
-            }
-            throw failure
         }
+        if (cleanupFailure == null) throw failure
+        process?.let { child ->
+            runner = FptnRunnerSession(
+                child,
+                child.inputStream.bufferedReader(StandardCharsets.UTF_8),
+                child.outputStream,
+                routeLease ?: NO_ROUTE_LEASE,
+                tunLease ?: NO_ROUTE_LEASE,
+                workspace,
+                null,
+            )
+            pendingTunLease = null
+        }
+        failure.addSuppressed(cleanupFailure)
+        throw IllegalStateException(CLEANUP_FAILED, failure)
     }
 
     private fun stopRunner() {
