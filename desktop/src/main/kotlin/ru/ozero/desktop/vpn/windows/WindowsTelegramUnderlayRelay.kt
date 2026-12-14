@@ -267,29 +267,8 @@ class WindowsTelegramUnderlayRelay internal constructor(
 
         private fun handleFlow(parts: List<String>) {
             val id = parts[1].toLongOrNull()?.takeIf { it > 0 } ?: return deny(parts[1])
-            val flowInterface = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return deny(id.toString())
-            val localPort = parts[4].toIntOrNull() ?: return deny(id.toString())
-            val remotePort = parts[6].toIntOrNull() ?: return deny(id.toString())
-            val localAddress = runCatching { RouteInputs.ip(parts[3]) }.getOrNull()
-            if (flowInterface != interfaceIndex || localPort !in 1..65_535 || remotePort != WSS_PORT) {
-                return deny(id.toString())
-            }
-            if (localAddress == null || localAddress.literal != parts[3] || localAddress.family != 4) {
-                return deny(id.toString())
-            }
-            if (TelegramDestination.resolve(parts[5], remotePort) == null) return deny(id.toString())
-            val flow = try {
-                WindowsEgressGuard.UnderlayFlow(
-                    interfaceIndex = flowInterface,
-                    localAddress = parts[3],
-                    localPort = localPort,
-                    remoteAddress = parts[5],
-                    remotePort = remotePort,
-                )
-            } catch (_: IllegalArgumentException) {
-                return deny(id.toString())
-            }
-            val key = FlowKey(flowInterface, flow.localAddress, flow.localPort, flow.remoteAddress, flow.remotePort)
+            val flow = admissibleFlow(parts) ?: return deny(id.toString())
+            val key = with(flow) { FlowKey(interfaceIndex, localAddress, localPort, remoteAddress, remotePort) }
             val permit = try {
                 installFlowPermit(flow)
             } catch (failure: Throwable) {
@@ -321,6 +300,28 @@ class WindowsTelegramUnderlayRelay internal constructor(
             } catch (failure: Throwable) {
                 runCatching { releaseFlowById(id) }.onFailure(failure::addSuppressed)
                 throw failure
+            }
+        }
+
+        /** Parses a FLOW event and returns it only when it is an IPv4 Telegram WSS flow on the relay interface. */
+        private fun admissibleFlow(parts: List<String>): WindowsEgressGuard.UnderlayFlow? {
+            val flowInterface = parts[2].toIntOrNull()?.takeIf { it > 0 } ?: return null
+            val localPort = parts[4].toIntOrNull() ?: return null
+            val remotePort = parts[6].toIntOrNull() ?: return null
+            val localAddress = runCatching { RouteInputs.ip(parts[3]) }.getOrNull()
+            if (flowInterface != interfaceIndex || localPort !in 1..65_535 || remotePort != WSS_PORT) return null
+            if (localAddress == null || localAddress.literal != parts[3] || localAddress.family != 4) return null
+            if (TelegramDestination.resolve(parts[5], remotePort) == null) return null
+            return try {
+                WindowsEgressGuard.UnderlayFlow(
+                    interfaceIndex = flowInterface,
+                    localAddress = parts[3],
+                    localPort = localPort,
+                    remoteAddress = parts[5],
+                    remotePort = remotePort,
+                )
+            } catch (_: IllegalArgumentException) {
+                null
             }
         }
 
