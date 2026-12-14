@@ -1798,6 +1798,23 @@ def recover_remaining_lease_state():
             raise HelperError("A VPN network lease could not be fully removed")
 
 
+def recover_unowned_lease_state():
+    """Remove leases a crashed broker never recorded in its manifest.
+
+    A crash between writing a lease and updating the broker manifest left the lease in
+    /run/ozero-vpn with no owner, and every later connect failed as "already active"
+    until reboot. Only runs when no other broker is alive, so a lease that another
+    session is still starting is never touched.
+    """
+    for manifest in read_broker_manifests():
+        if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+            return False
+    if not lease_files():
+        return False
+    recover_remaining_lease_state()
+    return True
+
+
 def shutdown_package_sessions():
     ensure_state_directory()
     with lease_lock():
@@ -7256,6 +7273,11 @@ class SessionBroker:
     def run(self):
         if self.persistent_recovery:
             recover_orphaned_broker_manifests()
+            try:
+                recover_unowned_lease_state()
+            except HelperError as failure:
+                # The next start reports the leftover lease with a specific code.
+                self._emit_diagnostic("stop", failure)
             with lease_lock():
                 if package_shutdown_in_progress():
                     raise HelperError("The VPN helper is stopped for package maintenance")
