@@ -38,18 +38,6 @@ class FptnDesktopConnection private constructor(
         launchRunnerProcessForTesting: ((Path) -> Process)? = null,
     ) : this(routeConfigurator, tunInterfaceExists, resolveServerIpv4, launchRunnerProcessForTesting, null)
 
-    companion object {
-        internal fun forTesting(
-            routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
-            tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
-            resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
-            launchRunnerProcessForTesting: ((Path) -> Process)? = null,
-            runnerStarter: (FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession,
-        ) = FptnDesktopConnection(
-            routeConfigurator, tunInterfaceExists, resolveServerIpv4, launchRunnerProcessForTesting, runnerStarter,
-        )
-    }
-
     enum class RoutingMode { FULL_TUNNEL, EGRESS_ONLY }
 
     data class Snapshot(
@@ -659,6 +647,16 @@ class FptnDesktopConnection private constructor(
     private fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
     companion object {
+        internal fun forTesting(
+            routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
+            tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
+            resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
+            launchRunnerProcessForTesting: ((Path) -> Process)? = null,
+            runnerStarter: (FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession,
+        ) = FptnDesktopConnection(
+            routeConfigurator, tunInterfaceExists, resolveServerIpv4, launchRunnerProcessForTesting, runnerStarter,
+        )
+
         private const val START_TIMEOUT_SECONDS = 180L
         private const val STOP_TIMEOUT_SECONDS = 10L
         private const val MAX_EVENT_LENGTH = 64 * 1024
