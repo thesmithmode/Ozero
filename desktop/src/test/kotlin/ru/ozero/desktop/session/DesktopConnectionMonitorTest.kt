@@ -86,6 +86,9 @@ class DesktopConnectionMonitorTest {
             while (monitor.snapshots.value.singbox != active) kotlinx.coroutines.yield()
         }
         assertEquals(idle.warp, monitor.snapshots.value.warp)
+        val tick = monitor.tick()
+        assertEquals(active, tick.snapshots.singbox)
+        assertEquals(active, monitor.snapshots.value.singbox)
         collector.cancelAndJoin()
     }
 
