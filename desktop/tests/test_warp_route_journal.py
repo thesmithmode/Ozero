@@ -80,6 +80,76 @@ class WarpRouteJournalTest(unittest.TestCase):
 
         revert.assert_called_once_with("ozero123456789")
 
+    def test_cleanup_replays_journaled_backend_then_removes_state(self):
+        state = {
+            "uuid": "a" * 32,
+            "phase": "active",
+            "interfaceName": "ozero123456789",
+            "plan": {"interfaceName": "ozero123456789"},
+            "applied": [{"kind": "dns", "servers": ["1.1.1.1"]}],
+            "dnsApplied": True,
+            "dnsBackend": "nftables",
+            "handoffConnections": [],
+        }
+        events = []
+
+        with mock.patch.object(helper, "write_state", side_effect=lambda current: events.append(("write", current["phase"]))), \
+             mock.patch.object(helper, "terminate_owned_process", side_effect=lambda _state: events.append(("stop",))), \
+             mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, plan, backend: events.append(("route-remove", backend))), \
+             mock.patch.object(helper, "revert_warp_dns", side_effect=lambda interface, backend: events.append(("dns-restore", interface, backend))), \
+             mock.patch.object(helper, "remove_awg_socket"), \
+             mock.patch.object(helper, "restore_managed_vpns"), \
+             mock.patch.object(helper, "remove_state", side_effect=lambda lease_id: events.append(("state-remove", lease_id))):
+            helper.cleanup_warp_state(state)
+
+        self.assertIn(("route-remove", "nftables"), events)
+        self.assertIn(("dns-restore", "ozero123456789", "nftables"), events)
+        self.assertEqual(("state-remove", "a" * 32), events[-1])
+        self.assertFalse(state["dnsApplied"])
+
+    def test_cleanup_supports_legacy_journal_without_dns_backend(self):
+        state = {
+            "uuid": "b" * 32,
+            "phase": "active",
+            "interfaceName": "ozero123456789",
+            "plan": {"interfaceName": "ozero123456789"},
+            "applied": [],
+            "dnsApplied": True,
+            "handoffConnections": [],
+        }
+        with mock.patch.object(helper, "write_state"), \
+             mock.patch.object(helper, "terminate_owned_process"), \
+             mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(helper, "revert_warp_dns") as revert, \
+             mock.patch.object(helper, "remove_awg_socket"), \
+             mock.patch.object(helper, "restore_managed_vpns"), \
+             mock.patch.object(helper, "remove_state"):
+            helper.cleanup_warp_state(state)
+        revert.assert_called_once_with("ozero123456789", None)
+
+    def test_failed_dns_restore_keeps_journal_for_retry(self):
+        state = {
+            "uuid": "c" * 32,
+            "phase": "active",
+            "interfaceName": "ozero123456789",
+            "plan": {"interfaceName": "ozero123456789"},
+            "applied": [],
+            "dnsApplied": True,
+            "dnsBackend": "resolved",
+            "handoffConnections": [],
+        }
+        with mock.patch.object(helper, "write_state"), \
+             mock.patch.object(helper, "terminate_owned_process"), \
+             mock.patch.object(helper.os.path, "exists", return_value=True), \
+             mock.patch.object(helper, "revert_warp_dns", side_effect=helper.HelperError("restore failed")) as revert, \
+             mock.patch.object(helper, "remove_state") as remove:
+            with self.assertRaises(helper.HelperError):
+                helper.cleanup_warp_state(state)
+        revert.assert_called_once_with("ozero123456789", "resolved")
+        remove.assert_not_called()
+        self.assertTrue(state["dnsApplied"])
+
 
 class WarpHandshakeTest(unittest.TestCase):
     def test_latest_handshakes_requires_a_valid_peer_key_and_timestamp(self):
