@@ -238,15 +238,14 @@ class SingboxDesktopConnection internal constructor(
 
     data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
 
+    private val lock = Any()
     private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
     val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
 
-    private fun publishSnapshot() {
+    private fun publishSnapshot() = synchronized(lock) {
         val previous = _observedState.value
         _observedState.value = VersionedSnapshot(previous.version + 1, snapshot())
     }
-
-    private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-vpn").apply { isDaemon = true }
     }
@@ -291,7 +290,9 @@ class SingboxDesktopConnection internal constructor(
         )
     }
 
-    fun markVerified(): Boolean = controller.markVerified().also { if (it) publishSnapshot() }
+    fun markVerified(): Boolean = synchronized(lock) {
+        controller.markVerified().also { if (it) publishSnapshot() }
+    }
 
     fun connect(
         profile: SingboxDesktopProfile,
