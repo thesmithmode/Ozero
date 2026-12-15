@@ -89,6 +89,8 @@ class DesktopConnectionMonitorTest {
         val tick = monitor.tick()
         assertEquals(active, tick.snapshots.singbox)
         assertEquals(active, monitor.snapshots.value.singbox)
+        assertEquals(listOf("VERIFIED"), tick.transition.events.map { it.message })
+        assertTrue(monitor.tick().transition.events.isEmpty())
         collector.cancelAndJoin()
     }
 

@@ -29,6 +29,7 @@ internal class DesktopConnectionMonitor(
     private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
 ) {
     private val current = MutableStateFlow(read())
+    private var lastTransitionSnapshot = current.value
     val snapshots: StateFlow<DesktopEngineSnapshots> = current.asStateFlow()
 
     suspend fun collectSingboxState() {
@@ -39,13 +40,14 @@ internal class DesktopConnectionMonitor(
     }
 
     suspend fun tick(): DesktopConnectionTick {
-        val previous = current.value
         val (next, update) = withContext(io) {
             val next = read()
             next to traffic.observe(next, clock())
         }
         val merged = current.updateAndGet { latest -> next.copy(singbox = latest.singbox) }
-        return DesktopConnectionTick(merged, desktopConnectionTransition(previous, merged), update)
+        val transition = desktopConnectionTransition(lastTransitionSnapshot, merged)
+        lastTransitionSnapshot = merged
+        return DesktopConnectionTick(merged, transition, update)
     }
 
     suspend fun run(onTick: suspend (DesktopConnectionTick) -> Unit) {
