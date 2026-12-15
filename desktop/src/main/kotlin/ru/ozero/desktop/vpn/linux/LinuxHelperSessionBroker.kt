@@ -150,6 +150,14 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
         "Установленная версия iproute2 не поддерживает нужную сетевую операцию. " +
             "Обновите пакет iproute2 и повторите подключение."
     "WORKER_START_FAILED" -> "Системный помощник не смог запустить операцию. Проверьте журнал и повторите подключение."
+    "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNAVAILABLE" ->
+        "Системному помощнику недоступен необходимый компонент системы. Проверьте установку и права доступа."
+    "SYSTEM_COMPONENT_UNTRUSTED" ->
+        "Системный помощник обнаружил небезопасные права системного компонента. Проверьте владельца и права доступа."
+    "STATE_UNAVAILABLE" ->
+        "Системный помощник не может прочитать или сохранить состояние маршрутизации. Проверьте системный журнал и права доступа."
+    "ROUTES_UNAVAILABLE" -> "Не удалось проверить таблицу маршрутов. Проверьте iproute2 и системный журнал."
+    "ROUTE_TABLE_IN_USE" -> "Таблица маршрутов Ozero уже занята. Проверьте активные VPN-подключения."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params)?.installHint
         ?: "Не найдена системная зависимость для настройки VPN. Проверьте журнал."
@@ -335,7 +343,8 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
 private val HELPER_ERROR_CODES = setOf(
     "START_CANCELLED", "ROUTE_CONFLICT", "PORT_IN_USE", "DEPENDENCY_MISSING", "HELPER_FAILED",
     "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED", "TUN_UNAVAILABLE",
-    "TOOL_UNSUPPORTED", "WORKER_START_FAILED",
+    "TOOL_UNSUPPORTED", "WORKER_START_FAILED", "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNAVAILABLE",
+    "SYSTEM_COMPONENT_UNTRUSTED", "STATE_UNAVAILABLE", "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE",
 )
 
 private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when (code) {
@@ -728,7 +737,7 @@ internal class LinuxHelperSessionBrokerClient(
             if (writeFailure is LinuxHelperBrokerException && writeFailure.helperDidNotRun) throw writeFailure
             requestWriter?.interrupt()
             val timedOut = writeFailure is LinuxHelperBrokerException &&
-                writeFailure.message?.contains("request write timed out") == true
+                writeFailure.cause is TimeoutException
             val brokerFailure = if (timedOut) {
                 writeFailure
             } else {

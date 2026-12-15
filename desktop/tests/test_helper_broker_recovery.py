@@ -79,6 +79,14 @@ class BrokerRecoveryTest(unittest.TestCase):
                 self.assertNotIn("private", message)
                 self.assertEqual(broker._safe_error_payload(message, wrapped), (code, params))
 
+    def test_known_helper_failure_uses_safe_code_and_unknown_text_stays_private(self):
+        broker = helper.SessionBroker
+        known = helper.HelperError("The route lease state could not be written")
+        unknown = helper.HelperError("private path /sensitive")
+        self.assertEqual(broker._safe_error_payload(broker._safe_failure_message(known), known), ("STATE_UNAVAILABLE", {}))
+        self.assertEqual(broker._safe_error_payload(broker._safe_failure_message(unknown), unknown), ("HELPER_FAILED", {}))
+        self.assertNotIn("private", broker._safe_failure_message(unknown))
+
     def test_cycle_in_failure_chain_uses_outer_failure(self):
         error = helper.HelperError("private")
         error.__cause__ = ValueError()
