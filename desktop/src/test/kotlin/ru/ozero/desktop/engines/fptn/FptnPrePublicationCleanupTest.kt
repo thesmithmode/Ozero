@@ -145,13 +145,13 @@ class FptnPrePublicationCleanupTest {
                 FptnDesktopConnection(
                     tunInterfaceExists = interfaceExists,
                     resolveServerIpv4 = { "192.0.2.1" },
-                    launchRunnerProcess = { directory ->
+                    launchRunnerProcessForTesting = { directory ->
                         workspace = directory
                         Files.writeString(directory.resolve("fixture"), "partial")
                         launch()
                     },
                 ).use {
-                    verify(it, attempt(it, launch, fullTunnel))
+                    verify(it, attempt(it, fullTunnel))
                 }
             }
         } finally {
@@ -165,7 +165,6 @@ class FptnPrePublicationCleanupTest {
 
     private fun attempt(
         connection: FptnDesktopConnection,
-        launch: () -> Process,
         fullTunnel: Boolean?,
     ): FptnDesktopConnection.StartAttemptResult {
         val token = FptnDesktopToken(1, "user", "password", emptyList())
