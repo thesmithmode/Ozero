@@ -202,6 +202,20 @@ class DesktopProxyEngineFactoryMatrixTest {
         assertFalse(Files.exists(accepted.workspace))
     }
 
+    @Test
+    fun `failed Masque registration cleans its staged workspace`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("registration-failed"))
+        rig.resources[expectedResource(DesktopProxyEngineFactory.MASQUE_ID)] = byteArrayOf(1)
+        val failure = IllegalStateException("registration failed")
+        rig.registrationFailure = failure
+
+        val actual = assertThrows(IllegalStateException::class.java) { rig.factory().registerMasque(true) }
+
+        assertSame(failure, actual)
+        assertEquals(listOf(rig.workspace), rig.deletedWorkspaces)
+        assertFalse(Files.exists(rig.workspace))
+    }
+
     private fun expectedResource(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
         DesktopProxyEngineFactory.MASTER_DNS_ID -> "/native/masterdns/linux-x86_64/masterdnsvpn-client"
@@ -241,6 +255,7 @@ class DesktopProxyEngineFactoryMatrixTest {
         var createAdapterFailure: Throwable? = null
         var deleteFailure: Throwable? = null
         var listingFailure: Throwable? = null
+        var registrationFailure: Throwable? = null
         var operaRows = emptyList<ru.ozero.desktop.engines.opera.OperaDesktopServer>()
 
         fun factory(): DesktopProxyEngineFactoryImplementation = DesktopProxyEngineFactoryImplementation(
@@ -274,6 +289,7 @@ class DesktopProxyEngineFactoryMatrixTest {
             },
             registerMasque = { _, _, accepted ->
                 assertTrue(accepted)
+                registrationFailure?.let { throw it }
                 MasqueProfile.parse(
                     """
                     {"private_key":"key","endpoint_pub_key":"pub","endpoint_v4":"192.0.2.1",
