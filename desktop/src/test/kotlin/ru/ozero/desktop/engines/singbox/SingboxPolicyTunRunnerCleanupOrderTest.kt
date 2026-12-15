@@ -96,6 +96,7 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
                     readinessTimeoutMillis: Long,
                 ): PolicyTunProcess.State {
                     receivedTimeout = readinessTimeoutMillis
+                    events += "process.readiness"
                     assertTrue(readinessProbe())
                     current = PolicyTunProcess.State.Running(1)
                     return current
@@ -119,6 +120,7 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
                 java.nio.file.Path.of("/private"),
                 interfaceProbe = object : PolicyTunInterfaceProbe {
                     override fun isReady(interfaceName: String): Boolean {
+                        events += "probe:$interfaceName"
                         probes += interfaceName
                         return true
                     }
@@ -129,7 +131,13 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
 
             assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
             assertEquals(listOf("ozero-sbox"), probes)
-            assertEquals(3210, process.receivedTimeout)
+            assertEquals(3210L, process.receivedTimeout)
+            if (deferred) {
+                assertTrue(events.indexOf("target.start") < events.indexOf("process.readiness"))
+            } else {
+                assertFalse(events.contains("target.start"))
+            }
+            assertTrue(events.indexOf("process.readiness") < events.indexOf("probe:ozero-sbox"))
             runner.stop()
         }
     }
