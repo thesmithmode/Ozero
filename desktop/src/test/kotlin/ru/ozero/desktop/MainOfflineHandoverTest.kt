@@ -47,9 +47,11 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
             check(release.await(15, TimeUnit.SECONDS))
             throw IOException("Ошибка повторного запуска.")
         }
-        val fptn = FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
         saveLocalFptnToken()
-        fptn.runnerStarterForTests = { _, _, _, _, mode ->
+        val fptn = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            resolveServerIpv4 = { "192.0.2.3" },
+            runnerStarter = { _, _, _, _, mode ->
             check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
             events += "prepare"
             val process = BridgeProcess()
@@ -64,7 +66,8 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
                     CompletableFuture(), process::isAlive, { true },
                 ),
             )
-        }
+            },
+        )
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
         val decline = "Оставить как есть"

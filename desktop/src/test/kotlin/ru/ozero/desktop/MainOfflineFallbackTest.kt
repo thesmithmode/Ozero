@@ -39,11 +39,10 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
         )
         DesktopPreferencesStore().save(preferences)
         val starts = AtomicInteger()
-        val fptn = FptnDesktopConnection()
-        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
             starts.incrementAndGet()
             throw IOException("FPTN server could not be reached")
-        }
+        })
         val host = UrnetworkDesktopHostAdapter(
             home, "test",
             routeConfigurator = object : RouteConfigurator {

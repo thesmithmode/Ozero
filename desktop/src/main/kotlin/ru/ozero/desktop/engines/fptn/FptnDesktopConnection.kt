@@ -29,6 +29,7 @@ class FptnDesktopConnection(
     private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
     private val resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
     private val launchRunnerProcessForTesting: ((Path) -> Process)? = null,
+    private val runnerStarter: ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null,
 ) : AutoCloseable {
     enum class RoutingMode { FULL_TUNNEL, EGRESS_ONLY }
 
@@ -77,11 +78,6 @@ class FptnDesktopConnection(
 
     @Volatile
     private var runner: FptnRunnerSession? = null
-
-    /** Replaces native runner startup in lifecycle tests; production always uses [startRunner]. */
-    @Volatile
-    internal var runnerStarterForTests:
-        ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)? = null
 
     @Volatile
     private var pendingTunLease: AutoCloseable? = null
@@ -165,7 +161,7 @@ class FptnDesktopConnection(
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
-                        val active = runnerStarterForTests?.invoke(token, server, sni, bypassLan, routingMode)
+                        val active = runnerStarter?.invoke(token, server, sni, bypassLan, routingMode)
                             ?: startRunner(token, server, sni, bypassLan, routingMode)
                         if (cancelConnectRequested) {
                             synchronized(lock) { runner = active }

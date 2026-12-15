@@ -27,15 +27,14 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
     @Test
     fun `switching to FPTN releases WARP before starting egress and failed startup can be disconnected`() {
         saveLocalFptnToken()
-        val fptn = FptnDesktopConnection()
         val events = CopyOnWriteArrayList<String>()
         val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
             DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { events += "warp closed" })
         })
-        fptn.runnerStarterForTests = { _, server, _, _, mode ->
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, server, _, _, mode ->
             events += "${server.host}:$mode"
             throw IOException("FPTN authentication failed")
-        }
+        })
         val fixture = DesktopAppTestFixture(home, warpConnection = warp, fptnConnection = fptn)
         app(SettingsDestination.Fptn, fixture) {
             val slot = localWarpSlot("Switch")
@@ -67,13 +66,12 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "FPTN"),
         )
-        val fptn = FptnDesktopConnection()
         val release = CountDownLatch(1)
         val starts = AtomicInteger()
-        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
             if (starts.incrementAndGet() == 1) check(release.await(15, TimeUnit.SECONDS))
             throw IOException("FPTN server could not be reached")
-        }
+        })
         app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) { fixture ->
             try {
                 click(onNodeWithContentDescription("Подключить VPN"))
