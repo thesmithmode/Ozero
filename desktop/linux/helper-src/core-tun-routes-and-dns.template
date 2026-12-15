@@ -71,7 +71,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, plan)
+            add_route_operation(operation, plan, state.get("dnsBackend"))
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -525,8 +525,8 @@ def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
     return False
 
 
-def apply_warp_dns(interface_name, dns_servers):
-    if warp_dns_backend() != "resolved":
+def apply_warp_dns(interface_name, dns_servers, backend=None):
+    if (backend or warp_dns_backend()) != "resolved":
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
         return
     run_resolvectl(["dns", interface_name, *dns_servers])
