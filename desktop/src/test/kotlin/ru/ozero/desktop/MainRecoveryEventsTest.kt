@@ -37,9 +37,7 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val starts = AtomicInteger()
-        app { fixture ->
-            val connection = fixture.connection
-            connection.engineFactoryOverride = {
+        app(fixture = DesktopAppTestFixture(home, singboxEngineFactory = {
                 if (starts.incrementAndGet() == 2) {
                     entered.countDown()
                     check(release.await(15, TimeUnit.SECONDS))
@@ -49,7 +47,8 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
                     "Правила маршрутизации не подтверждены.",
                     errorCode = "ROUTING_POLICY_UNVERIFIED",
                 )
-            }
+            }) { fixture ->
+            val connection = fixture.connection
             fun failureCount() = fixture.logStore.readRecent().count {
                 "sing-box" in it && "failure: " in it && "LinuxHelperBrokerException" in it
             }
