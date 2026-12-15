@@ -32,15 +32,14 @@ class ByeDpiDesktopEngine(
     executable: Path,
     private val startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
     private val shutdownTimeoutMillis: Long = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
+    private val processLauncher: ByeDpiProcessLauncher = defaultProcessLauncher(),
+    private val availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities,
+    private val portAllocator: () -> Int = ::reserveEphemeralPort,
+    private val readinessProbe: (Int) -> Boolean = ::probeSocks,
 ) : DesktopProxyEngine, AutoCloseable {
     override val id: String = "byedpi"
 
     private val executable = executable.toAbsolutePath().normalize()
-    internal var processLauncher: ByeDpiProcessLauncher = defaultProcessLauncher()
-    internal var availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities
-    internal var portAllocator: () -> Int = ::reserveEphemeralPort
-    internal var readinessProbe: (Int) -> Boolean = ::probeSocks
-
     @Volatile
     private var currentState: State = State.Stopped
 

@@ -33,7 +33,8 @@ class ByeDpiDesktopEngineLifecycleTest {
             executable,
             ByeDpiProcessLauncher { _, _, _ -> process },
             startupTimeoutMillis = 1_000,
-        ).also { it.portAllocator = { server.localPort } }
+            portAllocator = { server.localPort },
+        )
 
         try {
             val session = engine.start("{\"socksPort\":0}")
@@ -69,7 +70,8 @@ class ByeDpiDesktopEngineLifecycleTest {
                 executable,
                 ByeDpiProcessLauncher { _, _, _ -> process },
                 startupTimeoutMillis = 1_000,
-            ).also { it.portAllocator = { server.localPort } }
+                portAllocator = { server.localPort },
+            )
 
             try {
                 assertThrows(IllegalStateException::class.java) {
@@ -138,8 +140,11 @@ class ByeDpiDesktopEngineLifecycleTest {
     fun `readiness timeout retains a process whose forced cleanup failed and allows retry`() =
         withExecutable { executable ->
             val process = FakeManagedProcess(terminateResults = listOf(false, true))
-            val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })
-                .also { it.readinessProbe = { false } }
+            val engine = engine(
+                executable,
+                launcher = ByeDpiProcessLauncher { _, _, _ -> process },
+                readinessProbe = { false },
+            )
 
             assertThrows(IllegalStateException::class.java) {
                 engine.start("{\"socksPort\":0}")
@@ -157,13 +162,14 @@ class ByeDpiDesktopEngineLifecycleTest {
     fun `process exit between readiness probe and running transition is cleaned up`() =
         withExecutable { executable ->
             val process = FakeManagedProcess(terminateResults = listOf(true))
-            val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
-                .also {
-                    it.readinessProbe = {
-                        process.exitUnexpectedly(17)
-                        true
-                    }
-                }
+            val engine = engine(
+                executable,
+                ByeDpiProcessLauncher { _, _, _ -> process },
+                readinessProbe = {
+                    process.exitUnexpectedly(17)
+                    true
+                },
+            )
 
             val failure = assertThrows(IllegalStateException::class.java) {
                 engine.start("{\"socksPort\":0}")
@@ -179,7 +185,6 @@ class ByeDpiDesktopEngineLifecycleTest {
     fun `a second start is rejected while the current process is alive`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(true))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
-            .also { it.readinessProbe = { true } }
         val session = engine.start("{\"socksPort\":0}")
 
         val failure = assertThrows(IllegalStateException::class.java) {
@@ -195,7 +200,6 @@ class ByeDpiDesktopEngineLifecycleTest {
     fun `failed forced stop remains retryable and does not report stopped`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(false, true))
         val engine = engine(executable, launcher = ByeDpiProcessLauncher { _, _, _ -> process })
-            .also { it.readinessProbe = { true } }
         val session = engine.start("{\"socksPort\":0}")
 
         assertThrows(IllegalStateException::class.java) { session.close() }
@@ -213,7 +217,6 @@ class ByeDpiDesktopEngineLifecycleTest {
     fun `unexpected process exit retains helper lease for explicit stop`() = withExecutable { executable ->
         val process = FakeManagedProcess(terminateResults = listOf(true))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
-            .also { it.readinessProbe = { true } }
         engine.start("{\"socksPort\":0}")
 
         process.exitUnexpectedly(17)
@@ -228,7 +231,6 @@ class ByeDpiDesktopEngineLifecycleTest {
         withExecutable { executable ->
             val process = FakeManagedProcess(terminateResults = listOf(true))
             val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> process })
-                .also { it.readinessProbe = { true } }
             engine.start("{\"socksPort\":0}")
 
             process.exitUnexpectedly(IllegalStateException("exit observation failed"))
@@ -248,7 +250,6 @@ class ByeDpiDesktopEngineLifecycleTest {
             val currentProcess = FakeManagedProcess(terminateResults = listOf(true))
             val processes = ArrayDeque(listOf(oldProcess, currentProcess))
             val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() })
-                .also { it.readinessProbe = { true } }
 
             engine.start("{\"socksPort\":0}").close()
             val currentSession = engine.start("{\"socksPort\":0}")
@@ -268,7 +269,6 @@ class ByeDpiDesktopEngineLifecycleTest {
         val newProcess = FakeManagedProcess(terminateResults = listOf(true))
         val processes = ArrayDeque(listOf(oldProcess, newProcess))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> processes.removeFirst() })
-            .also { it.readinessProbe = { true } }
         engine.start("{\"socksPort\":0}")
         oldProcess.exitUnexpectedly(17)
 
@@ -283,21 +283,23 @@ class ByeDpiDesktopEngineLifecycleTest {
         executable: Path,
         launcher: ByeDpiProcessLauncher,
         startupTimeoutMillis: Long = 1,
+        readinessProbe: (Int) -> Boolean = { true },
+        portAllocator: () -> Int = { 24_001 },
     ) = ByeDpiDesktopEngine(
         executable = executable,
         startupTimeoutMillis = startupTimeoutMillis,
         shutdownTimeoutMillis = 1,
-    ).also {
-        it.processLauncher = launcher
-        it.availabilityProvider = {
+        processLauncher = launcher,
+        availabilityProvider = {
             ByeDpiDesktopCapabilities(
                 runtimePlatformSupported = true,
                 localSocksSupported = true,
                 fullTunnelRoutingSupported = true,
                 reason = "ready",
             )
-        }
-        it.portAllocator = { 24_001 }
+        },
+        portAllocator = portAllocator,
+        readinessProbe = readinessProbe,
     }
 
     private fun withExecutable(block: (Path) -> Unit) {
