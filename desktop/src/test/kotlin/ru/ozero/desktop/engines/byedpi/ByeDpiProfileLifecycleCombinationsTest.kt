@@ -120,7 +120,7 @@ class ByeDpiProfileLifecycleCombinationsTest {
     ): ByeDpiDesktopEngine {
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val executable = Path.of(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java")
-        return ByeDpiDesktopEngine(
+        return ByeDpiDesktopEngine.forTesting(
             executable,
             shutdownTimeoutMillis = 47,
             processLauncher = processLauncher,

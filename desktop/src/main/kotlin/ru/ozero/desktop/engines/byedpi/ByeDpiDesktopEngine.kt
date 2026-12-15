@@ -28,18 +28,48 @@ import ru.ozero.desktop.DesktopUiText
  * the Android engine config. The executable path must point to the staged Linux/Windows x64
  * `ciadpi` runtime.
  */
-class ByeDpiDesktopEngine(
+class ByeDpiDesktopEngine private constructor(
     executable: Path,
-    private val startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
-    private val shutdownTimeoutMillis: Long = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
-    private val processLauncher: ByeDpiProcessLauncher = defaultProcessLauncher(),
-    private val availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities,
-    private val portAllocator: () -> Int = ::reserveEphemeralPort,
-    private val readinessProbe: (Int) -> Boolean = ::probeSocks,
+    private val startupTimeoutMillis: Long,
+    private val shutdownTimeoutMillis: Long,
+    private val processLauncherOverride: ByeDpiProcessLauncher?,
+    private val availabilityProviderOverride: (() -> ByeDpiDesktopCapabilities)?,
+    private val portAllocatorOverride: (() -> Int)?,
+    private val readinessProbeOverride: ((Int) -> Boolean)?,
 ) : DesktopProxyEngine, AutoCloseable {
+    constructor(
+        executable: Path,
+        startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
+        shutdownTimeoutMillis: Long = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
+    ) : this(executable, startupTimeoutMillis, shutdownTimeoutMillis, null, null, null, null)
+
+    internal companion object {
+        fun forTesting(
+            executable: Path,
+            startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
+            shutdownTimeoutMillis: Long = DEFAULT_SHUTDOWN_TIMEOUT_MILLIS,
+            processLauncher: ByeDpiProcessLauncher,
+            availabilityProvider: () -> ByeDpiDesktopCapabilities = ByeDpiDesktopSupport::currentCapabilities,
+            portAllocator: (() -> Int)? = null,
+            readinessProbe: ((Int) -> Boolean)? = null,
+        ) = ByeDpiDesktopEngine(
+            executable,
+            startupTimeoutMillis,
+            shutdownTimeoutMillis,
+            processLauncher,
+            availabilityProvider,
+            portAllocator,
+            readinessProbe,
+        )
+    }
+
     override val id: String = "byedpi"
 
     private val executable = executable.toAbsolutePath().normalize()
+    private val processLauncher by lazy { processLauncherOverride ?: defaultProcessLauncher() }
+    private val availabilityProvider by lazy { availabilityProviderOverride ?: ByeDpiDesktopSupport::currentCapabilities }
+    private val portAllocator by lazy { portAllocatorOverride ?: ::reserveEphemeralPort }
+    private val readinessProbe by lazy { readinessProbeOverride ?: ::probeSocks }
     @Volatile
     private var currentState: State = State.Stopped
 

@@ -162,7 +162,7 @@ class ByeDpiDesktopEngineAdmissionTest {
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE),
             )
         }
-        return ByeDpiDesktopEngine(
+        return ByeDpiDesktopEngine.forTesting(
             executable,
             startupTimeoutMillis = 50,
             shutdownTimeoutMillis = 50,
