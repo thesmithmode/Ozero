@@ -67,8 +67,10 @@ class FptnDesktopConnection private constructor(
     val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
 
     private fun publishSnapshot() {
-        val next = snapshot()
-        _observedState.update { previous -> VersionedSnapshot(previous.version + 1, next) }
+        synchronized(lock) {
+            val next = snapshot()
+            _observedState.update { previous -> VersionedSnapshot(previous.version + 1, next) }
+        }
     }
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-fptn").apply { isDaemon = true }
