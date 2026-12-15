@@ -1448,7 +1448,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
             raise helper.RouteConflictError(
                 "A routing policy conflict was detected",
                 "Active VPN route: table 2022 device karing0 owner karing uid=1000. "
-                "Turn it off in its app or NetworkManager, then retry; Ozero left routes unchanged.",
+                "Turn it off in its VPN app or NetworkManager, then retry. "
+                "If no manager recognizes it, inspect the interface with `ip link show dev karing0` "
+                "and disable that VPN using the app or service that created it; Ozero left routes unchanged.",
                 interface_name="karing0",
             )
 
@@ -1465,7 +1467,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
-        self.assertIn("Turn it off in its app or NetworkManager", response["error"])
+        self.assertIn("Turn it off in its VPN app or NetworkManager", response["error"])
+        self.assertIn("ip link show dev karing0", response["error"])
         self.assertEqual("ROUTE_CONFLICT", response["error_code"])
         self.assertEqual({"interface": "karing0"}, response["error_params"])
         self.assertEqual([LEASE_A], stop_calls)
@@ -1520,7 +1523,9 @@ class HelperSessionBrokerTest(unittest.TestCase):
             raise helper.RouteConflictError(
                 "A routing policy conflict was detected",
                 "Active VPN route: table 2022 device karing0 owner karing uid=1000. "
-                "Turn it off in its app or NetworkManager, then retry; Ozero left routes unchanged.",
+                "Turn it off in its VPN app or NetworkManager, then retry. "
+                "If no manager recognizes it, inspect the interface with `ip link show dev karing0` "
+                "and disable that VPN using the app or service that created it; Ozero left routes unchanged.",
             )
 
         try:
@@ -1534,7 +1539,8 @@ class HelperSessionBrokerTest(unittest.TestCase):
 
         response = next(item for item in read_frames(output) if item.get("requestId") == REQUEST_A)
         self.assertIn("table 2022 device karing0 owner karing uid=1000", response["error"])
-        self.assertIn("Turn it off in its app or NetworkManager", response["error"])
+        self.assertIn("Turn it off in its VPN app or NetworkManager", response["error"])
+        self.assertIn("ip link show dev karing0", response["error"])
         self.assertEqual([LEASE_A], stop_calls)
         self.assertNotIn("karing0", error_output.getvalue())
 
