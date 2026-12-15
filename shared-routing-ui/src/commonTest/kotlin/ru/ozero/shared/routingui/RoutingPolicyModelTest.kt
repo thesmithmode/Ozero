@@ -205,7 +205,7 @@ class RoutingPolicyModelTest {
         assertEquals(listOf("first", "second", "draft"), added.rules.map { it.id })
         assertEquals(8, added.rules.last().priority)
         assertEquals(false, added.rules.last().enabled)
-        assertEquals(listOf("ozero-new-rule.exe"), added.rules.last().processNames)
+        assertEquals(listOf("ozero-new-rule"), added.rules.last().processNames)
 
         val updated = RoutingPolicyEditorEvents.updateRule(
             added,

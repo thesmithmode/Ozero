@@ -37,7 +37,7 @@ class RoutingPolicyEditorContentTest {
 
         assertEquals(1, policy.value.rules.size)
         assertEquals(false, policy.value.rules.single().enabled)
-        assertEquals(listOf("ozero-new-rule.exe"), policy.value.rules.single().processNames)
+        assertEquals(listOf("ozero-new-rule"), policy.value.rules.single().processNames)
         onNodeWithTag(RoutingPolicyEditorTags.EXPORT).performClick()
         assertEquals(policy.value, exported)
     }

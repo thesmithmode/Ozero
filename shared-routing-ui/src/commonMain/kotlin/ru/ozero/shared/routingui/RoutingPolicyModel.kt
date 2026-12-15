@@ -92,7 +92,7 @@ object RoutingPolicyEditorEvents {
             id = id,
             priority = priority,
             enabled = false,
-            processNames = listOf("ozero-new-rule.exe"),
+            processNames = listOf("ozero-new-rule"),
         )
         return policy.copy(rules = policy.rules + rule)
     }
