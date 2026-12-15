@@ -15,6 +15,9 @@ import java.util.Locale
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
@@ -233,6 +236,16 @@ class SingboxDesktopConnection internal constructor(
         val diagnosticFailure: Throwable? = null,
     )
 
+    data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
+
+    private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
+    val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
+
+    private fun publishSnapshot() {
+        val previous = _observedState.value
+        _observedState.value = VersionedSnapshot(previous.version + 1, snapshot())
+    }
+
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-vpn").apply { isDaemon = true }
@@ -278,7 +291,7 @@ class SingboxDesktopConnection internal constructor(
         )
     }
 
-    fun markVerified(): Boolean = controller.markVerified()
+    fun markVerified(): Boolean = controller.markVerified().also { if (it) publishSnapshot() }
 
     fun connect(
         profile: SingboxDesktopProfile,
@@ -316,6 +329,7 @@ class SingboxDesktopConnection internal constructor(
             errorMessage = null
             diagnosticFailure = null
             cancelConnectRequested = false
+            publishSnapshot()
             executor.execute {
                 var startOutcome: DesktopEngineStartOutcome = DesktopEngineStartOutcome.Failed(
                     cleanupComplete = false,
@@ -406,6 +420,7 @@ class SingboxDesktopConnection internal constructor(
                 } finally {
                     operation = null
                     cancelConnectRequested = false
+                    publishSnapshot()
                     outcome?.complete(startOutcome)
                 }
             }
@@ -423,6 +438,7 @@ class SingboxDesktopConnection internal constructor(
             if (closed || operation != null || !hasPendingCleanup()) return
             operation = Operation.DISCONNECT
             errorMessage = null
+            publishSnapshot()
             executor.execute {
                 try {
                     val state = controller.stop()
@@ -441,6 +457,7 @@ class SingboxDesktopConnection internal constructor(
                         "Не удалось отключить системный туннель. Нажмите «Отключить», чтобы повторить попытку."
                 } finally {
                     operation = null
+                    publishSnapshot()
                 }
             }
         }
@@ -452,6 +469,7 @@ class SingboxDesktopConnection internal constructor(
             closed = true
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
+                publishSnapshot()
                 try {
                     val state = controller.stop()
                     if (state != DesktopVpnController.State.STOPPED) {
@@ -467,6 +485,7 @@ class SingboxDesktopConnection internal constructor(
                     false
                 } finally {
                     operation = null
+                    publishSnapshot()
                 }
             }
         }
