@@ -45,6 +45,12 @@ class HelperFailureCodeTest(unittest.TestCase):
             "The systemd WireGuard VPN could not be restored": ("VPN_HANDOVER_FAILED", {}),
             "A network operation failed": ("ROUTE_SETUP_FAILED", {}),
             "Something nobody classified": ("HELPER_FAILED", {}),
+            "An active Ozero HEV tunnel is required before routes can be installed": ("TUN_UNAVAILABLE", {}),
+            "The tunnel interface is unavailable": ("TUN_UNAVAILABLE", {}),
+            "Network rules could not be inspected": ("ROUTES_UNAVAILABLE", {}),
+            "The route lease state could not be removed": ("STATE_UNAVAILABLE", {}),
+            "The HEV runtime configuration could not be created": ("STATE_UNAVAILABLE", {}),
+            "System DNS does not use the VPN resolver": ("DNS_SETUP_FAILED", {}),
         }
         for message, expected in cases.items():
             with self.subTest(message=message):
