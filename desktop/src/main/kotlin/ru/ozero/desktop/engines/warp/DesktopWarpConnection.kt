@@ -27,7 +27,7 @@ class DesktopWarpConnection internal constructor(
     private val windowsStartupStageReporter: (String) -> Unit = {},
     private val linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector = ::LinuxWarpTelegramSocketConnector,
     private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting = ::LinuxWarpSessionProvider,
-    private val windowsWarpSessionStarter: (String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession? = null,
+    private val windowsWarpSessionStarter: ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
 ) : AutoCloseable {
     constructor() : this(
         startupOutcomeProvider = null,
