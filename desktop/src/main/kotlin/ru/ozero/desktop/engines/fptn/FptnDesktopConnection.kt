@@ -2,6 +2,10 @@ package ru.ozero.desktop.engines.fptn
 
 import org.json.JSONArray
 import org.json.JSONObject
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.PlatformRouteConfigurator
@@ -58,6 +62,14 @@ class FptnDesktopConnection private constructor(
     private enum class Operation { CONNECT, DISCONNECT }
 
     private val lock = Any()
+    data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
+    private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
+    val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
+
+    private fun publishSnapshot() {
+        val next = snapshot()
+        _observedState.update { previous -> VersionedSnapshot(previous.version + 1, next) }
+    }
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-fptn").apply { isDaemon = true }
     }
@@ -140,6 +152,7 @@ class FptnDesktopConnection private constructor(
     fun markVerified(): Boolean = synchronized(lock) {
         if (state != DesktopVpnController.State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
         state = DesktopVpnController.State.VERIFIED
+        publishSnapshot()
         true
     }
 
@@ -165,6 +178,7 @@ class FptnDesktopConnection private constructor(
                 state = DesktopVpnController.State.STARTING
                 errorMessage = null
                 diagnosticFailure = null
+                publishSnapshot()
                 executor.execute {
                     var attemptResult = StartAttemptResult.FAILED_CLEANED_UP
                     try {
@@ -206,6 +220,7 @@ class FptnDesktopConnection private constructor(
                     } finally {
                         operation = null
                         cancelConnectRequested = false
+                        publishSnapshot()
                     }
                     if (attemptResult == StartAttemptResult.ACTIVE) {
                         completion?.active()
@@ -235,6 +250,7 @@ class FptnDesktopConnection private constructor(
             operation = Operation.DISCONNECT
             state = DesktopVpnController.State.STOPPING
             errorMessage = null
+            publishSnapshot()
             executor.execute {
                 try {
                     stopRunner()
@@ -245,6 +261,7 @@ class FptnDesktopConnection private constructor(
                     diagnosticFailure = failure
                 } finally {
                     operation = null
+                    publishSnapshot()
                 }
             }
         }
@@ -267,6 +284,7 @@ class FptnDesktopConnection private constructor(
                     false
                 } finally {
                     operation = null
+                    publishSnapshot()
                 }
             }
         }
@@ -447,6 +465,7 @@ class FptnDesktopConnection private constructor(
             pendingTunLease?.close()
             pendingTunLease = null
             state = DesktopVpnController.State.STOPPED
+            publishSnapshot()
             return
         }
         stopProcess(active.process, active.controlInput)
@@ -456,6 +475,7 @@ class FptnDesktopConnection private constructor(
         runner = null
         state = DesktopVpnController.State.STOPPED
         errorMessage = null
+        publishSnapshot()
     }
 
     private fun watchUnexpectedExit(active: FptnRunnerSession) {
@@ -502,6 +522,7 @@ class FptnDesktopConnection private constructor(
                     } else {
                         operation = Operation.DISCONNECT
                         state = DesktopVpnController.State.STOPPING
+                        publishSnapshot()
                         true
                     }
                 }
@@ -516,6 +537,7 @@ class FptnDesktopConnection private constructor(
                     errorMessage = CLEANUP_FAILED
                 }
                 operation = null
+                publishSnapshot()
             }
         }
     }

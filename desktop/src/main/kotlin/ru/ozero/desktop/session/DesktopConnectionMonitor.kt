@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -29,6 +30,7 @@ internal class DesktopConnectionMonitor(
     private val clock: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
+    private val fptnState: StateFlow<FptnDesktopConnection.VersionedSnapshot>? = null,
 ) {
     private val current = MutableStateFlow(read())
     private val tickMutex = Mutex()
@@ -42,13 +44,18 @@ internal class DesktopConnectionMonitor(
         }
     }
 
+    suspend fun collectFptnState() {
+        val source = fptnState ?: return
+        source.collect { update -> current.update { it.copy(fptn = update.snapshot) } }
+    }
+
     suspend fun tick(): DesktopConnectionTick = tickMutex.withLock {
-        val next = withContext(io) {
-            val next = read()
-            next
-        }
+        val next = withContext(io) { read() }
         val merged = current.updateAndGet { latest ->
-            next.copy(singbox = if (singboxState == null) next.singbox else latest.singbox)
+            next.copy(
+                singbox = if (singboxState == null) next.singbox else latest.singbox,
+                fptn = if (fptnState == null) next.fptn else latest.fptn,
+            )
         }
         val update = withContext(io) { traffic.observe(merged, clock()) }
         val transition = desktopConnectionTransition(lastTransitionSnapshot, merged)
