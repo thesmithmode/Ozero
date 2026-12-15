@@ -6889,6 +6889,10 @@ HELPER_FAILURE_CLASSES = (
         r"(could not be (disconnected|restored)|still (active|present)|was not restored|changed before handover)"
     ), "VPN_HANDOVER_FAILED"),
     (re.compile(r"^(A network operation failed|The route lease state could not be written|WARP route setup was interrupted)"), "ROUTE_SETUP_FAILED"),
+    (re.compile(r"^(An? (active Ozero|Ozero|policy TUN|egress-only WARP|provisioned Ozero|active egress-only) .*(required|unavailable|not active|already active|still open)|The (tunnel interface|TUN interface|egress-only WARP interface) is (unavailable|not ready|still open))"), "TUN_UNAVAILABLE"),
+    (re.compile(r"^(Network rules could not be inspected|The local route table could not be inspected|Interface addresses could not be inspected|The tunnel addresses could not be checked|The Ozero route table is already in use)"), "ROUTES_UNAVAILABLE"),
+    (re.compile(r"^(The (route lease|runtime state|HEV runtime configuration) (lock|state|directory|configuration) (is unavailable|could not be written|could not be removed|is not trusted|could not be created))"), "STATE_UNAVAILABLE"),
+    (re.compile(r"^(DNS (configuration|redirect|rules).*(failed|unavailable)|The system DNS .*|System DNS .*)"), "DNS_SETUP_FAILED"),
 )
 ENGINE_FAILURE_NAMES = (
     ("AmneziaWG", "warp"), ("WARP", "warp"), ("sing-box", "sing-box"), ("HEV", "hev"), ("ByeDPI", "byedpi"),
