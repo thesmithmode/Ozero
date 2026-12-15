@@ -100,7 +100,6 @@ internal fun HomePage(
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val supportedEngineIds = model.controls.supportedEngineIds
-    val selectedEngineAvailable = model.controls.selectedEngineAvailable
     val engineIdsNeedingConfiguration = model.controls.engineIdsNeedingConfiguration
     val onManualEngineSelect = actions.onManualEngineSelect
     val otherSessionActive = model.session.otherSession.active
@@ -236,8 +235,6 @@ private fun HomePowerControl(
     val otherSessionActive = model.session.otherSession.active
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
-    val selectedEngineAvailable = model.controls.selectedEngineAvailable
-    val selectedEngineSupported = model.controls.selectedEngineSupported
     val showCancelConnect = model.showCancelConnect
     val onCancelConnect = actions.onCancelConnect
     val onDisconnect = actions.onDisconnect
@@ -245,8 +242,7 @@ private fun HomePowerControl(
     val onConnect = actions.onConnect
     val operationPending = connectionSnapshot.operationPending
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val hasPowerAction = otherSessionActive || ((selectedEngineAvailable || selectedEngineSupported) && idle) || !idle
-    val powerDiscEnabled = showCancelConnect || (idlePowerAvailable && hasPowerAction)
+    val powerDiscEnabled = showCancelConnect || idlePowerAvailable
     val powerDiscState = if (!otherSessionActive) {
         connectionSnapshot.powerDiscState()
     } else {
