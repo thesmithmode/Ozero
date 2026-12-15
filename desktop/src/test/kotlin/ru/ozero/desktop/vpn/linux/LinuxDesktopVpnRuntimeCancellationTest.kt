@@ -125,16 +125,14 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             controller = controller,
             privilegedProvider = HevPrivilegedProvider { process },
             engineFactory = { engine },
-        ).apply {
-            afterControllerConnect = { Thread.currentThread().interrupt() }
-        }
+            afterControllerConnect = { Thread.currentThread().interrupt() },
+        )
         try {
             var interruptAfterStartup = false
             val startupThread = Thread {
                 runtime.connect("byedpi", "{}")
                 interruptAfterStartup = Thread.currentThread().isInterrupted
             }
-            runtime.afterControllerConnect = { Thread.currentThread().interrupt() }
             startupThread.start()
             startupThread.join(TimeUnit.SECONDS.toMillis(5))
 
@@ -176,9 +174,8 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             controller = controller,
             privilegedProvider = HevPrivilegedProvider { process },
             engineFactory = { engine },
-        ).apply {
-            afterControllerConnect = { error("synthetic post-connect failure") }
-        }
+            afterControllerConnect = { error("synthetic post-connect failure") },
+        )
         val attempt = CompletableFuture.supplyAsync { runtime.connect("byedpi", "{}") }
 
         try {
@@ -221,7 +218,6 @@ class LinuxDesktopVpnRuntimeCancellationTest {
             controller = controller,
             privilegedProvider = HevPrivilegedProvider { process },
             engineFactory = { engine },
-        ).apply {
             afterControllerConnect = {
                 connected.countDown()
                 var interrupted = false
@@ -233,8 +229,8 @@ class LinuxDesktopVpnRuntimeCancellationTest {
                     }
                 }
                 if (interrupted) Thread.currentThread().interrupt()
-            }
-        }
+            },
+        )
 
         try {
             val attempt = CompletableFuture.supplyAsync {
