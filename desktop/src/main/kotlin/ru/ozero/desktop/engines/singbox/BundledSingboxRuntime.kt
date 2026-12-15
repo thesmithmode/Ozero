@@ -217,6 +217,8 @@ class SingboxDesktopConnection internal constructor(
     private val engineFactory: ((SingboxDesktopProfile) -> DesktopProxyEngine)? = null,
 ) : AutoCloseable {
     constructor() : this(DesktopVpnControllerAdapter(DesktopVpnController()))
+    internal constructor(engineFactory: (SingboxDesktopProfile) -> DesktopProxyEngine) :
+        this(DesktopVpnControllerAdapter(DesktopVpnController()), engineFactory)
 
     private enum class Operation {
         CONNECT,
