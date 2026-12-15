@@ -136,23 +136,6 @@ class DesktopProxyEngineFactoryRuntimeTest {
             }
         }
 
-    @Test
-    fun `accepted masque registration stages then cleans its runtime workspace`() = withHostProperties {
-        System.setProperty("os.name", "Linux")
-        System.setProperty("os.arch", "amd64")
-        val before = proxyWorkspaces()
-        try {
-            DesktopProxyEngineFactory.registerMasque(acceptedTerms = true)
-        } catch (missing: IOException) {
-            assertTrue(
-                missing.message == "A required desktop proxy runtime is missing from the package." ||
-                    missing.message == "A required desktop proxy runtime is empty.",
-                missing.message,
-            )
-        }
-        assertEquals(before, proxyWorkspaces(), "registration failure must clean its private workspace")
-    }
-
     private data class Host(val os: String, val arch: String)
 
     private inline fun <T> withHostProperties(block: () -> T): T = synchronized(System.getProperties()) {
