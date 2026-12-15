@@ -87,7 +87,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     fun `home cancels FPTN startup before the runner becomes available`() {
         saveLocalFptnToken()
         val token = checkNotNull(DesktopFptnTokenStore().load()).token
-        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
             entered.countDown()
             release.await(20, TimeUnit.SECONDS)
             throw IOException("offline runner")
@@ -115,7 +115,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
         val store = DesktopRoutingPolicyStore()
         store.save(policy)
         val starts = AtomicInteger()
-        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
             starts.incrementAndGet()
             throw IOException("offline runner")
         })

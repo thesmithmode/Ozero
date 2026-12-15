@@ -43,7 +43,7 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val session = SessionFixture()
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
                 entered.countDown()
@@ -77,7 +77,7 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
     fun `cancelled startup exception is cancelled when no cleanup lease remains`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        val connection = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
+        val connection = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
                 entered.countDown()
                 check(release.await(3, TimeUnit.SECONDS))
                 throw IllegalStateException("startup interrupted")
@@ -102,7 +102,7 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val session = SessionFixture(failRouteCloseCount = 1)
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
                 entered.countDown()
@@ -136,7 +136,7 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
     @Test
     fun `stop and close failure reopens connection for cleanup retry`() {
         val session = SessionFixture(failRouteCloseCount = 1)
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ -> session.session },
         )
@@ -158,7 +158,7 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
     @Test
     fun `unexpected exit cleanup failure is exposed and explicit disconnect retries it`() {
         val session = SessionFixture(failRouteCloseCount = 1)
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ -> session.session },
         )
