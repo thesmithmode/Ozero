@@ -1,6 +1,7 @@
 package ru.ozero.desktop.session
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -16,6 +17,9 @@ import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class DesktopConnectionMonitorTest {
     @TempDir
@@ -58,6 +62,60 @@ class DesktopConnectionMonitorTest {
         assertEquals(starting, monitor.snapshots.value)
         assertEquals(listOf("STARTING"), tick.transition.events.map { it.message })
         assertTrue(monitor.tick().transition.events.isEmpty())
+    }
+
+    @Test
+    fun `polling without singbox flow publishes fresh singbox state`() = runBlocking {
+        val source = AtomicReference(idle)
+        val monitor = monitor(source)
+        val updated = idle.copy(singbox = idle.singbox.copy(state = DesktopVpnController.State.VERIFIED))
+        source.set(updated)
+
+        assertEquals(updated.singbox, monitor.tick().snapshots.singbox)
+    }
+
+    @Test
+    fun `concurrent ticks serialize snapshot reads`() = runBlocking {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val activeReads = AtomicInteger()
+        val maxActiveReads = AtomicInteger()
+        val calls = AtomicInteger(1)
+        val store = DesktopTrafficStatsStore(directory.resolve("concurrent-traffic.json"))
+        val tracker = DesktopTrafficHistoryTracker(
+            store = store,
+            recorder = store.sessionRecorder(),
+            byeDpi = object : DesktopByeDpiTrafficSource {
+                override val selectedEngineId: String? = null
+                override val tunnelInterfaceName = "ozero"
+            },
+            linuxHost = false,
+        )
+        val monitor = DesktopConnectionMonitor(
+            read = {
+                calls.incrementAndGet()
+                val concurrent = activeReads.incrementAndGet()
+                maxActiveReads.updateAndGet { maxOf(it, concurrent) }
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                activeReads.decrementAndGet()
+                idle
+            },
+            traffic = tracker,
+            io = Dispatchers.IO,
+            singboxState = null,
+        )
+        try {
+            val first = async(Dispatchers.Default) { monitor.tick() }
+            check(entered.await(5, TimeUnit.SECONDS))
+            val second = async(Dispatchers.Default) { monitor.tick() }
+            release.countDown()
+            first.await()
+            second.await()
+            assertEquals(1, maxActiveReads.get())
+        } finally {
+            release.countDown()
+        }
     }
 
     @Test

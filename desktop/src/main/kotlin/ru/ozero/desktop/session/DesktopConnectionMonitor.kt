@@ -47,7 +47,9 @@ internal class DesktopConnectionMonitor(
             val next = read()
             next
         }
-        val merged = current.updateAndGet { latest -> next.copy(singbox = latest.singbox) }
+        val merged = current.updateAndGet { latest ->
+            next.copy(singbox = if (singboxState == null) next.singbox else latest.singbox)
+        }
         val update = withContext(io) { traffic.observe(merged, clock()) }
         val transition = desktopConnectionTransition(lastTransitionSnapshot, merged)
         lastTransitionSnapshot = merged
