@@ -52,7 +52,10 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
     @Test
     fun `failed startup creates no history and retry closes one verified session before a runtime failure`() {
         val slot = localWarpSlot("Local")
-        val connection = DesktopWarpConnection()
+        var outcome: () -> DesktopWarpConnection.StartupOutcome = {
+            DesktopWarpConnection.StartupOutcome.Failed(IOException("synthetic startup failure"))
+        }
+        val connection = DesktopWarpConnection(startupOutcomeProvider = { _, _ -> outcome() })
         val traffic = DesktopTrafficStatsStore()
         val exits = CompletableFuture<Int>()
         val closes = AtomicInteger()
@@ -65,16 +68,13 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
                 override fun requestPassword(confirm: Boolean): Nothing = error("No password expected")
             },
         )
-        connection.startupOutcomeProvider = { _, _ ->
-            DesktopWarpConnection.StartupOutcome.Failed(IOException("synthetic startup failure"))
-        }
         app(SettingsDestination.Backup, fixture) {
             fun connect() = connection.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS)
             assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete, connect())
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "ERROR" in it } }
             assertTrue(traffic.load().isEmpty())
 
-            connection.startupOutcomeProvider = { _, _ ->
+            outcome = {
                 DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closes.incrementAndGet() })
             }
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connect())
@@ -93,7 +93,7 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
             assertTrue(checkNotNull(first.endedAt) >= first.startedAt)
             assertEquals(1, closes.get())
 
-            connection.startupOutcomeProvider = { _, _ ->
+            outcome = {
                 DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closes.incrementAndGet() }, onExit = exits)
             }
             assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, connect())

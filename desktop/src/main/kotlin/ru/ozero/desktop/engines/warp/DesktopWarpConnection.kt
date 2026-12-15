@@ -20,7 +20,15 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
-class DesktopWarpConnection : AutoCloseable {
+class DesktopWarpConnection(
+    private val startupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
+    private val startupOutcomeDecorator: ((DesktopWarpProfile, Boolean, StartupOutcome) -> StartupOutcome)? = null,
+    private val egressStartupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
+    private val windowsStartupStageReporter: (String) -> Unit = {},
+    private val linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector = ::LinuxWarpTelegramSocketConnector,
+    private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting = ::LinuxWarpSessionProvider,
+    private val windowsWarpSessionStarter: (String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession? = null,
+) : AutoCloseable {
     /** Immutable outcome for the initial connect attempt; later runtime failures stay in [Snapshot]. */
     sealed interface StartupAttemptResult {
         data object Active : StartupAttemptResult
@@ -117,35 +125,6 @@ class DesktopWarpConnection : AutoCloseable {
     @Volatile
     private var closed = false
     private var generation = 0L
-
-    /** Test seam for exercising async startup outcomes without platform VPN privileges. */
-    @Volatile
-    internal var startupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome =
-        { profile, bypassLan -> startPlatformSession(profile, bypassLan) }
-
-    @Volatile
-    internal var egressStartupOutcomeProvider: (DesktopWarpProfile, Boolean) -> StartupOutcome =
-        { profile, consent ->
-            startPlatformSession(profile, bypassLan = false, egressOnly = true, consentHandover = consent)
-        }
-
-    /** Optional fixed-stage observer used by the installed package smoke. */
-    @Volatile
-    internal var windowsStartupStageReporter: (String) -> Unit = {}
-
-    @Volatile
-    internal var linuxTelegramConnectorFactory: (String, String) -> WarpTargetSocketConnector =
-        ::LinuxWarpTelegramSocketConnector
-
-    @Volatile
-    internal var linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting = ::LinuxWarpSessionProvider
-
-    @Volatile
-    internal var windowsWarpSessionStarter:
-        (String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession =
-        { configIni, bypassLan, egressOnly, onStage ->
-            WindowsNetworkBrokerClient.shared.startWarpSession(configIni, bypassLan, egressOnly, onStage)
-        }
 
     @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
@@ -280,9 +259,11 @@ class DesktopWarpConnection : AutoCloseable {
                 var result: StartupAttemptResult = StartupAttemptResult.FailedCleanupComplete
                 try {
                     val startupOutcome = if (egressOnly) {
-                        egressStartupOutcomeProvider(profile, consentHandover)
+                        egressStartupOutcomeProvider?.invoke(profile, consentHandover)
+                            ?: startPlatformSession(profile, bypassLan = false, egressOnly = true, consentHandover = consentHandover)
                     } else {
-                        startupOutcomeProvider(profile, bypassLan)
+                        val outcome = startupOutcomeProvider?.invoke(profile, bypassLan) ?: startPlatformSession(profile, bypassLan)
+                        startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
                     }
                     val cancelPublication = synchronized(lock) {
                         val currentAttempt = generation == sessionGeneration &&
@@ -470,12 +451,9 @@ class DesktopWarpConnection : AutoCloseable {
                     routePlan = resolved.routePlan.copy(consentHandover = consentHandover),
                     dnsServers = resolved.config.dnsServers,
                 )
-                HostPlatform.WINDOWS -> windowsWarpSessionStarter(
-                    runtimeProfile,
-                    bypassLan,
-                    egressOnly,
-                    ::reportWindowsStartupStage,
-                )
+                HostPlatform.WINDOWS -> (windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
+                    WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, stage)
+                })(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
                 )

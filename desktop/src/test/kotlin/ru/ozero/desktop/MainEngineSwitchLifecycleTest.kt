@@ -27,12 +27,11 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
     @Test
     fun `switching to FPTN releases WARP before starting egress and failed startup can be disconnected`() {
         saveLocalFptnToken()
-        val warp = DesktopWarpConnection()
         val fptn = FptnDesktopConnection()
         val events = CopyOnWriteArrayList<String>()
-        warp.startupOutcomeProvider = { _, _ ->
+        val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
             DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { events += "warp closed" })
-        }
+        })
         fptn.runnerStarterForTests = { _, server, _, _, mode ->
             events += "${server.host}:$mode"
             throw IOException("FPTN authentication failed")

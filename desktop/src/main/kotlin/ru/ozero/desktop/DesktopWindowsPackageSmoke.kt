@@ -216,14 +216,13 @@ internal object DesktopWindowsPackageSmoke {
         check(routesBefore.isEmpty()) {
             "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
         }
-        val connection = DesktopWarpConnection()
-        connection.windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") }
-        val productionStartup = connection.startupOutcomeProvider
         val injectedFailure = IllegalStateException("Installed WARP rollback smoke failure")
         var failureInjectedAfterLease = false
         var installedTunnelName: String? = null
-        connection.startupOutcomeProvider = { runtimeProfile, bypassLan ->
-            when (val outcome = productionStartup(runtimeProfile, bypassLan)) {
+        val connection = DesktopWarpConnection(
+            windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
+            startupOutcomeDecorator = { _, _, outcome ->
+            when (outcome) {
                 is DesktopWarpConnection.StartupOutcome.Failed -> {
                     runCatching { reportStage("package:warp-rollback-production-start-failed") }
                     outcome
@@ -255,7 +254,7 @@ internal object DesktopWindowsPackageSmoke {
                     }
                 }
             }
-        }
+        })
         try {
             reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")

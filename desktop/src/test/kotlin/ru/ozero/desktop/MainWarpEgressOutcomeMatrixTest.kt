@@ -25,6 +25,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.DesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
@@ -32,7 +33,8 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 @OptIn(ExperimentalTestApi::class)
 internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
-    private val connection = DesktopWarpConnection()
+    private var egressOutcome: (DesktopWarpProfile, Boolean) -> DesktopWarpConnection.StartupOutcome = { _, _ -> started() }
+    private val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent -> egressOutcome(profile, consent) })
     private val policy by lazy { DesktopRoutingPolicyStore() }
     private val runtime by lazy {
         DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
@@ -88,7 +90,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
 
     @Test
     fun `successful consent retry verifies the new WARP bridge and releases it after policy routes`() {
-        connection.egressStartupOutcomeProvider = { _, consent ->
+        egressOutcome = { _, consent ->
             events += "request:$consent"
             if (consent) started() else DesktopWarpConnection.StartupOutcome.Failed(conflict())
         }
@@ -115,7 +117,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
 
     @Test
     fun `unreleased WARP startup resource prevents handover until the user cleans up`() {
-        connection.egressStartupOutcomeProvider = { _, consent ->
+        egressOutcome = { _, consent ->
             events += "request:$consent"
             DesktopWarpConnection.StartupOutcome.Failed(conflict(), AutoCloseable { events += "cleanup" })
         }
@@ -137,7 +139,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     fun `cancelling an in-flight WARP startup closes a late egress without starting the classifier`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
-        connection.egressStartupOutcomeProvider = { _, _ ->
+        egressOutcome = { _, _ ->
             entered.countDown()
             check(release.await(15, TimeUnit.SECONDS))
             started()
@@ -163,7 +165,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     @ValueSource(booleans = [false, true])
     fun `verification failure and cancellation release only the WARP attempt being checked`(cancel: Boolean) {
         val result = CompletableDeferred<LinuxPolicyProbeResult>()
-        connection.egressStartupOutcomeProvider = { _, _ -> started() }
+        egressOutcome = { _, _ -> started() }
         val probe = DesktopPolicyProbe { session ->
             events += "probe:${session.engineId}"
             result.await()
