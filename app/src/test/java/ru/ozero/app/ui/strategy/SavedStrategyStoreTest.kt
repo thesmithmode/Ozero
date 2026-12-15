@@ -175,6 +175,31 @@ class SavedStrategyStoreTest {
     }
 
     @Test
+    fun `rename extension clears name when blank and leaves other entries unchanged`() {
+        store.save(
+            listOf(
+                SavedStrategy(id = "target", command = "--target", name = "Named"),
+                SavedStrategy(id = "other", command = "--other", name = "Keep"),
+            ),
+        )
+
+        val result = store.rename("target", "  ").associateBy { it.id }
+
+        assertNull(result.getValue("target").name)
+        assertEquals("Keep", result.getValue("other").name)
+    }
+
+    @Test
+    fun `pin and unpin unknown id preserve entries`() {
+        val original = listOf(SavedStrategy(id = "saved", command = "--saved"))
+        store.save(original)
+
+        assertEquals(original, store.pin("missing"))
+        assertEquals(original, store.unpin("missing"))
+        assertEquals(original, store.load())
+    }
+
+    @Test
     fun `delete extension removes entry by id`() {
         store.save(
             listOf(
@@ -331,6 +356,22 @@ class SavedStrategyStoreTest {
         store.save(listOf(SavedStrategy(id = "e2", command = "-cmd", name = "Named", addedAt = 1L)))
         store.editStrategy("e2", "", "-cmd")
         assertNull(store.load()[0].name)
+    }
+
+    @Test
+    fun `editStrategy blank name clears only matching entry name`() {
+        store.save(
+            listOf(
+                SavedStrategy(id = "target", command = "--target", name = "Named"),
+                SavedStrategy(id = "other", command = "--other", name = "Keep"),
+            ),
+        )
+
+        val result = store.editStrategy("target", "  ", "--updated").associateBy { it.id }
+
+        assertNull(result.getValue("target").name)
+        assertEquals("--updated", result.getValue("target").command)
+        assertEquals("Keep", result.getValue("other").name)
     }
 
     @Test
