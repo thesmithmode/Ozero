@@ -20,7 +20,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
-class DesktopWarpConnection(
+class DesktopWarpConnection internal constructor(
     private val startupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
     private val startupOutcomeDecorator: ((DesktopWarpProfile, Boolean, StartupOutcome) -> StartupOutcome)? = null,
     private val egressStartupOutcomeProvider: ((DesktopWarpProfile, Boolean) -> StartupOutcome)? = null,
@@ -29,6 +29,16 @@ class DesktopWarpConnection(
     private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting = ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter: (String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession? = null,
 ) : AutoCloseable {
+    constructor() : this(
+        startupOutcomeProvider = null,
+        startupOutcomeDecorator = null,
+        egressStartupOutcomeProvider = null,
+        windowsStartupStageReporter = {},
+        linuxTelegramConnectorFactory = ::LinuxWarpTelegramSocketConnector,
+        linuxWarpSessionProviderFactory = ::LinuxWarpSessionProvider,
+        windowsWarpSessionStarter = null,
+    )
+
     /** Immutable outcome for the initial connect attempt; later runtime failures stay in [Snapshot]. */
     sealed interface StartupAttemptResult {
         data object Active : StartupAttemptResult

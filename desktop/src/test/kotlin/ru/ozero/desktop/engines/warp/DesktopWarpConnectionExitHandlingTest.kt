@@ -13,11 +13,16 @@ class DesktopWarpConnectionExitHandlingTest {
     @Test
     fun `helper exit before publication retains cleanup without restarting traffic sampling`() {
         val session = RecordingSession()
-        var outcome: () -> DesktopWarpConnection.StartupOutcome = {
-            DesktopWarpConnection.StartupOutcome.Started(session = session, onExit = CompletableFuture.failedFuture(IllegalStateException("helper exited after READY")))
-        }
         val failure = IllegalStateException("helper exited after READY")
         val exit = CompletableFuture.failedFuture<Int>(failure)
+        var outcome: () -> DesktopWarpConnection.StartupOutcome = {
+            DesktopWarpConnection.StartupOutcome.Started(
+                session = session,
+                interfaceName = "ozero-test",
+                peerHandshakeConfirmed = true,
+                onExit = exit,
+            )
+        }
         DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
                 outcome()
             }).use { connection ->
