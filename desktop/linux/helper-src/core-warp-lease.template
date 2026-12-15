@@ -12,7 +12,7 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"])
+        remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
         state["applied"].pop()
         write_state(state)
 
@@ -43,7 +43,7 @@ def cleanup_warp_state(state):
     rollback_warp_routes(state)
     if state["dnsApplied"]:
         if os.path.exists("/sys/class/net/" + state["interfaceName"]):
-            revert_warp_dns(state["interfaceName"])
+            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"))
         else:
             # The nftables redirect outlives the interface after a crash; drop it explicitly.
             remove_nft_dns_redirect()
@@ -229,6 +229,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         "plan": plan,
         "dnsServers": request["dnsServers"],
         "dnsApplied": False,
+        "dnsBackend": None,
         "applied": [],
         "handoffConnections": [],
     }
@@ -284,6 +285,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
         check_cancelled()
 
         if not plan["egressOnly"]:
+            state["dnsBackend"] = warp_dns_backend()
             state["dnsApplied"] = True
             write_state(state)
             apply_warp_dns(interface_name, state["dnsServers"])

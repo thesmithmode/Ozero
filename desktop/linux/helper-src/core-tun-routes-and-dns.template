@@ -26,6 +26,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
         "phase": "starting",
         "plan": plan,
         "applied": [],
+        "dnsBackend": None,
         "handoffConnections": [],
     }
     state_created = False
@@ -64,6 +65,8 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     try:
         for operation in planned_route_operations(plan):
             check_cancelled()
+            if operation["kind"] == "dns":
+                state["dnsBackend"] = warp_dns_backend()
             # Journal the exact operation first. If the helper is interrupted after the
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
@@ -203,7 +206,7 @@ def rollback_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"])
+        remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state)
@@ -502,9 +505,9 @@ def remove_nft_dns_redirect():
     )
 
 
-def revert_warp_dns(interface_name):
+def revert_warp_dns(interface_name, backend=None):
     remove_nft_dns_redirect()
-    if warp_dns_backend() == "resolved":
+    if (backend or warp_dns_backend()) == "resolved":
         run_resolvectl(["revert", interface_name])
 
 

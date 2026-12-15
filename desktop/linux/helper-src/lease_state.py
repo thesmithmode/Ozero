@@ -49,7 +49,8 @@ def validate_route_state(value, lease_id):
     old_fields = {"version", "uuid", "uid", "hevUuid", "mode", "phase", "plan", "applied"}
     fields = {"version", "uuid", "uid", "tunnelUuid", "mode", "phase", "plan", "applied"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) not in (old_fields, fields, handoff_fields):
+    backend_fields = fields | {"dnsBackend"}
+    if not isinstance(value, dict) or set(value) not in (old_fields, fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The route lease state is invalid")
     tunnel_uuid = value.get("tunnelUuid", value.get("hevUuid"))
     if (
@@ -74,6 +75,9 @@ def validate_route_state(value, lease_id):
         raise HelperError("The route lease state is invalid")
     if value["phase"] == "active" and applied != expected:
         raise HelperError("The route lease state is invalid")
+    dns_backend = value.get("dnsBackend")
+    if dns_backend not in (None, "resolved", "nftables") or (any(op["kind"] == "dns" for op in applied) and dns_backend is None):
+        raise HelperError("The route lease state is invalid")
     result = {
         "version": STATE_VERSION,
         "uuid": lease_id,
@@ -83,6 +87,7 @@ def validate_route_state(value, lease_id):
         "phase": value["phase"],
         "plan": plan,
         "applied": applied,
+        "dnsBackend": dns_backend,
     }
     if "handoffConnections" in value:
         result["handoffConnections"] = validate_handoff_connections(value["handoffConnections"])
@@ -265,8 +270,9 @@ def validate_warp_state(value, lease_id):
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "socketName", "pid", "startTicks",
         "plan", "dnsServers", "dnsApplied", "applied",
     }
+    backend_fields = fields | {"dnsBackend"}
     handoff_fields = fields | {"handoffConnections"}
-    if not isinstance(value, dict) or set(value) not in (fields, handoff_fields):
+    if not isinstance(value, dict) or set(value) not in (fields, handoff_fields, backend_fields, backend_fields | {"handoffConnections"}):
         raise HelperError("The WARP lease state is invalid")
     if (
         type(value["version"]) is not int
@@ -297,6 +303,9 @@ def validate_warp_state(value, lease_id):
         dns_servers.append(canonical)
     if len(set(dns_servers)) != len(dns_servers) or type(value["dnsApplied"]) is not bool:
         raise HelperError("The WARP lease state is invalid")
+    dns_backend = value.get("dnsBackend")
+    if dns_backend not in (None, "resolved", "nftables") or (value["dnsApplied"] and dns_backend is None):
+        raise HelperError("The WARP lease state is invalid")
     pid = value["pid"]
     start_ticks = value["startTicks"]
     if pid is not None and (type(pid) is not int or pid <= 1):
@@ -326,6 +335,7 @@ def validate_warp_state(value, lease_id):
         "plan": plan,
         "dnsServers": dns_servers,
         "dnsApplied": value["dnsApplied"],
+        "dnsBackend": dns_backend,
         "applied": applied,
     }
     result["handoffConnections"] = validate_handoff_connections(value.get("handoffConnections", []))
