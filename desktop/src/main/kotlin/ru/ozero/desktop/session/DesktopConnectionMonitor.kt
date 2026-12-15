@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -29,6 +31,7 @@ internal class DesktopConnectionMonitor(
     private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
 ) {
     private val current = MutableStateFlow(read())
+    private val tickMutex = Mutex()
     private var lastTransitionSnapshot = current.value
     val snapshots: StateFlow<DesktopEngineSnapshots> = current.asStateFlow()
 
@@ -39,15 +42,16 @@ internal class DesktopConnectionMonitor(
         }
     }
 
-    suspend fun tick(): DesktopConnectionTick {
-        val (next, update) = withContext(io) {
+    suspend fun tick(): DesktopConnectionTick = tickMutex.withLock {
+        val next = withContext(io) {
             val next = read()
-            next to traffic.observe(next, clock())
+            next
         }
         val merged = current.updateAndGet { latest -> next.copy(singbox = latest.singbox) }
+        val update = withContext(io) { traffic.observe(merged, clock()) }
         val transition = desktopConnectionTransition(lastTransitionSnapshot, merged)
         lastTransitionSnapshot = merged
-        return DesktopConnectionTick(merged, transition, update)
+        DesktopConnectionTick(merged, transition, update)
     }
 
     suspend fun run(onTick: suspend (DesktopConnectionTick) -> Unit) {
