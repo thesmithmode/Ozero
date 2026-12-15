@@ -1,0 +1,506 @@
+def remove_state(lease_id):
+    try:
+        os.unlink(state_path(lease_id))
+        fsync_state_directory()
+    except FileNotFoundError:
+        return
+    except OSError:
+        raise HelperError("The route lease state could not be removed") from None
+
+
+def find_active_hev_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "hev"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero HEV tunnel is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_fptn_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "fptn-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("A provisioned Ozero FPTN TUN device is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_urnetwork_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "urnetwork-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero URnetwork TUN lease is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_singbox_tun_lease(uid, interface_name):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "singbox-tun"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["interfaceName"] == interface_name
+        ):
+            matches.append(state)
+    if len(matches) != 1:
+        raise HelperError("An active Ozero sing-box TUN device lease is required before routes can be installed")
+    return matches[0]
+
+
+def find_active_warp_egress_lease(uid):
+    matches = []
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if (
+            state is not None
+            and state["mode"] == "warp"
+            and state["phase"] == "active"
+            and state["uid"] == uid
+            and state["plan"].get("egressOnly") is True
+        ):
+            matches.append(state)
+    if len(matches) != 1 or not active_interface(matches[0]["interfaceName"]):
+        raise HelperError("An active egress-only WARP interface is required for Telegram WSS")
+    return matches[0]
+
+
+def parse_rule_integer(value):
+    if type(value) is int and value >= 0:
+        return value
+    if isinstance(value, str):
+        try:
+            parsed = int(value, 0)
+        except ValueError:
+            try:
+                parsed = int(value, 10)
+            except ValueError:
+                return None
+        return parsed if parsed >= 0 else None
+    return None
+
+
+def rule_matches_tgwss_mark(rule):
+    if "fwmark" not in rule:
+        return False
+    raw_mark = rule.get("fwmark")
+    if raw_mark is None:
+        raise HelperError("Network rules could not be inspected")
+    inline_mask = None
+    if isinstance(raw_mark, str) and "/" in raw_mark:
+        raw_mark, inline_mask = raw_mark.split("/", 1)
+    mark = parse_rule_integer(raw_mark)
+    mask = parse_rule_integer(
+        rule.get("fwmask", inline_mask if inline_mask is not None else "0xffffffff")
+    )
+    if mark is None or mask is None or mark > 0xFFFFFFFF or mask > 0xFFFFFFFF:
+        raise HelperError("Network rules could not be inspected")
+    return (mark & mask) == (TGWSS_FWMARK & mask)
+
+
+def is_default_local_rule(rule, priority):
+    if set(rule) != {"priority", "src", "table"} or priority != 0 or rule.get("src") != "all":
+        return False
+    table = rule.get("table")
+    return table == "local" or parse_rule_integer(table) == 255
+
+
+def validate_tgwss_local_routes():
+    routes = query_ip_json(["-4", "route", "show", "table", "local"])
+    if not isinstance(routes, list):
+        raise HelperError("The local route table could not be inspected")
+    targets = tuple(ipaddress.IPv4Address(address) for address in TGWSS_SOCKS_IPS)
+    for route in routes:
+        if not isinstance(route, dict) or not isinstance(route.get("dst"), str):
+            raise HelperError("The local route table could not be inspected")
+        destination = route["dst"]
+        route_type = route.get("type")
+        if route_type in {"local", "broadcast", "anycast", "multicast"}:
+            prefix = route_type + " "
+            if destination.startswith(prefix):
+                destination = destination[len(prefix):]
+        try:
+            network = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            raise HelperError("The local route table could not be inspected") from None
+        if network.version == 4 and any(target in network for target in targets):
+            raise HelperError("The local route table overlaps a Telegram WARP target")
+
+
+def validate_tgwss_route_network_state(interface_name):
+    if not active_interface(interface_name):
+        raise HelperError("The egress-only WARP interface is unavailable")
+    routes = query_ip_json(["-4", "route", "show", "table", str(TGWSS_ROUTE_TABLE)], allow_missing=True)
+    if not isinstance(routes, list) or routes:
+        raise HelperError("The Telegram WARP route table is already in use")
+    rules = query_ip_json(["-4", "rule", "show"])
+    if not isinstance(rules, list):
+        raise HelperError("Network rules could not be inspected")
+    local_routes_checked = False
+    for rule in rules:
+        if not isinstance(rule, dict):
+            raise HelperError("Network rules could not be inspected")
+        priority = parse_rule_integer(rule.get("priority", rule.get("pref")))
+        if priority is None:
+            raise HelperError("Network rules could not be inspected")
+        if priority == TGWSS_MARK_PRIORITY:
+            raise HelperError("The Telegram WARP route rule priority is already in use")
+        if priority > TGWSS_MARK_PRIORITY:
+            continue
+        flags = rule.get("flags", [])
+        if not isinstance(flags, list) or ("not" in rule and type(rule["not"]) is not bool):
+            raise HelperError("Network rules could not be inspected")
+        if rule.get("not") is True or (isinstance(flags, list) and "not" in flags):
+            raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+        if "fwmark" in rule:
+            if rule_matches_tgwss_mark(rule):
+                raise HelperError("An existing rule can bypass the Telegram WARP route guard")
+            continue
+        if is_default_local_rule(rule, priority):
+            if not local_routes_checked:
+                validate_tgwss_local_routes()
+                local_routes_checked = True
+            continue
+        raise HelperError("An earlier unmarked rule can bypass the Telegram WARP route guard")
+
+
+def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
+    if os.path.lexists(state_path(lease_id)):
+        raise HelperError("A TGWSS underlay route lease with this ID already exists")
+    parent = find_active_warp_egress_lease(uid)
+    if parent["uuid"] != parent_lease_id or parent["interfaceName"] != interface_name:
+        raise HelperError("The Telegram WARP route lease does not match its active egress target")
+    for active_id in lease_files():
+        existing = read_state(active_id)
+        if existing is not None and existing["mode"] == "tgwss-warp-egress" and existing["uid"] == uid:
+            raise HelperError("A Telegram WARP underlay route lease is already active")
+    validate_tgwss_route_network_state(parent["interfaceName"])
+    process_id = os.getpid()
+    start_ticks = proc_start_ticks(process_id)
+    if start_ticks is None:
+        raise HelperError("The TGWSS underlay helper process could not be identified")
+    state = {
+        "version": STATE_VERSION,
+        "uuid": lease_id,
+        "uid": uid,
+        "mode": "tgwss-warp-egress",
+        "phase": "starting",
+        "interfaceName": parent["interfaceName"],
+        "parentUuid": parent["uuid"],
+        "pid": process_id,
+        "startTicks": start_ticks,
+        "applied": [],
+    }
+    write_state(state, create=True)
+    try:
+        for operation in planned_tgwss_route_operations(parent["interfaceName"]):
+            state["applied"].append(operation)
+            write_state(state)
+            add_route_operation(operation, {"interfaceName": parent["interfaceName"]})
+        state["phase"] = "active"
+        write_state(state)
+        return state
+    except (HelperError, OSError, subprocess.SubprocessError, ValueError):
+        try:
+            rollback_tgwss_underlay_routes(state)
+        except HelperError:
+            raise HelperError("TGWSS route setup failed and cleanup must be retried") from None
+        raise
+
+
+def rollback_tgwss_underlay_routes(state):
+    state["phase"] = "stopping"
+    write_state(state)
+    plan = {"interfaceName": state["interfaceName"]}
+    while state["applied"]:
+        operation = state["applied"][-1]
+        remove_route_operation(operation, plan)
+        state["applied"].pop()
+        write_state(state)
+    remove_state(state["uuid"])
+
+
+def validate_singbox_parent_lease(parent_lease_id, uid):
+    states = []
+    for existing_id in lease_files():
+        existing = read_state(existing_id)
+        if existing is not None:
+            states.append(existing)
+    if parent_lease_id is None:
+        if states:
+            raise HelperError("A policy TUN target lease is required when another Ozero session is active")
+        return None
+    matches = [state for state in states if state["uuid"] == parent_lease_id]
+    if len(matches) != 1:
+        raise HelperError("The policy TUN target lease is unavailable")
+    parent = matches[0]
+    if parent["uid"] != uid or parent["phase"] != "active":
+        raise HelperError("The policy TUN target lease is not active for this user")
+    if parent["mode"] == "warp":
+        permitted = parent.get("plan", {}).get("egressOnly") is True
+    elif parent["mode"] in {"fptn-tun", "urnetwork-tun"}:
+        permitted = True
+    else:
+        permitted = False
+    if not permitted:
+        raise HelperError("The policy TUN target must be an active egress-only WARP, FPTN, or URnetwork lease")
+    for state in states:
+        if state["uuid"] == parent_lease_id:
+            continue
+        if (
+            state["mode"] == "tgwss-warp-egress"
+            and state["uid"] == uid
+            and state.get("parentUuid") == parent_lease_id
+        ):
+            continue
+        if state["mode"] == "routes" and state.get("tunnelUuid", state.get("hevUuid")) == parent_lease_id:
+            raise HelperError("The policy TUN target already owns system routes")
+        raise HelperError("Only the selected egress-only target may coexist with a policy TUN")
+    return parent_lease_id
+
+
+def ensure_no_route_lease():
+    for lease_id in lease_files():
+        state = read_state(lease_id)
+        if state is not None and state["mode"] == "routes":
+            raise HelperError("An Ozero route lease is already active")
+
+
+def ensure_tun_interface(interface_name, plan):
+    entries = query_ip_json(["-d", "link", "show", "dev", interface_name])
+    if not isinstance(entries, list) or len(entries) != 1 or not isinstance(entries[0], dict):
+        raise HelperError("The tunnel interface is unavailable")
+    entry = entries[0]
+    link_info = entry.get("linkinfo")
+    flags = entry.get("flags", [])
+    if (
+        not isinstance(link_info, dict)
+        or link_info.get("info_kind") != "tun"
+        or not isinstance(flags, list)
+        or "UP" not in flags
+        or entry.get("mtu") != plan["mtu"]
+    ):
+        raise HelperError("The tunnel interface is not ready")
+    if plan["addresses"]:
+        address_entries = query_ip_json(["address", "show", "dev", interface_name])
+        if not isinstance(address_entries, list) or len(address_entries) != 1:
+            raise HelperError("The tunnel addresses could not be checked")
+        address_info = address_entries[0].get("addr_info", [])
+        observed = set()
+        if isinstance(address_info, list):
+            for address in address_info:
+                if isinstance(address, dict) and isinstance(address.get("local"), str):
+                    try:
+                        observed.add(ipaddress.ip_address(address["local"]))
+                    except ValueError:
+                        continue
+        expected = {ipaddress.ip_interface(value).ip for value in plan["addresses"]}
+        if not expected.issubset(observed):
+            raise HelperError("The tunnel addresses do not match the route plan")
+
+
+def ensure_singbox_tun_interface(state, plan):
+    ensure_tun_interface(state["interfaceName"], plan)
+    entries = query_ip_json(["-d", "link", "show", "dev", state["interfaceName"]])
+    expected_alias = "Ozero sing-box " + state["uuid"]
+    if not isinstance(entries, list) or len(entries) != 1 or entries[0].get("ifalias") != expected_alias:
+        raise HelperError("The sing-box TUN interface identity does not match its device lease")
+    if plan["addresses"] != state["addresses"] or plan["mtu"] != state["mtu"]:
+        raise HelperError("The sing-box TUN route plan does not match its device lease")
+
+
+def remove_persistent_tun(interface_name):
+    run_ip(["tuntap", "del", "dev", interface_name, "mode", "tun"], allow_missing=True)
+    if os.path.lexists("/sys/class/net/" + interface_name):
+        raise HelperError("The TUN interface is still open; cleanup must be retried")
+
+
+def route_rule_priority(rule):
+    raw_priority = rule.get("priority", rule.get("pref"))
+    if type(raw_priority) is int and 0 <= raw_priority <= 0xFFFFFFFF:
+        return raw_priority
+    if isinstance(raw_priority, str) and raw_priority.isascii() and raw_priority.isdecimal():
+        priority = int(raw_priority)
+        if priority <= 0xFFFFFFFF:
+            return priority
+    return None
+
+
+def is_standard_local_rule(rule, priority):
+    if priority != 0:
+        return False
+    priority_key = "priority" if "priority" in rule else "pref" if "pref" in rule else None
+    table_key = "table" if "table" in rule else "lookup" if "lookup" in rule else None
+    if priority_key is None or table_key is None or set(rule) != {priority_key, table_key, "src"}:
+        return False
+    table = rule[table_key]
+    return rule["src"] == "all" and (
+        table == "local" or (type(table) is int and table == 255) or table == "255"
+    )
+
+
+def route_matches_competing_tunnel_destination(route, family):
+    destination = route.get("dst")
+    if destination == "default":
+        return True
+    if not isinstance(destination, str):
+        return False
+    try:
+        network = ipaddress.ip_network(destination, strict=False)
+    except ValueError:
+        return False
+    if network.version != family:
+        return False
+    if network.prefixlen == 0:
+        return True
+    if family == 4:
+        if network in {
+            ipaddress.ip_network("0.0.0.0/1"),
+            ipaddress.ip_network("128.0.0.0/1"),
+        }:
+            return True
+        targets = (ipaddress.ip_network("198.18.0.0/15"), ipaddress.ip_network("100.64.0.0/10"))
+    else:
+        if network in {ipaddress.ip_network("::/1"), ipaddress.ip_network("8000::/1")}:
+            return True
+        targets = ()
+    return any(network.overlaps(target) for target in targets)
+
+
+def describe_tunnel_device(table, device):
+    if not isinstance(device, str) or re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device) is None:
+        return None
+    try:
+        links = query_ip_json(["-d", "link", "show", "dev", device])
+    except Exception:
+        return None
+    if not isinstance(links, list) or len(links) != 1 or not isinstance(links[0], dict):
+        return None
+    link_info = links[0].get("linkinfo")
+    kind = link_info.get("info_kind") if isinstance(link_info, dict) else None
+    is_kernel_tun = os.path.exists("/sys/class/net/" + device + "/tun_flags")
+    if kind not in {"tun", "wireguard", "ipip", "sit", "gre", "vti", "xfrm", "ip6tnl", "ip6gre"} and not is_kernel_tun:
+        return None
+    owner_info = find_tunnel_fd_owner(device)
+    owner = "wireguard" if kind == "wireguard" else None
+    if owner_info is not None:
+        owner = f"{owner_info[1]} uid={owner_info[0]}"
+    return table, device, owner
+
+
+def safe_tunnel_owner_name(owner):
+    if not isinstance(owner, str):
+        return None
+    match = re.fullmatch(r"([A-Za-z0-9_.-]{1,128})(?: uid=[0-9]{1,10})?", owner)
+    return match[1] if match is not None else None
+
+
+def recognize_vpn_handover(device, owner):
+    try:
+        network_manager_matches = [
+            row for row in active_network_manager_vpns() if row[2] == device
+        ]
+    except MissingHelperDependency:
+        return None, None, None, "dependency_missing"
+    except HelperError:
+        return None, None, None, "unavailable"
+    if len(network_manager_matches) > 1:
+        return None, None, None, "ambiguous"
+    if network_manager_matches:
+        return "network-manager", network_manager_matches[0], None, "confirmed"
+    if owner == "openvpn uid=0":
+        try:
+            systemd_vpn = openvpn_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-openvpn", systemd_vpn[0], systemd_vpn[1], "confirmed"
+    if owner == "wireguard":
+        try:
+            systemd_vpn = wgquick_unit_for_device(device)
+        except HelperError:
+            return None, None, None, "unavailable"
+        if systemd_vpn is not None:
+            return "systemd-wg-quick", systemd_vpn, None, "confirmed"
+    return None, None, None, "unsupported"
+
+
+def describe_tunnel_route(table, route):
+    if not isinstance(route, dict):
+        return None
+    return describe_tunnel_device(table, route.get("dev"))
+
+
+def describe_main_route_conflict(routes, family, interface_name):
+    for route in routes:
+        if not isinstance(route, dict) or route.get("dev") == interface_name:
+            continue
+        if not route_matches_competing_tunnel_destination(route, family):
+            continue
+        conflict = describe_tunnel_route("main", route)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def describe_fakeip_address_conflict(interface_name):
+    addresses = query_ip_json(["-d", "address", "show"])
+    if not isinstance(addresses, list):
+        raise HelperError("Interface addresses could not be inspected")
+    fakeip_range = ipaddress.ip_network("198.18.0.0/15")
+    for link in addresses:
+        if not isinstance(link, dict):
+            continue
+        device = link.get("ifname")
+        if device == interface_name:
+            continue
+        address_info = link.get("addr_info")
+        if not isinstance(address_info, list):
+            continue
+        overlaps_fakeip = False
+        for address in address_info:
+            if not isinstance(address, dict) or address.get("family") != "inet":
+                continue
+            local = address.get("local")
+            prefix = address.get("prefixlen", 32)
+            try:
+                # A wider on-link prefix (for example 198.0.0.1/8) also captures FakeIP answers.
+                overlaps_fakeip = ipaddress.ip_network(f"{local}/{int(prefix)}", strict=False).overlaps(fakeip_range)
+            except (TypeError, ValueError):
+                continue
+            if overlaps_fakeip:
+                break
+        if not overlaps_fakeip:
+            continue
+        conflict = describe_tunnel_device("FakeIP", device)
+        if conflict is not None:
+            return conflict
+    return None

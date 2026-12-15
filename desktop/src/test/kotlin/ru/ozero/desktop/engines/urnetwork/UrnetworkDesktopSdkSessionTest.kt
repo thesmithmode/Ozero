@@ -206,12 +206,15 @@ class UrnetworkDesktopSdkSessionTest {
         val calls = mutableListOf<String>()
         val tunnel = TestTunnel()
         var attempts = 0
-        val bridge = UrnetworkPacketTunnelBridge(tunnel, object : UrnetworkPacketBatchPort {
-            override fun send(batch: ByteArray) = 0
-            override fun subscribe(onBatch: (ByteArray) -> Unit) = AutoCloseable {
-                if (++attempts == 1) throw IOException("unsubscribe")
+        val bridge = UrnetworkPacketTunnelBridge(
+            tunnel,
+            object : UrnetworkPacketBatchPort {
+                override fun send(batch: ByteArray) = 0
+                override fun subscribe(onBatch: (ByteArray) -> Unit) = AutoCloseable {
+                    if (++attempts == 1) throw IOException("unsubscribe")
+                }
             }
-        })
+        )
         val session = newSession(nativeApi(calls), bootstrap(), bridge, calls, bridge.start())
         val error = assertThrows(IllegalStateException::class.java) { session.close() }
         assertEquals("URnetwork packet bridge cleanup failed", error.message)
@@ -270,8 +273,14 @@ class UrnetworkDesktopSdkSessionTest {
                     callback = args[1] as UrnetworkNativeApi.PacketBatchCallback
                     handle
                 }
-                "urnet_sub_close" -> { calls += "close:${args[0]}"; Unit }
-                "urnet_release" -> { calls += "release:${args[0]}"; 0.toByte() }
+                "urnet_sub_close" -> {
+                    calls += "close:${args[0]}"
+                    Unit
+                }
+                "urnet_release" -> {
+                    calls += "release:${args[0]}"
+                    0.toByte()
+                }
                 else -> error(name)
             }
         }

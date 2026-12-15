@@ -128,8 +128,11 @@ class UrnetworkAuthRecoveryMatrixTest {
                     userData: Pointer?,
                 ) {
                     requests += JSONObject(argsJson)
-                    if (requests.size == 1) callback.invoke(userData, invalid, null)
-                    else native.api.urnet_api_network_create(api, argsJson, callback, userData)
+                    if (requests.size == 1) {
+                        callback.invoke(userData, invalid, null)
+                    } else {
+                        native.api.urnet_api_network_create(api, argsJson, callback, userData)
+                    }
                 }
             }
             start(api)

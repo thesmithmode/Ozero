@@ -1,3 +1,5 @@
+import hashlib
+import json
 from pathlib import Path
 import os
 import shutil
@@ -22,12 +24,33 @@ NATIVE_PAYLOAD = (
 )
 
 
+def stage_rulesets(source_desktop, desktop):
+    """Stage tiny binary rule-sets with a manifest so repacking needs no network."""
+    (desktop / "rulesets").mkdir(parents=True)
+    shutil.copy2(source_desktop / "rulesets/bundled.txt", desktop / "rulesets/bundled.txt")
+    staged = desktop / "build/rulesets"
+    staged.mkdir(parents=True)
+    manifest = {}
+    for line in (source_desktop / "rulesets/bundled.txt").read_text(encoding="utf-8").splitlines():
+        if not line.strip() or line.startswith("#"):
+            continue
+        name, url = line.split()
+        data = b"SRS\x01" + name.encode()
+        (staged / name).write_bytes(data)
+        manifest[name] = {"sha256": hashlib.sha256(data).hexdigest(), "size": len(data), "url": url}
+    (staged / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+    return staged
+
+
 @unittest.skipUnless(shutil.which("dpkg-deb"), "requires a Debian package tool")
 class LinuxDebRecommendationsTest(unittest.TestCase):
     def test_repack_retains_existing_metadata_and_recommends_vpn_integration_tools(self):
-        for recommendations in (
-            "",
-            "recommends: xdg-utils,\n network-manager (>= 1.20),\n systemd-resolved | systemd\n",
+        for recommendations, host_depends in (
+            ("", "libc6"),
+            (
+                "recommends: xdg-utils,\n network-manager (>= 1.20),\n systemd-resolved | systemd\n",
+                "libasound2t64, libpng16-16 (>= 1.6.2), libbrotli1, libc6",
+            ),
         ):
             with self.subTest(recommendations=recommendations), tempfile.TemporaryDirectory() as temp:
                 directory = Path(temp)
@@ -41,6 +64,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     contents = "0" * 64 if relative_path.endswith(".sha256") else "package-metadata-test\n"
                     target.write_text(contents)
                 source_desktop = PACKAGING.parents[1]
+                staged_rulesets = stage_rulesets(source_desktop, desktop)
                 shutil.copytree(source_desktop / "linux", desktop / "linux")
                 shutil.copy2(
                     source_desktop / "scripts/assemble-linux-net-helper.py",
@@ -57,7 +81,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     "Architecture: amd64\n"
                     "Maintainer: Fixture <fixture@example.invalid>\n"
                     "Description: Desktop packaging fixture\n"
-                    "Depends: libc6\n"
+                    f"Depends: {host_depends}\n"
                     + recommendations,
                 )
                 for name in ("postinst", "prerm"):
@@ -85,6 +109,23 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     capture_output=True,
                 )
                 assembled_package = package.read_bytes()
+                contents = subprocess.run(
+                    ["dpkg-deb", "--contents", str(package)], check=True, capture_output=True, text=True,
+                ).stdout
+                for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
+                    self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
+                tampered = staged_rulesets / "geosite-telegram.srs"
+                original = tampered.read_bytes()
+                tampered.write_bytes(original + b"x")
+                tampered_repack = subprocess.run(
+                    ["bash", str(scripts / "repack-linux-deb.sh")],
+                    env=package_environment,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertNotEqual(0, tampered_repack.returncode)
+                self.assertIn("bundled rule-sets do not match", tampered_repack.stderr)
+                tampered.write_bytes(original)
                 protocol_source = desktop / "linux/helper-src/protocol.py"
                 protocol_source.write_bytes(protocol_source.read_bytes() + b"# stale source\n")
                 stale_repack = subprocess.run(
@@ -157,7 +198,20 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         operations.read_text(encoding="utf-8").splitlines(),
                     )
 
-                self.assertEqual({"libc6", "python3", "iproute2", "pkexec", "util-linux", "systemd-resolved | systemd (<< 252~)"}, set(depends))
+                self.assertEqual(
+                    {
+                        "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
+                        "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
+                        "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
+                        "python3", "iproute2", "pkexec", "util-linux", "nftables",
+                        "systemd-resolved | systemd (<< 252~)",
+                    } | ({
+                        "libbrotli1", "libpng16-16t64 (>= 1.6.2) | libpng16-16 (>= 1.6.2)",
+                    } if "libbrotli1" in host_depends else set()),
+                    set(depends),
+                )
+                self.assertEqual(len(depends), len(set(depends)))
+                self.assertNotIn("libasound2t64", depends)
                 expected_nm = "network-manager (>= 1.20)" if recommendations else "network-manager"
                 self.assertEqual(1, recommends.count(expected_nm))
                 self.assertNotIn("systemd-resolved | systemd (<< 252~)", recommends)

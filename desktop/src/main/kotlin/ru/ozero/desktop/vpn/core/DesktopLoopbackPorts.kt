@@ -1,0 +1,49 @@
+package ru.ozero.desktop.vpn.core
+
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+
+/** A child process binds its own port, so a freed ephemeral port can be taken first; retry only that race. */
+internal object DesktopLoopbackPorts {
+    private const val LOOPBACK = "127.0.0.1"
+    const val DEFAULT_ATTEMPTS = 3
+
+    fun allocate(): Int = ServerSocket().use { socket ->
+        socket.reuseAddress = false
+        socket.bind(InetSocketAddress(InetAddress.getByName(LOOPBACK), 0), 1)
+        socket.localPort
+    }
+
+    fun isTaken(port: Int): Boolean = try {
+        ServerSocket().use { socket ->
+            socket.reuseAddress = false
+            socket.bind(InetSocketAddress(InetAddress.getByName(LOOPBACK), port), 1)
+        }
+        false
+    } catch (_: IOException) {
+        true
+    }
+
+    fun <T> withFreshPort(
+        attempts: Int = DEFAULT_ATTEMPTS,
+        allocate: () -> Int = ::allocate,
+        isTaken: (Int) -> Boolean = ::isTaken,
+        start: (Int) -> T,
+    ): T {
+        require(attempts > 0) { "At least one port attempt is required" }
+        var attempt = 1
+        while (true) {
+            val port = allocate()
+            try {
+                return start(port)
+            } catch (interrupted: InterruptedException) {
+                throw interrupted
+            } catch (failure: Exception) {
+                if (attempt >= attempts || !isTaken(port)) throw failure
+            }
+            attempt++
+        }
+    }
+}

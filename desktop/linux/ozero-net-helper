@@ -5,6 +5,7 @@ import binascii
 import errno
 import fcntl
 import hashlib
+import io
 import ipaddress
 import itertools
 import json
@@ -38,6 +39,9 @@ AWG_GO_PATH = "/usr/libexec/ozero/amneziawg-go"
 AWG_PATH = "/usr/libexec/ozero/awg"
 AWG_MANIFEST_PATH = "/usr/libexec/ozero/warp-source-manifest.json"
 RESOLVECTL_PATH = "/usr/bin/resolvectl"
+NFT_PATH = "/usr/sbin/nft"
+NFT_DNS_TABLE = "ozero_dns"
+SYSTEMD_RESOLVED_RUNTIME_FILES = ("/run/systemd/resolve/stub-resolv.conf", "/run/systemd/resolve/resolv.conf")
 RESOLV_CONF = "/etc/resolv.conf"
 NSSWITCH_CONF = "/etc/nsswitch.conf"
 BYEDPI_PATH = "/usr/libexec/ozero/ciadpi"
@@ -110,6 +114,8 @@ MAX_ENGINE_LOG_LINE_BYTES = 4096
 MAX_ENGINE_LOG_TAIL_BYTES = 4096
 MAX_ENGINE_LOGS_PER_MINUTE = 120
 SINGBOX_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR)(?:\[[^]]{1,32}\])?\s+")
+# Other runtimes (amneziawg-go, ciadpi) are quiet by default and only print problems.
+ENGINE_LOG_LEVEL = re.compile(r"^(WARN|WARNING|ERROR|FATAL|PANIC)\b")
 HELPER_DIAGNOSTIC_OUTPUT_LOCK = threading.Lock()
 DIAGNOSTIC_REQUEST_MODES = {
     "routes",
@@ -221,6 +227,10 @@ class ResolverActivationTimeout(ResolverInspectionError):
 
 
 class ResolverAccessError(ResolverInspectionError):
+    pass
+
+
+class DnsRedirectError(HelperError):
     pass
 
 
@@ -495,7 +505,7 @@ def validate_installation(require_hev=False, require_warp=False, require_bydpi=F
         validate_installed_file(AWG_PATH, executable=True)
         validate_no_file_capabilities(AWG_PATH)
         validate_installed_file(AWG_MANIFEST_PATH)
-        validate_installed_executable(RESOLVECTL_PATH)
+        validate_dns_backend_installation()
     if require_bydpi:
         validate_installed_file(SETPRIV_PATH, executable=True)
         validate_no_file_capabilities(SETPRIV_PATH)
@@ -1788,6 +1798,23 @@ def recover_remaining_lease_state():
             raise HelperError("A VPN network lease could not be fully removed")
 
 
+def recover_unowned_lease_state():
+    """Remove leases a crashed broker never recorded in its manifest.
+
+    A crash between writing a lease and updating the broker manifest left the lease in
+    /run/ozero-vpn with no owner, and every later connect failed as "already active"
+    until reboot. Only runs when no other broker is alive, so a lease that another
+    session is still starting is never touched.
+    """
+    for manifest in read_broker_manifests():
+        if proc_start_ticks(manifest["pid"]) == manifest["startTicks"]:
+            return False
+    if not lease_files():
+        return False
+    recover_remaining_lease_state()
+    return True
+
+
 def shutdown_package_sessions():
     ensure_state_directory()
     with lease_lock():
@@ -2761,8 +2788,10 @@ def describe_fakeip_address_conflict(interface_name):
             if not isinstance(address, dict) or address.get("family") != "inet":
                 continue
             local = address.get("local")
+            prefix = address.get("prefixlen", 32)
             try:
-                overlaps_fakeip = ipaddress.ip_address(local) in fakeip_range
+                # A wider on-link prefix (for example 198.0.0.1/8) also captures FakeIP answers.
+                overlaps_fakeip = ipaddress.ip_network(f"{local}/{int(prefix)}", strict=False).overlaps(fakeip_range)
             except (TypeError, ValueError):
                 continue
             if overlaps_fakeip:
@@ -3938,6 +3967,8 @@ def remove_route_operation(operation, plan):
         interface_name = plan["interfaceName"]
         if os.path.exists("/sys/class/net/" + interface_name):
             revert_warp_dns(interface_name)
+        else:
+            remove_nft_dns_redirect()
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -4408,11 +4439,169 @@ def run_resolvectl(arguments):
     resolved_status(arguments, inspection=False)
 
 
+def systemd_resolved_manages_dns():
+    """Return True only when per-link resolvectl settings actually reach applications.
+
+    Debian 12 ships without systemd-resolved, and some Ubuntu setups keep a static
+    resolv.conf next to a running resolved. Both need the nftables DNS redirect instead.
+    """
+    if not os.path.lexists(RESOLVECTL_PATH):
+        return False
+    if not any(os.path.isfile(path) for path in SYSTEMD_RESOLVED_RUNTIME_FILES):
+        return False
+    if os.path.realpath(RESOLV_CONF) in SYSTEMD_RESOLVED_RUNTIME_FILES:
+        return True
+    return uses_nss_resolve()
+
+
+def warp_dns_backend():
+    return "resolved" if systemd_resolved_manages_dns() else "nftables"
+
+
+def validate_dns_backend_installation():
+    if warp_dns_backend() == "resolved":
+        validate_installed_executable(RESOLVECTL_PATH)
+        return
+    try:
+        validate_installed_executable(NFT_PATH)
+    except MissingHelperDependency:
+        raise
+    except HelperError as failure:
+        if not os.path.lexists(NFT_PATH):
+            raise MissingHelperDependency("nft is unavailable") from None
+        raise failure
+
+
+def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False):
+    """Build an nftables table that sends every local DNS query to the tunnel resolver.
+
+    Loopback stubs (systemd-resolved, dnsmasq, unbound) stay reachable; their upstream
+    queries are rewritten like any other, so /etc/resolv.conf is never edited.
+    """
+    ipv4 = []
+    ipv6 = []
+    for server in dns_servers:
+        address = ipaddress.ip_address(server)
+        (ipv4 if address.version == 4 else ipv6).append(address.compressed)
+    if not ipv4 and not ipv6:
+        raise DnsRedirectError("The tunnel DNS server list is empty")
+    lines = [
+        "table inet " + NFT_DNS_TABLE + " {",
+        "  chain output_nat {",
+        "    type nat hook output priority -100; policy accept;",
+        "    ip daddr 127.0.0.0/8 return",
+        "    ip6 daddr ::1 return",
+    ]
+    if ipv4:
+        lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
+        lines.append("    meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to " + ipv4[0])
+    if ipv6 and tunnel_ipv6:
+        lines.append("    ip6 daddr { " + ", ".join(ipv6) + " } return")
+        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to " + ipv6[0])
+    lines.append("  }")
+    lines.extend([
+        "  chain output_filter {",
+        "    type filter hook output priority 0; policy accept;",
+        "    ip6 daddr ::1 return",
+    ])
+    if not ipv4:
+        lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject")
+    if not (ipv6 and tunnel_ipv6):
+        # Without a tunnel IPv6 resolver an IPv6 query would leave through the physical link.
+        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject")
+    lines.append("  }")
+    lines.append("}")
+    return "\n".join(lines) + "\n"
+
+
+def run_nft(arguments, input_text=None, stage="The DNS redirect could not be applied"):
+    command = "nft " + " ".join(arguments)
+    try:
+        result = subprocess.run(
+            [NFT_PATH, *arguments],
+            input=None if input_text is None else input_text.encode("utf-8"),
+            stdin=subprocess.DEVNULL if input_text is None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except FileNotFoundError:
+        raise MissingHelperDependency("nft is unavailable") from None
+    except subprocess.TimeoutExpired:
+        raise DnsRedirectError(f"{stage}: {command} timed out after {IP_TIMEOUT_SECONDS}s") from None
+    except OSError as failure:
+        raise DnsRedirectError(f"{stage}: could not execute {command} (errno {failure.errno})") from None
+    return result
+
+
+def nft_failure_detail(result):
+    text = result.stderr[:MAX_PROC_OUTPUT_BYTES].decode("utf-8", "replace")
+    return " ".join(text.split())[:160] or "no diagnostic output"
+
+
+def nft_dns_redirect_present():
+    if not os.path.lexists(NFT_PATH):
+        return False
+    result = run_nft(["list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    return result.returncode == 0
+
+
+def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False):
+    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6)
+    # Declaring then deleting the table first makes the replacement one atomic transaction.
+    script = "table inet " + NFT_DNS_TABLE + "\ndelete table inet " + NFT_DNS_TABLE + "\n" + ruleset
+    result = run_nft(["-f", "-"], input_text=script)
+    if result.returncode != 0:
+        raise DnsRedirectError(
+            f"The DNS redirect could not be applied: nft exited with status {result.returncode} "
+            f"({nft_failure_detail(result)})"
+        )
+    if not nft_dns_redirect_present():
+        raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
+
+
+def remove_nft_dns_redirect():
+    if not os.path.lexists(NFT_PATH):
+        return
+    result = run_nft(["delete", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be removed")
+    if result.returncode == 0:
+        return
+    detail = nft_failure_detail(result)
+    if "No such file or directory" in detail or "does not exist" in detail:
+        return
+    raise DnsRedirectError(
+        f"The DNS redirect could not be removed: nft exited with status {result.returncode} ({detail})"
+    )
+
+
 def revert_warp_dns(interface_name):
-    run_resolvectl(["revert", interface_name])
+    remove_nft_dns_redirect()
+    if warp_dns_backend() == "resolved":
+        run_resolvectl(["revert", interface_name])
+
+
+def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
+    try:
+        with open(proc_path, "r", encoding="ascii", errors="replace") as stream:
+            entries = stream.read(1 << 20).splitlines()
+    except OSError:
+        return False
+    for entry in entries:
+        fields = entry.split()
+        # Link-local (scope 0x20) addresses cannot carry DNS through the tunnel.
+        if len(fields) == 6 and fields[5] == interface_name and fields[3] != "20":
+            return True
+    return False
 
 
 def apply_warp_dns(interface_name, dns_servers):
+    if warp_dns_backend() != "resolved":
+        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
+        return
     run_resolvectl(["dns", interface_name, *dns_servers])
     run_resolvectl(["domain", interface_name, "~."])
     run_resolvectl(["default-route", interface_name, "yes"])
@@ -4465,6 +4654,9 @@ def cleanup_warp_state(state):
     if state["dnsApplied"]:
         if os.path.exists("/sys/class/net/" + state["interfaceName"]):
             revert_warp_dns(state["interfaceName"])
+        else:
+            # The nftables redirect outlives the interface after a crash; drop it explicitly.
+            remove_nft_dns_redirect()
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
@@ -4516,8 +4708,8 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
                 interface_name,
             ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             close_fds=True,
             pass_fds=(tun_descriptor, uapi_listener.fileno()),
             env=environment,
@@ -4527,6 +4719,7 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
         )
     except (OSError, subprocess.SubprocessError):
         raise HelperError("The pinned AmneziaWG runtime could not be started") from None
+    attach_engine_log(process, "amneziawg")
     start_ticks = proc_start_ticks(process.pid)
     if start_ticks is None:
         terminate_started_process(process)
@@ -4536,17 +4729,19 @@ def start_warp_process(uid, gid, interface_name, tun_descriptor, uapi_listener):
 
 def configure_awg(interface_name, runtime_profile, process):
     deadline = time.monotonic() + AWG_STARTUP_TIMEOUT_SECONDS
+    last_error = ""
     while time.monotonic() < deadline:
         if STOP_REQUESTED:
             raise HelperError("AmneziaWG startup was interrupted")
         if process.poll() is not None:
-            raise HelperError("The AmneziaWG process exited during startup")
+            detail = engine_log_detail(process)
+            raise HelperError("The AmneziaWG process exited during startup" + (": " + detail if detail else ""))
         try:
             result = subprocess.run(
                 [AWG_PATH, "setconf", interface_name, "/dev/stdin"],
                 input=runtime_profile.encode("utf-8"),
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
+                stderr=subprocess.PIPE,
                 timeout=IP_TIMEOUT_SECONDS,
                 check=False,
                 close_fds=True,
@@ -4557,8 +4752,10 @@ def configure_awg(interface_name, runtime_profile, process):
             result = None
         if result is not None and result.returncode == 0:
             return
+        if result is not None and isinstance(getattr(result, "stderr", None), bytes):
+            last_error = " ".join(result.stderr[:512].decode("utf-8", "replace").split())[:160]
         time.sleep(0.1)
-    raise HelperError("The AmneziaWG UAPI did not become ready")
+    raise HelperError("The AmneziaWG UAPI did not become ready" + (": awg setconf: " + last_error if last_error else ""))
 
 
 def has_warp_peer_handshake(interface_name):
@@ -5273,14 +5470,15 @@ def create_bydpi_lease(lease_id, uid, gid, request):
                 *request["arguments"],
             ],
             stdin=subprocess.DEVNULL,
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
             close_fds=True,
             env=SAFE_ENVIRONMENT,
             shell=False,
             start_new_session=True,
             cwd="/",
         )
+        attach_engine_log(process, "byedpi")
         start_ticks = proc_start_ticks(process.pid)
         if start_ticks is None:
             raise HelperError("The ByeDPI process could not be tracked")
@@ -6126,7 +6324,29 @@ SINGBOX_LOOPBACK_SOCKS_HOSTS = {"127.0.0.1", "::1"}
 SINGBOX_MAX_OUTBOUNDS = 16
 SINGBOX_MAX_ROUTE_RULES = 1024
 SINGBOX_MAX_MATCH_VALUES = 512
-SINGBOX_MATCH_FIELDS = {"process_name", "process_path", "domain", "domain_suffix", "ip_cidr"}
+SINGBOX_MATCH_FIELDS = {
+    "process_name",
+    "process_path",
+    "domain",
+    "domain_suffix",
+    "domain_keyword",
+    "domain_regex",
+    "ip_cidr",
+    "ip_is_private",
+    "port",
+    "port_range",
+    "network",
+    "protocol",
+    "user_id",
+}
+SINGBOX_INTEGER_MATCH_FIELDS = {"port": 65535, "user_id": 4294967295}
+SINGBOX_SNIFF_PROTOCOLS = {"http", "tls", "quic", "stun", "dns", "bittorrent", "dtls", "ssh", "rdp", "ntp"}
+SINGBOX_DNS_MATCH_FIELDS = {"domain", "domain_suffix", "domain_keyword", "domain_regex", "rule_set"}
+SINGBOX_BUNDLED_RULE_SET_DIRECTORY = "/usr/lib/ozero/rulesets"
+SINGBOX_USER_RULE_SET_SUFFIX = "/ozero/rulesets"
+SINGBOX_RULE_SET_FILE_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._!@-]{0,126}\.srs")
+SINGBOX_MAX_RULE_SETS = 128
+SINGBOX_MAX_RULE_SET_BYTES = 32 * 1024 * 1024
 SINGBOX_BRIDGE_ENGINE_MODES = {"warp", "fptn-tun", "urnetwork-tun"}
 
 
@@ -6143,6 +6363,23 @@ def require_singbox_tag(value):
 
 
 def validate_singbox_match_values(field, values):
+    if field == "ip_is_private":
+        if values is not True:
+            raise HelperError("sing-box policy private-network rule is invalid")
+        return
+    if field in SINGBOX_INTEGER_MATCH_FIELDS:
+        if (
+            not isinstance(values, list)
+            or not values
+            or len(values) > SINGBOX_MAX_MATCH_VALUES
+            or any(type(item) is not int or not 0 <= item <= SINGBOX_INTEGER_MATCH_FIELDS[field] for item in values)
+        ):
+            raise HelperError("sing-box policy numeric match list is invalid")
+        return
+    if field == "network" and (not isinstance(values, list) or not set(values) <= {"tcp", "udp"} or not values):
+        raise HelperError("sing-box policy network rule is invalid")
+    if field == "protocol" and (not isinstance(values, list) or not set(values) <= SINGBOX_SNIFF_PROTOCOLS or not values):
+        raise HelperError("sing-box policy protocol rule is invalid")
     if not isinstance(values, list) or not values or len(values) > SINGBOX_MAX_MATCH_VALUES:
         raise HelperError("sing-box policy match list is invalid")
     for item in values:
@@ -6153,6 +6390,132 @@ def validate_singbox_match_values(field, values):
                 ipaddress.ip_network(item, strict=False)
             except ValueError:
                 raise HelperError("sing-box policy IP rule is invalid") from None
+
+
+def validate_singbox_rule_set_path(path):
+    """Rule-sets come from the root-owned package directory or the caller's own Ozero cache.
+
+    Caller-owned files are never opened by sing-box directly: the helper copies them into sealed
+    memfds at start (materialize_singbox_rule_sets), so a network-admin process never reads a
+    caller-writable path.
+    """
+    if (
+        not isinstance(path, str)
+        or len(path) > 4096
+        or not path.startswith("/")
+        or not path.endswith(".srs")
+        or os.path.normpath(path) != path
+        or any(ord(character) < 0x20 or ord(character) == 0x7F for character in path)
+    ):
+        raise HelperError("sing-box rule-set path is invalid")
+    name = os.path.basename(path)
+    if SINGBOX_RULE_SET_FILE_PATTERN.fullmatch(name) is None:
+        raise HelperError("sing-box rule-set file name is invalid")
+    if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+        return
+    if not os.path.dirname(path).endswith(SINGBOX_USER_RULE_SET_SUFFIX):
+        raise HelperError("sing-box rule-set must be packaged or in the Ozero cache")
+
+
+def validate_singbox_rule_sets(rule_sets):
+    if not isinstance(rule_sets, list) or len(rule_sets) > SINGBOX_MAX_RULE_SETS:
+        raise HelperError("sing-box rule-set list is invalid")
+    tags = set()
+    for rule_set in rule_sets:
+        require_exact_keys(rule_set, {"type", "tag", "format", "path"}, "sing-box rule-set is invalid")
+        if rule_set["type"] != "local" or rule_set["format"] != "binary":
+            raise HelperError("sing-box rule-set must be a local binary file")
+        tag = require_singbox_tag(rule_set["tag"])
+        if tag in tags:
+            raise HelperError("sing-box rule-set tag is duplicated")
+        validate_singbox_rule_set_path(rule_set["path"])
+        tags.add(tag)
+    return tags
+
+
+def validate_singbox_rule_set_references(values, rule_set_tags):
+    if (
+        not isinstance(values, list)
+        or not values
+        or len(values) > SINGBOX_MAX_RULE_SETS
+        or any(not isinstance(tag, str) or tag not in rule_set_tags for tag in values)
+    ):
+        raise HelperError("sing-box rule references an unknown rule-set")
+
+
+def validate_singbox_dns_rules(rules, fakeip_tag, direct_dns_tag, rule_set_tags):
+    """Split DNS: domain predicates choose FakeIP or the direct resolver; the last rule is a catch-all."""
+    if not isinstance(rules, list) or not rules or len(rules) > SINGBOX_MAX_ROUTE_RULES:
+        raise HelperError("sing-box policy DNS rules are invalid")
+    for index, rule in enumerate(rules):
+        if not isinstance(rule, dict) or rule.get("action") != "route" or rule.get("server") not in {fakeip_tag, direct_dns_tag}:
+            raise HelperError("sing-box policy DNS rule is invalid")
+        predicates = set(rule) - {"action", "server"}
+        if index == len(rules) - 1:
+            if predicates:
+                raise HelperError("sing-box policy DNS rules must end with a catch-all")
+            continue
+        if not predicates or not predicates <= SINGBOX_DNS_MATCH_FIELDS:
+            raise HelperError("sing-box policy DNS rule is unsupported")
+        for field in predicates:
+            if field == "rule_set":
+                validate_singbox_rule_set_references(rule[field], rule_set_tags)
+            else:
+                validate_singbox_match_values(field, rule[field])
+
+
+def materialize_singbox_rule_sets(config_json, uid):
+    """Copy caller-owned rule-sets into sealed memfds and point the config at /dev/fd/N.
+
+    Returns (config_json, descriptors). Only regular files owned by the caller, at most
+    SINGBOX_MAX_RULE_SET_BYTES and starting with the SRS magic are accepted; packaged files
+    stay on their root-owned path.
+    """
+    config = json.loads(config_json)
+    rule_sets = config.get("route", {}).get("rule_set", [])
+    descriptors = []
+    try:
+        for rule_set in rule_sets:
+            path = rule_set["path"]
+            if os.path.dirname(path) == SINGBOX_BUNDLED_RULE_SET_DIRECTORY:
+                continue
+            try:
+                source = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC)
+            except OSError:
+                raise HelperError("A cached sing-box rule-set could not be opened") from None
+            try:
+                status = os.fstat(source)
+                if not stat.S_ISREG(status.st_mode) or status.st_uid != uid:
+                    raise HelperError("A cached sing-box rule-set is not a file of this user")
+                if status.st_size > SINGBOX_MAX_RULE_SET_BYTES:
+                    raise HelperError("A cached sing-box rule-set exceeds the size limit")
+                data = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1)
+                chunk = data
+                while chunk and len(data) <= SINGBOX_MAX_RULE_SET_BYTES:
+                    chunk = os.read(source, SINGBOX_MAX_RULE_SET_BYTES + 1 - len(data))
+                    data += chunk
+            finally:
+                os.close(source)
+            if len(data) > SINGBOX_MAX_RULE_SET_BYTES or not data.startswith(b"SRS"):
+                raise HelperError("A cached sing-box rule-set is invalid")
+            descriptor = os.memfd_create("ozero-singbox-rule-set", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
+            descriptors.append(descriptor)
+            view = memoryview(data)
+            while view:
+                view = view[os.write(descriptor, view):]
+            fcntl.fcntl(
+                descriptor,
+                fcntl.F_ADD_SEALS,
+                fcntl.F_SEAL_SEAL | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_GROW | fcntl.F_SEAL_WRITE,
+            )
+            os.lseek(descriptor, 0, os.SEEK_SET)
+            os.set_inheritable(descriptor, True)
+            rule_set["path"] = "/dev/fd/" + str(descriptor)
+    except BaseException:
+        for descriptor in descriptors:
+            os.close(descriptor)
+        raise
+    return json.dumps(config, separators=(",", ":"), sort_keys=True), descriptors
 
 
 def validate_singbox_policy_config(config):
@@ -6192,6 +6555,7 @@ def validate_singbox_policy_config(config):
     if not isinstance(outbounds, list) or not outbounds or len(outbounds) > SINGBOX_MAX_OUTBOUNDS:
         raise HelperError("sing-box policy outbounds are invalid")
     outbound_types = {}
+    outbound_domain_resolvers = {}
     bridge_interface = None
     for outbound in outbounds:
         if not isinstance(outbound, dict):
@@ -6220,7 +6584,8 @@ def validate_singbox_policy_config(config):
             ):
                 raise HelperError("sing-box Bridge outbound must use the reserved interface table and rules")
         elif kind in {"direct", "block"}:
-            require_exact_keys(outbound, {"type", "tag"}, "sing-box policy outbound is invalid")
+            keys = {"type", "tag", "domain_resolver"} if kind == "direct" and "domain_resolver" in outbound else {"type", "tag"}
+            require_exact_keys(outbound, keys, "sing-box policy outbound is invalid")
             if kind in outbound_types.values():
                 raise HelperError("sing-box policy outbound is duplicated")
         else:
@@ -6229,12 +6594,35 @@ def validate_singbox_policy_config(config):
         if tag in outbound_types:
             raise HelperError("sing-box policy outbound tag is duplicated")
         outbound_types[tag] = kind
+        if "domain_resolver" in outbound:
+            outbound_domain_resolvers[tag] = outbound["domain_resolver"]
 
-    dns = require_exact_keys(config["dns"], {"servers", "rules", "final"}, "sing-box policy DNS is invalid")
+    dns_keys = {"servers", "rules", "final"}
+    if isinstance(config["dns"], dict) and "reverse_mapping" in config["dns"]:
+        dns_keys = dns_keys | {"reverse_mapping"}
+    dns = require_exact_keys(config["dns"], dns_keys, "sing-box policy DNS is invalid")
     servers = dns["servers"]
-    if not isinstance(servers, list) or len(servers) != 2:
+    if not isinstance(servers, list) or len(servers) not in {2, 3}:
         raise HelperError("sing-box policy DNS servers are invalid")
-    fakeip, real_dns = servers
+    fakeip, real_dns = servers[:2]
+    direct_dns_tag = None
+    if len(servers) == 3:
+        # Resolver for DIRECT traffic: plain UDP over physical egress, a fixed public server, no detour/bind.
+        direct_dns = require_exact_keys(
+            servers[2], {"type", "tag", "server", "server_port"}, "sing-box direct DNS is invalid"
+        )
+        if (
+            direct_dns["type"] != "udp"
+            or direct_dns["server"] not in SINGBOX_REAL_DNS_SERVERS
+            or type(direct_dns["server_port"]) is not int
+            or direct_dns["server_port"] != 53
+        ):
+            raise HelperError("sing-box direct DNS is invalid")
+        direct_dns_tag = require_singbox_tag(direct_dns["tag"])
+        if "reverse_mapping" in dns and dns["reverse_mapping"] is not True:
+            raise HelperError("sing-box policy DNS reverse mapping is invalid")
+    elif "reverse_mapping" in dns:
+        raise HelperError("sing-box policy DNS reverse mapping is invalid")
     require_exact_keys(fakeip, {"type", "tag", "inet4_range", "inet6_range"}, "sing-box FakeIP DNS is invalid")
     if (
         fakeip["type"] != "fakeip"
@@ -6265,14 +6653,26 @@ def validate_singbox_policy_config(config):
     real_dns_tag = require_singbox_tag(real_dns["tag"])
     if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
         raise HelperError("sing-box policy DNS default is invalid")
-    if dns["rules"] != [{"action": "route", "server": fakeip_tag}]:
-        raise HelperError("sing-box policy DNS rules are invalid")
+    if direct_dns_tag is None:
+        if dns["rules"] != [{"action": "route", "server": fakeip_tag}]:
+            raise HelperError("sing-box policy DNS rules are invalid")
+    elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
+        raise HelperError("sing-box policy DNS tags are duplicated")
+    for name, outbound in outbound_domain_resolvers.items():
+        if direct_dns_tag is None or outbound != direct_dns_tag:
+            raise HelperError("sing-box direct outbound resolver is invalid")
 
     route = config["route"]
     if not isinstance(route, dict) or not set(route).issubset(
-        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules"}
+        {"find_process", "auto_detect_interface", "default_domain_resolver", "final", "rules", "rule_set"}
     ) or not {"final", "rules", "default_domain_resolver"}.issubset(route):
         raise HelperError("sing-box policy route is invalid")
+    # The generator omits route.rule_set when no group uses a list; an empty list is not generated.
+    if "rule_set" in route and route["rule_set"] == []:
+        raise HelperError("sing-box rule-set list is invalid")
+    rule_set_tags = validate_singbox_rule_sets(route.get("rule_set", []))
+    if direct_dns_tag is not None:
+        validate_singbox_dns_rules(dns["rules"], fakeip_tag, direct_dns_tag, rule_set_tags)
     if route.get("find_process", False) not in {True, False} or route.get("auto_detect_interface", True) is not True:
         raise HelperError("sing-box policy route options are invalid")
     if route["default_domain_resolver"] != real_dns_tag or route["final"] not in outbound_types:
@@ -6290,7 +6690,7 @@ def validate_singbox_policy_config(config):
             continue
         if rule == {"action": "resolve", "server": real_dns_tag}:
             continue
-        if action != "route" or not set(rule).issubset({"action", "outbound", "preferred_by"} | SINGBOX_MATCH_FIELDS):
+        if action != "route" or not set(rule).issubset({"action", "outbound", "preferred_by", "rule_set"} | SINGBOX_MATCH_FIELDS):
             raise HelperError("sing-box policy route rule is unsupported")
         outbound = rule.get("outbound")
         if outbound not in outbound_types:
@@ -6299,6 +6699,8 @@ def validate_singbox_policy_config(config):
             raise HelperError("sing-box policy preferred_by is invalid")
         for field in SINGBOX_MATCH_FIELDS & set(rule):
             validate_singbox_match_values(field, rule[field])
+        if "rule_set" in rule:
+            validate_singbox_rule_set_references(rule["rule_set"], rule_set_tags)
     return bridge_interface
 
 
@@ -6439,6 +6841,50 @@ class SessionBrokerLease:
             self._cleanup()
             self._stopped = True
             return True
+
+
+HELPER_FAILURE_CLASSES = (
+    (re.compile(r"^Another Ozero tunnel session is already active$"), "SESSION_ACTIVE"),
+    (re.compile(r"^The network helper session is at capacity$"), "SESSION_ACTIVE"),
+    (re.compile(
+        r"^(The requested (WARP interface|AmneziaWG UAPI socket) already exists"
+        r"|A (route|WARP) lease with this ID already exists"
+        r"|The sing-box TUN interface is already in use"
+        r"|This system cannot safely stop a stale tunnel process"
+        r"|The tunnel process could not be safely stopped"
+        r"|The tunnel process did not stop)"
+    ), "STALE_SESSION"),
+    (re.compile(
+        r"^(A required system (component|directory) is (unavailable|not trusted)"
+        r"|The installed helper path is invalid"
+        r"|The (pinned|packaged) .* (unavailable|not trusted|does not match|invalid|unsupported)"
+        r"|The pinned HEV runtime checksum does not match)"
+    ), "INSTALLATION_INVALID"),
+    (re.compile(r"^The WARP peer did not complete a handshake"), "WARP_HANDSHAKE_TIMEOUT"),
+    (re.compile(
+        r"(could not be started|exited (during startup|before)|could not be tracked"
+        r"|did not become ready|did not execute|could not be verified)"
+    ), "ENGINE_START_FAILED"),
+    (re.compile(
+        r"(NetworkManager VPN|systemd VPN|systemd WireGuard|WireGuard VPN).*"
+        r"(could not be (disconnected|restored)|still (active|present)|was not restored|changed before handover)"
+    ), "VPN_HANDOVER_FAILED"),
+    (re.compile(r"^(A network operation failed|The route lease state could not be written|WARP route setup was interrupted)"), "ROUTE_SETUP_FAILED"),
+)
+ENGINE_FAILURE_NAMES = (
+    ("AmneziaWG", "warp"), ("WARP", "warp"), ("sing-box", "sing-box"), ("HEV", "hev"), ("ByeDPI", "byedpi"),
+)
+
+
+def classify_helper_failure(message):
+    """Map an internal helper failure to a stable code; the raw text goes only to the diagnostic log."""
+    for pattern, code in HELPER_FAILURE_CLASSES:
+        if pattern.search(message):
+            if code == "ENGINE_START_FAILED":
+                engine = next((name for marker, name in ENGINE_FAILURE_NAMES if marker in message), "tunnel")
+                return code, {"engine": engine}
+            return code, {}
+    return "HELPER_FAILED", {}
 
 
 class _PendingBrokerStart:
@@ -6605,8 +7051,14 @@ class SessionBroker:
             return "DEPENDENCY_MISSING", {"dependency": "network-manager"}
         if message == "resolvectl is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "systemd-resolved"}
+        if message == "nft is unavailable":
+            return "DEPENDENCY_MISSING", {"dependency": "nftables"}
         if message == "iproute2 is unavailable":
             return "DEPENDENCY_MISSING", {"dependency": "iproute2"}
+        if isinstance(root_cause, DnsRedirectError):
+            return "DNS_REDIRECT_FAILED", {}
+        if isinstance(root_cause, HelperError):
+            return classify_helper_failure(str(root_cause))
         return "HELPER_FAILED", {}
 
     @classmethod
@@ -7044,6 +7496,11 @@ class SessionBroker:
     def run(self):
         if self.persistent_recovery:
             recover_orphaned_broker_manifests()
+            try:
+                recover_unowned_lease_state()
+            except HelperError as failure:
+                # The next start reports the leftover lease with a specific code.
+                self._emit_diagnostic("stop", failure)
             with lease_lock():
                 if package_shutdown_in_progress():
                     raise HelperError("The VPN helper is stopped for package maintenance")
@@ -7186,7 +7643,7 @@ def monitor_managed_process(lease_id, uid, process, mode, interface_name=None):
     return monitor
 
 
-def emit_singbox_log_frame(level, message):
+def emit_singbox_log_frame(level, message, component="sing-box"):
     safe_message = SessionBroker._diagnostic_text(message, MAX_DIAGNOSTIC_MESSAGE_CHARS)
     if not safe_message:
         return
@@ -7194,7 +7651,7 @@ def emit_singbox_log_frame(level, message):
         "event": "engine_log",
         "version": 1,
         "level": level,
-        "component": "sing-box",
+        "component": component,
         "message": safe_message,
     }
     encoded = json.dumps(frame, separators=(",", ":"), ensure_ascii=True) + "\n"
@@ -7209,8 +7666,10 @@ def emit_singbox_log_frame(level, message):
 
 
 class BoundedSingboxLog:
-    def __init__(self, process):
-        self._stream = process.stderr
+    def __init__(self, process, component="sing-box", stream=None, default_level=None):
+        self._stream = process.stderr if stream is None else stream
+        self._component = component
+        self._default_level = default_level
         self._lock = threading.Lock()
         self._tail = bytearray()
         self._window_started = time.monotonic()
@@ -7236,9 +7695,18 @@ class BoundedSingboxLog:
                         line = self._stream.readline(MAX_ENGINE_LOG_LINE_BYTES + 1)
                         self._retain(line)
                     continue
-                match = SINGBOX_LOG_LEVEL.match(line.decode("utf-8", "replace").strip())
-                if match is None:
-                    continue
+                text = line.decode("utf-8", "replace").strip()
+                if self._default_level is None:
+                    match = SINGBOX_LOG_LEVEL.match(text)
+                    if match is None:
+                        continue
+                    level = match.group(1).replace("WARNING", "WARN")
+                else:
+                    if not text:
+                        continue
+                    match = ENGINE_LOG_LEVEL.match(text)
+                    level = self._default_level if match is None else match.group(1)
+                    level = {"WARNING": "WARN", "FATAL": "ERROR", "PANIC": "ERROR"}.get(level, level)
                 now = time.monotonic()
                 if now - self._window_started >= 60:
                     self._window_started = now
@@ -7246,7 +7714,10 @@ class BoundedSingboxLog:
                 if self._window_count >= MAX_ENGINE_LOGS_PER_MINUTE:
                     continue
                 self._window_count += 1
-                emit_singbox_log_frame(match.group(1).replace("WARNING", "WARN"), line.decode("utf-8", "replace").strip())
+                if self._component == "sing-box":
+                    emit_singbox_log_frame(level, text)
+                else:
+                    emit_singbox_log_frame(level, text, self._component)
         finally:
             self._stream.close()
 
@@ -7257,12 +7728,33 @@ class BoundedSingboxLog:
         return " ".join(text.split())[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
 
 
+def attach_engine_log(process, component):
+    """Forward a runtime's combined stdout/stderr to the app log as engine_log frames.
+
+    Only real pipes are drained; launch doubles in tests have no OS stream to read.
+    """
+    stream = getattr(process, "stdout", None)
+    if not isinstance(stream, io.IOBase):
+        return None
+    capture = BoundedSingboxLog(process, component=component, stream=stream, default_level="WARN")
+    process._ozero_log_capture = capture
+    return capture
+
+
+def engine_log_detail(process):
+    capture = getattr(process, "_ozero_log_capture", None)
+    if not isinstance(capture, BoundedSingboxLog):
+        return ""
+    return capture.diagnostic()
+
+
 def start_singbox_process(uid, gid, config_json):
     """Run the packaged sing-box as the caller with only CAP_NET_ADMIN.
 
     The validated config reaches sing-box through an inherited sealed memfd, so no
     caller-writable path is read with network-admin rights.
     """
+    config_json, rule_set_descriptors = materialize_singbox_rule_sets(config_json, uid)
     descriptor = os.memfd_create("ozero-singbox-policy", os.MFD_CLOEXEC | os.MFD_ALLOW_SEALING)
     try:
         os.write(descriptor, config_json.encode("utf-8"))
@@ -7296,7 +7788,7 @@ def start_singbox_process(uid, gid, config_json):
                 stdout=subprocess.DEVNULL,
                 stderr=subprocess.PIPE,
                 close_fds=True,
-                pass_fds=(descriptor,),
+                pass_fds=(descriptor, *rule_set_descriptors),
                 env=dict(SAFE_ENVIRONMENT),
                 shell=False,
                 start_new_session=True,
@@ -7307,6 +7799,8 @@ def start_singbox_process(uid, gid, config_json):
             raise HelperError("The packaged sing-box runtime could not be started") from None
     finally:
         os.close(descriptor)
+        for rule_set_descriptor in rule_set_descriptors:
+            os.close(rule_set_descriptor)
     start_ticks = proc_start_ticks(process.pid)
     if start_ticks is None:
         terminate_started_process(process)

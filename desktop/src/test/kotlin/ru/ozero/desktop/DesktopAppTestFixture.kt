@@ -16,6 +16,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.unit.dp
 import java.io.File
 import java.nio.file.Path
+import java.util.Locale
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
@@ -69,6 +70,10 @@ internal class DesktopAppTestFixture(
         UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
     ),
 ) : AutoCloseable {
+    // The root follows the system UI language like Android; the suite asserts the Russian default resources.
+    private val previousDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY).also {
+        Locale.setDefault(Locale.Category.DISPLAY, Locale.forLanguageTag("ru-RU"))
+    }
     val connection = SingboxDesktopConnection()
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
@@ -130,6 +135,7 @@ internal class DesktopAppTestFixture(
     }
 
     override fun close() {
+        Locale.setDefault(Locale.Category.DISPLAY, previousDisplayLocale)
         autoConnectCoordinator.close()
         policyRuntime.stopAndClose()
         connection.stopAndClose()

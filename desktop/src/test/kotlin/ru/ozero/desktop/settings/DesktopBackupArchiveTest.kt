@@ -484,7 +484,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val legacyPreferences = JSONObject()
             .put("autoConnect", false)
-            .put("manualEngineId", DesktopEngineOption.GFVPN.name)
+            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
             .put(
                 "engineAutoPriority",
                 listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN", "TGWSS").joinToString(","),
@@ -503,7 +503,7 @@ class DesktopBackupArchiveTest {
         val restored = DesktopBackupArchive.decrypt(legacyArchive(archiveData.toString(), 5, password), password)
 
         assertNull(restored.preferences.manualEngineId)
-        assertEquals(listOf("WARP", "URNETWORK", "BYEDPI"), restored.preferences.engineAutoPriority)
+        assertEquals(listOf("WARP", "URNETWORK", "BYEDPI", "GFVPN"), restored.preferences.engineAutoPriority)
         assertEquals(DesktopByeDpiSettings(), restored.byeDpiSettings)
     }
 
@@ -512,7 +512,7 @@ class DesktopBackupArchiveTest {
         val password = "correct horse battery staple".toCharArray()
         val preferences = JSONObject()
             .put("autoConnect", true)
-            .put("manualEngineId", DesktopEngineOption.GFVPN.name)
+            .put("manualEngineId", DesktopEngineOption.TGWSS.name)
             .put("engineAutoPriority", listOf("WARP", "GFVPN", "TGWSS").joinToString(","))
             .put("splitTunnelMode", "FUTURE_MODE")
             .put("desktopProxyChainEnabled", true)
@@ -521,7 +521,10 @@ class DesktopBackupArchiveTest {
         val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
 
         assertNull(restored.preferences.manualEngineId)
-        assertEquals(listOf(DesktopEngineOption.WARP.name), restored.preferences.engineAutoPriority)
+        assertEquals(
+            listOf(DesktopEngineOption.WARP.name, DesktopEngineOption.GFVPN.name),
+            restored.preferences.engineAutoPriority,
+        )
         assertEquals(DesktopSplitTunnelMode.ALL, restored.preferences.splitTunnelMode)
         assertTrue(restored.preferences.autoConnect)
         assertTrue(restored.preferences.desktopProxyChainEnabled)
@@ -678,7 +681,8 @@ class DesktopBackupArchiveTest {
         cases.forEachIndexed { index, entry ->
             val document = versionSixDocument(JSONArray().put(first).put(entry))
             val bytes = legacyArchive(document.toString(), 6, password)
-            val failure = assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
+            val failure =
+                assertThrows(java.io.IOException::class.java) { DesktopBackupArchive.decrypt(bytes, password) }
             assertEquals("Backup WARP profile is invalid", failure.message, "case $index")
         }
     }

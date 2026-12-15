@@ -9,6 +9,7 @@ import subprocess
 import types
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -30,6 +31,9 @@ def file_info(mode, uid=0, gid=0, size=0):
 
 
 class HelperRuntimePreflightTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     def test_file_sha256_checks_root_owned_regular_file_and_reads_to_eof(self):
         contents = b"runtime binary"
         digest = hashlib.sha256(contents).hexdigest()

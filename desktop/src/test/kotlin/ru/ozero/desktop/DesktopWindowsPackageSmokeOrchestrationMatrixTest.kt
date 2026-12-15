@@ -28,7 +28,12 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
         val service = "WireGuardTunnel\$ozeroABC123456"
         val scenarios = listOf(
             ObserverRun("complete", listOf(validRoute), emptyList(), null),
-            ObserverRun("wrong route", listOf("198.51.100.1/32|5|0.0.0.0|10|NetMgmt|Alive"), emptyList(), "route snapshot"),
+            ObserverRun(
+                "wrong route",
+                listOf("198.51.100.1/32|5|0.0.0.0|10|NetMgmt|Alive"),
+                emptyList(),
+                "route snapshot",
+            ),
             ObserverRun("missing route", emptyList(), emptyList(), "No active rollback route"),
             ObserverRun("wrong service", listOf(validRoute), listOf("unrelated"), "service snapshot"),
             ObserverRun("residual service", listOf(validRoute), listOf(service), "Tunnel service remained"),
@@ -71,7 +76,9 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
                 }
             }
 
-            val failure = runCatching { DesktopWindowsPackageSmoke.runWith(dependencies, stages::add) }.exceptionOrNull()
+            val failure = runCatching {
+                DesktopWindowsPackageSmoke.runWith(dependencies, stages::add)
+            }.exceptionOrNull()
             val expectedQueries = if (scenario.routes == listOf(validRoute)) 2 else 1
             assertEquals(expectedQueries, nonces.size, scenario.name)
             assertEquals(expectedQueries, stages.count { it.endsWith("-requested") }, scenario.name)

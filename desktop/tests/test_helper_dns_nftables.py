@@ -1,0 +1,310 @@
+import fcntl
+import importlib.machinery
+import importlib.util
+import json
+import os
+import shutil
+import socket
+import struct
+import subprocess
+import threading
+import unittest
+from pathlib import Path
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_dns_nftables", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+def completed(returncode=0, stdout=b"", stderr=b""):
+    return subprocess.CompletedProcess(["nft"], returncode, stdout, stderr)
+
+
+class DnsBackendSelectionTest(unittest.TestCase):
+    def test_resolved_backend_requires_resolvectl_runtime_and_resolv_conf_link(self):
+        cases = [
+            # resolvectl, runtime file, resolv.conf target, nss-resolve, expected
+            (False, True, "/run/systemd/resolve/stub-resolv.conf", True, "nftables"),
+            (True, False, "/run/systemd/resolve/stub-resolv.conf", True, "nftables"),
+            (True, True, "/run/systemd/resolve/stub-resolv.conf", False, "resolved"),
+            (True, True, "/run/systemd/resolve/resolv.conf", False, "resolved"),
+            (True, True, "/etc/resolv.conf", True, "resolved"),
+            (True, True, "/etc/resolv.conf", False, "nftables"),
+        ]
+        for has_resolvectl, runtime, target, nss, expected in cases:
+            with self.subTest(has_resolvectl=has_resolvectl, runtime=runtime, target=target, nss=nss):
+                with (
+                    mock.patch.object(helper.os.path, "lexists", side_effect=lambda path: has_resolvectl if path == helper.RESOLVECTL_PATH else False),
+                    mock.patch.object(helper.os.path, "isfile", return_value=runtime),
+                    mock.patch.object(helper.os.path, "realpath", return_value=target),
+                    mock.patch.object(helper, "uses_nss_resolve", return_value=nss),
+                ):
+                    self.assertEqual(expected, helper.warp_dns_backend())
+
+    def test_installation_requires_the_tool_of_the_selected_backend(self):
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="resolved"),
+            mock.patch.object(helper, "validate_installed_executable") as validate,
+        ):
+            helper.validate_dns_backend_installation()
+        validate.assert_called_once_with(helper.RESOLVECTL_PATH)
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper, "validate_installed_executable") as validate,
+        ):
+            helper.validate_dns_backend_installation()
+        validate.assert_called_once_with(helper.NFT_PATH)
+
+    def test_missing_nft_is_a_typed_dependency_with_its_own_error_code(self):
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper, "validate_installed_executable", side_effect=helper.HelperError("A required system component is unavailable")),
+            mock.patch.object(helper.os.path, "lexists", return_value=False),
+        ):
+            with self.assertRaises(helper.MissingHelperDependency) as raised:
+                helper.validate_dns_backend_installation()
+        self.assertEqual("nft is unavailable", str(raised.exception))
+        message = helper.SessionBroker._safe_failure_message(raised.exception)
+        self.assertEqual(
+            ("DEPENDENCY_MISSING", {"dependency": "nftables"}),
+            helper.SessionBroker._safe_error_payload(message, raised.exception),
+        )
+
+    def test_untrusted_nft_keeps_the_trust_failure(self):
+        failure = helper.HelperError("A required system component is not trusted")
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper, "validate_installed_executable", side_effect=failure),
+            mock.patch.object(helper.os.path, "lexists", return_value=True),
+        ):
+            with self.assertRaises(helper.HelperError) as raised:
+                helper.validate_dns_backend_installation()
+        self.assertIs(failure, raised.exception)
+
+    def test_missing_resolvectl_on_a_resolved_host_stays_a_resolved_dependency(self):
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="resolved"),
+            mock.patch.object(helper, "validate_installed_executable", side_effect=helper.MissingHelperDependency("resolvectl is unavailable")),
+        ):
+            with self.assertRaises(helper.MissingHelperDependency):
+                helper.validate_dns_backend_installation()
+
+
+class NftDnsRulesetTest(unittest.TestCase):
+    def test_ipv4_tunnel_redirects_all_queries_and_rejects_ipv6_leaks(self):
+        ruleset = helper.nft_dns_redirect_ruleset(["1.1.1.1", "1.0.0.1", "2606:4700:4700::1111"], tunnel_ipv6=False)
+        self.assertIn("table inet ozero_dns {", ruleset)
+        self.assertIn("type nat hook output priority -100; policy accept;", ruleset)
+        self.assertIn("ip daddr 127.0.0.0/8 return", ruleset)
+        self.assertIn("ip daddr { 1.1.1.1, 1.0.0.1 } return", ruleset)
+        self.assertIn("meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to 1.1.1.1", ruleset)
+        self.assertNotIn("dnat ip6", ruleset)
+        self.assertIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
+        self.assertTrue(ruleset.endswith("}\n"))
+
+    def test_dual_stack_tunnel_redirects_both_families(self):
+        ruleset = helper.nft_dns_redirect_ruleset(["1.1.1.1", "2606:4700:4700::1111"], tunnel_ipv6=True)
+        self.assertIn("dnat ip6 to 2606:4700:4700::1111", ruleset)
+        self.assertIn("ip6 daddr { 2606:4700:4700::1111 } return", ruleset)
+        self.assertNotIn("reject", ruleset)
+
+    def test_ipv6_only_resolver_rejects_ipv4_queries_instead_of_leaking(self):
+        ruleset = helper.nft_dns_redirect_ruleset(["2606:4700:4700::1111"], tunnel_ipv6=True)
+        self.assertIn("ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
+        self.assertNotIn("dnat ip to", ruleset)
+
+    def test_empty_and_invalid_server_lists_are_refused(self):
+        with self.assertRaises(helper.DnsRedirectError):
+            helper.nft_dns_redirect_ruleset([])
+        with self.assertRaises(ValueError):
+            helper.nft_dns_redirect_ruleset(["not-an-address"])
+
+    def test_interface_ipv6_ignores_link_local_and_other_links(self):
+        import tempfile
+        with tempfile.NamedTemporaryFile("w", delete=False) as stream:
+            stream.write("fe800000000000000000000000000001 05 40 20 80 ozero0\n")
+            stream.write("20010db8000000000000000000000001 06 40 00 80 eth0\n")
+            path = stream.name
+        self.addCleanup(os.unlink, path)
+        self.assertFalse(helper.interface_has_ipv6("ozero0", path))
+        self.assertTrue(helper.interface_has_ipv6("eth0", path))
+        self.assertFalse(helper.interface_has_ipv6("ozero0", path + ".missing"))
+
+
+class NftDnsRedirectLifecycleTest(unittest.TestCase):
+    def test_apply_replaces_the_table_atomically_and_verifies_it(self):
+        with mock.patch.object(helper, "run_nft", side_effect=[completed(), completed()]) as run, mock.patch.object(helper.os.path, "lexists", return_value=True):
+            helper.apply_nft_dns_redirect(["1.1.1.1"])
+        script = run.call_args_list[0].kwargs["input_text"]
+        self.assertTrue(script.startswith("table inet ozero_dns\ndelete table inet ozero_dns\ntable inet ozero_dns {"))
+        self.assertEqual(["list", "table", "inet", "ozero_dns"], run.call_args_list[1].args[0])
+
+    def test_apply_failure_reports_status_and_nft_diagnostic(self):
+        with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Error: Could not process rule: No such file or directory\n  nat chain\n")):
+            with self.assertRaises(helper.DnsRedirectError) as raised:
+                helper.apply_nft_dns_redirect(["1.1.1.1"])
+        self.assertIn("status 1", str(raised.exception))
+        self.assertIn("Could not process rule", str(raised.exception))
+
+    def test_apply_refuses_when_the_table_is_missing_afterwards(self):
+        with mock.patch.object(helper, "run_nft", side_effect=[completed(), completed(1)]), mock.patch.object(helper.os.path, "lexists", return_value=True):
+            with self.assertRaises(helper.DnsRedirectError):
+                helper.apply_nft_dns_redirect(["1.1.1.1"])
+
+    def test_remove_is_idempotent_and_reports_real_failures(self):
+        with mock.patch.object(helper.os.path, "lexists", return_value=False), mock.patch.object(helper, "run_nft") as run:
+            helper.remove_nft_dns_redirect()
+        run.assert_not_called()
+        with mock.patch.object(helper.os.path, "lexists", return_value=True):
+            for stderr in (b"", b"Error: No such file or directory; did you mean table", b"Error: table does not exist"):
+                with mock.patch.object(helper, "run_nft", return_value=completed(0 if not stderr else 1, stderr=stderr)):
+                    helper.remove_nft_dns_redirect()
+            with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Operation not permitted")):
+                with self.assertRaises(helper.DnsRedirectError):
+                    helper.remove_nft_dns_redirect()
+
+    def test_run_nft_maps_process_failures(self):
+        with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()):
+            with self.assertRaises(helper.MissingHelperDependency):
+                helper.run_nft(["list", "tables"])
+        with mock.patch.object(helper.subprocess, "run", side_effect=subprocess.TimeoutExpired("nft", 1)):
+            with self.assertRaisesRegex(helper.DnsRedirectError, "timed out"):
+                helper.run_nft(["list", "tables"])
+        with mock.patch.object(helper.subprocess, "run", side_effect=PermissionError(13, "denied")):
+            with self.assertRaisesRegex(helper.DnsRedirectError, "errno 13"):
+                helper.run_nft(["list", "tables"])
+        with mock.patch.object(helper.subprocess, "run", return_value=completed()) as run:
+            helper.run_nft(["-f", "-"], input_text="x")
+        self.assertEqual(b"x", run.call_args.kwargs["input"])
+        self.assertIsNone(run.call_args.kwargs["stdin"])
+        self.assertEqual([helper.NFT_PATH, "-f", "-"], run.call_args.args[0])
+
+    def test_present_check_without_nft_is_false(self):
+        with mock.patch.object(helper.os.path, "lexists", return_value=False):
+            self.assertFalse(helper.nft_dns_redirect_present())
+
+    def test_apply_and_revert_use_nftables_without_touching_resolvectl(self):
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper, "interface_has_ipv6", return_value=True),
+            mock.patch.object(helper, "apply_nft_dns_redirect") as apply,
+            mock.patch.object(helper, "remove_nft_dns_redirect") as remove,
+            mock.patch.object(helper, "run_resolvectl") as resolvectl,
+        ):
+            helper.apply_warp_dns("ozero0", ["1.1.1.1"])
+            helper.revert_warp_dns("ozero0")
+        apply.assert_called_once_with(["1.1.1.1"], tunnel_ipv6=True)
+        remove.assert_called_once_with()
+        resolvectl.assert_not_called()
+
+    def test_cleanup_after_crash_removes_the_redirect_even_without_the_interface(self):
+        plan = {"interfaceName": "ozero-gone0", "bridgeRouteTables": []}
+        with (
+            mock.patch.object(helper.os.path, "exists", return_value=False),
+            mock.patch.object(helper, "remove_nft_dns_redirect") as remove,
+            mock.patch.object(helper, "revert_warp_dns") as revert,
+        ):
+            helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan)
+        remove.assert_called_once_with()
+        revert.assert_not_called()
+
+
+def _root_netns_available():
+    return (
+        hasattr(os, "geteuid") and os.geteuid() == 0
+        and hasattr(os, "unshare") and os.path.exists(helper.NFT_PATH) and shutil.which("ip") is not None
+    )
+
+
+@unittest.skipUnless(_root_netns_available(), "needs root, os.unshare, nft and ip (run desktop/scripts/run-netns-e2e.sh)")
+class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
+    """Real kernel check: queries to any resolver reach the tunnel resolver, and stop after cleanup."""
+
+    def _in_netns(self, body):
+        read_end, write_end = os.pipe()
+        pid = os.fork()
+        if pid == 0:
+            os.close(read_end)
+            result = {"ok": False}
+            try:
+                os.unshare(os.CLONE_NEWNET)
+                result = body()
+            except BaseException as failure:  # noqa: BLE001 - reported to the parent
+                result = {"ok": False, "error": repr(failure)}
+            finally:
+                os.write(write_end, json.dumps(result).encode())
+                os._exit(0)
+        os.close(write_end)
+        data = b""
+        while chunk := os.read(read_end, 65536):
+            data += chunk
+        os.close(read_end)
+        os.waitpid(pid, 0)
+        return json.loads(data or b"{}")
+
+    def test_lan_resolver_queries_are_redirected_to_the_tunnel_resolver_and_restored(self):
+        def body():
+            def ip(*arguments):
+                subprocess.run(["ip", *arguments], check=True)
+
+            ip("link", "set", "lo", "up")
+            # A TUN link held open by this process stands in for the physical uplink:
+            # anything routed there is silently lost, like a blocked LAN resolver.
+            tun = os.open("/dev/net/tun", os.O_RDWR)
+            fcntl.ioctl(tun, 0x400454CA, struct.pack("16sH", b"ozt0", 0x0001 | 0x1000))
+            ip("address", "add", "10.77.0.2/24", "dev", "ozt0")
+            ip("address", "add", "10.77.0.53/32", "dev", "lo")
+            ip("link", "set", "ozt0", "up")
+            ip("route", "add", "default", "via", "10.77.0.1", "dev", "ozt0")
+            server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+            server.bind(("10.77.0.53", 53))
+            server.settimeout(5)
+
+            def serve():
+                for _ in range(2):
+                    try:
+                        payload, address = server.recvfrom(512)
+                    except OSError:
+                        return
+                    server.sendto(b"tunnel:" + payload, address)
+
+            thread = threading.Thread(target=serve, daemon=True)
+            thread.start()
+
+            def query(label):
+                client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+                client.settimeout(1.5)
+                try:
+                    client.sendto(label, ("192.168.1.1", 53))
+                    payload, source = client.recvfrom(512)
+                    return payload.decode(), source[0]
+                except OSError as failure:
+                    return None, type(failure).__name__
+                finally:
+                    client.close()
+
+            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False)
+            redirected = query(b"one")
+            present = helper.nft_dns_redirect_present()
+            helper.remove_nft_dns_redirect()
+            helper.remove_nft_dns_redirect()
+            removed = not helper.nft_dns_redirect_present()
+            after = query(b"two")
+            server.close()
+            os.close(tun)
+            return {"ok": True, "redirected": list(redirected), "present": present, "removed": removed, "after": list(after)}
+
+        result = self._in_netns(body)
+        self.assertTrue(result.get("ok"), result)
+        self.assertEqual(["tunnel:one", "192.168.1.1"], result["redirected"])
+        self.assertTrue(result["present"])
+        self.assertTrue(result["removed"])
+        self.assertIsNone(result["after"][0], result)
+
+
+if __name__ == "__main__":
+    unittest.main()

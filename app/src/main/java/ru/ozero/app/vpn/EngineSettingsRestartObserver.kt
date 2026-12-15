@@ -125,7 +125,8 @@ class EngineSettingsRestartObserver(
     }
 
     private fun Trigger.keepsAutoCandidate(engine: EngineId): Boolean =
-        snapshot.manualEngine == null && previous.manualEngine == null &&
+        snapshot.manualEngine == null &&
+            previous.manualEngine == null &&
             snapshot.engineAutoPriority == previous.engineAutoPriority &&
             engine in snapshot.engineAutoPriority.orEmpty()
 

@@ -634,7 +634,7 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
-    fun `selecting a primary profile unlocks only other chain entries and busy states freeze changes`() = runComposeUiTest {
+    fun `selecting primary profile unlocks only other chain entries and busy states freeze it`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val profiles = listOf("Alpha", "Beta", "Gamma").map { name ->
             DesktopSubscriptionProfile(name, name, profileJson("${name.lowercase()}.example"))

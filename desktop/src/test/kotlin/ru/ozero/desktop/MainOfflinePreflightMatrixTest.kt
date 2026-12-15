@@ -3,7 +3,6 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithContentDescription
 import java.io.IOException
-import java.lang.reflect.InvocationTargetException
 import java.util.concurrent.CopyOnWriteArrayList
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -62,9 +61,6 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
     fun `a single close failure is preserved whether it belongs to the engine or its runtime`(engineFails: Boolean) {
         val events = mutableListOf<String>()
         val failure = IOException("synthetic close failure")
-        val close = Class.forName("ru.ozero.desktop.MainKt").declaredMethods.single {
-            it.name == "closeOwnedSingboxResources"
-        }.apply { isAccessible = true }
         val closeEngine: () -> Unit = {
             events += "engine"
             if (engineFails) throw failure
@@ -73,10 +69,10 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
             events += "runtime"
             if (!engineFails) throw failure
         }
-        val wrapper = assertThrows(InvocationTargetException::class.java) {
-            close.invoke(null, closeEngine, closeRuntime)
+        val wrapper = assertThrows(IllegalStateException::class.java) {
+            closeOwnedSingboxResources(closeEngine, closeRuntime)
         }
-        assertSame(failure, wrapper.cause?.cause)
+        assertSame(failure, wrapper.cause)
         assertTrue(failure.suppressed.isEmpty())
         assertEquals(listOf("engine", "runtime"), events)
     }
@@ -155,7 +151,8 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
             broker.use {
-                val fixture = DesktopAppTestFixture(home, policy, urNetworkConnection = connection, policyRuntime = runtime)
+                val fixture =
+                    DesktopAppTestFixture(home, policy, urNetworkConnection = connection, policyRuntime = runtime)
                 app(fixture = fixture) {
                     click(onNodeWithContentDescription("Подключить VPN"))
                     awaitState { events.size == 3 && !connection.snapshot().cleanupPending }

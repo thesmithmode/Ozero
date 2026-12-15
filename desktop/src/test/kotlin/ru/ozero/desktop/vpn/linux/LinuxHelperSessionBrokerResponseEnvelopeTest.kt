@@ -142,6 +142,32 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
         }
     }
 
+    @Test
+    fun `engine start failures carry a validated engine name and specific guidance`() {
+        val cases = listOf(
+            Triple("ENGINE_START_FAILED", JSONObject().put("engine", "warp"), "WARP (AmneziaWG)"),
+            Triple("WARP_HANDSHAKE_TIMEOUT", JSONObject(), "рукопожатие"),
+            Triple("ENGINE_START_FAILED", JSONObject().put("engine", "unknown-engine"), "unsupported error code"),
+            Triple(
+                "ENGINE_START_FAILED",
+                JSONObject().put("engine", "warp").put("extra", "x"),
+                "unsupported error code",
+            ),
+        )
+        for ((code, params, expected) in cases) {
+            val process = FakeBrokerProcess(startError = "failed", startErrorCode = code, startErrorParams = params)
+            val client = newClient(process)
+            try {
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
+                }
+                assertTrue(failure.message.orEmpty().contains(expected)) { "$code $params -> ${failure.message}" }
+            } finally {
+                client.close()
+            }
+        }
+    }
+
     private fun newClient(process: FakeBrokerProcess) = LinuxHelperSessionBrokerClient(
         launchBroker = { process },
         expectedUid = { 1000L },

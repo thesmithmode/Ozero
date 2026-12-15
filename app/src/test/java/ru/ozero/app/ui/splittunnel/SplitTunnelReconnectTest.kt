@@ -43,9 +43,12 @@ class SplitTunnelReconnectTest {
         override suspend fun updateData(transform: suspend (Preferences) -> Preferences): Preferences =
             transform(data.value).also { data.value = it }
     }
-    private val settings = SettingsRepositoryImpl(store, object : AutoStartGateway {
-        override fun setAutoStart(enabled: Boolean) = Unit
-    })
+    private val settings = SettingsRepositoryImpl(
+        store,
+        object : AutoStartGateway {
+            override fun setAutoStart(enabled: Boolean) = Unit
+        }
+    )
     private val rows = MutableStateFlow(listOf(AppSplitRule("test.a", false), AppSplitRule("test.b", true)))
     private var failure: Throwable? = null
     private val dao = object : AppSplitRuleDao {
@@ -57,7 +60,9 @@ class SplitTunnelReconnectTest {
         override suspend fun delete(packageName: String) {
             rows.value = rows.value.filterNot { it.packageName == packageName }
         }
-        override suspend fun deleteAll() { rows.value = emptyList() }
+        override suspend fun deleteAll() {
+            rows.value = emptyList()
+        }
     }
     private val apps = object : AppListProvider {
         override val packageChanges = emptyFlow<Unit>()

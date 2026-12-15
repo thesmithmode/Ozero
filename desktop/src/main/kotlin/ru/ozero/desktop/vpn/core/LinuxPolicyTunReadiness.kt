@@ -26,7 +26,7 @@ internal sealed interface LinuxPolicyProbeResult {
 
 internal class LinuxPolicyTunReadiness(
     private val launch: (List<String>) -> Process = ::startLinuxPolicyProbe,
-    private val timeoutMillis: Long = 10_000L,
+    private val timeoutMillis: Long = 20_000L,
 ) {
     suspend fun verify(
         policy: DesktopRoutingPolicy,
@@ -92,7 +92,7 @@ internal class LinuxPolicyTunReadiness(
         LinuxPolicyProbeResult.Unavailable("Не удалось подтвердить доступ в интернет через туннель.")
 
     private companion object {
-        val HOSTS = listOf("ipapi.co", "ifconfig.co")
+        val HOSTS = listOf("ipapi.co", "ifconfig.co", "www.cloudflare.com", "api.ipify.org")
         const val MAX_BYTES = 4096
     }
 }
@@ -105,7 +105,7 @@ private fun startLinuxPolicyProbe(command: List<String>): Process =
         environment()["LC_ALL"] = "C"
     }.start()
 
-private fun DesktopRoutingPolicy.allowsProbe(host: String, engineId: String): Boolean {
+internal fun DesktopRoutingPolicy.allowsProbe(host: String, engineId: String): Boolean {
     if (defaultAction != DesktopRoutingAction.ENGINE || defaultEngineId != null && defaultEngineId != engineId) {
         return false
     }

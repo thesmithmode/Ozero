@@ -100,7 +100,9 @@ class SingboxPolicyTunConfigAdmissionTest {
             mutate(valid) { remove("inbounds") },
             mutate(valid) { put("inbounds", JSONArray()) },
             mutate(valid) { put("inbounds", JSONArray().put("tun")) },
-            mutate(valid) { put("inbounds", JSONArray().put(getJSONArray("inbounds").get(0)).put(getJSONArray("inbounds").get(0))) },
+            mutate(valid) {
+                put("inbounds", JSONArray().put(getJSONArray("inbounds").get(0)).put(getJSONArray("inbounds").get(0)))
+            },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("type", "mixed") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).put("interface_name", "eth0") },
             mutate(valid) { getJSONArray("inbounds").getJSONObject(0).remove("address") },
@@ -172,44 +174,53 @@ class SingboxPolicyTunConfigAdmissionTest {
         val previous = System.getProperty("os.name")
         try {
             for ((action, expectedFinal) in cases) {
-                val policy = DesktopRoutingPolicy(action, emptyList())
                 for (ipv6 in listOf(false, true)) {
-                    fun buildConfig() = SingboxPolicyTunConfig.build(
-                        policy = policy,
-                        activeTarget = target,
-                        ipv6Enabled = ipv6,
-                        dnsServerAddress = "9.9.9.9",
-                    )
-
-                    fun checkConfig(json: String) {
-                        val config = SingboxPolicyTunConfig.parse(json, target, ipv6Enabled = ipv6)
-                        assertEquals(expectedFinal, JSONObject(json).getJSONObject("route").getString("final"))
-                        assertEquals(ipv6, config.ipv6Enabled)
-                        assertEquals("9.9.9.9", config.dnsServerAddress)
-                        assertEquals(
-                            if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
-                            config.upstreamHosts,
-                        )
-                    }
-
-                    System.setProperty("os.name", "Linux")
-                    val linuxJson = buildConfig()
-                    checkConfig(linuxJson)
-                    System.setProperty("os.name", "Windows 11")
-                    if (action == DesktopRoutingAction.DIRECT) {
-                        val rejectedBuild = assertThrows(IllegalArgumentException::class.java) { buildConfig() }
-                        val rejectedParse = assertThrows(IllegalArgumentException::class.java) {
-                            SingboxPolicyTunConfig.parse(linuxJson, target, ipv6Enabled = ipv6)
-                        }
-                        assertTrue(rejectedBuild.message.orEmpty().contains("Direct routing is unavailable on Windows"))
-                        assertEquals(rejectedBuild.message, rejectedParse.message)
-                    } else {
-                        checkConfig(buildConfig())
-                    }
+                    assertPolicyCase(target, action, expectedFinal, ipv6)
                 }
             }
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
+
+    private fun assertPolicyCase(
+        target: DesktopPolicyTunOutboundTarget,
+        action: DesktopRoutingAction,
+        expectedFinal: String,
+        ipv6: Boolean,
+    ) {
+        val policy = DesktopRoutingPolicy(action, emptyList())
+        fun buildConfig() = SingboxPolicyTunConfig.build(
+            policy = policy,
+            activeTarget = target,
+            ipv6Enabled = ipv6,
+            dnsServerAddress = "9.9.9.9",
+        )
+
+        fun checkConfig(json: String) {
+            val config = SingboxPolicyTunConfig.parse(json, target, ipv6Enabled = ipv6)
+            assertEquals(expectedFinal, JSONObject(json).getJSONObject("route").getString("final"))
+            assertEquals(ipv6, config.ipv6Enabled)
+            assertEquals("9.9.9.9", config.dnsServerAddress)
+            assertEquals(
+                if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
+                config.upstreamHosts,
+            )
+        }
+
+        System.setProperty("os.name", "Linux")
+        val linuxJson = buildConfig()
+        checkConfig(linuxJson)
+        System.setProperty("os.name", "Windows 11")
+        if (action == DesktopRoutingAction.DIRECT) {
+            val rejectedBuild = assertThrows(IllegalArgumentException::class.java) { buildConfig() }
+            val rejectedParse = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.parse(linuxJson, target, ipv6Enabled = ipv6)
+            }
+            assertTrue(rejectedBuild.message.orEmpty().contains("Direct routing is unavailable on Windows"))
+            assertEquals(rejectedBuild.message, rejectedParse.message)
+        } else {
+            checkConfig(buildConfig())
         }
     }
 

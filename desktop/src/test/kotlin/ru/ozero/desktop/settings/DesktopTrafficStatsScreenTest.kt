@@ -409,11 +409,13 @@ class DesktopTrafficStatsScreenTest {
 
     @Test
     fun `live counters recover from missing upload and clear stale values on disconnect`() = runComposeUiTest {
-        var snapshot by mutableStateOf(stopped.copy(
-            state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-            receivedBytes = 1L shl 60,
-            sentBytes = null,
-        ))
+        var snapshot by mutableStateOf(
+            stopped.copy(
+                state = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                receivedBytes = 1L shl 60,
+                sentBytes = null,
+            )
+        )
         setContent {
             OzeroDesktopTheme {
                 DesktopTrafficStatsScreen(sessions = emptyList(), liveWarpSnapshot = snapshot, liveEngineId = "wArP")

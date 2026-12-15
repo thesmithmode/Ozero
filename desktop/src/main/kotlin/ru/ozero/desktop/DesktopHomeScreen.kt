@@ -77,6 +77,7 @@ import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLiveTrafficCard
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
@@ -110,6 +111,7 @@ internal fun HomePage(
     val showSwitchEngine = model.controls.showSwitchEngine
     HomeAutoConnect(model.autoConnectAtLaunch, selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
+    val idleUnavailableReason = model.controls.unavailableReason.takeIf { idle && !otherSessionActive }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
         val largeText = LocalDensity.current.fontScale > 1f
@@ -148,7 +150,7 @@ internal fun HomePage(
             }
             HomePowerControl(model, actions, compact, idle)
             HomeConnectionControls(
-                profileError = profileError,
+                profileError = profileError ?: idleUnavailableReason,
                 connectionError = connectionSnapshot.errorMessage,
                 warpSnapshot = warpSnapshot,
                 appMode = appMode,
@@ -284,7 +286,8 @@ private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, co
     if (expert) {
         val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
             !session.connection.snapshot.operationPending &&
-            !session.otherSession.active && !session.otherSession.operationPending &&
+            !session.otherSession.active &&
+            !session.otherSession.operationPending &&
             session.otherSession.state == DesktopVpnController.State.STOPPED &&
             session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
         DesktopLiveTrafficCard(
@@ -361,6 +364,7 @@ internal class DesktopHomePageControls(
     val selectedEngineSupported: Boolean,
     val engineIdsNeedingConfiguration: Set<String>,
     val showSwitchEngine: Boolean,
+    val unavailableReason: String? = null,
 )
 
 internal class DesktopHomePageActions(
@@ -386,7 +390,11 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
-            Text("IP-адрес", style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text3)
+            Text(
+                desktopString("ip_card_title"),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text3,
+            )
             if (info == null) {
                 Text(
                     "IP не определён",
@@ -411,9 +419,13 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
                     )
                 }
             }
-            info?.let { listOfNotNull(it.city, it.country) }?.takeIf { it.isNotEmpty() }?.let { location ->
+            // Android IpCardExitNodeValue: «город, страна» with «Страна неизвестна» when the country is missing.
+            if (info != null) {
                 Text(
-                    location.joinToString(", "),
+                    listOfNotNull(
+                        info.city,
+                        info.country ?: desktopString("ip_card_country_unknown"),
+                    ).joinToString(", "),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text3,
                 )
@@ -441,31 +453,35 @@ private fun DesktopProxyEndpointCard(endpoint: SocksEndpoint, modifier: Modifier
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
             Text(
-                text = "Локальный SOCKS5 запущен",
+                text = desktopString("main_proxy_endpoint_title"),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
                 color = OzeroDesktopPalette.Text,
             )
             Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Text("Тип: SOCKS5", style = MaterialTheme.typography.bodyMedium, color = OzeroDesktopPalette.Text)
                     Text(
-                        "Хост: ${endpoint.host}",
+                        desktopString("main_proxy_endpoint_type"),
                         style = MaterialTheme.typography.bodyMedium,
                         color = OzeroDesktopPalette.Text,
                     )
                     Text(
-                        "Порт: ${endpoint.port}",
+                        // Android's string has the loopback host built in; desktop shows the real bind host.
+                        desktopString("main_proxy_endpoint_host").replace("127.0.0.1", endpoint.host),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = OzeroDesktopPalette.Text,
+                    )
+                    Text(
+                        desktopString("main_proxy_endpoint_port", endpoint.port),
                         style = MaterialTheme.typography.bodyMedium,
                         color = OzeroDesktopPalette.Text,
                     )
                 }
                 TextButton(onClick = { clipboardManager.setText(AnnotatedString(address)) }) {
-                    Text("Копировать адрес")
+                    Text(desktopString("main_proxy_endpoint_copy"))
                 }
             }
             Text(
-                text = "Укажи эти данные в настройках прокси нужного приложения. " +
-                    "Адрес доступен только на этом устройстве, пока Ozero подключён.",
+                text = desktopString("main_proxy_endpoint_hint"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text3,
             )
@@ -515,7 +531,7 @@ private fun HomeDesktopConnectionStatus(
         ) { (title, subtitle) ->
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = title,
+                    text = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
                     textAlign = TextAlign.Center,
                     style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
                     color = OzeroDesktopPalette.Text,
@@ -582,6 +598,8 @@ private fun DesktopPowerDisc(
     onClick: () -> Unit,
     diameter: androidx.compose.ui.unit.Dp,
 ) {
+    val connectLabel = desktopString("a11y_connect_button")
+    val disconnectLabel = desktopString("a11y_disconnect_button")
     val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
     val breathScale by transition.animateFloat(
         initialValue = 1f,
@@ -658,8 +676,8 @@ private fun DesktopPowerDisc(
                     contentDescription = when {
                         willCancel -> "Отменить подключение"
                         localOnly && willDisconnect -> "Остановить ByeDPI"
-                        willDisconnect -> "Отключить VPN"
-                        else -> "Подключить VPN"
+                        willDisconnect -> disconnectLabel
+                        else -> connectLabel
                     }
                     role = Role.Button
                 },
@@ -836,4 +854,14 @@ private fun HomeErrorCard(
             )
         }
     }
+}
+
+/** Home statuses that Android shows with its own main_status_* resources; others are desktop-only. */
+internal fun desktopHomeStatusKey(status: String): String? = when (status) {
+    "Отключено" -> "main_status_disconnected"
+    "Подключение…" -> "main_status_connecting"
+    "Подключено" -> "main_status_connected"
+    "Отключение…" -> "main_status_disconnecting"
+    "Ошибка" -> "main_status_failed"
+    else -> null
 }

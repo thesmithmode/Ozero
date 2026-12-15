@@ -141,7 +141,10 @@ class WindowsWarpBrokerLeaseIntegrationTest {
                     return 0
                 }
                 reply = ByteArrayOutputStream().also {
-                    WindowsNetworkBrokerProtocol.writeFrame(DataOutputStream(it), WindowsNetworkBrokerProtocol.encode(response))
+                    WindowsNetworkBrokerProtocol.writeFrame(
+                        DataOutputStream(it),
+                        WindowsNetworkBrokerProtocol.encode(response),
+                    )
                 }.toByteArray()
                 offset = 0
             }
@@ -201,7 +204,10 @@ class WindowsWarpBrokerLeaseIntegrationTest {
         assertFalse("pipe.close" in events)
         session.close()
         session.close()
-        assertEquals(listOf("warp.stop", "warp.stop", "routes.close", "routes.clear", "warp.clear", "pipe.close"), events.takeLast(6))
+        assertEquals(
+            listOf("warp.stop", "warp.stop", "routes.close", "routes.clear", "warp.clear", "pipe.close"),
+            events.takeLast(6),
+        )
         assertEquals(1, requests.map { it.leaseId }.distinct().size)
         assertEquals(4, requests.map { it.requestId }.distinct().size)
         assertEquals(1, events.count { it == "pipe.open" })
@@ -216,7 +222,10 @@ class WindowsWarpBrokerLeaseIntegrationTest {
             client.startWarpSession("lost response", false, false)
         }
         assertTrue(error.cause is java.io.EOFException)
-        assertEquals(listOf("pipe.close", "warp.stop", "routes.close", "routes.clear", "warp.clear"), events.takeLast(5))
+        assertEquals(
+            listOf("pipe.close", "warp.stop", "routes.close", "routes.clear", "warp.clear"),
+            events.takeLast(5),
+        )
         events.clear()
         stale = true
         client.startWarpSession("retry", false, true).use { client.healthCheck() }
@@ -240,7 +249,15 @@ class WindowsWarpBrokerLeaseIntegrationTest {
         assertFalse(trace.any { it.contains("private") })
         assertFalse("warp.active" in events)
         assertEquals(
-            listOf("handshake.close", "warp.stop", "pipe.close", "warp.stop", "routes.close", "routes.clear", "warp.clear"),
+            listOf(
+                "handshake.close",
+                "warp.stop",
+                "pipe.close",
+                "warp.stop",
+                "routes.close",
+                "routes.clear",
+                "warp.clear",
+            ),
             events.takeLast(7),
         )
         cancelRead = false

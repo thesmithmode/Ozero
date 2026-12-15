@@ -70,7 +70,8 @@ class DesktopSingboxProfileExportTest {
     fun `missing parent and unavailable atomic moves never publish a partial export`() {
         val target = temp.resolve("profile.json")
         val missing = temp.resolve("absent/profile.json")
-        val failure = assertThrows(IOException::class.java) { DesktopSingboxProfileExport().write(missing, PROFILE_JSON) }
+        val failure =
+            assertThrows(IOException::class.java) { DesktopSingboxProfileExport().write(missing, PROFILE_JSON) }
         assertEquals("Profile export directory is not available", failure.message)
         assertTrue(Files.notExists(missing.parent))
 

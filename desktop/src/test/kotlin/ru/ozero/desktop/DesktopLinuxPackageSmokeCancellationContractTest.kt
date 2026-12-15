@@ -36,7 +36,7 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
     @Test
     fun `mismatched and duplicated commands are rejected and the pending process is destroyed`() {
         for (duplicate in listOf(false, true)) {
-            val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+            val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false)
             try {
                 val failure = assertThrows(IllegalStateException::class.java) {
                     DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
@@ -70,7 +70,7 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
 
     @Test
     fun `an unreported process launch times out and releases the pending broker`() {
-        val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+        val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false)
         try {
             val failure = assertThrows(IllegalStateException::class.java) {
                 DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
@@ -94,7 +94,7 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
 
     @Test
     fun `canceling a pending broker does not retry the launch for repeated stops`() {
-        val process = FakeBrokerProcess(sendAuthorized = false, sendReady = false)
+        val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false)
         val launches = AtomicInteger()
         try {
             DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(

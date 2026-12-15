@@ -19,6 +19,7 @@ PREFIX = "Link 15 (ozero-sbox): "
 DNS = "1.1.1.1"
 FAKE = "198.18.0.9"
 HOSTS = ["ipapi.co", "ifconfig.co"]
+ALL_HOSTS = [*HOSTS, "www.cloudflare.com", "api.ipify.org"]
 
 
 def response(payload, status=200):
@@ -194,3 +195,57 @@ class LinuxPolicyProbeTest(unittest.TestCase):
             self.probe("unavailable")
         self.context.wrap_socket.side_effect = ssl.SSLCertVerificationError()
         self.probe("unavailable")
+
+    def test_failed_geo_services_fall_back_to_cloudflare_trace_without_breaking_the_tunnel(self):
+        self.hosts = ALL_HOSTS
+        self.stream.makefile.side_effect = [
+            response({"error": "rate limited"}, status=429),
+            response(b"busy", status=503),
+            response(b"fl=1\nh=www.cloudflare.com\nip=8.8.4.4\nloc=nl\nwarp=off\n"),
+        ]
+        self.assertEqual(self.probe("ok"), {"ip": "8.8.4.4", "country": "", "countryCode": "NL", "city": ""})
+        self.assertIn(
+            b"GET /cdn-cgi/trace HTTP/1.1\r\nHost: www.cloudflare.com\r\n",
+            self.stream.sendall.call_args.args[0],
+        )
+
+    def test_ipify_is_the_last_plain_address_fallback(self):
+        self.hosts = ALL_HOSTS
+        self.stream.makefile.side_effect = [
+            response(b"no", status=429),
+            response(b"no", status=429),
+            response(b"ip=10.0.0.1\nloc=XX\n"),
+            response({"ip": "1.0.0.1"}),
+        ]
+        self.assertEqual(self.probe("ok"), {"ip": "1.0.0.1", "country": "", "countryCode": "", "city": ""})
+        self.assertIn(b"GET /?format=json HTTP/1.1\r\nHost: api.ipify.org\r\n", self.stream.sendall.call_args.args[0])
+
+    def test_one_failed_dns_lookup_among_several_services_is_not_a_dns_failure(self):
+        self.hosts = ALL_HOSTS
+        self.lookup.side_effect = [
+            socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+            socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+            socket.gaierror(socket.EAI_AGAIN, "temporary failure"),
+            [(2, 1, 6, "", (FAKE, 443))],
+        ]
+        self.probe("ok")
+        self.context.wrap_socket.assert_called_once_with(self.raw, server_hostname="api.ipify.org")
+
+    def test_failed_service_lookups_are_inconclusive(self):
+        self.hosts = ALL_HOSTS
+        self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "temporary failure")
+        self.probe("unavailable")
+        self.assertEqual(self.lookup.call_count, len(ALL_HOSTS))
+        self.socket.assert_not_called()
+
+    def test_all_services_unreachable_is_inconclusive_not_a_teardown(self):
+        self.hosts = ALL_HOSTS
+        self.stream.makefile.side_effect = [response(b"no", status=429)] * len(ALL_HOSTS)
+        self.probe("unavailable")
+
+    def test_malformed_trace_is_inconclusive(self):
+        self.hosts = ["www.cloudflare.com"]
+        for body in (b"loc=NL\n", b"\xff\xfe"):
+            self.stream.makefile.side_effect = None
+            self.stream.makefile.return_value = response(body)
+            self.probe("unavailable")

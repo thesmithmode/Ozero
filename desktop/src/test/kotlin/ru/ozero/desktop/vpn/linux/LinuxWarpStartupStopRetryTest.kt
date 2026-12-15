@@ -39,26 +39,38 @@ class LinuxWarpStartupStopRetryTest {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
                 val provider = LinuxWarpSessionProvider()
                 try {
-                    val error = assertThrows(IOException::class.java) {
-                        provider.start("[Interface]\nPrivateKey = test-key\n", plan, listOf("1.1.1.1"))
-                    }
-                    assertEquals("Linux helper returned invalid readiness metadata", error.message)
-                    assertEquals(if (stopFailures == 0) 0 else 1, error.suppressed.size)
-                    assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+                    assertInvalidReadinessRollsBack(provider, process, stopFailures)
                     verify(provider, process)
                 } finally {
-                    requests(process).firstOrNull()?.let { frame ->
-                        val leaseId = frame.getString("leaseId")
-                        runCatching { LinuxHelperSessionBroker.stop(leaseId, 2_000) }
-                            .getOrElse { LinuxHelperSessionBroker.stop(leaseId, 2_000) }
-                    }
+                    stopFirstLease(process)
                 }
             }
         }
     }
 
+    private fun assertInvalidReadinessRollsBack(
+        provider: LinuxWarpSessionProvider,
+        process: FakeBrokerProcess,
+        stopFailures: Int,
+    ) {
+        val error = assertThrows(IOException::class.java) {
+            provider.start("[Interface]\nPrivateKey = test-key\n", plan, listOf("1.1.1.1"))
+        }
+        assertEquals("Linux helper returned invalid readiness metadata", error.message)
+        assertEquals(if (stopFailures == 0) 0 else 1, error.suppressed.size)
+        assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+    }
+
+    private fun stopFirstLease(process: FakeBrokerProcess) {
+        val leaseId = requests(process).firstOrNull()?.getString("leaseId") ?: return
+        runCatching { LinuxHelperSessionBroker.stop(leaseId, 2_000) }
+            .getOrElse { LinuxHelperSessionBroker.stop(leaseId, 2_000) }
+    }
+
     private fun requests(process: FakeBrokerProcess): List<JSONObject> =
-        process.requestBytes.toString(Charsets.UTF_8).lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+        process.requestBytes.toString(
+            Charsets.UTF_8,
+        ).lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
 
     @Test
     fun `broker rejection before lease publication exposes failed rollback for disconnect retry`() {

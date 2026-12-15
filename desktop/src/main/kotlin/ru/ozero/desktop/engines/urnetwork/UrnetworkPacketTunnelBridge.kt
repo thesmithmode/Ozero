@@ -105,18 +105,25 @@ internal class UrnetworkPacketTunnelBridge(
         // Bound time on the native callback thread across the whole batch.
         var retries = MAX_WRITE_RETRIES
         for (packet in UrnetworkPacketBatchCodec.decode(batch)) {
-            while (running.get()) {
-                try {
-                    tunnel.writePacket(packet)
-                    break
-                } catch (error: Exception) {
-                    if (!isBackpressure(error) || retries == 0) throw error
-                    retries--
-                    Thread.sleep(DEFAULT_POLL_INTERVAL_MILLIS)
-                }
-            }
+            retries = writePacketWithRetries(packet, retries)
             if (!running.get()) return
         }
+    }
+
+    /** Writes one packet while sharing the batch-wide backpressure retry budget; returns the budget left. */
+    private fun writePacketWithRetries(packet: ByteArray, retryBudget: Int): Int {
+        var retries = retryBudget
+        while (running.get()) {
+            try {
+                tunnel.writePacket(packet)
+                return retries
+            } catch (error: Exception) {
+                if (!isBackpressure(error) || retries == 0) throw error
+                retries--
+                Thread.sleep(DEFAULT_POLL_INTERVAL_MILLIS)
+            }
+        }
+        return retries
     }
 
     private fun isBackpressure(error: Exception): Boolean = when (error) {
@@ -129,14 +136,7 @@ internal class UrnetworkPacketTunnelBridge(
     private fun sendTunnelPackets(canReadPackets: () -> Boolean) {
         while (running.get()) {
             try {
-                val packet = if (canReadPackets()) tunnel.readPacket() else null
-                if (packet == null) {
-                    TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
-                } else {
-                    if (!running.get()) return
-                    val accepted = sdkPort.send(UrnetworkPacketBatchCodec.encode(listOf(packet)))
-                    check(accepted == 1) { "URnetwork SDK did not accept the tunnel packet" }
-                }
+                if (!forwardNextTunnelPacket(canReadPackets)) return
             } catch (interrupted: InterruptedException) {
                 if (running.get()) fail(interrupted)
                 Thread.currentThread().interrupt()
@@ -146,6 +146,19 @@ internal class UrnetworkPacketTunnelBridge(
                 return
             }
         }
+    }
+
+    /** Forwards at most one tunnel packet to the SDK; returns false when the bridge stopped meanwhile. */
+    private fun forwardNextTunnelPacket(canReadPackets: () -> Boolean): Boolean {
+        val packet = if (canReadPackets()) tunnel.readPacket() else null
+        if (packet == null) {
+            TimeUnit.MILLISECONDS.sleep(pollIntervalMillis)
+            return true
+        }
+        if (!running.get()) return false
+        val accepted = sdkPort.send(UrnetworkPacketBatchCodec.encode(listOf(packet)))
+        check(accepted == 1) { "URnetwork SDK did not accept the tunnel packet" }
+        return true
     }
 
     private fun fail(error: Throwable) {

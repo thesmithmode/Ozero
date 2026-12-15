@@ -36,6 +36,8 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.horizontalChipScroll
 
 internal val desktopDockHeight = with(OzeroDesktopTokens) {
@@ -54,7 +56,9 @@ internal fun DesktopDock(
         DesktopDockRow(
             mode, selectedTab, onSelected,
             compact = compact,
-            shortLabels = mode == DesktopAppMode.EXPERT && labelWidth < 390.dp,
+            // Short Russian labels are a desktop-only fit for narrow windows; other languages keep Android's labels.
+            shortLabels =
+            mode == DesktopAppMode.EXPERT && labelWidth < 390.dp && LocalDesktopLanguageTag.current == "ru",
             available = maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2 -
                 OzeroDesktopTokens.DockHorizontalPadding * 2,
         )
@@ -76,10 +80,9 @@ private fun DesktopDockRow(
     }
     val titles = tabs.map { tab ->
         when {
-            mode == DesktopAppMode.SIMPLE -> requireNotNull(tab.simpleDockTitle)
             shortLabels && tab == DesktopTab.Servers -> tab.screenTitle
             shortLabels && tab == DesktopTab.SplitTunnel -> "Трафик"
-            else -> tab.expertDockTitle
+            else -> desktopString(tab.dockTitleKey(mode))
         }
     }
     val labelStyle = MaterialTheme.typography.labelSmall.copy(

@@ -140,18 +140,23 @@ internal object UrnetworkNativeLibrary {
             ?: throw IOException("The pinned URnetwork SDK runtime is missing from this desktop package")
         stream.use { input ->
             Files.newOutputStream(destination).use { output ->
-                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                var bytes = 0L
-                while (true) {
-                    val count = input.read(buffer)
-                    if (count < 0) break
-                    bytes += count
-                    if (bytes > maxBytes) throw IOException("URnetwork SDK runtime exceeds the size limit")
-                    output.write(buffer, 0, count)
-                }
+                val bytes = copyBounded(input, output, maxBytes)
                 if (bytes == 0L) throw IOException("URnetwork SDK runtime is empty")
             }
         }
+    }
+
+    private fun copyBounded(input: java.io.InputStream, output: java.io.OutputStream, maxBytes: Long): Long {
+        val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+        var bytes = 0L
+        while (true) {
+            val count = input.read(buffer)
+            if (count < 0) break
+            bytes += count
+            if (bytes > maxBytes) throw IOException("URnetwork SDK runtime exceeds the size limit")
+            output.write(buffer, 0, count)
+        }
+        return bytes
     }
 
     private fun createPrivateDirectory(): java.nio.file.Path {

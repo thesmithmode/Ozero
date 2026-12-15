@@ -113,7 +113,7 @@ class DesktopHomeScreenTest {
         val scrollbar = onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).getUnclippedBoundsInRoot()
         val dock = onNodeWithTag("bottom_dock").getUnclippedBoundsInRoot()
         assertTrue(power.bottom - power.top >= 96.dp)
-        assertTrue(power.bottom <= onNodeWithText("IP-адрес").getUnclippedBoundsInRoot().top)
+        assertTrue(power.bottom <= onNodeWithText("Выходной узел").getUnclippedBoundsInRoot().top)
         assertTrue(chart.bottom - chart.top >= 96.dp && chart.bottom <= periods.top)
         for (text in listOf("↓ 1.0 MB", "↑ 2.0 KB")) {
             val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
@@ -140,7 +140,7 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("SINGBOX").assertIsDisplayed()
         onNodeWithText("IP не определён").assertExists()
-        onNodeWithText("IP-адрес").assertExists()
+        onNodeWithText("Выходной узел").assertExists()
     }
 
     @Test
@@ -160,7 +160,7 @@ class DesktopHomeScreenTest {
         }
 
         val power = onNodeWithTag("power_disc").fetchSemanticsNode().boundsInRoot
-        val ipTitle = onNodeWithText("IP-адрес").fetchSemanticsNode().boundsInRoot
+        val ipTitle = onNodeWithText("Выходной узел").fetchSemanticsNode().boundsInRoot
         assertTrue(ipTitle.top >= power.bottom)
         onNodeWithText("203.0.113.8").assertIsDisplayed()
         onNodeWithText("🇺🇸").assertIsDisplayed()
@@ -186,7 +186,7 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("198.51.100.9").assertIsDisplayed()
         onNodeWithText("a1").assertIsDisplayed()
-        onNodeWithText("IP-адрес").assertIsDisplayed()
+        onNodeWithText("Выходной узел").assertIsDisplayed()
         onAllNodesWithText("null").assertCountEquals(0)
     }
 
@@ -758,7 +758,7 @@ class DesktopHomeScreenTest {
         }
 
     @Test
-    fun `auto connect ignores cancelled launch and uses the latest callback when availability changes`() = runComposeUiTest {
+    fun `auto connect ignores cancelled launch and uses latest callback on availability change`() = runComposeUiTest {
         mainClock.autoAdvance = false
         data class Launch(val requested: Boolean, val available: Boolean, val generation: Int)
 
@@ -853,7 +853,11 @@ class DesktopHomeScreenTest {
             val events = mutableListOf<String>()
             setContent {
                 home(
-                    state = if (primary.value) DesktopVpnController.State.VERIFIED else DesktopVpnController.State.STOPPED,
+                    state = if (primary.value) {
+                        DesktopVpnController.State.VERIFIED
+                    } else {
+                        DesktopVpnController.State.STOPPED
+                    },
                     operationPending = pending.value,
                     otherSessionActive = secondary.value,
                     otherSessionOperationPending = otherPending.value,
@@ -1006,7 +1010,11 @@ class DesktopHomeScreenTest {
                                 state = DesktopVpnController.State.STOPPED,
                                 operationPending = false,
                             ),
-                            liveTraffic = DesktopLiveTraffic(hasTrafficSample = true, rxBytes = 1_048_576, txBytes = 2048),
+                            liveTraffic = DesktopLiveTraffic(
+                                hasTrafficSample = true,
+                                rxBytes = 1_048_576,
+                                txBytes = 2048,
+                            ),
                         ),
                         controls = DesktopHomePageControls(
                             appMode = mode,

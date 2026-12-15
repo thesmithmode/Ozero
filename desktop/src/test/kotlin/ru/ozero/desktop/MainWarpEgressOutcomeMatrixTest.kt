@@ -74,7 +74,10 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 setContent {
-                    fixture.Content(policyProbe = probe, warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true))
+                    fixture.Content(
+                        policyProbe = probe,
+                        warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true),
+                    )
                 }
                 settle()
                 scenario(fixture)

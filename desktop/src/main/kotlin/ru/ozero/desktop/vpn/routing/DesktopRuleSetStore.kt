@@ -1,0 +1,251 @@
+package ru.ozero.desktop.vpn.routing
+
+import java.io.IOException
+import java.net.URI
+import java.net.http.HttpClient
+import java.net.http.HttpRequest
+import java.net.http.HttpResponse
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.LinkOption
+import java.nio.file.Path
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import java.time.Duration
+import java.time.Instant
+import org.json.JSONObject
+import ru.ozero.shared.routingui.RemoteRuleSet
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RuleSetCatalog
+import ru.ozero.shared.routingui.RuleSetEntry
+
+/** Downloads one rule-set; the default goes over HTTPS with a bounded body. */
+fun interface RuleSetFetcher {
+    @Throws(IOException::class)
+    fun fetch(url: String, maxBytes: Int): ByteArray
+
+    companion object {
+        val Https = RuleSetFetcher { url, maxBytes ->
+            require(url.startsWith("https://")) { "Rule-sets are downloaded over HTTPS only" }
+            val client = HttpClient.newBuilder()
+                .connectTimeout(Duration.ofSeconds(15))
+                .followRedirects(HttpClient.Redirect.NORMAL)
+                .build()
+            val request = HttpRequest.newBuilder(URI.create(url))
+                .timeout(Duration.ofSeconds(60))
+                .header("User-Agent", "Ozero-Desktop-RuleSets/1")
+                .GET()
+                .build()
+            val response = try {
+                client.send(request, HttpResponse.BodyHandlers.ofInputStream())
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Rule-set download interrupted", interrupted)
+            }
+            response.body().use { body ->
+                if (response.statusCode() !=
+                    200
+                ) {
+                    throw IOException("Rule-set download failed: HTTP ${response.statusCode()}")
+                }
+                body.readNBytes(maxBytes + 1)
+            }
+        }
+    }
+}
+
+/** Result of one refresh, shown on the «Списки правил» screen. */
+data class RuleSetUpdateReport(
+    val updated: List<String>,
+    /** Lists whose download failed or was invalid; the previous version (cached or packaged) stays in use. */
+    val failed: Map<String, String>,
+)
+
+/** One row of the «Списки правил» screen. */
+data class RuleSetStatus(
+    val fileName: String,
+    val title: String,
+    val source: Source,
+    val updatedAt: Instant?,
+    val sizeBytes: Long?,
+    val sha256: String?,
+) {
+    enum class Source { CACHE, PACKAGE, MISSING }
+}
+
+/**
+ * Local rule-set files: packaged lists in [bundledDirectory] (`/usr/lib/ozero/rulesets` on Linux) and a private
+ * cache in the user state directory that is refreshed daily. A refreshed file replaces the cached one only after
+ * it passed the size and `SRS` magic checks; on any failure the previous cached or packaged version stays in use.
+ * The cache directory name ends with `ozero/rulesets`, the only user location the root helper accepts.
+ */
+class DesktopRuleSetStore(
+    val cacheDirectory: Path,
+    private val bundledDirectory: Path? = defaultBundledDirectory(),
+    private val fetcher: RuleSetFetcher = RuleSetFetcher.Https,
+    private val clock: () -> Instant = Instant::now,
+) : RoutingRuleSetFiles {
+    init {
+        require(cacheDirectory.isAbsolute && cacheDirectory.normalize().endsWith(Path.of("ozero", "rulesets"))) {
+            "The rule-set cache must be an absolute ozero/rulesets directory"
+        }
+    }
+
+    private val stateFile = cacheDirectory.resolve(STATE_FILE)
+
+    override fun catalogPath(entry: RuleSetEntry): String? =
+        validFile(cacheDirectory.resolve(entry.cacheFileName))
+            ?: bundledDirectory?.takeIf { entry.bundled }?.let { validFile(it.resolve(entry.fileName)) }
+
+    override fun remotePath(remote: RemoteRuleSet): String? = validFile(cacheDirectory.resolve(remoteFileName(remote)))
+
+    /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
+    @Synchronized
+    fun lastUpdate(): Instant? = readState().optString(LAST_UPDATE).takeIf(String::isNotEmpty)?.let(Instant::parse)
+
+    @Synchronized
+    fun isUpdateDue(): Boolean = lastUpdate()?.let { Duration.between(it, clock()) >= UPDATE_INTERVAL } ?: true
+
+    /** Lists a refresh downloads: every packaged list plus any other list or remote URL used by [config]. */
+    fun wanted(config: RoutingConfig): List<Pair<String, String>> {
+        val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
+        val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { it.cacheFileName to it.url }
+        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map {
+            remoteFileName(it) to
+                it.url
+        }
+        return catalog + remote
+    }
+
+    /** Downloads [wanted] lists; never removes a working file. */
+    @Synchronized
+    fun update(config: RoutingConfig): RuleSetUpdateReport {
+        Files.createDirectories(cacheDirectory)
+        val state = readState()
+        val files = state.optJSONObject(FILES) ?: JSONObject()
+        val updated = mutableListOf<String>()
+        val failed = linkedMapOf<String, String>()
+        wanted(config).forEach { (fileName, url) ->
+            try {
+                val bytes = fetcher.fetch(url, MAX_BYTES)
+                if (bytes.size > MAX_BYTES) throw IOException("список больше ${MAX_BYTES / 1024 / 1024} МБ")
+                if (!isRuleSet(bytes)) throw IOException("файл не является списком правил sing-box")
+                val sha256 = sha256(bytes)
+                val target = cacheDirectory.resolve(fileName)
+                val previous = files.optJSONObject(fileName)
+                if (previous?.optString("sha256") != sha256 || validFile(target) == null) {
+                    writeAtomically(target, bytes)
+                }
+                files.put(
+                    fileName,
+                    JSONObject().put(
+                        "sha256",
+                        sha256,
+                    ).put("size", bytes.size).put("url", url).put("updatedAt", clock().toString()),
+                )
+                updated += fileName
+            } catch (failure: IOException) {
+                failed[fileName] = failure.message ?: failure.javaClass.simpleName
+            } catch (failure: IllegalArgumentException) {
+                failed[fileName] = failure.message ?: failure.javaClass.simpleName
+            }
+        }
+        state.put(FILES, files)
+        if (updated.isNotEmpty()) state.put(LAST_UPDATE, clock().toString())
+        writeAtomically(stateFile, state.toString(2).toByteArray(Charsets.UTF_8))
+        return RuleSetUpdateReport(updated, failed)
+    }
+
+    /** Status rows for every catalog list in use or packaged, and every remote list in [config]. */
+    @Synchronized
+    fun status(config: RoutingConfig): List<RuleSetStatus> {
+        val files = readState().optJSONObject(FILES) ?: JSONObject()
+        val used = config.groups.flatMap { it.sources.ruleSets }.toSet()
+        val catalog = RuleSetCatalog.entries.filter { it.bundled || it.id in used }.map { entry ->
+            status(
+                entry.cacheFileName, entry.title, files,
+                entry.takeIf {
+                    it.bundled
+                }?.let { bundledDirectory?.resolve(it.fileName) }
+            )
+        }
+        val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
+            status(remoteFileName(remote), remote.url, files, null)
+        }
+        return catalog + remote
+    }
+
+    private fun status(fileName: String, title: String, files: JSONObject, packaged: Path?): RuleSetStatus {
+        val cached = validFile(cacheDirectory.resolve(fileName))
+        val meta = files.optJSONObject(fileName)
+        return when {
+            cached != null -> RuleSetStatus(
+                fileName, title, RuleSetStatus.Source.CACHE,
+                meta?.optString("updatedAt")?.takeIf(String::isNotEmpty)?.let(Instant::parse),
+                Files.size(Path.of(cached)),
+                meta?.optString("sha256")?.takeIf(String::isNotEmpty),
+            )
+            packaged != null && validFile(packaged) != null ->
+                RuleSetStatus(fileName, title, RuleSetStatus.Source.PACKAGE, null, Files.size(packaged), null)
+            else -> RuleSetStatus(fileName, title, RuleSetStatus.Source.MISSING, null, null, null)
+        }
+    }
+
+    private fun readState(): JSONObject = try {
+        if (Files.isRegularFile(stateFile, LinkOption.NOFOLLOW_LINKS)) {
+            JSONObject(Files.readString(stateFile))
+        } else {
+            JSONObject()
+        }
+    } catch (_: Exception) {
+        JSONObject()
+    }
+
+    private fun writeAtomically(target: Path, bytes: ByteArray) {
+        val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".tmp")
+        try {
+            Files.write(temporary, bytes)
+            try {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(temporary, target, StandardCopyOption.REPLACE_EXISTING)
+            }
+        } finally {
+            Files.deleteIfExists(temporary)
+        }
+    }
+
+    companion object {
+        const val MAX_BYTES = 32 * 1024 * 1024
+        val UPDATE_INTERVAL: Duration = Duration.ofHours(24)
+        const val LINUX_BUNDLED_DIRECTORY = "/usr/lib/ozero/rulesets"
+        private const val STATE_FILE = "state.json"
+        private const val FILES = "files"
+        private const val LAST_UPDATE = "lastUpdate"
+
+        fun remoteFileName(remote: RemoteRuleSet): String = "remote-${remote.id}.srs"
+
+        fun defaultBundledDirectory(osName: String = System.getProperty("os.name").orEmpty()): Path? =
+            if (osName.startsWith("Linux", ignoreCase = true)) Path.of(LINUX_BUNDLED_DIRECTORY) else null
+
+        fun isRuleSet(bytes: ByteArray): Boolean =
+            bytes.size >= 3 &&
+                bytes[0] == 'S'.code.toByte() &&
+                bytes[1] == 'R'.code.toByte() &&
+                bytes[2] == 'S'.code.toByte()
+
+        private fun validFile(path: Path): String? = try {
+            if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) && Files.size(path) in 3..MAX_BYTES.toLong()) {
+                val header = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS).use { it.readNBytes(3) }
+                if (isRuleSet(header)) path.toAbsolutePath().normalize().toString() else null
+            } else {
+                null
+            }
+        } catch (_: IOException) {
+            null
+        }
+
+        private fun sha256(bytes: ByteArray): String =
+            MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+    }
+}

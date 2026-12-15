@@ -22,11 +22,12 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingPolicyEditorTags
 
 @OptIn(ExperimentalTestApi::class)
@@ -64,15 +65,20 @@ class DesktopAppRoutingPolicyEditorTest {
                 setContent { fixture.Content(splitTunnelScrollState = splitTunnelScroll) }
                 settle()
                 openRoutingSettings()
-                scrollToEnd(splitTunnelScroll)
-                onNodeWithText("Блокировать").performClick()
-                assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
+                val blockOption = onNodeWithText("Блокировать")
+                scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, blockOption)
+                blockOption.performClick()
+                assertEquals(RoutingGroupAction.Block, routingPolicyStore.loadConfig().finalAction)
                 val savedBytes = Files.readAllBytes(policyFile)
 
+                scrollToEnd(splitTunnelScroll)
                 onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
                 onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("{invalid")
+                scrollToEnd(splitTunnelScroll)
                 onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
-                onNodeWithText("Routing policy JSON is invalid").assertIsDisplayed()
+                val importError = onNodeWithText("Routing policy JSON is invalid")
+                scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, importError)
+                importError.assertIsDisplayed()
                 assertArrayEquals(savedBytes, Files.readAllBytes(policyFile))
             }
         }
@@ -87,7 +93,7 @@ class DesktopAppRoutingPolicyEditorTest {
                 scrollToEnd(splitTunnelScroll)
                 val blockAction = onNodeWithText("Блокировать").fetchSemanticsNode()
                 assertTrue(blockAction.config[SemanticsProperties.Selected])
-                assertEquals(DesktopRoutingAction.BLOCK, routingPolicyStore.load().defaultAction)
+                assertEquals(RoutingGroupAction.Block, routingPolicyStore.loadConfig().finalAction)
             }
         }
     }

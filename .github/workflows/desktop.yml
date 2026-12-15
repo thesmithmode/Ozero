@@ -8,6 +8,7 @@ on:
   push:
     branches:
       - PC
+      - PC-grok-bot
     tags:
       - 'deb-build/*'
   pull_request:
@@ -53,6 +54,8 @@ jobs:
           python-version: '3.12.16'
       - name: Install helper coverage tool
         run: python -m pip install coverage==7.6.12
+      - name: Run real-kernel helper E2E tests in isolated network namespaces
+        run: sudo python3 -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
       - name: Check assembled root helper sources
         run: python3 desktop/scripts/assemble-linux-net-helper.py --check
       - name: Run desktop network helper tests with coverage
@@ -1024,6 +1027,7 @@ jobs:
     runs-on: ubuntu-22.04
     if: >-
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+      (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
       (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
     timeout-minutes: 35
     permissions:
@@ -1124,6 +1128,8 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ inputs.desktop-ref || github.sha }}
+          # Full history and tags: desktop-version.py derives the .deb version from desktop-v* tags.
+          fetch-depth: 0
       - uses: ./.github/actions/record-desktop-validation-sha
         with:
           block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
@@ -1194,6 +1200,7 @@ jobs:
         id: upload-linux-deb-candidate
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -1353,6 +1360,7 @@ jobs:
       - name: Verify GitHub HTTPS over installed WARP before and after reconnect
         if: >-
           (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
           (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
         timeout-minutes: 6
         run: |
@@ -1501,6 +1509,7 @@ jobs:
       needs.linux-deb.outputs.candidate_artifact_id != '' &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
       )
     timeout-minutes: 30
@@ -1544,6 +1553,49 @@ jobs:
           path: ${{ runner.temp }}/ozero-linux-deb-replay
           if-no-files-found: warn
           retention-days: 7
+
+  linux-deb-distro-matrix:
+    name: Linux .deb on ${{ matrix.distro }}
+    needs: [linux-deb]
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.linux-deb.result == 'success'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - distro: ubuntu-22.04
+            runner: ubuntu-22.04
+            image: ''
+          - distro: ubuntu-24.04
+            runner: ubuntu-24.04
+            image: ''
+          - distro: debian-12
+            runner: ubuntu-24.04
+            image: debian:12
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+          persist-credentials: false
+      - name: Download the Debian package from this run
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: ozero-linux-deb
+          path: ${{ runner.temp }}/ozero-linux-deb
+      - name: Install, launch, exercise real traffic, upgrade, remove, purge and check leftovers
+        timeout-minutes: 25
+        run: |
+          rm -f "${{ runner.temp }}/ozero-linux-deb/THIRD-PARTY-SOURCE.txt.deb"
+          bash .github/scripts/linux-deb-distro-smoke.sh "${{ runner.temp }}/ozero-linux-deb" "${{ matrix.image }}"
 
   windows-routing-smokes:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
@@ -2163,6 +2215,7 @@ jobs:
       !cancelled() &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
+        (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
         (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC') ||
         (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/PC') ||
         (github.event_name == 'workflow_call' && inputs.desktop-ref != '')
@@ -2181,6 +2234,7 @@ jobs:
       - linux-engine-contract-ci
       - linux-deb
       - linux-deb-replay
+      - linux-deb-distro-matrix
       - windows-routing-smokes
       - windows-functional-smokes
       - windows-tests
@@ -2229,6 +2283,7 @@ jobs:
           LINUX_FUNCTIONAL_RESULT: ${{ needs.linux-functional-smokes.result }}
           ENGINE_CONTRACT_RESULT: ${{ needs.linux-engine-contract-ci.result }}
           DEBIAN_RESULT: ${{ needs.linux-deb.result }}
+          DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
           WINDOWS_ROUTING_RESULT: ${{ needs.windows-routing-smokes.result }}
           WINDOWS_FUNCTIONAL_RESULT: ${{ needs.windows-functional-smokes.result }}
@@ -2255,6 +2310,7 @@ jobs:
             "Linux routing smokes:$LINUX_ROUTING_RESULT" \
             "Linux functional traffic smokes:$LINUX_FUNCTIONAL_RESULT" \
             "Debian package install and lifecycle:$DEBIAN_RESULT" \
+            "Debian package on Ubuntu 22.04/24.04 and Debian 12:$DEBIAN_DISTRO_RESULT" \
             "Windows routing smokes:$WINDOWS_ROUTING_RESULT" \
             "Windows functional traffic smokes:$WINDOWS_FUNCTIONAL_RESULT" \
             "Windows desktop test shards:$WINDOWS_TESTS_RESULT" \

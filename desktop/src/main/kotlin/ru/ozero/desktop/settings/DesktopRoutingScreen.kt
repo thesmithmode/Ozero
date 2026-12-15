@@ -1,0 +1,596 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import java.time.ZoneId
+import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.ozero.desktop.OzeroDesktopPalette
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+import ru.ozero.desktop.vpn.routing.RoutingCheckResult
+import ru.ozero.desktop.vpn.routing.RuleSetStatus
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupActionKind
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+import ru.ozero.shared.routingui.RuleSetCatalog
+
+internal object DesktopRoutingScreenTags {
+    const val SCREEN = "desktop_routing_screen"
+    const val GROUP = "desktop_routing_group_"
+    const val GROUP_SWITCH = "desktop_routing_group_switch_"
+    const val PRIVATE_DIRECT = "desktop_routing_private_direct"
+    const val EDITOR = "desktop_routing_editor"
+    const val CATALOG_SEARCH = "desktop_routing_catalog_search"
+    const val CHECK_INPUT = "desktop_routing_check_input"
+    const val CHECK_RESULT = "desktop_routing_check_result"
+    const val RULE_SETS = "desktop_routing_rule_sets"
+    const val ADD_GROUP = "desktop_routing_add_group"
+    const val CATALOG_ENTRY = "desktop_routing_catalog_"
+    const val FINAL_ACTION = "desktop_routing_final_"
+
+    fun actionKey(action: RoutingGroupAction): String =
+        action.engineId?.let { "engine_$it" } ?: action.kind.name.lowercase()
+}
+
+/** What «Проверить домен/процесс» runs; it may start sing-box, so the screen calls it off the UI thread. */
+internal fun interface DesktopRoutingChecker {
+    fun check(config: RoutingConfig, value: String): RoutingCheckResult
+}
+
+internal fun routingActionLabel(action: RoutingGroupAction): String = when (action.kind) {
+    RoutingGroupActionKind.AUTO -> "Текущий движок"
+    RoutingGroupActionKind.ENGINE -> "Движок ${desktopEngineLabel(action.engineId.orEmpty())}"
+    RoutingGroupActionKind.DIRECT -> "Напрямую"
+    RoutingGroupActionKind.BLOCK -> "Блокировать"
+}
+
+internal fun desktopEngineLabel(id: String): String = when (id) {
+    "singbox" -> "Sing-box"
+    "opera" -> "Opera"
+    "masque" -> "MASQUE"
+    "masterdns" -> "MasterDNS"
+    "warp" -> "WARP"
+    "fptn" -> "FPTN"
+    "urnetwork" -> "URnetwork"
+    "byedpi-singbox" -> "ByeDPI → Sing-box"
+    else -> id
+}
+
+internal fun routingCheckMessage(result: RoutingCheckResult): String {
+    val target = routingActionLabel(result.action)
+    val head =
+        result.group?.let { "Группа «${it.name}» → $target" }
+            ?: "Ни одна группа не совпала → маршрут по умолчанию: $target"
+    val missing = result.missingRuleSets.takeIf { it.isNotEmpty() }
+        ?.let { "\nНе загружены списки: ${it.joinToString(", ")} — нажмите «Обновить»." }
+    return head + missing.orEmpty()
+}
+
+internal fun routingGroupSummary(group: RoutingGroup): String {
+    val s = group.sources
+    val parts = buildList {
+        if (s.ruleSets.isNotEmpty() ||
+            s.remoteRuleSets.isNotEmpty()
+        ) {
+            add("списков: ${s.ruleSets.size + s.remoteRuleSets.size}")
+        }
+        val domains = s.domains.size + s.domainSuffixes.size + s.domainKeywords.size + s.domainRegexes.size
+        if (domains > 0) add("доменов: $domains")
+        if (s.ipCidrs.isNotEmpty()) add("подсетей: ${s.ipCidrs.size}")
+        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) add("портов: ${s.ports.size + s.portRanges.size}")
+        if (s.processNames.isNotEmpty() ||
+            s.processPaths.isNotEmpty()
+        ) {
+            add("процессов: ${s.processNames.size + s.processPaths.size}")
+        }
+        if (s.userIds.isNotEmpty()) add("UID: ${s.userIds.size}")
+        if (s.networks.isNotEmpty() ||
+            s.protocols.isNotEmpty()
+        ) {
+            add("протоколов: ${s.networks.size + s.protocols.size}")
+        }
+    }
+    val sources = parts.joinToString(", ").ifEmpty { "пусто" }
+    return "${routingActionLabel(group.action)} · $sources"
+}
+
+private val ruleSetDateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun DesktopRoutingScreen(
+    state: DesktopRoutingEditorState,
+    availableEngineIds: List<String>,
+    ruleSets: DesktopRuleSetStore,
+    checker: DesktopRoutingChecker,
+    runningProcesses: () -> List<DesktopRunningProcess>,
+    selectedMode: DesktopSplitTunnelMode,
+    onModeChange: (DesktopSplitTunnelMode) -> Unit,
+    onExport: (String) -> Unit,
+    error: String? = null,
+    modifier: Modifier = Modifier,
+    scrollState: ScrollState = rememberScrollState(),
+    zone: ZoneId = ZoneId.systemDefault(),
+) {
+    var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
+    Column(
+        modifier = modifier.fillMaxSize().verticalScroll(
+            scrollState,
+        ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
+        Text(
+            "Маршрутизация",
+            style = MaterialTheme.typography.headlineSmall,
+            modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
+        )
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        SectionCard("Маршрут по умолчанию") {
+            Text(
+                "Трафик, который не попал ни в одну группу.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            ActionChips(
+                state.config.finalAction,
+                availableEngineIds,
+                state.directAllowed,
+                allowBlock = true,
+                tagPrefix = DesktopRoutingScreenTags.FINAL_ACTION,
+            ) {
+                state.setFinal(it)
+            }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Приватные сети напрямую", modifier = Modifier.weight(1f))
+                Switch(
+                    checked = state.config.privateDirect,
+                    enabled = state.directAllowed,
+                    onCheckedChange = { state.setPrivateDirect(it) },
+                    modifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
+                )
+            }
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text("Пресет «Россия»") }
+                TextButton(onClick = { state.applyFullTunnelPreset() }) { Text("Всё через VPN") }
+            }
+        }
+        SectionCard("Группы") {
+            Text(
+                "Группы проверяются сверху вниз, срабатывает первая совпавшая.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            val groups = state.config.groups
+            if (groups.isEmpty()) {
+                Text(
+                    "Групп пока нет: весь трафик идёт по маршруту по умолчанию.",
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+            groups.forEachIndexed { index, group ->
+                GroupRow(
+                    group = group,
+                    first = index == 0,
+                    last = index == groups.lastIndex,
+                    onToggle = { state.setEnabled(group.id, it) },
+                    onMove = { state.move(group.id, it) },
+                    onEdit = { editing = DesktopRoutingGroupDraft(group) },
+                    onRemove = {
+                        state.remove(group.id)
+                        if (editing?.original?.id == group.id) editing = null
+                    },
+                )
+            }
+            Button(
+                onClick = { state.add()?.let { editing = DesktopRoutingGroupDraft(it) } },
+                modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
+            ) { Text("Добавить группу") }
+        }
+        editing?.let { draft ->
+            GroupEditor(
+                draft = draft,
+                availableEngineIds = availableEngineIds,
+                directAllowed = state.directAllowed,
+                runningProcesses = runningProcesses,
+                onDraftChange = { editing = it },
+                onCancel = { editing = null },
+                onSave = {
+                    runCatching { draft.toGroup() }
+                        .onSuccess { group -> if (state.update(group)) editing = null }
+                        .onFailure { state.showMessage(it.message ?: DesktopRoutingEditorState.SAVE_FAILED) }
+                },
+            )
+        }
+        CheckCard(state.config, checker)
+        RuleSetsCard(state.config, ruleSets, zone)
+        ImportExportCard(state, onExport)
+        Text(
+            "Сохранённые изменения правил применятся при следующем подключении.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+    }
+}
+
+@Composable
+private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    var json by remember { mutableStateOf("") }
+    SectionCard("Импорт и экспорт") {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = {
+                expanded = !expanded
+            }, modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT)) {
+                Text("Импортировать")
+            }
+            TextButton(onClick = {
+                onExport(state.exportJson())
+            }, modifier = Modifier.testTag(RoutingPolicyEditorTags.EXPORT)) {
+                Text("Экспортировать")
+            }
+        }
+        if (expanded) {
+            OutlinedTextField(
+                value = json,
+                onValueChange = { json = it },
+                label = { Text("Вставьте JSON правил маршрутизации") },
+                modifier = Modifier.fillMaxWidth().testTag(RoutingPolicyEditorTags.IMPORT_JSON),
+                minLines = 3,
+            )
+            Button(
+                enabled = json.isNotBlank(),
+                onClick = { if (state.importJson(json)) expanded = false },
+                modifier = Modifier.testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
+            ) { Text("Применить импорт") }
+        }
+    }
+}
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
+    ) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            content()
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ActionChips(
+    selected: RoutingGroupAction,
+    engines: List<String>,
+    directAllowed: Boolean,
+    allowBlock: Boolean,
+    tagPrefix: String? = null,
+    onSelect: (RoutingGroupAction) -> Unit,
+) {
+    val choices = buildList {
+        add(RoutingGroupAction.Auto)
+        engines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
+        if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
+        if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
+        if (allowBlock) add(RoutingGroupAction.Block)
+    }
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        choices.forEach { action ->
+            FilterChip(
+                selected = action == selected,
+                onClick = { onSelect(action) },
+                label = { Text(routingActionLabel(action)) },
+                modifier =
+                tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier,
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupRow(
+    group: RoutingGroup,
+    first: Boolean,
+    last: Boolean,
+    onToggle: (Boolean) -> Unit,
+    onMove: (Int) -> Unit,
+    onEdit: () -> Unit,
+    onRemove: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.GROUP + group.id),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Switch(
+            checked = group.enabled,
+            onCheckedChange = onToggle,
+            modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
+        )
+        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+            Text(group.name, fontWeight = FontWeight.Medium)
+            Text(
+                routingGroupSummary(group),
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+        }
+        TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
+        TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
+        TextButton(onClick = onEdit) { Text("Изменить") }
+        TextButton(onClick = onRemove) { Text("Удалить") }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun GroupEditor(
+    draft: DesktopRoutingGroupDraft,
+    availableEngineIds: List<String>,
+    directAllowed: Boolean,
+    runningProcesses: () -> List<DesktopRunningProcess>,
+    onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
+    onCancel: () -> Unit,
+    onSave: () -> Unit,
+) {
+    var catalogQuery by remember { mutableStateOf("") }
+    var processes by remember { mutableStateOf<List<DesktopRunningProcess>?>(null) }
+    var processQuery by remember { mutableStateOf("") }
+    Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Группа", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            OutlinedTextField(
+                value = draft.name,
+                onValueChange = { onDraftChange(draft.copy(name = it)) },
+                label = { Text("Название") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Text("Действие")
+            ActionChips(
+                RoutingGroupAction(draft.actionKind, draft.engineId),
+                availableEngineIds,
+                directAllowed,
+                allowBlock = true,
+            ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
+            Text("DNS для доменов группы")
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf(
+                    RoutingDnsMode.AUTO to "Автоматически",
+                    RoutingDnsMode.DIRECT to "Прямой DNS",
+                    RoutingDnsMode.TUNNEL to "Через VPN",
+                ).forEach { (mode, title) ->
+                    FilterChip(
+                        selected = draft.dnsMode == mode,
+                        onClick = { onDraftChange(draft.copy(dnsMode = mode)) },
+                        label = { Text(title) },
+                    )
+                }
+            }
+            Text("Списки правил")
+            OutlinedTextField(
+                value = catalogQuery,
+                onValueChange = { catalogQuery = it },
+                label = { Text("Поиск по каталогу") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CATALOG_SEARCH),
+            )
+            val matches = RuleSetCatalog.search(catalogQuery)
+            val shown = (
+                matches.filter {
+                    it.id in draft.ruleSets
+                } + matches.filterNot { it.id in draft.ruleSets }
+                ).take(MAX_CATALOG_ROWS)
+            shown.forEach { entry ->
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = entry.id in draft.ruleSets,
+                        onCheckedChange = { onDraftChange(draft.toggleRuleSet(entry.id)) },
+                        modifier = Modifier.testTag(DesktopRoutingScreenTags.CATALOG_ENTRY + entry.id),
+                    )
+                    Text("${entry.title} (${entry.id})", style = MaterialTheme.typography.bodyMedium)
+                }
+            }
+            if (matches.size > shown.size) {
+                Text(
+                    "Ещё ${matches.size - shown.size} — уточните поиск",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+            ListField("Домены (точное совпадение)", draft.domains) { onDraftChange(draft.copy(domains = it)) }
+            ListField("Домены с поддоменами", draft.domainSuffixes) { onDraftChange(draft.copy(domainSuffixes = it)) }
+            ListField("Ключевые слова в домене", draft.domainKeywords) {
+                onDraftChange(draft.copy(domainKeywords = it))
+            }
+            ListField("Регулярные выражения", draft.domainRegexes) { onDraftChange(draft.copy(domainRegexes = it)) }
+            ListField("IP-адреса и подсети", draft.ipCidrs) { onDraftChange(draft.copy(ipCidrs = it)) }
+            ListField("Порты (443 или 1000:2000)", draft.ports) { onDraftChange(draft.copy(ports = it)) }
+            ListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
+            ListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
+            ListField("UID пользователей Linux", draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
+            TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
+                Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
+            }
+            processes?.let { list ->
+                OutlinedTextField(
+                    value = processQuery,
+                    onValueChange = { processQuery = it },
+                    label = { Text("Поиск процесса") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                val filtered = list.filter {
+                    processQuery.isBlank() ||
+                        processQuery.trim().lowercase() in it.path.lowercase()
+                }
+                filtered.take(MAX_PROCESS_ROWS).forEach { process ->
+                    TextButton(onClick = { onDraftChange(draft.withProcess(process)) }) {
+                        Text("${process.name} — ${process.path}")
+                    }
+                }
+                if (filtered.isEmpty()) Text("Процессы не найдены", color = OzeroDesktopPalette.Text2)
+            }
+            Text(
+                "Правила по процессам работают для программ текущего пользователя; службы других пользователей " +
+                    "выбирайте по UID.",
+                style = MaterialTheme.typography.bodySmall,
+                color = OzeroDesktopPalette.Text2,
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = onSave) { Text("Сохранить") }
+                TextButton(onClick = onCancel) { Text("Отмена") }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ListField(label: String, value: String, onChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onChange,
+        label = { Text(label) },
+        minLines = 1,
+        maxLines = 6,
+        modifier = Modifier.fillMaxWidth(),
+    )
+}
+
+@Composable
+private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker) {
+    val scope = rememberCoroutineScope()
+    var input by remember { mutableStateOf("") }
+    var result by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    SectionCard("Проверить домен или процесс") {
+        OutlinedTextField(
+            value = input,
+            onValueChange = { input = it },
+            label = { Text("Домен, имя процесса или путь") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CHECK_INPUT),
+        )
+        Button(
+            enabled = !busy && input.isNotBlank(),
+            onClick = {
+                busy = true
+                val value = input
+                scope.launch {
+                    result = withContext(Dispatchers.IO) {
+                        runCatching { routingCheckMessage(checker.check(config, value)) }
+                            .getOrElse { it.message ?: "Не удалось проверить." }
+                    }
+                    busy = false
+                }
+            },
+        ) { Text("Проверить") }
+        result?.let { Text(it, modifier = Modifier.testTag(DesktopRoutingScreenTags.CHECK_RESULT)) }
+    }
+}
+
+@Composable
+private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone: ZoneId) {
+    val scope = rememberCoroutineScope()
+    var statuses by remember(config) { mutableStateOf(runCatching { store.status(config) }.getOrDefault(emptyList())) }
+    var lastUpdate by remember { mutableStateOf(runCatching { store.lastUpdate() }.getOrNull()) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var busy by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(false) }
+    SectionCard("Списки правил") {
+        Text(
+            lastUpdate?.let { "Обновлены: ${ruleSetDateFormat.format(it.atZone(zone))}" }
+                ?: "Ещё не обновлялись — используются списки из пакета.",
+            modifier = Modifier.testTag(DesktopRoutingScreenTags.RULE_SETS),
+        )
+        Text(ruleSetSummary(statuses), style = MaterialTheme.typography.bodySmall, color = OzeroDesktopPalette.Text2)
+        TextButton(onClick = { expanded = !expanded }) { Text(if (expanded) "Скрыть списки" else "Показать списки") }
+        if (expanded) {
+            statuses.forEach { status ->
+                Text(ruleSetStatusLine(status), style = MaterialTheme.typography.bodySmall)
+            }
+        }
+        Button(
+            enabled = !busy,
+            onClick = {
+                busy = true
+                scope.launch {
+                    val outcome = withContext(Dispatchers.IO) { runCatching { store.update(config) } }
+                    message = outcome.fold(
+                        onSuccess = { report ->
+                            if (report.failed.isEmpty()) {
+                                "Обновлено списков: ${report.updated.size}"
+                            } else {
+                                "Обновлено: ${report.updated.size}, не удалось: ${report.failed.keys.joinToString(", ")}. Используются прежние версии."
+                            }
+                        },
+                        onFailure = { "Не удалось обновить списки: ${it.message ?: "ошибка сети"}" },
+                    )
+                    statuses = runCatching { store.status(config) }.getOrDefault(statuses)
+                    lastUpdate = runCatching { store.lastUpdate() }.getOrNull()
+                    busy = false
+                }
+            },
+        ) { Text(if (busy) "Обновление…" else "Обновить") }
+        message?.let { Text(it) }
+    }
+}
+
+internal fun ruleSetSummary(statuses: List<RuleSetStatus>): String {
+    val counts = statuses.groupingBy { it.source }.eachCount()
+    val cached = counts[RuleSetStatus.Source.CACHE] ?: 0
+    val packaged = counts[RuleSetStatus.Source.PACKAGE] ?: 0
+    val missing = counts[RuleSetStatus.Source.MISSING] ?: 0
+    return "Загружено: $cached, из пакета: $packaged, нет: $missing"
+}
+
+internal fun ruleSetStatusLine(status: RuleSetStatus): String {
+    val source = when (status.source) {
+        RuleSetStatus.Source.CACHE -> "загружен"
+        RuleSetStatus.Source.PACKAGE -> "из пакета"
+        RuleSetStatus.Source.MISSING -> "не загружен"
+    }
+    val size = status.sizeBytes?.let { " · ${(it + 1023) / 1024} КБ" }.orEmpty()
+    return "${status.title}: $source$size"
+}
+
+private const val MAX_CATALOG_ROWS = 12
+private const val MAX_PROCESS_ROWS = 30

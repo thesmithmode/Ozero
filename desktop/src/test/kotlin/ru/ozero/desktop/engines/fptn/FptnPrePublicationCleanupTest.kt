@@ -143,19 +143,7 @@ class FptnPrePublicationCleanupTest {
         try {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
                 FptnDesktopConnection(tunInterfaceExists = interfaceExists, resolveServerIpv4 = { "192.0.2.1" }).use {
-                    it.runnerProcessFactoryForTests = { directory ->
-                        workspace = directory
-                        Files.writeString(directory.resolve("fixture"), "partial")
-                        launch()
-                    }
-                    val token = FptnDesktopToken(1, "user", "password", emptyList())
-                    val server = FptnDesktopServer("test", "example.test", 443, "fingerprint", null)
-                    val result = if (fullTunnel == null) {
-                        it.connectEgressAsync(token, server, "example.test")
-                    } else {
-                        it.connectAsync(token, server, "example.test", bypassLan = fullTunnel)
-                    }.get(5, TimeUnit.SECONDS)
-                    verify(it, result)
+                    verify(it, attempt(it, launch, fullTunnel))
                 }
             }
         } finally {
@@ -165,6 +153,25 @@ class FptnPrePublicationCleanupTest {
                 Files.deleteIfExists(workspace)
             }
         }
+    }
+
+    private fun attempt(
+        connection: FptnDesktopConnection,
+        launch: () -> Process,
+        fullTunnel: Boolean?,
+    ): FptnDesktopConnection.StartAttemptResult {
+        connection.runnerProcessFactoryForTests = { directory ->
+            workspace = directory
+            Files.writeString(directory.resolve("fixture"), "partial")
+            launch()
+        }
+        val token = FptnDesktopToken(1, "user", "password", emptyList())
+        val server = FptnDesktopServer("test", "example.test", 443, "fingerprint", null)
+        return if (fullTunnel == null) {
+            connection.connectEgressAsync(token, server, "example.test")
+        } else {
+            connection.connectAsync(token, server, "example.test", bypassLan = fullTunnel)
+        }.get(5, TimeUnit.SECONDS)
     }
 
     private class ExitingHost(
@@ -177,9 +184,11 @@ class FptnPrePublicationCleanupTest {
         private val exit = CompletableFuture<Process>()
         private val events = if (errorCode != null) {
             """{"event":"ERROR","code":$errorCode}""".byteInputStream()
-        } else """
+        } else {
+            """
             {"event":"READY","interfaceName":"ozero-fptn","mtu":1420,"addresses":["10.7.0.2/32"],"tunnelRoutes":["0.0.0.0/1","128.0.0.0/1"],"bypassRoutes":["192.0.2.1/32"],"dnsServers":["1.1.1.1","8.8.8.8"]}
-        """.trimIndent().byteInputStream()
+            """.trimIndent().byteInputStream()
+        }
         override fun isAlive() = alive
         override fun getOutputStream() = control
         override fun getInputStream() = events

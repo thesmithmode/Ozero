@@ -157,7 +157,8 @@ class EngineOptionInteractionsComposeTest {
     @Test
     fun masqueBusyLocksTransportAndAutomaticModeUntilTheWriteFinishes() {
         val model = mockk<MasqueSettingsViewModel>(relaxed = true)
-        val state = MutableStateFlow(MasqueSettingsUiState(loaded = true, autoEnabled = false, transport = MasqueTransport.H2))
+        val state =
+            MutableStateFlow(MasqueSettingsUiState(loaded = true, autoEnabled = false, transport = MasqueTransport.H2))
         every { model.state } returns state
         rule.setContent { OzeroTheme { MasqueSettingsScreen(onBack = {}, viewModel = model) } }
         val auto = rule.onNode(isToggleable())
@@ -219,7 +220,8 @@ class EngineOptionInteractionsComposeTest {
         val direct = MutableStateFlow(true)
         val window = MutableStateFlow(UrnetworkWindowType.AUTO)
         val network = MutableStateFlow(UrnetworkProvideNetworkMode.WIFI)
-        every { locations.uiState } returns MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.NotConnected)
+        every { locations.uiState } returns
+            MutableStateFlow<UrnetworkSettingsUiState>(UrnetworkSettingsUiState.NotConnected)
         every { model.insufficientBalance } returns MutableStateFlow(false)
         every { model.fixedIpSize } returns fixed
         every { model.allowDirect } returns direct
@@ -230,7 +232,9 @@ class EngineOptionInteractionsComposeTest {
             OzeroTheme { UrnetworkEngineSettingsScreen({}, {}, model, locations) }
         }
         val fixedSwitch = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_fixed_ip")))
-        val privacy = rule.onNode(isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization")))
+        val privacy = rule.onNode(
+            isToggleable() and hasAnyAncestor(hasTestTag("urnetwork_toggle_enhanced_anonymization"))
+        )
         fixedSwitch.assertIsOff().performClick()
         privacy.assertIsOff().performClick()
         verify(exactly = 1) { model.toggleFixedIpSize(true) }
@@ -276,7 +280,10 @@ class EngineOptionInteractionsComposeTest {
         text(R.string.opera_random).assertDoesNotExist()
         text(R.string.opera_test_servers).performScrollTo().performClick()
         verify(exactly = 1) { model.checkServers("EU") }
-        rule.runOnIdle { servers.value = servers.value.copy(failed = false, servers = listOf(server.copy(latencyMs = 0L))) }
+        rule.runOnIdle {
+            servers.value =
+                servers.value.copy(failed = false, servers = listOf(server.copy(latencyMs = 0L)))
+        }
         text(R.string.opera_servers_load_error).assertDoesNotExist()
         text(R.string.opera_server_ping, 0L).assertExists()
         text(R.string.opera_auto_selection).performScrollTo().performClick()

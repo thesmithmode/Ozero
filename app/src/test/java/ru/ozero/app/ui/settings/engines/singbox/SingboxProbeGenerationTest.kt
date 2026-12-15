@@ -141,7 +141,12 @@ class SingboxProbeGenerationTest {
         vm.onGroupExpand(group.id)
         vm.onPing(group.id)
         advanceUntilIdle()
-        assertEquals(listOf(25L, 22L, 21L, 24L, 26L, 23L), vm.state.value.groupProfiles.getValue(group.id).map { it.id })
+        assertEquals(
+            listOf(25L, 22L, 21L, 24L, 26L, 23L),
+            vm.state.value.groupProfiles.getValue(group.id).map {
+                it.id
+            }
+        )
         vm.onCancel(ping = true)
         advanceUntilIdle()
         assertTrue(vm.state.value.testingProfileIds.isEmpty())

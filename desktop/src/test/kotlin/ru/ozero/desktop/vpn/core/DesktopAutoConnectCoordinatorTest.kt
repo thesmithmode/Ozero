@@ -151,8 +151,7 @@ class DesktopAutoConnectCoordinatorTest {
             assertEquals(emptyList<String>(), attempted)
             assertEquals(
                 DesktopAutoConnectCoordinator.Result.Exhausted(
-                    "Нет настроенного протокола. Настройте WARP, Opera, MASQUE или другой протокол в настройках " +
-                        "либо импортируйте профиль.",
+                    "Нет настроенного протокола. Настройте его в настройках или импортируйте профиль.",
                 ),
                 result,
             )
