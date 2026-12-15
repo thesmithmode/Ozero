@@ -28,7 +28,7 @@ class FptnDesktopConnection(
     private val routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),
     private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
     private val resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
-    private val launchRunnerProcess: (Path) -> Process = ::launchRunnerProcess,
+    private val launchRunnerProcessForTesting: ((Path) -> Process)? = null,
 ) : AutoCloseable {
     enum class RoutingMode { FULL_TUNNEL, EGRESS_ONLY }
 
@@ -328,7 +328,7 @@ class FptnDesktopConnection(
                 }
                 pendingTunLease = tunLease
             }
-            val child = launchRunnerProcess(workspace)
+            val child = launchRunnerProcessForTesting?.invoke(workspace) ?: launchRunnerProcess(workspace)
             process = child
             ru.ozero.desktop.settings.DesktopEngineOutputLogger("FPTN").drain(child.errorStream)
             val request = JSONObject()
