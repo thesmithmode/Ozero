@@ -52,6 +52,7 @@ class HelperStateValidationTest(unittest.TestCase):
         state = self.warp_state(plan)
         validated = self.helper.validate_warp_state(state, self.lease_id)
         self.assertEqual(["1.1.1.1"], validated["dnsServers"])
+        self.assertIsNone(validated["dnsBackend"])
         self.assertEqual([], validated["handoffConnections"])
 
         operations = self.helper.planned_route_operations(self.helper.validate_routes_request(plan, allow_egress_only=True))
@@ -65,6 +66,9 @@ class HelperStateValidationTest(unittest.TestCase):
             handoffConnections=[{"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"}],
         )
         active_result = self.helper.validate_warp_state(active, self.lease_id)
+        self.assertEqual("resolved", self.helper.validate_warp_state(
+            dict(active, dnsBackend="resolved"), self.lease_id
+        )["dnsBackend"])
         self.assertEqual("active", active_result["phase"])
         self.assertEqual("tun0", active_result["handoffConnections"][0]["device"])
 
@@ -230,6 +234,9 @@ class HelperStateValidationTest(unittest.TestCase):
             "applied": [],
         }
         self.assertEqual([], self.helper.validate_route_state(state, self.lease_id)["handoffConnections"])
+        self.assertIsNone(self.helper.validate_route_state(state, self.lease_id)["dnsBackend"])
+        journaled = dict(state, dnsBackend="nftables", applied=expected[:])
+        self.assertEqual("nftables", self.helper.validate_route_state(journaled, self.lease_id)["dnsBackend"])
         active = dict(state, phase="active", applied=expected,
                       handoffConnections=[{"uuid": tunnel_uuid, "type": "vpn", "device": "tun0"}])
         self.assertEqual("tun0", self.helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
