@@ -142,7 +142,15 @@ class FptnPrePublicationCleanupTest {
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
         try {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
-                FptnDesktopConnection(tunInterfaceExists = interfaceExists, resolveServerIpv4 = { "192.0.2.1" }).use {
+                FptnDesktopConnection(
+                    tunInterfaceExists = interfaceExists,
+                    resolveServerIpv4 = { "192.0.2.1" },
+                    launchRunnerProcess = { directory ->
+                        workspace = directory
+                        Files.writeString(directory.resolve("fixture"), "partial")
+                        launch()
+                    },
+                ).use {
                     verify(it, attempt(it, launch, fullTunnel))
                 }
             }
@@ -160,11 +168,6 @@ class FptnPrePublicationCleanupTest {
         launch: () -> Process,
         fullTunnel: Boolean?,
     ): FptnDesktopConnection.StartAttemptResult {
-        connection.runnerProcessFactoryForTests = { directory ->
-            workspace = directory
-            Files.writeString(directory.resolve("fixture"), "partial")
-            launch()
-        }
         val token = FptnDesktopToken(1, "user", "password", emptyList())
         val server = FptnDesktopServer("test", "example.test", 443, "fingerprint", null)
         return if (fullTunnel == null) {
