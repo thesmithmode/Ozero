@@ -116,7 +116,9 @@ fun main(args: Array<String>) {
                 }
                 recordWindowsHealthcheckStage("health-rpc-returned")
             } catch (failure: Throwable) {
-                val failureType = failure.javaClass.name
+                val failureType = failure.javaClass.simpleName
+                    .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
+                    ?: "Unknown"
                 recordWindowsHealthcheckStage(
                     "request=$requestId clientPid=$clientProcessId client:health-check-failed type=$failureType",
                 )
