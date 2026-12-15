@@ -274,6 +274,7 @@ internal class DesktopAppState(
 
     val connectionMonitor = run {
         DesktopConnectionMonitor(
+            singboxState = connection.observedState,
             read = {
                 DesktopEngineSnapshots.read(
                     singbox = connection::snapshot,
