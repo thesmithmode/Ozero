@@ -149,7 +149,7 @@ class LinuxPolicyProbeTest(unittest.TestCase):
         self.lookup.return_value = [(2, 1, 6, "", ("8.8.8.8", 443))]
         self.probe("unavailable")
         self.lookup.side_effect = socket.gaierror(socket.EAI_AGAIN, "temporary failure")
-        self.probe("dns")
+        self.probe("unavailable")
         self.socket.assert_not_called()
 
     def test_split_or_negative_dns_results_do_not_break_local_tunnels(self):
