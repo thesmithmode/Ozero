@@ -25,7 +25,7 @@ class BundledSingboxRuntimeCancellationTest {
     fun `failed startup keeps primary diagnostic after successful cleanup`() {
         val failure = IllegalStateException("synthetic sing-box startup failure")
         val engine = ImmediateFailureEngine(failure)
-        val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
+        val connection = SingboxDesktopConnection(BlockingController()) { engine }
         val profile = SingboxDesktopProfile.parse(
             """
                 {
@@ -58,9 +58,7 @@ class BundledSingboxRuntimeCancellationTest {
             ),
         )
         val engine = StaticSessionEngine()
-        val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
-            engineFactoryOverride = { engine }
-        }
+        val connection = SingboxDesktopConnection(BlockingController(failure)) { engine }
 
         try {
             val result = connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
@@ -95,9 +93,7 @@ class BundledSingboxRuntimeCancellationTest {
             ),
         )
         val engine = StaticSessionEngine()
-        val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
-            engineFactoryOverride = { engine }
-        }
+        val connection = SingboxDesktopConnection(BlockingController(failure)) { engine }
 
         try {
             val result = connection.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
@@ -124,7 +120,7 @@ class BundledSingboxRuntimeCancellationTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val engine = BlockingFailureEngine(entered, release)
-        val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
+        val connection = SingboxDesktopConnection(BlockingController()) { engine }
         val profile = SingboxDesktopProfile.parse(
             """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"127.0.0.1","server_port":1080}]}""",
         )
@@ -253,9 +249,7 @@ class BundledSingboxRuntimeCancellationTest {
                 errorCode = code,
             )
             val failure = IOException("private wrapper", cause)
-            val connection = SingboxDesktopConnection(BlockingController(failure)).apply {
-                engineFactoryOverride = { StaticSessionEngine() }
-            }
+            val connection = SingboxDesktopConnection(BlockingController(failure)) { StaticSessionEngine() }
             connection.use {
                 val result = it.connectWithOutcome(
                     profile(),
@@ -276,9 +270,7 @@ class BundledSingboxRuntimeCancellationTest {
             IllegalArgumentException() to "Профиль sing-box не поддерживается.",
             IllegalArgumentException("Invalid route") to "Invalid route",
         )) {
-            val connection = SingboxDesktopConnection(BlockingController()).apply {
-                engineFactoryOverride = { throw failure }
-            }
+            val connection = SingboxDesktopConnection(BlockingController()) { throw failure }
             connection.use {
                 val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
                 assertEquals(DesktopEngineStartOutcome.Failed(cleanupComplete = true, message = message), result)
@@ -301,7 +293,7 @@ class BundledSingboxRuntimeCancellationTest {
                     if (++closes == 1) throw cleanup
                 }
             }
-            val connection = SingboxDesktopConnection(BlockingController()).apply { engineFactoryOverride = { engine } }
+            val connection = SingboxDesktopConnection(BlockingController()) { engine }
             connection.use {
                 val result = it.connectWithOutcome(
                     profile(),

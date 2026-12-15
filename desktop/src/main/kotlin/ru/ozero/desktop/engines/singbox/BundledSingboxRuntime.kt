@@ -214,6 +214,7 @@ class SingboxDesktopProfile private constructor(
 
 class SingboxDesktopConnection internal constructor(
     private val controller: DesktopProxyRuntimeController,
+    private val engineFactory: ((SingboxDesktopProfile) -> DesktopProxyEngine)? = null,
 ) : AutoCloseable {
     constructor() : this(DesktopVpnControllerAdapter(DesktopVpnController()))
 
@@ -243,9 +244,6 @@ class SingboxDesktopConnection internal constructor(
 
     @Volatile
     private var diagnosticFailure: Throwable? = null
-
-    @Volatile
-    internal var engineFactoryOverride: ((SingboxDesktopProfile) -> DesktopProxyEngine)? = null
 
     @Volatile
     private var cancelConnectRequested = false
@@ -338,7 +336,7 @@ class SingboxDesktopConnection internal constructor(
                         bypassLan = bypassLan,
                     )
                     val activeEngine = (
-                        engineFactoryOverride?.invoke(connectionProfile) ?: run {
+                        engineFactory?.invoke(connectionProfile) ?: run {
                             val bundle = runtime ?: BundledSingboxRuntime.extract().also { runtime = it }
                             bundle.createEngine(connectionProfile)
                         }

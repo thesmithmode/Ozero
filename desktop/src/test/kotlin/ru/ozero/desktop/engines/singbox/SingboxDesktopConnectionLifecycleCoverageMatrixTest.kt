@@ -123,7 +123,7 @@ class SingboxDesktopConnectionLifecycleCoverageMatrixTest {
     }
 
     private fun connection(controller: MatrixController, engine: MatrixEngine) =
-        SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
+        SingboxDesktopConnection(controller) { engine }
 
     private fun profile() = SingboxDesktopProfile.parse(
         """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"198.51.100.7","server_port":1080}]}""",

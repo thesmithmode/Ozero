@@ -73,7 +73,7 @@ class SingboxDesktopConnectionCleanupRetryTest {
     }
 
     private fun connection(controller: FakeController, engine: FakeEngine) =
-        SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
+        SingboxDesktopConnection(controller) { engine }
 
     private fun profile() = SingboxDesktopProfile.parse(
         """
