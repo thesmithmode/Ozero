@@ -63,6 +63,9 @@ class LinuxHelperStructuredFailureContractTest {
             Triple("RESOLVER_UNAVAILABLE", JSONObject(), "systemd-resolved"),
             Triple("RESOLVER_ACCESS_DENIED", JSONObject(), "D-Bus"),
             Triple("TUN_UNAVAILABLE", JSONObject(), "TUN"),
+            Triple("ROUTES_UNAVAILABLE", JSONObject(), "таблицу маршрутов"),
+            Triple("STATE_UNAVAILABLE", JSONObject(), "состояние маршрутизации"),
+            Triple("DNS_SETUP_FAILED", JSONObject(), "DNS через VPN"),
         )
         for ((code, params, expected) in samples) {
             val failure = rejectedStart(code, params)
