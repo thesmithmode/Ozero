@@ -561,6 +561,31 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `onDeleteGroup clears selection and removes only that groups chain profiles`() = runTest {
+        val selected = profile(id = 11L, groupId = 1L, name = "Selected", userOrder = 0)
+        val retained = profile(id = 22L, groupId = 2L, name = "Retained", userOrder = 0)
+        val harness = Harness(
+            initialPreferences = mutablePreferencesOf(
+                SingboxProbeService.SELECTED_PROFILE_KEY to selected.id,
+                SingboxProbeService.BEAN_KEY to selected.beanBlob,
+            ),
+            initialGroups = listOf(group(id = 1L, userOrder = 0), group(id = 2L, userOrder = 1)),
+            initialProfiles = listOf(selected, retained),
+            initialChain = listOf(chainStep(selected.id, 0), chainStep(retained.id, 1)),
+        )
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+
+        harness.viewModel.onDeleteGroup(group(id = 1L, userOrder = 0))
+        advanceUntilIdle()
+
+        assertNull(harness.prefsFlow.value[SingboxProbeService.SELECTED_PROFILE_KEY])
+        assertNull(harness.prefsFlow.value[SingboxProbeService.BEAN_KEY])
+        assertEquals(listOf(retained.id), harness.chainDao.lastReplace())
+        assertEquals(listOf(2L), harness.viewModel.state.value.chainProfileIds)
+    }
+
+    @Test
     fun `onCancel can clear only ping state and keep refresh marker`() = runTest {
         val harness = Harness(initialGroups = listOf(group(id = 1L, userOrder = 0)))
         harness.startStateCollection(backgroundScope)
