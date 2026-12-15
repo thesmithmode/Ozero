@@ -1,0 +1,693 @@
+def validate_route_network_state(
+    interface_name,
+    allow_managed_vpn_handover=False,
+    on_handoff=None,
+):
+    if not os.path.exists("/sys/class/net/" + interface_name):
+        raise HelperError("The tunnel interface is unavailable")
+
+    def report_conflict(table, device, owner):
+        owner_name = safe_tunnel_owner_name(owner)
+        owner_text = " owner " + owner if owner_name else ""
+        handover_manager, handover_connection, handover_process_owner, recognition_status = (
+            recognize_vpn_handover(device, owner)
+        )
+        safe_message = (
+            f"Active VPN route: table {table} device {device}{owner_text}. "
+            "Turn it off in its app or NetworkManager, then retry; "
+            "Ozero left routes unchanged."
+        )
+        if allow_managed_vpn_handover and recognition_status == "dependency_missing":
+            raise MissingHelperDependency("nmcli is unavailable")
+        if allow_managed_vpn_handover and handover_manager == "network-manager":
+            connection_uuid = handover_connection[0]
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff({
+                    "uuid": connection_uuid,
+                    "type": handover_connection[1],
+                    "device": device,
+                })
+                disconnect_network_manager_vpn(connection_uuid, device)
+            except HelperError:
+                raise RouteConflictError(
+                    "The recognized NetworkManager VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "NetworkManager could not disconnect it safely; Ozero left routes unchanged.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-openvpn":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_openvpn_unit(handover_connection, handover_process_owner)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "OpenVPN could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
+        if allow_managed_vpn_handover and handover_manager == "systemd-wg-quick":
+            if on_handoff is None:
+                raise HelperError("A VPN handover requires a recovery journal")
+            try:
+                on_handoff(handover_connection)
+                disconnect_wgquick_unit(handover_connection)
+            except HelperError:
+                raise RouteConflictError(
+                    "The systemd WireGuard VPN could not be handed over",
+                    f"Active VPN route: table {table} device {device}{owner_text}. "
+                    "WireGuard could not be disconnected safely.",
+                    interface_name=device,
+                    owner_name=owner_name,
+                    handover_manager=handover_manager,
+                ) from None
+            return True
+        if allow_managed_vpn_handover:
+            if recognition_status == "ambiguous":
+                message = "More than one active NetworkManager VPN uses this interface; no unique active VPN "
+                message += "can be handed over. "
+            elif recognition_status == "unavailable":
+                message = "The active VPN manager could not be safely inspected. "
+            elif recognition_status == "dependency_missing":
+                message = "NetworkManager cannot be safely inspected because nmcli is unavailable. "
+            else:
+                message = "No unique active NetworkManager VPN or supported systemd VPN owns this tunnel. "
+            safe_message = f"Active VPN route: table {table} device {device}{owner_text}. " + message + \
+                "Ozero left routes and processes unchanged."
+            if recognition_status == "unavailable":
+                raise RouteConflictError(
+                    "The active VPN manager could not be safely inspected",
+                    safe_message,
+                    interface_name=device,
+                    owner_name=owner_name,
+                )
+        raise RouteConflictError(
+            "An active VPN route or DNS policy conflicts with the Ozero tunnel",
+            safe_message,
+            interface_name=device,
+            owner_name=owner_name,
+            handover_manager=handover_manager,
+        )
+
+    for family in FAMILIES:
+        routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", str(ROUTE_TABLE)],
+            allow_missing=True,
+        )
+        if not isinstance(routes, list) or routes:
+            raise HelperError("The Ozero route table is already in use")
+        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        if not isinstance(rules, list):
+            raise HelperError("Network rules could not be inspected")
+        reserved = {BYPASS_PRIORITY, MARK_PRIORITY, TUNNEL_PRIORITY}
+        unresolved_priority = None
+        for rule in rules:
+            if not isinstance(rule, dict):
+                raise HelperError("Network rules could not be inspected")
+            priority = route_rule_priority(rule)
+            if priority is None:
+                raise HelperError("Network rules could not be inspected")
+            if priority in reserved:
+                raise HelperError("An Ozero route rule priority is already in use")
+            if priority < TUNNEL_PRIORITY and not is_standard_local_rule(rule, priority):
+                conflict = describe_conflicting_tunnel(rule, family)
+                if conflict is not None:
+                    table, device, owner = conflict
+                    if report_conflict(table, device, owner):
+                        return validate_route_network_state(interface_name)
+                if inactive_early_lookup(rule, family) or inert_early_control_flow(rule, priority):
+                    continue
+                if unresolved_priority is None:
+                    unresolved_priority = priority
+        if unresolved_priority is not None:
+            raise ResidualRoutingPolicyError(
+                "An earlier routing policy rule can bypass the Ozero tunnel. "
+                f"No active tunnel was identified for IPv{family} priority {unresolved_priority}; "
+                "existing rules were not changed."
+            )
+
+        main_routes = query_ip_json(
+            ["-" + str(family), "route", "show", "table", "main"]
+        )
+        if not isinstance(main_routes, list):
+            raise HelperError("The main route table could not be inspected")
+        conflict = describe_main_route_conflict(main_routes, family, interface_name)
+        if conflict is not None:
+            table, device, owner = conflict
+            if report_conflict(table, device, owner):
+                return validate_route_network_state(interface_name)
+
+        if family == 4:
+            conflict = describe_fakeip_address_conflict(interface_name)
+            if conflict is not None:
+                table, device, owner = conflict
+                if report_conflict(table, device, owner):
+                    return validate_route_network_state(interface_name)
+
+    dns_device = conflicting_resolved_dns_tunnel(interface_name)
+    if dns_device is not None:
+        table, device, owner = dns_device
+        if report_conflict(table, device, owner):
+            return validate_route_network_state(interface_name)
+
+
+def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
+    owner = next(tunnel_fd_owners(interface_name, proc_root), None)
+    return None if owner is None else (owner[1], owner[2])
+
+
+def tunnel_fd_owners(interface_name, proc_root="/proc"):
+    if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface_name):
+        return None
+    try:
+        process_ids = sorted(
+            (entry for entry in os.listdir(proc_root) if entry.isascii() and entry.isdecimal()),
+            key=int,
+        )
+    except OSError:
+        return None
+    if len(process_ids) > 4096:
+        return
+    for process_id in process_ids:
+        process_directory = os.path.join(proc_root, process_id)
+        descriptor_directory = os.path.join(process_directory, "fdinfo")
+        start_ticks = proc_start_ticks(int(process_id), proc_root)
+        if start_ticks is None:
+            continue
+        try:
+            descriptor_ids = os.listdir(descriptor_directory)
+        except OSError:
+            continue
+        for descriptor_id in descriptor_ids[:128]:
+            try:
+                with open(os.path.join(descriptor_directory, descriptor_id), "r", encoding="ascii") as info_file:
+                    if not any(
+                        line.rstrip("\n") in ("iff:" + interface_name, "iff:\t" + interface_name)
+                        for line in info_file.read(2048).splitlines()[:16]
+                    ):
+                        continue
+                with open(os.path.join(process_directory, "comm"), "r", encoding="utf-8") as comm_file:
+                    process_name = comm_file.read(129).strip()
+                with open(os.path.join(process_directory, "status"), "r", encoding="ascii") as status_file:
+                    uid_line = next((line for line in status_file if line.startswith("Uid:")), "")
+                uid_match = re.match(r"Uid:\s+([0-9]+)", uid_line)
+            except (OSError, UnicodeError, StopIteration):
+                continue
+            if (
+                not uid_match
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", process_name)
+                or proc_start_ticks(int(process_id), proc_root) != start_ticks
+            ):
+                continue
+            yield int(process_id), int(uid_match.group(1)), process_name, start_ticks
+            break
+
+
+def describe_conflicting_tunnel(rule, family):
+    table_value = rule.get("table", rule.get("lookup"))
+    if type(table_value) is int:
+        table = str(table_value)
+    elif isinstance(table_value, str) and re.fullmatch(r"[A-Za-z0-9_.-]{1,32}", table_value):
+        table = table_value
+    else:
+        return None
+    try:
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", table], allow_missing=True)
+    except Exception:
+        return None
+    if not isinstance(routes, list):
+        return None
+    for route in routes:
+        conflict = describe_tunnel_route(table, route)
+        if conflict is not None:
+            return conflict
+    return None
+
+
+def bridge_route_table_routes(table_index, family):
+    label = "ipv4" if family == 4 else "ipv6"
+    arguments = ["-j", "-" + str(family), "route", "show", "table", str(table_index)]
+    try:
+        result = subprocess.run(
+            [IP_PATH, *arguments],
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=IP_TIMEOUT_SECONDS,
+            check=False,
+            close_fds=True,
+            env=SAFE_ENVIRONMENT,
+            shell=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 route-table query timed out") from None
+    except OSError:
+        raise HelperError("Bridge route table state could not be inspected: iproute2 could not be executed") from None
+    if len(result.stdout) > MAX_IP_OUTPUT_BYTES or len(result.stderr) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("Bridge route table inspection returned excessive output")
+    expected_missing_table = (
+        f"Error: {label}: FIB table does not exist.\nDump terminated\n".encode("ascii")
+    )
+    if result.returncode == 2 and result.stdout in (b"", b"[]", b"[]\n", b"[") and result.stderr == expected_missing_table:
+        return []
+    if result.returncode != 0:
+        raise HelperError(
+            f"Bridge route table state could not be inspected: iproute2 exited with status {result.returncode}"
+        )
+    try:
+        routes = json.loads(result.stdout.decode("utf-8", "strict"))
+    except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned invalid route JSON") from None
+    if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+        raise HelperError("Bridge route table state could not be inspected: iproute2 returned an unexpected route JSON shape")
+    return routes
+
+
+def validate_bridge_route_tables_available(plan):
+    for table_index in plan["bridgeRouteTables"]:
+        for family in FAMILIES:
+            if bridge_route_table_routes(table_index, family):
+                raise HelperError("An Ozero Bridge route table is already in use")
+            if bridge_route_table_rules(table_index, family):
+                raise HelperError("An Ozero Bridge policy rule is already in use")
+
+
+def bridge_route_table_rules(table_index, family):
+    rules = query_ip_json(["-" + str(family), "rule", "show"])
+    if not isinstance(rules, list) or any(not isinstance(rule, dict) for rule in rules):
+        raise HelperError("Network rules could not be inspected")
+    bridge_index = table_index - BRIDGE_TABLE_INDEX_BASE
+    reserved_priorities = {
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2,
+        BRIDGE_RULE_INDEX_BASE + bridge_index * 2 + 1,
+    }
+    matches = []
+    for rule in rules:
+        priority = rule.get("priority", rule.get("pref"))
+        if isinstance(priority, str) and priority.isdigit():
+            priority = int(priority)
+        target_table = rule.get("table", rule.get("lookup"))
+        if isinstance(target_table, str) and target_table.isdigit():
+            target_table = int(target_table)
+        if (isinstance(priority, int) and priority in reserved_priorities) or target_table == table_index:
+            matches.append(rule)
+    return matches
+
+
+def bridge_rule_delete_arguments(rule, table_index, family):
+    """Return an exact ip-rule delete command for a sing-box Bridge rule.
+
+    sing-box 1.14.6 installs only two rules per address family: an iif lookup
+    into the leased table and a destination lookup in main. Kernel rule JSON
+    has no owner field, so only these complete selector shapes are candidates;
+    every additional selector or action is left untouched and will keep the
+    lease fail-closed.
+    """
+    priority = rule.get("priority", rule.get("pref"))
+    if isinstance(priority, str) and priority.isdigit():
+        priority = int(priority)
+    table = rule.get("table", rule.get("lookup"))
+    if isinstance(table, str) and table.isdigit():
+        table = int(table)
+    elif table == "main":
+        table = 254
+    source = rule.get("src", "all")
+    if source != "all":
+        return None
+
+    index = table_index - BRIDGE_TABLE_INDEX_BASE
+    priorities = (
+        BRIDGE_RULE_INDEX_BASE + index * 2,
+        BRIDGE_RULE_INDEX_BASE + index * 2 + 1,
+    )
+    if priority == priorities[0] and table == table_index:
+        iif_name = rule.get("iif")
+        if not isinstance(iif_name, str) or not iif_name or len(iif_name) > 15:
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "iif"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "iif", iif_name,
+                "lookup", str(table_index)]
+
+    if priority == priorities[1] and table == 254:
+        destination = rule.get("dst")
+        if not isinstance(destination, str):
+            return None
+        try:
+            prefix = ipaddress.ip_network(destination, strict=False)
+        except ValueError:
+            return None
+        if prefix.version != family or prefix.prefixlen not in (32, 128):
+            return None
+        if not set(rule).issubset({"priority", "pref", "src", "table", "lookup", "dst"}):
+            return None
+        return ["-" + str(family), "rule", "del", "priority", str(priority), "to", str(prefix),
+                "lookup", "main"]
+    return None
+
+
+def bridge_route_delete_arguments(route, table_index, family):
+    """Return a narrow delete command for an expected route in the reserved Bridge table.
+
+    The route lease preflights this table as empty and records its ownership before the
+    sing-box process starts. Cleanup accepts only ordinary egress routes on Ozero-owned
+    interfaces, the uniquely named smoke interface, and sing-box's fail-closed blackhole
+    default. Unknown route shapes keep cleanup blocked instead of being flushed blindly.
+    """
+    if not isinstance(route, dict):
+        return None
+    allowed_fields = {
+        "dst", "dev", "gateway", "type", "scope", "metric", "protocol", "flags",
+        "table", "pref", "prefsrc", "src", "uid", "expires",
+    }
+    if not set(route).issubset(allowed_fields):
+        return None
+    route_type = route.get("type", "unicast")
+    destination = route.get("dst", "default")
+    route_table = route.get("table", table_index)
+    if isinstance(route_table, str) and route_table.isdecimal():
+        route_table = int(route_table)
+    if route_table != table_index or not isinstance(destination, str):
+        return None
+
+    arguments = ["-" + str(family), "route", "del"]
+    if route_type == "blackhole":
+        if destination != "default" or route.get("gateway") is not None or route.get("dev") not in (None, "lo"):
+            return None
+        arguments.append("blackhole")
+    elif route_type == "unicast":
+        interface_name = route.get("dev")
+        if not isinstance(interface_name, str) or not (
+            re.fullmatch(r"ozero[A-Za-z0-9_.-]{0,10}", interface_name) or
+            re.fullmatch(r"ozbh[0-9]{4}", interface_name)
+        ):
+            return None
+        gateway = route.get("gateway")
+        if gateway is not None:
+            try:
+                if ipaddress.ip_address(gateway).version != family or destination != "default":
+                    return None
+            except (TypeError, ValueError):
+                return None
+    else:
+        return None
+
+    if destination == "default":
+        network = destination
+    else:
+        try:
+            network = ipaddress.ip_network(destination, strict=False)
+        except (TypeError, ValueError):
+            return None
+        if network.version != family or route_type != "unicast" or route.get("gateway") is not None:
+            return None
+        network = str(network)
+
+    metric = route.get("metric")
+    if metric is not None and (type(metric) is not int or metric < 0):
+        return None
+    arguments.extend([network, "table", str(table_index)])
+    if route_type == "blackhole" and route.get("dev") == "lo":
+        arguments.extend(["dev", "lo"])
+    if route_type == "unicast":
+        if route.get("gateway") is not None:
+            arguments.extend(["via", route["gateway"]])
+        arguments.extend(["dev", route["dev"]])
+    if metric is not None:
+        arguments.extend(["metric", str(metric)])
+    return arguments
+
+
+def cleanup_bridge_route_table(table_index):
+    if type(table_index) is not int or table_index != BRIDGE_TABLE_INDEX_BASE:
+        raise HelperError("The Ozero Bridge route table is outside its reserved range")
+    failures = []
+    route_deletions = {}
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            routes = bridge_route_table_routes(table_index, family)
+            deletions = [bridge_route_delete_arguments(route, table_index, family) for route in routes]
+            if any(arguments is None for arguments in deletions):
+                failures.append(f"{label} Bridge routes remain without provable sing-box ownership")
+            else:
+                route_deletions[family] = deletions
+        except HelperError:
+            failures.append(f"{label} Bridge routes could not be inspected")
+    if not failures:
+        for family in FAMILIES:
+            label = "ipv4" if family == 4 else "ipv6"
+            for arguments in route_deletions[family]:
+                try:
+                    run_ip(arguments, allow_missing=True)
+                except HelperError:
+                    failures.append(f"{label} Bridge routes could not be removed")
+                    break
+            try:
+                if bridge_route_table_routes(table_index, family):
+                    failures.append(f"{label} Bridge routes remain after cleanup")
+            except HelperError:
+                failures.append(f"{label} Bridge routes could not be verified after cleanup")
+    for family in FAMILIES:
+        label = "ipv4" if family == 4 else "ipv6"
+        try:
+            rules = bridge_route_table_rules(table_index, family)
+            for rule in rules:
+                arguments = bridge_rule_delete_arguments(rule, table_index, family)
+                if arguments is not None:
+                    run_ip(arguments)
+            if bridge_route_table_rules(table_index, family):
+                failures.append(f"{label} Bridge policy rules remain")
+        except HelperError:
+            failures.append(f"{label} Bridge policy rules could not be inspected")
+    if failures:
+        raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
+
+
+def add_route_operation(operation, plan):
+    if operation["kind"] == "dns":
+        apply_warp_dns(plan["interfaceName"], operation["servers"])
+        return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
+        return
+    family = "-" + str(operation["family"])
+    interface_name = plan["interfaceName"]
+    if operation["kind"] == "tgwss_guard_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "unreachable",
+            "default",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tgwss_target_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "tgwss_mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "fwmark",
+            str(TGWSS_FWMARK) + "/0xffffffff",
+            "lookup",
+            str(TGWSS_ROUTE_TABLE),
+            "priority",
+            str(TGWSS_MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "guard_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "unreachable",
+            "default",
+            "table",
+            str(ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tunnel_route":
+        arguments = [
+            family,
+            "route",
+            "add",
+            "table",
+            str(ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "bypass_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "to",
+            operation["value"],
+            "lookup",
+            "main",
+            "priority",
+            str(BYPASS_PRIORITY),
+        ]
+    elif operation["kind"] == "mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "fwmark",
+            str(FWMARK) + "/0xffffffff",
+            "lookup",
+            "main",
+            "priority",
+            str(MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "tunnel_rule":
+        arguments = [
+            family,
+            "rule",
+            "add",
+            "lookup",
+            str(ROUTE_TABLE),
+            "priority",
+            str(TUNNEL_PRIORITY),
+        ]
+    else:
+        raise HelperError("The route lease operation is invalid")
+    run_ip(arguments)
+
+
+def remove_route_operation(operation, plan):
+    if operation["kind"] == "dns":
+        interface_name = plan["interfaceName"]
+        if os.path.exists("/sys/class/net/" + interface_name):
+            revert_warp_dns(interface_name)
+        else:
+            remove_nft_dns_redirect()
+        return
+    if operation["kind"] == "bridge_route_table":
+        if operation["value"] not in plan["bridgeRouteTables"]:
+            raise HelperError("The Bridge route table lease is invalid")
+        cleanup_bridge_route_table(operation["value"])
+        return
+    family = "-" + str(operation["family"])
+    interface_name = plan["interfaceName"]
+    if operation["kind"] == "tgwss_guard_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "unreachable",
+            "default",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tgwss_target_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "table",
+            str(TGWSS_ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "tgwss_mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "fwmark",
+            str(TGWSS_FWMARK) + "/0xffffffff",
+            "lookup",
+            str(TGWSS_ROUTE_TABLE),
+            "priority",
+            str(TGWSS_MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "guard_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "unreachable",
+            "default",
+            "table",
+            str(ROUTE_TABLE),
+            "metric",
+            str(ROUTE_GUARD_METRIC),
+        ]
+    elif operation["kind"] == "tunnel_route":
+        arguments = [
+            family,
+            "route",
+            "del",
+            "table",
+            str(ROUTE_TABLE),
+            operation["value"],
+            "dev",
+            interface_name,
+        ]
+    elif operation["kind"] == "bypass_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "to",
+            operation["value"],
+            "lookup",
+            "main",
+            "priority",
+            str(BYPASS_PRIORITY),
+        ]
+    elif operation["kind"] == "mark_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "fwmark",
+            str(FWMARK) + "/0xffffffff",
+            "lookup",
+            "main",
+            "priority",
+            str(MARK_PRIORITY),
+        ]
+    elif operation["kind"] == "tunnel_rule":
+        arguments = [
+            family,
+            "rule",
+            "del",
+            "lookup",
+            str(ROUTE_TABLE),
+            "priority",
+            str(TUNNEL_PRIORITY),
+        ]
+    else:
+        raise HelperError("The route lease operation is invalid")
+    run_ip(arguments, allow_missing=True)

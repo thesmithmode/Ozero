@@ -1,0 +1,352 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.size
+import javax.swing.SwingUtilities
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.ozero.desktop.engines.opera.OperaDesktopRegion
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.cancelWarpConnectAttempt
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.nextDesktopWarpProfileSlotName
+import ru.ozero.desktop.settings.persistDesktopWarpProfiles
+import ru.ozero.desktop.settings.resolveDesktopWarpProfile
+import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
+import ru.ozero.enginewarp.DnsPresets
+
+internal val DesktopAppState.policyDnsServerAddress get() = run {
+    DnsPresets.ALL.first { it.id == userPreferences.dnsPresetId }.servers.first { '.' in it }
+}
+
+internal val DesktopAppState.savedWarpProfileId get() = userPreferences.selectedServerId
+    ?.takeIf { userPreferences.lastEngineId == WARP_ENGINE_ID && it.startsWith(WARP_PROFILE_ID_PREFIX) }
+    ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+
+internal val DesktopAppState.selectedWarpProfile get() = resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
+
+internal val DesktopAppState.selectedWarpProfileId get() = selectedWarpProfile?.id
+
+internal val DesktopAppState.desktopDnsSettings get() = DesktopDnsSettings(
+    selectedPresetId = userPreferences.dnsPresetId,
+    onPresetSelected = { presetId ->
+        val updated = userPreferences.copy(dnsPresetId = presetId)
+        runCatching { preferencesStore.save(updated) }
+            .onSuccess {
+                userPreferences = updated
+                profileSaveError = null
+            }
+            .onFailure { profileSaveError = "Не удалось сохранить DNS-сервер." }
+    },
+)
+
+internal val DesktopAppState.warpSessionBusy get() = warpConnectionSnapshot.operationPending ||
+    warpConnectionSnapshot.sessionPresent
+
+internal val DesktopAppState.checkOperaServers: (String) -> Unit get() = { regionName ->
+    val region = OperaDesktopRegion.entries.firstOrNull { it.name == regionName }
+    if (region != null) {
+        val generation = operaServerListGeneration.incrementAndGet()
+        operaServerListJob?.cancel()
+        operaServerList = OperaDesktopServerListState(region = region.name, loading = true)
+        operaServerListJob = coroutineScope.launch(Dispatchers.IO) {
+            try {
+                val servers = DesktopProxyEngineFactory.listOperaServers(region)
+                withContext(Dispatchers.Main) {
+                    if (operaServerListGeneration.get() == generation) {
+                        operaServerList = OperaDesktopServerListState(region = region.name, servers = servers)
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                withContext(Dispatchers.Main) {
+                    if (operaServerListGeneration.get() == generation) {
+                        operaServerList = OperaDesktopServerListState(region = region.name, failed = true)
+                    }
+                }
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.cancelDesktopIpMetadataLookup get() = {
+    desktopIpMetadataRequestGeneration.incrementAndGet()
+    desktopIpMetadataLookupJob.getAndSet(null)?.cancel()
+    desktopIpMetadataLookupEngineId.set(null)
+    SwingUtilities.invokeLater { desktopConnectionIpMetadata = null }
+}
+
+internal val DesktopAppState.cancelWarpConnect: () -> Boolean get() = {
+    cancelWarpConnectAttempt(
+        cancelFirstConnect = {
+            warpFirstConnectCancellation.get()?.compareAndSet(false, true) ?: false
+        },
+        cancelRegistration = {
+            warpRegistrationJob?.takeIf(Job::isActive)?.let { job ->
+                job.cancel()
+                true
+            } ?: false
+        },
+        cancelConnection = warpConnection::cancelConnect,
+        cancelPolicyRuntime = policyRuntime::cancelConnect,
+    )
+}
+
+internal val DesktopAppState.savedProfileId get() = userPreferences.selectedServerId?.takeIf {
+    userPreferences.lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX)
+}
+
+internal val DesktopAppState.selectedSubscriptionProfileId get() = savedProfileId?.removePrefix(
+    SINGBOX_PROFILE_ID_PREFIX,
+)
+
+internal val DesktopAppState.profileId get() = run {
+    profile?.sourceJson?.let { source ->
+        val matches = subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+            .filter { it.profileJson == source }
+        val selected = matches.firstOrNull { it.id == selectedSubscriptionProfileId } ?: matches.firstOrNull()
+        selected?.let { SINGBOX_PROFILE_ID_PREFIX + it.id }
+    } ?: profile?.desktopSelectionId()
+}
+
+internal val DesktopAppState.savedDesktopServerId get() = userPreferences.selectedServerId?.takeIf { selectedId ->
+    userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
+}
+
+internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = {
+        level,
+        component,
+        message
+    ->
+    coroutineScope.launch(Dispatchers.IO) {
+        try {
+            desktopLogStore.append(level, component, message)
+            val entries = desktopLogStore.readRecent()
+            withContext(Dispatchers.Main) {
+                desktopLogError = null
+                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic event", failure)
+            withContext(Dispatchers.Main) {
+                desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -> Unit get() = {
+        component,
+        message,
+        failure
+    ->
+    coroutineScope.launch(Dispatchers.IO) {
+        try {
+            DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
+            val entries = desktopLogStore.readRecent()
+            withContext(Dispatchers.Main) {
+                desktopLogError = null
+                if (settingsDestination == SettingsDestination.Logs) desktopLogEntries = entries
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write diagnostic failure", failure)
+            withContext(Dispatchers.Main) {
+                desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
+    coroutineScope.launch(Dispatchers.IO) {
+        try {
+            val entries = desktopLogStore.readRecent()
+            withContext(Dispatchers.Main) {
+                desktopLogEntries = entries
+                desktopLogError = null
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read diagnostics", failure)
+            withContext(Dispatchers.Main) {
+                desktopLogError = "Не удалось прочитать журнал на этом устройстве."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.clearDesktopLogs: () -> Unit get() = {
+    coroutineScope.launch(Dispatchers.IO) {
+        try {
+            desktopLogStore.clear()
+            withContext(Dispatchers.Main) {
+                desktopLogEntries = emptyList()
+                desktopLogError = null
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Clear diagnostics", failure)
+            withContext(Dispatchers.Main) {
+                desktopLogError = "Не удалось очистить журнал на этом устройстве."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.deleteDesktopTrafficSession: (String) -> Unit get() = { id ->
+    coroutineScope.launch(Dispatchers.IO) {
+        val result = runCatching {
+            desktopTrafficStatsStore.deleteSession(id)
+            desktopTrafficStatsStore.load()
+        }
+        withContext(Dispatchers.Main) {
+            result.onSuccess {
+                desktopTrafficSessions = it
+                desktopTrafficStatsError = null
+            }.onFailure {
+                desktopTrafficStatsError = "Не удалось удалить сессию из истории статистики."
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.clearDesktopTrafficSessions: () -> Unit get() = {
+    coroutineScope.launch(Dispatchers.IO) {
+        val result = runCatching {
+            desktopTrafficStatsStore.clearCompleted()
+            desktopTrafficStatsStore.load()
+        }
+        withContext(Dispatchers.Main) {
+            result.onSuccess {
+                desktopTrafficSessions = it
+                desktopTrafficStatsError = null
+            }.onFailure {
+                desktopTrafficStatsError = "Не удалось очистить историю статистики."
+            }
+        }
+    }
+}
+
+internal fun DesktopAppState.saveWarpProfiles(
+    profiles: List<DesktopWarpProfileSlot>,
+    afterPersist: () -> Unit = {},
+): Boolean = persistDesktopWarpProfiles(
+    profiles = profiles,
+    persist = warpProfileStore::save,
+    commit = {
+        warpProfiles = it
+        warpProfileError = null
+    },
+    afterPersist = afterPersist,
+    onFailure = { failure ->
+        DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile", failure)
+        warpProfileError = "Не удалось сохранить профиль WARP на устройстве."
+    },
+)
+
+internal val DesktopAppState.saveWarpProfileSelection: (String?) -> Unit get() = { id ->
+    preferredWarpProfileId = id
+    val updatedPreferences = userPreferences.copy(
+        lastEngineId = WARP_ENGINE_ID,
+        selectedServerId = id?.let { "$WARP_PROFILE_ID_PREFIX$it" },
+    )
+    try {
+        preferencesStore.save(updatedPreferences)
+        userPreferences = updatedPreferences
+        warpProfileError = null
+    } catch (failure: Exception) {
+        DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save WARP profile selection", failure)
+        warpProfileError = "Не удалось сохранить выбранный WARP-профиль в настройках ПК."
+    }
+}
+
+internal suspend fun DesktopAppState.persistRegisteredWarpProfile(
+    generatedProfile: DesktopWarpProfile,
+): DesktopWarpProfileSlot {
+    val currentProfiles = warpProfiles
+    val existing = currentProfiles.firstOrNull {
+        it.profile.runtimeConfig() == generatedProfile.runtimeConfig()
+    }
+    val slot = existing ?: run {
+        if (currentProfiles.size >= MAX_DESKTOP_WARP_PROFILES) {
+            throw IllegalStateException("Достигнут лимит сохранённых WARP-профилей.")
+        }
+        DesktopWarpProfileSlot(
+            name = nextDesktopWarpProfileSlotName(currentProfiles),
+            profile = generatedProfile,
+        ).also { created ->
+            val nextProfiles = currentProfiles + created
+            withContext(Dispatchers.IO) { warpProfileStore.save(nextProfiles) }
+            warpProfiles = nextProfiles
+        }
+    }
+    saveWarpProfileSelection(slot.id)
+    check(userPreferences.selectedServerId == "$WARP_PROFILE_ID_PREFIX${slot.id}") {
+        "Не удалось сохранить выбранный WARP-профиль на устройстве."
+    }
+    return slot
+}
+
+internal suspend fun DesktopAppState.registerAndSaveWarpProfile(
+    onProgress: ((String) -> Unit)? = null,
+): DesktopWarpProfileSlot =
+    warpFirstConnect.register(::persistRegisteredWarpProfile, onProgress)
+
+internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
+    if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
+        warpRegistrationInProgress = true
+        warpRegistrationProgress = null
+        warpRegistrationCurrent = 0
+        warpRegistrationTotal = 0
+        warpProfileError = null
+        warpRegistrationJob = coroutineScope.launch {
+            try {
+                registerAndSaveWarpProfile { progress ->
+                    warpRegistrationProgress = progress
+                    val parts = progress.split('/')
+                    warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
+                    warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                recordDesktopFailure("WARP", "Profile registration failed", failure)
+                DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate WARP profile", failure)
+                warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
+                    ?: "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
+            } finally {
+                warpRegistrationInProgress = false
+                warpRegistrationProgress = null
+                warpRegistrationJob = null
+                warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+            }
+        }
+    }
+}
+
+internal val DesktopAppState.cancelWarpProfileGeneration: () -> Unit get() = {
+    warpRegistrationJob?.cancel()
+}
+
+internal val DesktopAppState.importSingboxProfile get() = {
+    val selectedFile = ui.chooseSingboxProfileFile()
+    if (selectedFile != null) {
+        singboxImportError = null
+        profileSaveError = null
+        try {
+            profile = SingboxDesktopProfile.read(selectedFile.toPath())
+        } catch (failure: IllegalArgumentException) {
+            singboxImportError = failure.message ?: "Профиль sing-box не поддерживается."
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Read sing-box profile", failure)
+            singboxImportError = "Не удалось прочитать JSON-файл профиля."
+        }
+    }
+}

@@ -137,7 +137,12 @@ class WindowsHevLeaseCancellationTest {
         assertSame(pending, assertThrows(RouteConfigurationException::class.java) { start() })
         assertSame(busy, pending.suppressed.single())
         assertFalse("route.undo" in events)
-        assertSame(cancel, assertThrows(CancellationException::class.java) { service.releaseAfterPipeDisconnect(caller) })
+        assertSame(
+            cancel,
+            assertThrows(CancellationException::class.java) {
+                service.releaseAfterPipeDisconnect(caller)
+            }
+        )
         assertFalse("clear" in events)
         assertThrows(IllegalStateException::class.java) { start() }
         service.retryDisconnectedOwnerCleanup()

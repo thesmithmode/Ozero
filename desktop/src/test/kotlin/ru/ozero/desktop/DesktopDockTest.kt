@@ -185,4 +185,42 @@ class DesktopDockTest {
         onNodeWithText("Туннелирование").assertIsDisplayed()
         onNodeWithText("Настройки").assertIsDisplayed()
     }
+
+    @Test
+    fun `dock and headers use Android strings in the chosen UI language`() = runComposeUiTest {
+        val mode = mutableStateOf(DesktopAppMode.SIMPLE)
+        val titles = mutableMapOf<String, String>()
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                Box(Modifier.size(340.dp, 640.dp)) {
+                    DesktopDock(mode.value, DesktopTab.Home) {}
+                }
+                titles["home"] = desktopScreenTitle(DesktopTab.Home, null)
+                titles["settings"] = desktopScreenTitle(DesktopTab.Settings, null)
+                titles["servers"] = desktopScreenTitle(DesktopTab.Servers, null)
+                titles["logs"] = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.Logs)
+                titles["opera"] = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.Opera)
+            }
+        }
+        val en = { key: String -> ru.ozero.desktop.settings.DesktopStrings.get(key, "en") }
+        listOf("tab_main", "tab_split_tunnel", "tab_settings").forEach { onNodeWithText(en(it)).assertIsDisplayed() }
+        onNodeWithText(en("tab_servers")).assertDoesNotExist()
+        mode.value = DesktopAppMode.EXPERT
+        listOf("tab_main", "tab_servers", "tab_tunneling", "tab_settings").forEach {
+            onNodeWithText(en(it)).assertExists()
+        }
+        onNodeWithText("Трафик").assertDoesNotExist()
+        runOnIdle {
+            assertEquals(en("tab_main"), titles["home"])
+            assertEquals(en("settings_title"), titles["settings"])
+            assertEquals("Серверы", titles["servers"])
+            assertEquals(en("logs_title"), titles["logs"])
+            assertEquals("Opera Proxy", titles["opera"])
+        }
+        SettingsDestination.entries.forEach { destination ->
+            destination.titleKey?.let {
+                assertEquals(destination.title, ru.ozero.desktop.settings.DesktopStrings.get(it, "ru"))
+            }
+        }
+    }
 }

@@ -243,31 +243,38 @@ class LinuxHevPrivilegedProviderTest {
             )
             InstalledBroker(process).use {
                 try {
-                    val error = assertThrows(IOException::class.java) {
-                        LinuxHevPrivilegedProvider().start(validRequest())
-                    }
-                    if (failures == 0) {
-                        assertTrue(error.message.orEmpty().contains("invalid readiness response"))
-                    } else {
-                        assertTrue(error is LinuxHelperBrokerException)
-                    }
-                    assertEquals(if (failures == 2) 1 else 0, error.suppressed.size)
-                    val frames = requests(process)
-                    assertEquals(if (failures == 0) 2 else 3, frames.size)
-                    val leaseId = frames.first().getString("leaseId")
-                    LinuxHelperSessionBroker.stop(leaseId)
-                    LinuxHelperSessionBroker.stop(leaseId)
-                    val completed = requests(process)
-                    assertEquals(
-                        listOf("start") + List(failures + 1) { "stop" },
-                        completed.map { it.getString("operation") },
-                    )
-                    assertTrue(completed.all { it.getString("leaseId") == leaseId })
+                    assertIdentityRollbackKeepsLease(process, failures)
                 } finally {
                     clearBrokerLease(requests(process).firstOrNull()?.getString("leaseId"))
                 }
             }
         }
+    }
+
+    private fun assertIdentityRollbackKeepsLease(
+        process: LinuxHelperSessionBrokerTest.FakeBrokerProcess,
+        failures: Int,
+    ) {
+        val error = assertThrows(IOException::class.java) {
+            LinuxHevPrivilegedProvider().start(validRequest())
+        }
+        if (failures == 0) {
+            assertTrue(error.message.orEmpty().contains("invalid readiness response"))
+        } else {
+            assertTrue(error is LinuxHelperBrokerException)
+        }
+        assertEquals(if (failures == 2) 1 else 0, error.suppressed.size)
+        val frames = requests(process)
+        assertEquals(if (failures == 0) 2 else 3, frames.size)
+        val leaseId = frames.first().getString("leaseId")
+        LinuxHelperSessionBroker.stop(leaseId)
+        LinuxHelperSessionBroker.stop(leaseId)
+        val completed = requests(process)
+        assertEquals(
+            listOf("start") + List(failures + 1) { "stop" },
+            completed.map { it.getString("operation") },
+        )
+        assertTrue(completed.all { it.getString("leaseId") == leaseId })
     }
 
     private fun validRequest() = HevPrivilegedStartRequest(

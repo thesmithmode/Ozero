@@ -54,13 +54,13 @@ class DesktopAppAppearancePreferenceTest {
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `theme preference persists reloads and rejects failed replacement without losing language tag`() {
+    fun `language preference persists reloads and rejects failed replacement without losing other settings`() {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(
             DesktopUserPreferences(
-                languageTag = "fr-CA",
+                languageTag = "ru",
                 appMode = DesktopAppMode.EXPERT,
-                colorMode = DesktopColorMode.DARK,
+                colorMode = DesktopColorMode.LIGHT,
             ),
         )
 
@@ -72,18 +72,20 @@ class DesktopAppAppearancePreferenceTest {
                 settle()
                 openSettings()
                 scrollToEnd(settingsScrollState)
-                val lightChoice = onAllNodesWithText("Светлая").filterToOne(isSelectable())
-                lightChoice.performClick()
+                onAllNodesWithText("Язык").filterToOne(hasClickAction()).performClick()
                 settle()
+                onAllNodesWithText("English").filterToOne(isSelectable()).performClick()
+                settle()
+                assertEquals("en", preferencesStore.load().languageTag)
                 assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
-                assertEquals("fr-CA", preferencesStore.load().languageTag)
+                assertEquals(DesktopAppMode.EXPERT, preferencesStore.load().appMode)
             }
         }
 
         val settingsFile = DesktopPaths.current.preferences()
         val settingsDirectory = settingsFile.parent
         val displacedDirectory = settingsDirectory.resolveSibling("${settingsDirectory.fileName}.saved")
-        val savedLightBytes = Files.readAllBytes(settingsFile)
+        val savedEnglishBytes = Files.readAllBytes(settingsFile)
 
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
@@ -91,25 +93,22 @@ class DesktopAppAppearancePreferenceTest {
                 mainClock.autoAdvance = false
                 setContent { fixture.Content(settingsScrollState = settingsScrollState) }
                 settle()
-                openSettings()
+                openSettings("Settings")
                 scrollToEnd(settingsScrollState)
-                val lightChoice = onAllNodesWithText("Светлая").filterToOne(isSelectable())
-                lightChoice.assertIsSelected()
-                assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
-                assertEquals("fr-CA", preferencesStore.load().languageTag)
+                // Restored English UI: the Android "Language" row opens the same list.
+                onAllNodesWithText("Language").filterToOne(hasClickAction()).performClick()
+                settle()
+                onAllNodesWithText("English").filterToOne(isSelectable()).assertIsSelected()
 
                 Files.move(settingsDirectory, displacedDirectory)
                 try {
                     Files.writeString(settingsDirectory, "blocked preferences directory")
-                    val darkChoice = onAllNodesWithText("Тёмная").filterToOne(isSelectable())
-                    darkChoice.performClick()
+                    onAllNodesWithText("Deutsch").filterToOne(isSelectable()).performClick()
                     settle()
-                    onAllNodesWithText("Светлая").filterToOne(isSelectable()).assertIsSelected()
-                    val error = onNodeWithText("Не удалось сохранить тему оформления.")
-                    scrollToEnd(settingsScrollState)
-                    error.assertIsDisplayed()
+                    onAllNodesWithText("English").filterToOne(isSelectable()).assertIsSelected()
+                    onNodeWithText("Не удалось сохранить язык интерфейса.").assertIsDisplayed()
                     assertArrayEquals(
-                        savedLightBytes,
+                        savedEnglishBytes,
                         Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),
                     )
                 } finally {
@@ -119,13 +118,13 @@ class DesktopAppAppearancePreferenceTest {
             }
         }
 
-        assertArrayEquals(savedLightBytes, Files.readAllBytes(settingsFile))
+        assertArrayEquals(savedEnglishBytes, Files.readAllBytes(settingsFile))
+        assertEquals("en", preferencesStore.load().languageTag)
         assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
-        assertEquals("fr-CA", preferencesStore.load().languageTag)
     }
 
-    private fun ComposeUiTest.openSettings() {
-        onAllNodesWithText("Настройки").filterToOne(hasClickAction())
+    private fun ComposeUiTest.openSettings(label: String = "Настройки") {
+        onAllNodesWithText(label).filterToOne(hasClickAction())
             .performSemanticsAction(SemanticsActions.OnClick)
         settle()
     }

@@ -22,6 +22,23 @@ class HelperAssemblyTest(unittest.TestCase):
         self.assertNotIn(b"from lease_state import", assembled)
         self.assertNotIn(b"from protocol import", assembled)
 
+    def test_root_helper_sources_stay_in_reviewable_slices(self):
+        sources = DESKTOP / "linux" / "helper-src"
+        for name in (ASSEMBLER.CORE_NAME, *ASSEMBLER.CORE_PARTS, *ASSEMBLER.PYTHON_MODULES):
+            with self.subTest(source=name):
+                line_count = len((sources / name).read_bytes().splitlines())
+                self.assertLessEqual(line_count, 800)
+        for name in ASSEMBLER.CORE_PARTS:
+            with self.subTest(part=name):
+                self.assertGreaterEqual(len((sources / name).read_bytes().splitlines()), 300)
+
+    def test_each_core_part_is_inserted_exactly_once_in_order(self):
+        core = (DESKTOP / "linux" / "helper-src" / ASSEMBLER.CORE_NAME).read_bytes()
+        positions = [core.index(ASSEMBLER.marker(name)) for name in ASSEMBLER.CORE_PARTS]
+        self.assertEqual(sorted(positions), positions)
+        for name in ASSEMBLER.CORE_PARTS:
+            self.assertEqual(1, core.count(ASSEMBLER.marker(name)))
+
 
 if __name__ == "__main__":
     unittest.main()

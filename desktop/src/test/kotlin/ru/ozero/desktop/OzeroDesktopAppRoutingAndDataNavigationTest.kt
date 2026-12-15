@@ -1,0 +1,295 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.semantics.SemanticsProperties
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.hasSetTextAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performSemanticsAction
+import androidx.compose.ui.test.performTextReplacement
+import androidx.compose.ui.test.runComposeUiTest
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import ru.ozero.desktop.settings.DesktopAppMode
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopRoutingScreenTags
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+
+@OptIn(ExperimentalTestApi::class)
+internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavigationTestFixture() {
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root routing policy import presents invalid JSON and clears the error after a valid import`() {
+        val validPolicyJson = DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val splitTunnelScroll = ScrollState(0)
+        withApp(splitTunnelScrollState = splitTunnelScroll) {
+            clickDock("Туннелирование")
+            scrollToEnd(splitTunnelScroll)
+            onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performClick()
+            settle()
+            val importField = onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
+            scrollTo(splitTunnelScroll, importField)
+            importField.performTextReplacement("{")
+            settle()
+            val applyImport = onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT)
+            applyImport.assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+
+            val invalidJsonError = onNodeWithText("Routing policy JSON is invalid")
+            scrollToStart(splitTunnelScroll)
+            settle()
+            invalidJsonError.assertIsDisplayed()
+            scrollTo(splitTunnelScroll, importField)
+            importField.performTextReplacement(validPolicyJson)
+            applyImport.assertIsEnabled()
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText("Routing policy JSON is invalid").assertDoesNotExist()
+        }
+
+        assertEquals(DesktopRoutingConfigJson.fromJson(validPolicyJson), DesktopRoutingPolicyStore().loadConfig())
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `routing mode and match groups survive dock transitions and root recreation`() {
+        val preferences = DesktopPreferencesStore()
+        preferences.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val policies = DesktopRoutingPolicyStore()
+        var before = emptyList<RoutingGroup>()
+        var original: RoutingGroup? = null
+        withApp {
+            clickDock("Туннелирование")
+            onNodeWithText("Обход локальной сети").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferences.load().splitTunnelMode)
+            before = policies.loadConfig().groups
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            val added = policies.loadConfig().groups.last()
+            original = added
+            assertEquals(before, policies.loadConfig().groups.dropLast(1))
+            assertFalse(added.enabled)
+            assertTrue(added.sources.isEmpty())
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + before.first().id)
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(!before.first().enabled, policies.loadConfig().groups.first().enabled)
+            back()
+            clickDock("Настройки")
+            back()
+            clickDock("Туннелирование")
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + before.first().id)
+                .performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(before + added, policies.loadConfig().groups)
+            back()
+            onNodeWithTag("power_disc").assertExists()
+        }
+
+        withApp {
+            clickDock("Туннелирование")
+            onNodeWithText("Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.")
+                .assertExists()
+            onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(DesktopSplitTunnelMode.ALL, preferences.load().splitTunnelMode)
+            val added = checkNotNull(original)
+            onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            val groups = policies.loadConfig().groups
+            assertEquals(before.size + 2, groups.size)
+            assertEquals(added, groups[before.size])
+        }
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `routing editor keeps failed changes in memory until group persistence recovers`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val path = DesktopPaths.current.routingPolicy()
+        assertTrue(path.startsWith(home))
+        withApp {
+            clickDock("Туннелирование")
+            val initial = DesktopRoutingPolicyStore().loadConfig()
+            Files.createDirectory(path)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            val message = "Routing policy path is not a regular file"
+            onNodeWithText(message).assertExists()
+            Files.delete(path)
+            onNodeWithTag(
+                DesktopRoutingScreenTags.FINAL_ACTION + "block",
+            ).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText(message).assertDoesNotExist()
+            val stored = DesktopRoutingPolicyStore().loadConfig()
+            assertEquals(initial.groups.size + 1, stored.groups.size)
+            assertEquals(RoutingGroupAction.Block, stored.finalAction)
+
+            Files.move(path, path.resolveSibling("original-policy.json"))
+            Files.createDirectory(path)
+            onNodeWithTag(
+                DesktopRoutingScreenTags.FINAL_ACTION + "direct",
+            ).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText(message).assertExists()
+            Files.delete(path)
+            onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText(message).assertDoesNotExist()
+            val recovered = DesktopRoutingPolicyStore().loadConfig()
+            assertEquals(stored.groups.size + 1, recovered.groups.size)
+            assertEquals(stored.groups, recovered.groups.dropLast(1))
+            assertEquals(RoutingGroupAction.Direct, recovered.finalAction)
+        }
+    }
+
+    @Test
+    @Timeout(value = 180, unit = TimeUnit.SECONDS)
+    fun `unreadable policy remains untouched across navigation until the first explicit edit`() {
+        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        val path = DesktopPaths.current.routingPolicy()
+        assertTrue(path.startsWith(home))
+        Files.writeString(path, "{")
+        val message = "Не удалось загрузить правила маршрутизации."
+        withApp {
+            clickDock("Туннелирование")
+            onNodeWithText(message).assertExists()
+            // The default config is shown (final route «Напрямую» selected) while the file stays untouched.
+            assertTrue(onNodeWithText("Напрямую").fetchSemanticsNode().config[SemanticsProperties.Selected])
+            back()
+            clickDock("Туннелирование")
+            onNodeWithText(message).assertExists()
+            assertEquals("{", Files.readString(path))
+            onNodeWithText("Блокировать").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText(message).assertDoesNotExist()
+            assertEquals(RoutingGroupAction.Block, DesktopRoutingPolicyStore().loadConfig().finalAction)
+            onNodeWithText("Напрямую").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(RoutingGroupAction.Direct, DesktopRoutingPolicyStore().loadConfig().finalAction)
+            onNodeWithText("Текущий движок").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(
+                DesktopRoutingPolicyStore.defaultConfig("Linux").copy(finalAction = RoutingGroupAction.Auto),
+                DesktopRoutingPolicyStore().loadConfig(),
+            )
+        }
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root subscription add rejects local URL before persisting an entry`() {
+        val singboxScroll = ScrollState(0)
+        withApp(singboxSettingsScrollState = singboxScroll) {
+            clickDock("Настройки")
+            clickText("Sing-box")
+            val nameField = onNode(hasSetTextAction() and hasText("Название"))
+            scrollTo(singboxScroll, nameField)
+            nameField.performTextReplacement("Offline subscription")
+            val urlField = onNode(hasSetTextAction() and hasText("URL подписки"))
+            scrollTo(singboxScroll, urlField)
+            urlField.performTextReplacement("file:///no-network")
+            val updatedNameField = onNode(hasSetTextAction() and hasText("Offline subscription"))
+            val updatedUrlField = onNode(hasSetTextAction() and hasText("file:///no-network"))
+            assertEquals(
+                "Offline subscription",
+                updatedNameField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            assertEquals(
+                "file:///no-network",
+                updatedUrlField.fetchSemanticsNode().config[SemanticsProperties.EditableText].text,
+            )
+            settle()
+            val addButton = onNodeWithText("Добавить подписку")
+            scrollTo(singboxScroll, addButton)
+            addButton.assertIsDisplayed().assertIsEnabled().performClick()
+            settle()
+            val validationError = onNodeWithText("Subscription URL must be a valid HTTP or HTTPS URL")
+            scrollTo(singboxScroll, validationError)
+            validationError.assertIsDisplayed()
+        }
+
+        assertTrue(DesktopSubscriptionStore().load().isEmpty())
+    }
+
+    @Test
+    @Timeout(value = 300, unit = TimeUnit.SECONDS)
+    fun `root logs refreshes newly appended entries and clears only after confirmation`() {
+        val logStore = DesktopLogStore(home.resolve(".config/Ozero/test-desktop.log"))
+        logStore.append(DesktopLogStore.Level.INFO, "Fixture", "initial diagnostic entry")
+        DesktopAppTestFixture(home, logStore = logStore).use { fixture ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+
+                fun awaitLogText(text: String, present: Boolean = true) {
+                    waitUntil(timeoutMillis = 10_000) {
+                        mainClock.advanceTimeByFrame()
+                        onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() == present
+                    }
+                    if (present) {
+                        onNodeWithText(text).assertIsDisplayed()
+                    } else {
+                        onNodeWithText(text).assertDoesNotExist()
+                    }
+                }
+
+                fun clickLogAction(text: String) {
+                    onNodeWithText(text).assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+                }
+
+                setContent { fixture.Content() }
+                settle()
+                clickDock("Настройки")
+                clickText("Логи")
+                awaitLogText("initial diagnostic entry")
+
+                logStore.append(DesktopLogStore.Level.ERROR, "Fixture", "late diagnostic failure")
+                clickLogAction("Обновить")
+                awaitLogText("late diagnostic failure")
+
+                clickLogAction("Очистить")
+                awaitLogText("Очистить журнал?")
+                clickLogAction("Отмена")
+                awaitLogText("Очистить журнал?", present = false)
+                onNodeWithText("late diagnostic failure").assertIsDisplayed()
+                assertTrue(logStore.readRecent().any { "late diagnostic failure" in it })
+
+                clickLogAction("Очистить")
+                awaitLogText("Очистить журнал?")
+                clickLogAction("Очистить журнал")
+                awaitLogText("Очистить журнал?", present = false)
+                awaitLogText("Нет событий для выбранных фильтров.")
+                onNodeWithText("0 / 0").assertIsDisplayed()
+                assertTrue(logStore.readRecent().isEmpty())
+            }
+        }
+    }
+}

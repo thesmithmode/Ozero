@@ -47,6 +47,7 @@ internal class DesktopPaths(
     fun masqueProfile(): Path = configFile("masque-profile.json")
     fun fptnToken(): Path = configFile("fptn-token.json")
     fun masterDns(): Path = configFile("masterdns-config.json")
+    fun gfVpn(): Path = configFile("gfvpn-v2.json")
 
     fun byeDpi(): Path = configFile(
         "byedpi-settings.json",
@@ -66,6 +67,9 @@ internal class DesktopPaths(
     }
 
     fun trafficHistory(): Path = stateFile("traffic-history.json")
+
+    /** Cache of refreshed sing-box rule-sets; the root helper accepts only a directory ending in ozero/rulesets. */
+    fun ruleSets(): Path = state.resolve("rulesets")
 
     fun log(): Path {
         stateFile("logs/desktop.log.1")

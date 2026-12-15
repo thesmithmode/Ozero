@@ -1,0 +1,246 @@
+package ru.ozero.desktop.engines.gfvpn
+
+import java.io.IOException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.Socket
+import java.nio.charset.StandardCharsets
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.SecureRandom
+import java.util.Comparator
+import java.util.HexFormat
+import java.util.concurrent.TimeUnit
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.core.SocksCredentials
+
+/**
+ * gfVPN v2: runs the official Xray-core, hysteria2 or sing-box binary as a child process for one node
+ * and publishes its authenticated loopback SOCKS5 listener for the policy TUN.
+ *
+ * Config: {"links":["vless://...", ...], "selection":"auto" | "country:XX" | "<node key>"}.
+ * With several candidates the fastest reachable node is started; on failure the next is tried.
+ */
+class GfVpnV2Engine(
+    private val binaries: (GfVpnRuntimeKind) -> Path?,
+    private val workingRoot: Path,
+    private val latencyProbe: GfVpnLatencyProbe = GfVpnTcpLatencyProbe(),
+    private val startupTimeoutMs: Long = DEFAULT_STARTUP_TIMEOUT_MS,
+    private val shutdownTimeoutMs: Long = DEFAULT_SHUTDOWN_TIMEOUT_MS,
+    private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
+    private val processStarter: (ProcessBuilder) -> Process = { it.start() },
+) : DesktopLoopbackOnlyProxyEngine {
+    override val id: String = ID
+
+    @Volatile
+    var activeNode: GfVpnNode? = null
+        private set
+
+    init {
+        require(startupTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN startup timeout" }
+        require(shutdownTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN shutdown timeout" }
+        require(maxAttempts >= 1) { "Invalid gfVPN attempt count" }
+    }
+
+    override fun start(configJson: String): ProxyEngineSession {
+        val (nodes, selection) = parseConfig(configJson)
+        val candidates = GfVpnNodeSelector.candidates(nodes, selection, latencyProbe)
+        check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
+        var lastFailure: Exception? = null
+        for (node in candidates.take(maxAttempts)) {
+            try {
+                return startNode(node)
+            } catch (interrupted: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IllegalStateException("Запуск gfVPN прерван", interrupted)
+            } catch (failure: Exception) {
+                lastFailure = failure
+            }
+        }
+        throw IllegalStateException(
+            "Не удалось подключиться к серверу gfVPN: " + (lastFailure?.message ?: "неизвестная ошибка"),
+            lastFailure,
+        )
+    }
+
+    private fun startNode(node: GfVpnNode): ProxyEngineSession {
+        val binary = binaries(node.protocol.runtime)?.toAbsolutePath()?.normalize()
+        check(binary != null && Files.isRegularFile(binary) && Files.isExecutable(binary)) {
+            "Runtime " + node.protocol.runtime.name.lowercase() + " отсутствует в пакете"
+        }
+        Files.createDirectories(workingRoot)
+        val workDir = createPrivateDirectory(workingRoot)
+        var process: Process? = null
+        try {
+            val port = reserveLoopbackPort()
+            val credentials = SocksCredentials("ozero", randomSecret())
+            val configFile = writePrivateConfig(workDir, node, port, credentials)
+            val builder = ProcessBuilder(
+                GfVpnRuntimeConfigs.command(node.protocol.runtime, binary.toString(), configFile.toString()),
+            ).directory(workDir.toFile()).redirectErrorStream(true)
+            builder.environment()["XRAY_LOCATION_ASSET"] = workDir.toString()
+            builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
+            val launched = processStarter(builder)
+            process = launched
+            val output = RuntimeOutput(launched)
+            awaitSocks(launched, port, credentials, output)
+            activeNode = node
+            return ProxyEngineSession(
+                GfVpnRuntimeConfigs.LOOPBACK,
+                port,
+                onExit = launched.onExit().thenApply { it.exitValue() },
+                socksCredentials = credentials,
+            ) {
+                try {
+                    stopProcess(launched)
+                } finally {
+                    activeNode = null
+                    deleteTree(workDir)
+                }
+            }
+        } catch (failure: Throwable) {
+            try {
+                process?.let(::stopProcess)
+            } finally {
+                deleteTree(workDir)
+            }
+            throw failure
+        }
+    }
+
+    private fun writePrivateConfig(workDir: Path, node: GfVpnNode, port: Int, credentials: SocksCredentials): Path {
+        val file = workDir.resolve("config.json")
+        Files.createFile(file, PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rw-------")))
+        Files.writeString(file, GfVpnRuntimeConfigs.build(node, port, credentials), StandardCharsets.UTF_8)
+        return file
+    }
+
+    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials, output: RuntimeOutput) {
+        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
+        while (System.nanoTime() < deadline) {
+            if (!process.isAlive) {
+                val reason = output.lastLineAfterExit().ifBlank { "код " + process.exitValue() }
+                throw IllegalStateException("Runtime завершился при запуске: " + reason)
+            }
+            if (probeAuthenticatedSocks(port, credentials)) return
+            Thread.sleep(POLL_INTERVAL_MS)
+        }
+        throw IllegalStateException("Истекло время ожидания SOCKS5 gfVPN")
+    }
+
+    private fun stopProcess(process: Process) {
+        if (!process.isAlive) return
+        process.destroy()
+        if (process.waitFor(shutdownTimeoutMs, TimeUnit.MILLISECONDS)) return
+        process.destroyForcibly().waitFor(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+    }
+
+    private fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
+        require(source.length <= MAX_CONFIG_LENGTH) { "Конфигурация gfVPN слишком большая" }
+        val json = try {
+            JSONObject(source)
+        } catch (_: JSONException) {
+            throw IllegalArgumentException("Некорректная конфигурация gfVPN")
+        }
+        val links =
+            json.opt("links") as? JSONArray ?: throw IllegalArgumentException("В конфигурации gfVPN нет серверов")
+        val nodes = (0 until links.length()).mapNotNull { index ->
+            (links.opt(index) as? String)?.let { runCatching { GfVpnShareLinks.parse(it) }.getOrNull() }
+        }.distinctBy(GfVpnNode::key)
+        require(nodes.isNotEmpty()) { "В конфигурации gfVPN нет поддерживаемых серверов" }
+        return nodes to json.optString("selection", GfVpnNodeSelector.AUTO)
+    }
+
+    /** Drains merged stdout/stderr and keeps the last line so startup failures can name their cause. */
+    private class RuntimeOutput(process: Process) {
+        @Volatile
+        private var lastLine: String = ""
+
+        private val reader = Thread({
+            try {
+                process.inputStream.bufferedReader(StandardCharsets.UTF_8).forEachLine { line ->
+                    if (line.isNotBlank()) lastLine = line.take(MAX_LOG_LINE)
+                }
+            } catch (_: IOException) {
+                // The runtime closed its output.
+            }
+        }, "ozero-gfvpn-output").apply {
+            isDaemon = true
+            start()
+        }
+
+        fun lastLineAfterExit(): String {
+            reader.join(OUTPUT_JOIN_MS)
+            return lastLine
+        }
+    }
+
+    companion object {
+        const val ID: String = "GFVPN"
+        private const val OUTPUT_JOIN_MS = 1_000L
+        const val DEFAULT_STARTUP_TIMEOUT_MS: Long = 20_000
+        const val DEFAULT_SHUTDOWN_TIMEOUT_MS: Long = 3_000
+        const val DEFAULT_MAX_ATTEMPTS: Int = 5
+        private const val MAX_TIMEOUT_MS: Long = 600_000
+        private const val FORCE_STOP_TIMEOUT_MS: Long = 2_000
+        private const val MAX_CONFIG_LENGTH = 4 * 1024 * 1024
+        private const val MAX_LOG_LINE = 300
+        private const val POLL_INTERVAL_MS = 100L
+        private const val SECRET_BYTES = 24
+        private const val PROBE_TIMEOUT_MS = 1_000
+        private const val SOCKS_VERSION: Byte = 0x05
+        private const val USERNAME_PASSWORD_METHOD: Byte = 0x02
+        private val random = SecureRandom()
+
+        /** Builds the engine config JSON from share links and a selection. */
+        fun configJson(links: List<String>, selection: String = GfVpnNodeSelector.AUTO): String =
+            JSONObject().put("links", JSONArray(links)).put("selection", selection).toString()
+
+        private fun randomSecret(): String = HexFormat.of().formatHex(ByteArray(SECRET_BYTES).also(random::nextBytes))
+
+        private fun reserveLoopbackPort(): Int =
+            ServerSocket(0, 1, InetAddress.getByName(GfVpnRuntimeConfigs.LOOPBACK)).use { it.localPort }
+
+        private fun createPrivateDirectory(parent: Path): Path = Files.createTempDirectory(
+            parent,
+            "gfvpn2-",
+            PosixFilePermissions.asFileAttribute(PosixFilePermissions.fromString("rwx------")),
+        )
+
+        private fun deleteTree(root: Path) {
+            if (!Files.exists(root)) return
+            Files.walk(root).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+        }
+
+        /** RFC 1928/1929 username-password negotiation against the runtime's listener. */
+        internal fun probeAuthenticatedSocks(port: Int, credentials: SocksCredentials): Boolean = try {
+            Socket().use { socket ->
+                socket.soTimeout = PROBE_TIMEOUT_MS
+                socket.connect(InetSocketAddress(GfVpnRuntimeConfigs.LOOPBACK, port), PROBE_TIMEOUT_MS)
+                val output = socket.getOutputStream()
+                val input = socket.getInputStream()
+                output.write(byteArrayOf(SOCKS_VERSION, 0x01, USERNAME_PASSWORD_METHOD))
+                output.flush()
+                val method = input.readNBytes(2)
+                if (method.size != 2 || method[0] != SOCKS_VERSION || method[1] != USERNAME_PASSWORD_METHOD) {
+                    false
+                } else {
+                    val user = credentials.username.toByteArray(StandardCharsets.UTF_8)
+                    val pass = credentials.password.toByteArray(StandardCharsets.UTF_8)
+                    output.write(byteArrayOf(0x01, user.size.toByte()) + user + byteArrayOf(pass.size.toByte()) + pass)
+                    output.flush()
+                    val status = input.readNBytes(2)
+                    status.size == 2 && status[0] == 0x01.toByte() && status[1] == 0x00.toByte()
+                }
+            }
+        } catch (_: IOException) {
+            false
+        }
+    }
+}

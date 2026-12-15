@@ -36,4 +36,7 @@ internal fun rememberDesktopWarpRuntimeSupport(
 
 internal fun DesktopUserPreferences.awaitingWarpSupport(support: DesktopWarpRuntimeSupport): Boolean =
     support.state == DesktopWarpRuntimeState.CHECKING &&
-        (manualEngineId?.let { it == DesktopEngineOption.WARP.name } ?: (DesktopEngineOption.WARP.name in engineAutoPriority))
+        (
+            manualEngineId?.let { it == DesktopEngineOption.WARP.name }
+                ?: (DesktopEngineOption.WARP.name in engineAutoPriority)
+            )

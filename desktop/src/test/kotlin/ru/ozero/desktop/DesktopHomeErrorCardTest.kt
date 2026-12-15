@@ -61,6 +61,22 @@ class DesktopHomeErrorCardTest {
     }
 
     @Test
+    fun `simple mode explains why no engine can connect instead of a silent power button`() = runComposeUiTest {
+        val reason = "Не найден сетевой помощник Ozero"
+        setContent { HomeErrorPage(HomeErrorPageFixture(unavailableReason = reason)) }
+        onNodeWithText(reason).assertExists()
+    }
+
+    @Test
+    fun `profile errors take precedence over the idle availability reason`() = runComposeUiTest {
+        setContent {
+            HomeErrorPage(HomeErrorPageFixture(profileError = "Profile error", unavailableReason = "helper missing"))
+        }
+        onNodeWithText("Profile error").assertExists()
+        onNodeWithText("helper missing").assertDoesNotExist()
+    }
+
+    @Test
     fun `resolved dismissed error is shown again while another error remains`() = runComposeUiTest {
         val firstError = mutableStateOf<String?>("Profile error")
         val secondError = mutableStateOf<String?>("Connection error")
@@ -173,6 +189,7 @@ private data class HomeErrorPageFixture(
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
     val supportedEngineIds: Set<String> = emptySet(),
+    val unavailableReason: String? = null,
     val width: Dp = 460.dp,
     val height: Dp = 800.dp,
 )
@@ -227,6 +244,7 @@ private fun HomeErrorPage(
                         selectedEngineSupported = false,
                         engineIdsNeedingConfiguration = emptySet(),
                         showSwitchEngine = false,
+                        unavailableReason = fixture.unavailableReason,
                     ),
                     autoConnectAtLaunch = false,
                     showCancelConnect = false,

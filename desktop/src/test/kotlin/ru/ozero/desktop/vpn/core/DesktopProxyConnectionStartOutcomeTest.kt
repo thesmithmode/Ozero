@@ -194,7 +194,7 @@ class DesktopProxyConnectionStartOutcomeTest {
                 try {
                     check(CountDownLatch(1).await(5, TimeUnit.SECONDS))
                 } catch (_: InterruptedException) {
-                    if (publication == "failed") throw IllegalArgumentException()
+                    require(publication != "failed")
                 }
             }
             if (cleanup == "failed") stopState = DesktopVpnController.State.FAILED

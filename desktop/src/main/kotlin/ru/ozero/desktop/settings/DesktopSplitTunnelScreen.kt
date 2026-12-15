@@ -87,43 +87,7 @@ internal fun DesktopSplitTunnelScreen(
                 color = MaterialTheme.colorScheme.error,
             )
         }
-        SplitTunnelContent(
-            modifier = Modifier.fillMaxWidth(),
-            options = DesktopSplitTunnelSupport.modes.map { it.option },
-            selectedModeId = DesktopSplitTunnelSupport.modes
-                .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
-            query = "",
-            apps = emptyList(),
-            selectedCount = 0,
-            editable = true,
-            labels = SplitTunnelContentLabels(
-                search = "Поиск приложений",
-                noApps = "Приложения не найдены",
-                systemApp = "Системное приложение",
-                disabled = "",
-                unavailable = "Недоступно без поддержки маршрутизации",
-                selected = "Выбрано",
-                available = "Доступно",
-                unavailableMode = "Недоступно на ПК",
-            ),
-            onModeChange = { id ->
-                DesktopSplitTunnelSupport.modes.firstOrNull { it.option.id == id }
-                    ?.preference?.let(onModeChange)
-            },
-            onQueryChange = {},
-            onToggleApp = { _, _ -> },
-            modePresentation = RoutingModePresentation.Segmented,
-            showSelectedModeDescription = false,
-        )
-        Text(
-            text = DesktopSplitTunnelSupport.modes
-                .firstOrNull { it.preference == selectedMode }?.option?.description.orEmpty(),
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
-                .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
-            textAlign = TextAlign.Center,
-        )
+        DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
         Column(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp).padding(bottom = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -229,4 +193,49 @@ internal fun DesktopSplitTunnelScreen(
             )
         }
     }
+}
+
+/** «Все приложения» / «Обход локальной сети» selector with the selected mode's description. */
+@Composable
+internal fun DesktopSplitTunnelModeSelector(
+    selectedMode: DesktopSplitTunnelMode,
+    onModeChange: (DesktopSplitTunnelMode) -> Unit,
+) {
+    SplitTunnelContent(
+        modifier = Modifier.fillMaxWidth(),
+        options = DesktopSplitTunnelSupport.modes.map { it.option },
+        selectedModeId = DesktopSplitTunnelSupport.modes
+            .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
+        query = "",
+        apps = emptyList(),
+        selectedCount = 0,
+        editable = true,
+        labels = SplitTunnelContentLabels(
+            search = "Поиск приложений",
+            noApps = "Приложения не найдены",
+            systemApp = "Системное приложение",
+            disabled = "",
+            unavailable = "Недоступно без поддержки маршрутизации",
+            selected = "Выбрано",
+            available = "Доступно",
+            unavailableMode = "Недоступно на ПК",
+        ),
+        onModeChange = { id ->
+            DesktopSplitTunnelSupport.modes.firstOrNull { it.option.id == id }
+                ?.preference?.let(onModeChange)
+        },
+        onQueryChange = {},
+        onToggleApp = { _, _ -> },
+        modePresentation = RoutingModePresentation.Segmented,
+        showSelectedModeDescription = false,
+    )
+    Text(
+        text = DesktopSplitTunnelSupport.modes
+            .firstOrNull { it.preference == selectedMode }?.option?.description.orEmpty(),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
+            .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
+        style = MaterialTheme.typography.bodyLarge,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f),
+        textAlign = TextAlign.Center,
+    )
 }

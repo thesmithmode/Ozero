@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -24,6 +25,7 @@ import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
@@ -43,6 +45,8 @@ class DesktopOnboardingScreenTest {
         }
         val skip = onNodeWithTag("onboarding_skip")
         val next = onNodeWithTag("onboarding_next")
+        onNodeWithText("Выберите язык").assertIsDisplayed()
+        next.performClick()
         val disclosure = onNodeWithText("инфраструктуру третьих лиц", substring = true)
         val wideSkip = skip.fetchSemanticsNode().boundsInRoot
         val wideNext = next.fetchSemanticsNode().boundsInRoot
@@ -105,12 +109,18 @@ class DesktopOnboardingScreenTest {
                 }
             }
         }
-        onNodeWithTag("onboarding_next").performClick()
+        repeat(2) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithText("Загрузка из резервной копии").assertIsDisplayed()
         onNodeWithTag("onboarding_import").performScrollTo().performClick()
         onNodeWithTag("onboarding_skip").assertIsNotEnabled()
         onNodeWithTag("onboarding_next").assertIsNotEnabled()
         runOnIdle { busy.value = false }
-        repeat(2) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithTag("onboarding_next").performClick()
+        onNodeWithText("Запрос необходимых разрешений").assertIsDisplayed()
+        onNodeWithText(DESKTOP_ONBOARDING_PERMISSIONS_BODY).assertIsDisplayed()
+        onNodeWithTag("onboarding_next").performClick()
+        onNodeWithText("Выберите режим").assertIsDisplayed()
+        onNodeWithText("Автоматический выбор маршрутов").assertIsDisplayed()
         onNodeWithTag("onboarding_mode_simple").assertIsSelected()
         onNodeWithTag("onboarding_mode_expert").performScrollTo().performClick()
         onNodeWithTag("onboarding_mode_expert").assertIsSelected()
@@ -137,5 +147,40 @@ class DesktopOnboardingScreenTest {
         onNodeWithText("Не удалось сохранить режим", substring = true).assertIsDisplayed()
         onNodeWithTag("onboarding_skip").performClick()
         runOnIdle { assertEquals(listOf(DesktopAppMode.SIMPLE, DesktopAppMode.SIMPLE), calls) }
+    }
+
+    @Test
+    fun `first page picks the language like Android and the whole setup follows it`() = runComposeUiTest {
+        val tag = mutableStateOf<String?>(null)
+        val picked = mutableListOf<String?>()
+        setContent {
+            // System language resolution is covered by DesktopStringsTest; here "system" renders Russian.
+            OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(tag.value ?: "ru")) {
+                DesktopOnboardingScreen(
+                    initialMode = DesktopAppMode.SIMPLE,
+                    importBusy = false,
+                    importMessage = null,
+                    onImport = {},
+                    onComplete = { true },
+                    languageTag = tag.value,
+                    onLanguageSelect = {
+                        picked += it
+                        tag.value = it
+                    },
+                )
+            }
+        }
+        onNodeWithText("Можно изменить позже в настройках").assertIsDisplayed()
+        onNodeWithTag("onboarding_locale_system").assertIsSelected()
+        DesktopStrings.SUPPORTED_TAGS.forEach {
+            onNodeWithTag("onboarding_locale_" + it.ifEmpty { "system" }).performScrollTo()
+        }
+        onNodeWithTag("onboarding_locale_en").performScrollTo().performClick()
+        onNodeWithTag("onboarding_locale_en").assertIsSelected()
+        onNodeWithText(DesktopStrings.get("onboarding_language_title", "en")).performScrollTo().assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("onboarding_next", "en")).performClick()
+        onNodeWithText(DesktopStrings.get("onboarding_title_1", "en")).assertIsDisplayed()
+        onNodeWithTag("onboarding_skip").assertTextEquals(DesktopStrings.get("onboarding_skip", "en"))
+        runOnIdle { assertEquals(listOf<String?>("en"), picked) }
     }
 }

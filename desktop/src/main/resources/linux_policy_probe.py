@@ -9,7 +9,12 @@ import subprocess
 import sys
 
 device, source, fake_range, resolver = sys.argv[1:5]
-paths = {"ipapi.co": "/json/", "ifconfig.co": "/json"}
+paths = {
+    "ipapi.co": "/json/",
+    "ifconfig.co": "/json",
+    "www.cloudflare.com": "/cdn-cgi/trace",
+    "api.ipify.org": "/?format=json",
+}
 
 
 def finish(status, **fields):
@@ -61,8 +66,13 @@ def check_dns(index, host):
     route(resolver)
 
 
-def metadata(payload):
-    info = json.loads(payload)
+def trace(payload):
+    fields = dict(line.partition("=")[::2] for line in payload.decode("ascii").splitlines() if "=" in line)
+    return {"ip": fields["ip"], "country_code": fields.get("loc", "")}
+
+
+def metadata(payload, host):
+    info = trace(payload) if paths[host] == "/cdn-cgi/trace" else json.loads(payload)
     if not isinstance(info["ip"], str):
         return None
     address = ipaddress.ip_address(info["ip"])
@@ -95,7 +105,7 @@ def request(host, address, context):
                 if response.status != 200:
                     return None
                 body = response.read(16385)
-                return metadata(body) if len(body) <= 16384 else None
+                return metadata(body, host) if len(body) <= 16384 else None
 
 
 def probe():

@@ -96,6 +96,10 @@ class FptnDesktopSettingsScreenTest {
         }
 
         onNodeWithTag("fptn_about_card").assertIsDisplayed()
+        // Same about text as Android; no untranslated English terms in the card.
+        onNodeWithText("FPTN — это полностью разработанная с нуля технология VPN", substring = true).assertExists()
+        onNodeWithText(FPTN_DESKTOP_TUN_NOTE).assertExists()
+        onNodeWithText("runtime", substring = true, ignoreCase = true).assertDoesNotExist()
         onNodeWithTag("fptn_token_card").assertIsDisplayed()
         onNodeWithTag("fptn_server_list").assertDoesNotExist()
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()

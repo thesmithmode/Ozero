@@ -6,6 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -17,6 +18,7 @@ loader.exec_module(helper)
 
 class SystemDnsTest(unittest.TestCase):
     def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.nss = Path(directory.name) / "nsswitch.conf"

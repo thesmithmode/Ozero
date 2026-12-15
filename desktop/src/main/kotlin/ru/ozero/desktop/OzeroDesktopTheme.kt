@@ -33,10 +33,12 @@ import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.settings.DesktopColorMode
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
 @Composable
 internal fun OzeroDesktopTheme(
     mode: DesktopColorMode = DesktopColorMode.DARK,
+    languageTag: String = "ru",
     content: @Composable () -> Unit,
 ) {
     val dark = when (mode) {
@@ -75,7 +77,7 @@ internal fun OzeroDesktopTheme(
             outlineVariant = palette.Line,
         )
     }
-    CompositionLocalProvider(LocalDesktopPalette provides palette) {
+    CompositionLocalProvider(LocalDesktopPalette provides palette, LocalDesktopLanguageTag provides languageTag) {
         MaterialTheme(colorScheme = colorScheme, content = content)
     }
 }

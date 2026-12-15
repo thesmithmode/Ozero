@@ -20,7 +20,6 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 @OptIn(ExperimentalTestApi::class)
@@ -94,7 +93,10 @@ class DesktopSettingsSelectionCoverageMatrixTest {
         scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, autoChoice)
         autoChoice.assertIsDisplayed().assert(hasText("Авто"))
         autoChoice.performClick()
-        DESKTOP_SELECTABLE_ENGINE_IDS.forEach { engineId ->
+        // MASQUE has no row of its own: it is the second transport of the single WARP row.
+        val rows = DESKTOP_SELECTABLE_ENGINE_IDS - DesktopEngineOption.MASQUE.name
+        onNodeWithTag("desktop-settings-engine-masque").assertDoesNotExist()
+        rows.forEach { engineId ->
             val engine = DesktopEngineOption.valueOf(engineId)
             val engineChoice = onNodeWithTag("desktop-settings-engine-${engineId.lowercase()}")
             scrollToTarget(settingsScrollState, DesktopSettingsNavTestTags.SCROLL_CONTAINER, engineChoice)
@@ -108,8 +110,8 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             unavailableChoice.assertIsNotEnabled()
         }
 
-        assertEquals(listOf(null) + DESKTOP_SELECTABLE_ENGINE_IDS, selections)
-        assertEquals(DESKTOP_SELECTABLE_ENGINE_IDS.last(), selectedEngine)
+        assertEquals(listOf(null) + rows, selections)
+        assertEquals(rows.last(), selectedEngine)
     }
 
     private fun appearance(
@@ -118,9 +120,6 @@ class DesktopSettingsSelectionCoverageMatrixTest {
     ) = DesktopSettingsAppearance(
         appMode = appMode,
         onAppModeSelected = onModeSelected,
-        colorMode = DesktopColorMode.SYSTEM,
-        colorModeSaveError = null,
-        onColorModeSelected = {},
     )
 
     private fun networkSettings() = DesktopNetworkSettings(

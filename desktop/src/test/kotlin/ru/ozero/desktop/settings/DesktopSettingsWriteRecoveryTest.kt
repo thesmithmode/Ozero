@@ -45,7 +45,7 @@ class DesktopSettingsWriteRecoveryTest {
     lateinit var directory: Path
 
     @Test
-    fun `SNI validation and write failure preserve the draft until a successful retry and restart`() = runComposeUiTest {
+    fun `SNI validation and write failure keep the draft until successful retry and restart`() = runComposeUiTest {
         val path = directory.resolve("preferences.properties")
         val initial = DesktopUserPreferences(fptnSniDomain = "old.example", colorMode = DesktopColorMode.LIGHT)
         DesktopPreferencesStore(path).save(initial)

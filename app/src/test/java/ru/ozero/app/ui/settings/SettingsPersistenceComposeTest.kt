@@ -172,7 +172,8 @@ class SettingsPersistenceComposeTest {
         row(SettingsTestTags.APP_MODE_SIMPLE).assertIsSelected()
         row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsSelected()
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
-        row(SettingsTestTags.LANGUAGE_ROW).assertTextContains(rule.activity.getString(R.string.settings_language_system))
+        row(SettingsTestTags.LANGUAGE_ROW)
+            .assertTextContains(rule.activity.getString(R.string.settings_language_system))
         assertTrue(writes.isEmpty())
         assertEquals(initial, store.data.value)
 
@@ -271,8 +272,10 @@ class SettingsPersistenceComposeTest {
         position(2, EngineId.WARP)
         up(EngineId.GFVPN).assertIsNotEnabled()
         up(EngineId.WARP).assertIsEnabled()
-        val expected = listOf(EngineId.GFVPN, EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
-            EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE)
+        val expected = listOf(
+            EngineId.GFVPN, EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
+            EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE
+        )
         assertEquals(expected.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals(EngineId.TGWSS.name, store.data.value[SettingsKeys.MANUAL_ENGINE])
         rule.runOnIdle {

@@ -352,7 +352,11 @@ internal class SingboxPolicyTunRunner(
             operatingSystem = System.getProperty("os.name").orEmpty(),
             copyWintun = { path -> copyWintunRuntime(path) },
             processFactory = { linux, runtime ->
-                if (linux) LinuxHelperPolicyTunProcess() else BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+                if (linux) {
+                    LinuxHelperPolicyTunProcess()
+                } else {
+                    BundledPolicyTunProcess(DesktopSingboxProcess(runtime.executable))
+                }
             },
         )
 
@@ -372,7 +376,9 @@ internal class SingboxPolicyTunRunner(
                 } else {
                     SingboxPolicyTunConfig.FAKEIP_INET6_RANGE
                 }
-                require(RouteInputs.network("${address.literal}/${fakeIpRange.substringAfter('/')}").prefix != fakeIpRange) {
+                require(
+                    RouteInputs.network("${address.literal}/${fakeIpRange.substringAfter('/')}").prefix != fakeIpRange
+                ) {
                     "An upstream bypass route conflicts with the policy TUN FakeIP range."
                 }
             }

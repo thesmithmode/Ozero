@@ -134,7 +134,8 @@ class EngineScreenRecompositionTest {
         val cancel = tag("warp_cancel_button")
         cancel.assertExists()
         update {
-            next.state.value = next.state.value.copy(progressMirror = "secondary", progressTotal = 8, progressCurrent = 3)
+            next.state.value =
+                next.state.value.copy(progressMirror = "secondary", progressTotal = 8, progressCurrent = 3)
         }
         rule.onNodeWithText(rule.activity.getString(R.string.warp_progress_mirror_fmt, "secondary")).assertExists()
         cancel.performClick()
@@ -274,7 +275,9 @@ class EngineScreenRecompositionTest {
         rule.onNodeWithContentDescription(label(R.string.singbox_group_refresh)).performClick()
         tag("singbox_delete_group_${local.id}").performClick()
         update { next.state.value = next.state.value.copy(groups = listOf(remote, local)) }
-        rule.onNodeWithText(rule.activity.getString(R.string.singbox_group_delete_confirm_message, local.name)).assertExists()
+        rule
+            .onNodeWithText(rule.activity.getString(R.string.singbox_group_delete_confirm_message, local.name))
+            .assertExists()
         text(R.string.singbox_group_delete).performClick()
         assertEquals(listOf(first, next), opens)
         verifyOrder {

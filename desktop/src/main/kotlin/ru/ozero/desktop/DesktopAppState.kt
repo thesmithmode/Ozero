@@ -1,0 +1,410 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import java.security.MessageDigest
+import java.util.Locale
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.future.await
+import kotlinx.coroutines.runInterruptible
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
+import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpFirstConnect
+import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
+import ru.ozero.desktop.session.DesktopByeDpiTrafficSource
+import ru.ozero.desktop.session.DesktopConnectionMonitor
+import ru.ozero.desktop.session.DesktopEngineSnapshots
+import ru.ozero.desktop.session.DesktopTrafficHistoryTracker
+import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
+import ru.ozero.desktop.settings.DesktopFptnTokenStore
+import ru.ozero.desktop.settings.DesktopGfVpnController
+import ru.ozero.desktop.settings.DesktopLiveTraffic
+import ru.ozero.desktop.settings.DesktopLogStore
+import ru.ozero.desktop.settings.DesktopMasqueProfileStore
+import ru.ozero.desktop.settings.DesktopMasqueSettings
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopRoutingEditorState
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopTrafficStatsStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileSlot
+import ru.ozero.desktop.settings.DesktopWarpProfileStore
+import ru.ozero.desktop.settings.FptnDesktopServerSelection
+import ru.ozero.desktop.settings.desktopGfVpnServerOptions
+import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
+
+internal typealias DesktopEngineStarter =
+    (String, Boolean, DesktopWarpProfileSlot?) -> CompletableFuture<DesktopEngineStartOutcome>
+internal typealias DesktopEngineAttemptStarter = (String, Boolean) -> CompletableFuture<DesktopEngineStartOutcome>
+
+internal class DesktopAppState(
+    val connection: SingboxDesktopConnection,
+    val warpConnection: DesktopWarpConnection,
+    val byeDpiRuntime: LinuxDesktopVpnRuntime,
+    val fptnConnection: FptnDesktopConnection,
+    val desktopTrafficStatsStore: DesktopTrafficStatsStore,
+    val autoConnectCoordinator: DesktopAutoConnectCoordinator,
+    val urNetworkConnection: UrnetworkDesktopConnection,
+    val policyRuntime: DesktopPolicyRuntime,
+    val routingPolicyStore: DesktopRoutingPolicyStore,
+    val desktopLogStore: DesktopLogStore,
+    val navigationState: DesktopAppNavigationState,
+    val initialOnboarding: Boolean,
+    val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
+    val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
+) {
+    private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
+    var ui: DesktopAppUiOverrides
+        get() = checkNotNull(uiState.value)
+        set(value) {
+            uiState.value = value
+        }
+    lateinit var settingsScrollState: ScrollState
+    lateinit var singboxSettingsScrollState: ScrollState
+    lateinit var fptnSettingsScrollState: ScrollState
+    lateinit var masterDnsSettingsScrollState: ScrollState
+    lateinit var gfVpnSettingsScrollState: ScrollState
+    lateinit var warpSettingsScrollState: ScrollState
+    lateinit var masqueSettingsScrollState: ScrollState
+    lateinit var splitTunnelScrollState: ScrollState
+    lateinit var operaSettingsScrollState: ScrollState
+    lateinit var trafficStatsListState: LazyListState
+    private val backupDialogLauncherState = mutableStateOf<DesktopBackupDialogLauncher?>(null)
+    var backupDialogLauncher: DesktopBackupDialogLauncher
+        get() = checkNotNull(backupDialogLauncherState.value)
+        set(value) {
+            backupDialogLauncherState.value = value
+        }
+    private val warpRuntimeSupportState = mutableStateOf<DesktopWarpRuntimeSupport?>(null)
+    var warpRuntimeSupport: DesktopWarpRuntimeSupport
+        get() = checkNotNull(warpRuntimeSupportState.value)
+        set(value) {
+            warpRuntimeSupportState.value = value
+        }
+    var policyProbe by mutableStateOf<DesktopPolicyProbe?>(null)
+    lateinit var coroutineScope: CoroutineScope
+    var selectedTab by navigationState.selectedTabState
+    val ruleSetStore = run { DesktopRuleSetStore(DesktopPaths.current.ruleSets()) }
+    var onboarding by run { mutableStateOf(initialOnboarding) }
+    val preferencesStore = run { DesktopPreferencesStore() }
+    var userPreferences by run {
+        mutableStateOf(
+            runCatching {
+                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacyAppMode()
+            }.getOrDefault(DesktopUserPreferences()),
+        )
+    }
+    var appMode by run { mutableStateOf(userPreferences.appMode) }
+    var settingsDestination by navigationState.settingsDestinationState
+    var profile by run { mutableStateOf<SingboxDesktopProfile?>(null) }
+    var profileError by run { mutableStateOf<String?>(null) }
+    var singboxImportError by run { mutableStateOf<String?>(null) }
+    var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
+    var handoverRetryInProgress by run { mutableStateOf(false) }
+    var handoverRetryError by run { mutableStateOf<String?>(null) }
+    val subscriptionStore = run { DesktopSubscriptionStore() }
+    val loadedSubscriptionGroups = run {
+        runCatching { subscriptionStore.load() }.onFailure { failure ->
+            DesktopApplicationExceptionLogging.recordCaught("sing-box", "Load saved subscriptions", failure)
+        }
+    }
+    var subscriptionGroups by run {
+        mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
+    var subscriptionError by run {
+        mutableStateOf(if (loadedSubscriptionGroups.isFailure) "Не удалось загрузить подписки sing-box." else null)
+    }
+    val subscriptionClient = run { DesktopSubscriptionClient() }
+    val desktopIpInfoProvider = run { DesktopIpInfoProvider() }
+    val autoStartManager = run { DesktopAutoStartManager() }
+    var autoStartError by run { mutableStateOf<String?>(null) }
+    val autoConnectAtLaunch = run { !initialOnboarding && userPreferences.autoConnect }
+    var autoConnectStartupHandled by run { mutableStateOf(false) }
+    var splitTunnelError by run { mutableStateOf<String?>(null) }
+    val warpProfileStore = run { DesktopWarpProfileStore() }
+    val loadedWarpProfiles = run { runCatching { warpProfileStore.load() } }
+    var warpProfiles by run {
+        mutableStateOf(loadedWarpProfiles.getOrDefault(emptyList()))
+    }
+    val masqueProfileStore = run { DesktopMasqueProfileStore() }
+    val loadedMasqueSettings = run { runCatching { masqueProfileStore.load() } }
+    var masqueSettings by run {
+        mutableStateOf(loadedMasqueSettings.getOrDefault(DesktopMasqueSettings()))
+    }
+    var masqueBusy by run { mutableStateOf(false) }
+    var masqueError by run {
+        mutableStateOf(if (loadedMasqueSettings.isFailure) "Не удалось загрузить MASQUE-профиль." else null)
+    }
+    val fptnTokenStore = run { DesktopFptnTokenStore() }
+    val loadedFptnToken = run { runCatching { fptnTokenStore.load() } }
+    var fptnRawToken by run {
+        mutableStateOf(loadedFptnToken.getOrNull()?.rawToken)
+    }
+    val gfVpnController = run { DesktopGfVpnController() }
+    val loadedGfVpnSettings = run { gfVpnController.load() }
+    var gfVpnSettings by run {
+        mutableStateOf(loadedGfVpnSettings.getOrDefault(GfVpnV2Settings()))
+    }
+    var gfVpnLatencies by run { mutableStateOf<Map<String, Long?>>(emptyMap()) }
+    var gfVpnBusy by run { mutableStateOf(false) }
+    var gfVpnMessage by run { mutableStateOf<String?>(null) }
+    var gfVpnError by run {
+        mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)
+    }
+    val masterDnsConfigStore = run { DesktopMasterDnsConfigStore() }
+    val loadedMasterDnsConfig = run { runCatching { masterDnsConfigStore.load() } }
+    var masterDnsConfig by run {
+        mutableStateOf(loadedMasterDnsConfig.getOrDefault(DesktopMasterDnsConfig()))
+    }
+    var masterDnsError by run {
+        mutableStateOf(if (loadedMasterDnsConfig.isFailure) "Не удалось загрузить конфигурацию MasterDNS." else null)
+    }
+
+    var preferredWarpProfileId by run { mutableStateOf(savedWarpProfileId) }
+    var warpProfileError by run {
+        mutableStateOf(
+            if (loadedWarpProfiles.isFailure) "Не удалось загрузить сохранённые WARP-профили." else null,
+        )
+    }
+    val warpAutoConfig = run { DesktopWarpAutoConfig() }
+    val warpFirstConnect = run { DesktopWarpFirstConnect(warpAutoConfig) }
+    var warpRegistrationInProgress by run { mutableStateOf(false) }
+    var warpRegistrationProgress by run { mutableStateOf<String?>(null) }
+    var warpRegistrationCurrent by run { mutableStateOf(0) }
+    var warpRegistrationTotal by run { mutableStateOf(0) }
+    var warpCooldownRemainingMs by run { mutableStateOf(warpAutoConfig.remainingCooldownMs()) }
+    var warpRegistrationJob by run { mutableStateOf<Job?>(null) }
+    val warpFirstConnectCancellation = run { AtomicReference<AtomicBoolean?>(null) }
+    var profileSaveError by run { mutableStateOf<String?>(null) }
+    var operaServerList by run { mutableStateOf(OperaDesktopServerListState()) }
+    var operaServerListJob by run { mutableStateOf<Job?>(null) }
+    val operaServerListGeneration = run { AtomicLong() }
+    var connectionSnapshot by run { mutableStateOf(connection.snapshot()) }
+    var warpConnectionSnapshot by run { mutableStateOf(warpConnection.snapshot()) }
+    var desktopConnectionIpMetadata by run { mutableStateOf<DesktopConnectionIpMetadata?>(null) }
+    val desktopIpMetadataRequestGeneration = run { AtomicLong() }
+    val desktopIpMetadataLookupJob = run { AtomicReference<Job?>(null) }
+    val desktopIpMetadataLookupEngineId = run { AtomicReference<String?>(null) }
+    var proxyConnectionSnapshot by run { mutableStateOf(policyRuntime.snapshot()) }
+    var byeDpiState by run { mutableStateOf(byeDpiRuntime.state) }
+    var byeDpiFailure by run { mutableStateOf<String?>(byeDpiRuntime.failure?.message) }
+    var byeDpiOperationPending by run { mutableStateOf(false) }
+    val byeDpiSettingsStore = run { DesktopByeDpiSettingsStore() }
+    val loadedByeDpiSettings = run { runCatching { byeDpiSettingsStore.load() } }
+    var byeDpiSettings by run {
+        mutableStateOf(loadedByeDpiSettings.getOrDefault(DesktopByeDpiSettings()))
+    }
+    var byeDpiSettingsError by run {
+        mutableStateOf(if (loadedByeDpiSettings.isFailure) "Не удалось загрузить параметры ByeDPI." else null)
+    }
+    var autoConnectPending by run { mutableStateOf(false) }
+    var fptnSnapshot by run { mutableStateOf(fptnConnection.snapshot()) }
+    var urNetworkSnapshot by run { mutableStateOf(urNetworkConnection.snapshot()) }
+    var fptnToken by run {
+        mutableStateOf(loadedFptnToken.getOrNull()?.token)
+    }
+    var selectedFptnServer by run {
+        mutableStateOf(
+            FptnDesktopServerSelection.resolve(
+                userPreferences.fptnServerId,
+                loadedFptnToken.getOrNull()?.token?.servers.orEmpty(),
+            ).server,
+        )
+    }
+    var fptnSni by run { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniDraft by run { mutableStateOf(userPreferences.fptnSniDomain) }
+    var fptnSniError by run { mutableStateOf<String?>(null) }
+    var fptnImportError by run {
+        mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
+    }
+    var fptnServerPreferenceError by run { mutableStateOf<String?>(null) }
+    val coroutineExceptionHandler = run {
+        DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
+    }
+    var desktopLogEntries by run {
+        mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
+    }
+    var desktopLogError by run { mutableStateOf<String?>(null) }
+    var desktopLogActionMessage by run { mutableStateOf<String?>(null) }
+    val initialTrafficHistory = run { runCatching { desktopTrafficStatsStore.load() } }
+    var desktopTrafficSessions by run {
+        mutableStateOf(initialTrafficHistory.getOrDefault(emptyList()))
+    }
+    var desktopTrafficStatsError by run {
+        mutableStateOf(if (initialTrafficHistory.isFailure) "Не удалось загрузить историю статистики." else null)
+    }
+    var liveTraffic by run { mutableStateOf(DesktopLiveTraffic.EMPTY) }
+    var desktopBackupMessage by run { mutableStateOf<String?>(null) }
+    var desktopBackupBusy by run { mutableStateOf(false) }
+    val desktopGfVpnServers = run { desktopGfVpnServerOptions() }
+    var selectedDesktopServerId by run { mutableStateOf(savedDesktopServerId) }
+    var desktopServerSelectionError by run { mutableStateOf<String?>(null) }
+
+    val connectionMonitor = run {
+        DesktopConnectionMonitor(
+            read = {
+                DesktopEngineSnapshots.read(
+                    singbox = connection::snapshot,
+                    warp = warpConnection::snapshot,
+                    proxy = policyRuntime::snapshot,
+                    byeDpiState = { byeDpiRuntime.state },
+                    byeDpiFailure = { byeDpiRuntime.failure },
+                    fptn = fptnConnection::snapshot,
+                    urNetwork = urNetworkConnection::snapshot,
+                )
+            },
+            traffic = DesktopTrafficHistoryTracker(
+                store = desktopTrafficStatsStore,
+                recorder = desktopTrafficStatsStore.sessionRecorder(),
+                byeDpi = object : DesktopByeDpiTrafficSource {
+                    override val selectedEngineId get() = byeDpiRuntime.selectedEngineId
+                    override val tunnelInterfaceName get() = byeDpiRuntime.tunnelInterfaceName
+                },
+                linuxHost = System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+            ),
+        )
+    }
+    val engineSwitch = run { DesktopEngineSwitch() }
+    val switchSessionsByOwner = run {
+        linkedMapOf(
+            "POLICY" to DesktopEngineSwitch.Session(
+                readState = { policyRuntime.snapshot().state },
+                cancelStart = { policyRuntime.cancelConnect() },
+                stop = { policyRuntime.disconnect().await() },
+            ),
+            "CONNECTION" to DesktopEngineSwitch.Session(
+                readState = {
+                    val current = connection.snapshot()
+                    when {
+                        current.disconnecting -> DesktopVpnController.State.STOPPING
+                        current.operationPending -> DesktopVpnController.State.STARTING
+                        else -> current.state
+                    }
+                },
+                cancelStart = { connection.cancelConnect() },
+                stop = { connection.disconnect() },
+            ),
+            "WARP" to DesktopEngineSwitch.Session(
+                readState = {
+                    val current = warpConnection.snapshot()
+                    when {
+                        current.operationPending && current.state == DesktopWarpConnection.State.STOPPED ->
+                            DesktopVpnController.State.STOPPING
+                        !current.sessionPresent && current.state == DesktopWarpConnection.State.FAILED ->
+                            DesktopVpnController.State.STOPPED
+                        current.sessionPresent && current.state == DesktopWarpConnection.State.STOPPED ->
+                            DesktopVpnController.State.FAILED
+                        else -> current.state.toVpnControllerState()
+                    }
+                },
+                cancelStart = { warpConnection.cancelConnect() },
+                stop = { warpConnection.disconnect() },
+            ),
+            "FPTN" to DesktopEngineSwitch.Session(
+                readState = {
+                    val current = fptnConnection.snapshot()
+                    if (current.operationPending && current.state == DesktopVpnController.State.STOPPED) {
+                        DesktopVpnController.State.STOPPING
+                    } else {
+                        current.state
+                    }
+                },
+                cancelStart = { fptnConnection.cancelConnect() },
+                stop = { fptnConnection.disconnect() },
+            ),
+            "BYEDPI" to DesktopEngineSwitch.Session(
+                readState = { byeDpiRuntime.state },
+                cancelStart = { byeDpiRuntime.cancelConnect() },
+                stop = { runInterruptible(Dispatchers.IO) { byeDpiRuntime.stop() } },
+            ),
+            "URNETWORK" to DesktopEngineSwitch.Session(
+                readState = {
+                    when (urNetworkConnection.snapshot().state) {
+                        UrnetworkDesktopConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
+                        UrnetworkDesktopConnection.State.STARTING -> DesktopVpnController.State.STARTING
+                        UrnetworkDesktopConnection.State.CONNECTED -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+                        UrnetworkDesktopConnection.State.VERIFIED -> DesktopVpnController.State.VERIFIED
+                        UrnetworkDesktopConnection.State.STOPPING -> DesktopVpnController.State.STOPPING
+                        UrnetworkDesktopConnection.State.FAILED -> DesktopVpnController.State.FAILED
+                    }
+                },
+                cancelStart = { urNetworkConnection.cancelConnect() },
+                stop = { runInterruptible(Dispatchers.IO) { urNetworkConnection.disconnect() } },
+            ),
+        )
+    }
+    var previousActiveEngineId by run { mutableStateOf(activeEngineId) }
+}
+
+internal const val SUBSCRIPTION_AUTO_UPDATE_TICK_MS = 60_000L
+internal const val WARP_COOLDOWN_POLL_MS = 1_000L
+internal const val MAX_FPTN_TOKEN_BYTES = 2L * 1024 * 1024
+internal const val MAX_WARP_PROFILE_BYTES = 65_536
+internal const val MAX_DESKTOP_WARP_PROFILES = 50
+internal const val SINGBOX_ENGINE_ID = "singbox"
+internal const val GFVPN_ENGINE_ID = "gfvpn"
+internal const val WARP_ENGINE_ID = "warp"
+internal const val SINGBOX_PROFILE_ID_PREFIX = "sb-"
+internal const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
+
+internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = selectedServerId
+    ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
+    ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
+
+internal fun masterDnsResolverHost(value: String): String =
+    if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {
+        value.substringBefore(':')
+    } else {
+        value
+    }
+
+internal fun SingboxDesktopProfile.desktopSelectionId(): String {
+    val safeMetadata = buildString {
+        append(socksHost)
+        append(':')
+        append(socksPort)
+        append('\n')
+        upstreamHosts.sorted().forEach { host ->
+            append(host)
+            append('\n')
+        }
+    }
+    // Only a fingerprint of validated endpoint metadata is persisted, never the profile JSON or credentials.
+    val digest = MessageDigest.getInstance("SHA-256").digest(safeMetadata.toByteArray(Charsets.UTF_8))
+    val fingerprint = digest.take(24).joinToString(separator = "") { byte ->
+        String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)
+    }
+    return SINGBOX_PROFILE_ID_PREFIX + fingerprint
+}

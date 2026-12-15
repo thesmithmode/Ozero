@@ -137,19 +137,23 @@ private fun UrnetworkAutoFallback(
         Text("URnetwork как резерв для WARP", style = MaterialTheme.typography.titleMedium)
         Text(
             when {
-                !inPriority -> "При добавлении URnetwork включится режим Авто " +
-                    "для следующего подключения. Порядок остальных движков сохранится."
+                !inPriority ->
+                    "При добавлении URnetwork включится режим Авто " +
+                        "для следующего подключения. Порядок остальных движков сохранится."
                 !afterWarp -> "Чтобы сначала пробовать WARP, переместите его выше URnetwork в списке."
-                !termsAccepted -> "Без согласия с условиями Auto пропускает URnetwork. " +
-                    "После принятия условий для следующего подключения будет выбран режим Авто. " +
-                    "Доступность зависит от сети."
+                !termsAccepted ->
+                    "Без согласия с условиями Auto пропускает URnetwork. " +
+                        "После принятия условий для следующего подключения будет выбран режим Авто. " +
+                        "Доступность зависит от сети."
                 !autoSelected -> "Условия приняты. Выберите Авто для следующего подключения."
-                else -> "Если WARP не запустится и завершит очистку, Авто сможет попробовать URnetwork " +
-                    "в порядке списка. Доступность зависит от сети."
+                else ->
+                    "Если WARP не запустится и завершит очистку, Авто сможет попробовать URnetwork " +
+                        "в порядке списка. Доступность зависит от сети."
             },
             style = MaterialTheme.typography.bodySmall,
         )
-        if (!inPriority || (afterWarp && (!termsAccepted || !autoSelected))) {
+        val warpFallbackIncomplete = afterWarp && (!termsAccepted || !autoSelected)
+        if (!inPriority || warpFallbackIncomplete) {
             Button(
                 onClick = {
                     if (termsAccepted) saveFailed = !enableAuto() else showTerms = true

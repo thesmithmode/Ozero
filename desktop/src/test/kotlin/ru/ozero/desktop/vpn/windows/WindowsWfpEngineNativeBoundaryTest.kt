@@ -201,8 +201,11 @@ class WindowsWfpEngineNativeBoundaryTest {
         val layer = WindowsEgressGuard.Guid.from(KEY)
         val owner = WindowsEgressGuard.TestFlowFilterLease(engine, spec.key.toString())
         fun install() {
-            if (scoped) engine.addFilters(listOf(spec), provider = null, subLayer = layer)
-            else engine.addFilters(listOf(spec))
+            if (scoped) {
+                engine.addFilters(listOf(spec), provider = null, subLayer = layer)
+            } else {
+                engine.addFilters(listOf(spec))
+            }
         }
 
         try {

@@ -1,0 +1,128 @@
+package ru.ozero.desktop.settings
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.gfvpn.GfVpnBackendSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnLatencyProbe
+import ru.ozero.desktop.engines.gfvpn.GfVpnSubscriptionSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Catalog
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+
+class DesktopGfVpnControllerTest {
+    @TempDir
+    lateinit var dir: Path
+
+    private val fast = "trojan://pw@fast.example:443#🇩🇪 Fast"
+    private val slow = "trojan://pw@slow.example:443#🇳🇱 Slow"
+    private val down = "trojan://pw@down.example:443#Down"
+
+    private fun runtime(os: String) = GfVpnV2Runtime(
+        resourceOpener = { null },
+        createWorkspace = { Files.createTempDirectory(dir, "ws") },
+        osName = os,
+        architecture = "amd64",
+    )
+
+    private fun controller(
+        store: DesktopGfVpnSettingsStore = DesktopGfVpnSettingsStore(dir.resolve("gfvpn.json")),
+        subscription: String? = fast,
+        os: String = "Linux",
+    ) = DesktopGfVpnController(
+        store = store,
+        catalog = GfVpnV2Catalog(
+            GfVpnSubscriptionSource { _, _ -> subscription ?: throw IOException("offline") },
+            GfVpnBackendSource { _, _ -> "[]" },
+        ),
+        probe = GfVpnLatencyProbe { node ->
+            when (node.host) {
+                "fast.example" -> 10L
+                "slow.example" -> 90L
+                else -> null
+            }
+        },
+        runtime = { runtime(os) },
+        clock = { 7L },
+    )
+
+    @Test
+    fun savesLoadsRefreshesAndPersistsCachedSubscriptionNodes() {
+        val controller = controller()
+        assertEquals(GfVpnV2Settings(), controller.load().getOrThrow())
+        val settings = GfVpnV2Settings(manualLinks = slow, subscriptionUrls = listOf("https://sub.example/a"))
+        assertEquals(settings, controller.save(settings).getOrThrow())
+        assertEquals(settings, controller.load().getOrThrow())
+        assertEquals(listOf("🇳🇱 Slow"), controller.nodes(settings).map { it.name })
+
+        val (refreshed, errors) = controller.refresh(settings).getOrThrow()
+        assertTrue(errors.isEmpty())
+        assertEquals(7L, refreshed.lastRefreshMs)
+        assertEquals(listOf("🇳🇱 Slow", "🇩🇪 Fast"), controller.nodes(refreshed).map { it.name })
+        assertEquals(refreshed, controller.load().getOrThrow())
+    }
+
+    @Test
+    fun refreshReportsFailingSourcesWithoutDroppingSavedNodes() {
+        val settings = GfVpnV2Settings(manualLinks = slow, subscriptionUrls = listOf("https://sub.example/a"))
+        val (refreshed, errors) = controller(subscription = null).refresh(settings).getOrThrow()
+        assertEquals(1, errors.size)
+        assertEquals(listOf("🇳🇱 Slow"), controller().nodes(refreshed).map { it.name })
+    }
+
+    @Test
+    fun storageFailuresAreReturnedAsResults() {
+        val blocker = Files.writeString(dir.resolve("blocker"), "file")
+        val broken = controller(store = DesktopGfVpnSettingsStore(blocker.resolve("gfvpn.json")))
+        assertTrue(broken.save(GfVpnV2Settings(manualLinks = fast)).isFailure)
+        assertTrue(broken.refresh(GfVpnV2Settings(manualLinks = fast)).isFailure)
+
+        val corrupt = Files.writeString(dir.resolve("corrupt.json"), "{not json")
+        assertTrue(controller(store = DesktopGfVpnSettingsStore(corrupt)).load().isFailure)
+    }
+
+    @Test
+    fun measureMapsEveryNodeToItsLatencyOrNullWhenUnreachable() {
+        val settings = GfVpnV2Settings(manualLinks = listOf(slow, fast, down).joinToString(separator = "\n"))
+        val latencies = controller().measure(settings)
+        val keys = controller().nodes(settings).associate { it.name to it.key }
+        assertEquals(10L, latencies[keys.getValue("🇩🇪 Fast")])
+        assertEquals(90L, latencies[keys.getValue("🇳🇱 Slow")])
+        assertTrue(keys.getValue("Down") in latencies)
+        assertNull(latencies[keys.getValue("Down")])
+    }
+
+    @Test
+    fun prepareStartBuildsEngineConfigAndUpstreamHostsOnSupportedPlatforms() {
+        val settings = GfVpnV2Settings(manualLinks = fast + "\n" + slow, selection = "country:NL")
+        val controller = controller()
+        assertTrue(controller.supported)
+        val plan = controller.prepareStart(settings).getOrThrow()
+        plan.engine.use {
+            val config = JSONObject(plan.configJson)
+            assertEquals("country:NL", config.getString("selection"))
+            assertEquals(2, config.getJSONArray("links").length())
+            assertEquals(listOf("fast.example", "slow.example"), plan.upstreamHosts.sorted())
+        }
+    }
+
+    @Test
+    fun prepareStartExplainsMissingNodesAndUnsupportedPlatforms() {
+        val missing = controller().prepareStart(GfVpnV2Settings())
+        assertEquals(DesktopGfVpnController.MISSING_NODES_MESSAGE, missing.exceptionOrNull()?.message)
+
+        val windows = controller(os = "Windows 11")
+        assertFalse(windows.supported)
+        assertEquals(
+            GfVpnV2Runtime.UNSUPPORTED_MESSAGE,
+            windows.prepareStart(GfVpnV2Settings(manualLinks = fast)).exceptionOrNull()?.message,
+        )
+    }
+}

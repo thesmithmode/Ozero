@@ -30,32 +30,59 @@ internal fun desktopEngineLogLabel(engineId: String?): String =
     DesktopEngineOption.entries.firstOrNull { it.name == engineId }?.displayName ?: "Auto"
 
 internal enum class DesktopTab(
-    val simpleDockTitle: String?,
-    val expertDockTitle: String,
     val icon: OzeroDesktopNavigationIcon,
     val screenTitle: String,
 ) {
-    Home("Главная", "Главная", OzeroDesktopNavigationIcon.Home, "Главная"),
-    Servers(null, "Параметры", OzeroDesktopNavigationIcon.Servers, "Серверы"),
-    SplitTunnel("Раздельное", "Туннелирование", OzeroDesktopNavigationIcon.SplitTunnel, "Разделение трафика"),
-    Settings("Настройки", "Настройки", OzeroDesktopNavigationIcon.Settings, "Настройки"),
+    Home(OzeroDesktopNavigationIcon.Home, "Главная"),
+    Servers(OzeroDesktopNavigationIcon.Servers, "Серверы"),
+    SplitTunnel(OzeroDesktopNavigationIcon.SplitTunnel, "Разделение трафика"),
+    Settings(OzeroDesktopNavigationIcon.Settings, "Настройки"),
 }
 
-internal enum class SettingsDestination(val title: String) {
-    AutoMode("Auto-режим"),
+/** Android string resource of the dock label (MainScreen simpleDockTabs / expertDockTabs). */
+internal fun DesktopTab.dockTitleKey(mode: ru.ozero.desktop.settings.DesktopAppMode): String = when (this) {
+    DesktopTab.Home -> "tab_main"
+    DesktopTab.Servers -> "tab_servers"
+    DesktopTab.SplitTunnel ->
+        if (mode == ru.ozero.desktop.settings.DesktopAppMode.SIMPLE) "tab_split_tunnel" else "tab_tunneling"
+    DesktopTab.Settings -> "tab_settings"
+}
+
+/**
+ * Header title in the UI language. Screens Android titles with its own string use it; desktop-only
+ * screens (servers, routing) and engine names keep their fixed title.
+ */
+@androidx.compose.runtime.Composable
+internal fun desktopScreenTitle(tab: DesktopTab, destination: SettingsDestination?): String {
+    val key = destination?.titleKey ?: if (destination == null) tab.screenTitleKey else null
+    return key?.let { ru.ozero.desktop.settings.desktopString(it) } ?: destination?.title ?: tab.screenTitle
+}
+
+private val DesktopTab.screenTitleKey: String?
+    get() = when (this) {
+        DesktopTab.Home -> "tab_main"
+        DesktopTab.Settings -> "settings_title"
+        DesktopTab.Servers, DesktopTab.SplitTunnel -> null
+    }
+
+internal enum class SettingsDestination(val title: String, val titleKey: String? = null) {
+    AutoMode("Auto-режим", "auto_mode_screen_title"),
     ByeDpi("ByeDPI args"),
     Dns("DNS для TUN"),
-    Fptn("FPTN"),
+    Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
-    Masque("WARP 2 (MASQUE)"),
+
+    // MASQUE is the second transport of the single «WARP» entry, so its screen is titled WARP too.
+    Masque("WARP", "settings_warp_title"),
     MasterDns("MasterDNS"),
     Opera("Opera Proxy"),
     TelegramWss("Telegram WSS"),
-    Urnetwork("URnetwork"),
+    Urnetwork("URnetwork", "urnetwork_settings_title"),
     Warp("WARP"),
     Singbox("Sing-box"),
-    Logs("Логи"),
-    TrafficStats("Статистика трафика"),
-    Backup("Экспорт / Импорт"),
-    About("О приложении"),
+    Language("Язык", "settings_language_title"),
+    Logs("Логи", "logs_title"),
+    TrafficStats("Статистика трафика", "stats_traffic_title"),
+    Backup("Экспорт / Импорт", "backup_title"),
+    About("О приложении", "about_title"),
 }

@@ -336,56 +336,69 @@ internal class UrlConnectionWarpRegistrationTransport(
                 val connection = openConnection(URL(target.toASCIIString()))
                 active.set(connection)
                 context.ensureActive()
-                connection.requestMethod = "POST"
-                connection.connectTimeout = DEFAULT_TIMEOUT_MS
-                connection.readTimeout = DEFAULT_TIMEOUT_MS
-                connection.instanceFollowRedirects = false
-                connection.doOutput = true
-                connection.setRequestProperty("Content-Type", "application/json")
-                connection.setRequestProperty("Accept", "application/json")
-                connection.setRequestProperty("User-Agent", userAgent)
+                configurePost(connection, userAgent)
                 context.ensureActive()
                 connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
                 val code = connection.responseCode
                 if (code in REDIRECT_CODES) {
-                    if (redirectCount == MAX_REDIRECTS) throw IOException("WARP mirror redirected too many times")
-                    val location = connection.getHeaderField("Location")
-                        ?: throw IOException("WARP mirror redirect did not include a target")
-                    target = target.resolve(location)
-                    if (!target.scheme.equals("https", ignoreCase = true) ||
-                        target.host.isNullOrBlank() ||
-                        target.userInfo != null ||
-                        target.fragment != null
-                    ) {
-                        throw IOException("WARP mirror redirected to an insecure or invalid target")
-                    }
+                    target = redirectTarget(target, connection, redirectCount)
                     active.getAndSet(null)?.disconnect()
                     continue
                 }
                 if (code !in 200..299) throw IOException("WARP mirror returned HTTP $code")
-                if (connection.getHeaderFieldLong("Content-Length", -1L) > DesktopWarpAutoConfig.MAX_RESPONSE_BYTES) {
-                    throw IOException("WARP mirror response exceeds the size limit")
-                }
-                return connection.inputStream.use { input ->
-                    val output = ByteArrayOutputStream()
-                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
-                    var total = 0
-                    while (true) {
-                        context.ensureActive()
-                        val count = input.read(buffer)
-                        if (count < 0) break
-                        total += count
-                        if (total > DesktopWarpAutoConfig.MAX_RESPONSE_BYTES) {
-                            throw IOException("WARP mirror response exceeds the size limit")
-                        }
-                        output.write(buffer, 0, count)
-                    }
-                    output.toString(Charsets.UTF_8.name())
-                }
+                return readBoundedResponse(connection, context)
             }
             throw IOException("WARP mirror redirect did not produce a response")
         } finally {
             active.getAndSet(null)?.disconnect()
+        }
+    }
+
+    private fun configurePost(connection: HttpURLConnection, userAgent: String) {
+        connection.requestMethod = "POST"
+        connection.connectTimeout = DEFAULT_TIMEOUT_MS
+        connection.readTimeout = DEFAULT_TIMEOUT_MS
+        connection.instanceFollowRedirects = false
+        connection.doOutput = true
+        connection.setRequestProperty("Content-Type", "application/json")
+        connection.setRequestProperty("Accept", "application/json")
+        connection.setRequestProperty("User-Agent", userAgent)
+    }
+
+    private fun redirectTarget(current: URI, connection: HttpURLConnection, redirectCount: Int): URI {
+        if (redirectCount == MAX_REDIRECTS) throw IOException("WARP mirror redirected too many times")
+        val location = connection.getHeaderField("Location")
+            ?: throw IOException("WARP mirror redirect did not include a target")
+        return requireSecureRedirect(current.resolve(location))
+    }
+
+    private fun requireSecureRedirect(target: URI): URI {
+        val secure = target.scheme.equals("https", ignoreCase = true) && !target.host.isNullOrBlank()
+        if (!secure || target.userInfo != null || target.fragment != null) {
+            throw IOException("WARP mirror redirected to an insecure or invalid target")
+        }
+        return target
+    }
+
+    private fun readBoundedResponse(connection: HttpURLConnection, context: CoroutineContext): String {
+        if (connection.getHeaderFieldLong("Content-Length", -1L) > DesktopWarpAutoConfig.MAX_RESPONSE_BYTES) {
+            throw IOException("WARP mirror response exceeds the size limit")
+        }
+        return connection.inputStream.use { input ->
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+            var total = 0
+            while (true) {
+                context.ensureActive()
+                val count = input.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > DesktopWarpAutoConfig.MAX_RESPONSE_BYTES) {
+                    throw IOException("WARP mirror response exceeds the size limit")
+                }
+                output.write(buffer, 0, count)
+            }
+            output.toString(Charsets.UTF_8.name())
         }
     }
 

@@ -11,6 +11,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -31,7 +32,7 @@ class DesktopSettingsScreenStateMatrixTest {
         val actions = mutableListOf<String>()
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(460.dp, 900.dp)) {
+                Box(Modifier.size(460.dp, 700.dp)) {
                     FptnDesktopSettingsScreen(
                         servers = listOf(server),
                         selectedServer = server,
@@ -74,6 +75,7 @@ class DesktopSettingsScreenStateMatrixTest {
             waitForIdle()
 
             val action = onNodeWithText(expected.first)
+            action.performScrollTo()
             if (expected.second) {
                 action.assertIsEnabled().performClick()
                 val shouldDisconnect = nextState in setOf(
@@ -86,7 +88,7 @@ class DesktopSettingsScreenStateMatrixTest {
                 action.assertIsNotEnabled()
             }
             val selectionEnabled = nextState == DesktopVpnController.State.STOPPED && !isPending
-            onNodeWithText(server.name).assertIsDisplayed()
+            onNodeWithText(server.name).performScrollTo().assertIsDisplayed()
             if (selectionEnabled) {
                 onNodeWithText(server.name).performClick()
                 assertEquals("select", actions.last())

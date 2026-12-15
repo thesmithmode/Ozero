@@ -10,13 +10,13 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopAppMode
-import ru.ozero.desktop.settings.DesktopColorMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageDestinationMatrixTest {
@@ -47,7 +47,6 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithText("ByeDPI args").performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.WARP).performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.MASQUE).performScrollTo().performClick()
         onAllNodesWithText("MasterDNS")[1].performScrollTo().performClick()
         onAllNodesWithText("FPTN")[1].performScrollTo().performClick()
         onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX).performScrollTo().performClick()
@@ -57,6 +56,7 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithText("DNS для TUN").performScrollTo().performClick()
         onNodeWithText("История сессий").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
+        onNodeWithTag(DesktopSettingsNavTestTags.LANGUAGE).performScrollTo().performClick()
         onNodeWithText("Логи").performScrollTo().performClick()
         onAllNodesWithText("О приложении")[1].performScrollTo().performClick()
 
@@ -67,7 +67,6 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.ByeDpi,
                     SettingsDestination.Urnetwork,
                     SettingsDestination.Warp,
-                    SettingsDestination.Masque,
                     SettingsDestination.MasterDns,
                     SettingsDestination.Fptn,
                     SettingsDestination.Singbox,
@@ -77,6 +76,7 @@ class DesktopSettingsPageDestinationMatrixTest {
                     SettingsDestination.Dns,
                     SettingsDestination.TrafficStats,
                     SettingsDestination.Backup,
+                    SettingsDestination.Language,
                     SettingsDestination.Logs,
                     SettingsDestination.About,
                 ),
@@ -111,7 +111,8 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithTag("desktop-settings-engine-warp").assertIsDisplayed()
         onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
         onNodeWithTag("desktop-settings-engine-auto").assertIsNotSelected()
-        onNodeWithTag("desktop-settings-engine-gfvpn").assertIsNotEnabled()
+        onNodeWithTag("desktop-settings-engine-gfvpn").performScrollTo().assertIsEnabled().performClick()
+        assertEquals(listOf<String?>("GFVPN"), selectedEngines.toList())
         onNodeWithTag("desktop-settings-engine-tgwss").assertIsNotEnabled()
         onNodeWithText("Auto-режим").assertDoesNotExist()
         onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true).assertExists()
@@ -121,9 +122,6 @@ class DesktopSettingsPageDestinationMatrixTest {
     private fun appearance(mode: DesktopAppMode) = DesktopSettingsAppearance(
         appMode = mode,
         onAppModeSelected = {},
-        colorMode = DesktopColorMode.SYSTEM,
-        colorModeSaveError = null,
-        onColorModeSelected = {},
     )
 
     private fun networkSettings(available: Boolean) = DesktopNetworkSettings(

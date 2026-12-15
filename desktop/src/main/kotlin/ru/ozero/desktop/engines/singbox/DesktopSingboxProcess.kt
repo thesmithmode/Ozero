@@ -363,27 +363,6 @@ class DesktopSingboxProcess(
         }
     }
 
-    private fun writePrivateConfig(json: String, directory: Path): Path {
-        val privateDirectory = directory.toAbsolutePath().normalize()
-        Files.createDirectories(privateDirectory)
-        val config = Files.createTempFile(privateDirectory, "singbox-", ".json")
-        try {
-            try {
-                Files.setPosixFilePermissions(
-                    config,
-                    EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
-                )
-            } catch (_: UnsupportedOperationException) {
-                // Windows ACLs inherit from the caller-provided private app-data directory.
-            }
-            Files.writeString(config, json, StandardCharsets.UTF_8)
-            return config
-        } catch (error: Exception) {
-            deleteConfig(config)
-            throw error
-        }
-    }
-
     private fun runCheck(config: Path, operation: StartupOperation): CheckResult? {
         val process = processStarter(
             configuredProcessBuilder(
@@ -521,10 +500,6 @@ class DesktopSingboxProcess(
         return builder
     }
 
-    private fun deleteConfig(path: Path) {
-        runCatching { Files.deleteIfExists(path) }
-    }
-
     private data class CheckResult(val timedOut: Boolean, val exitCode: Int?)
 
     data class Availability(
@@ -540,4 +515,29 @@ class DesktopSingboxProcess(
         data class ProcessRunning(val pid: Long) : State
         data class Failed(val message: String) : State
     }
+}
+
+private fun writePrivateConfig(json: String, directory: Path): Path {
+    val privateDirectory = directory.toAbsolutePath().normalize()
+    Files.createDirectories(privateDirectory)
+    val config = Files.createTempFile(privateDirectory, "singbox-", ".json")
+    try {
+        try {
+            Files.setPosixFilePermissions(
+                config,
+                EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+            )
+        } catch (_: UnsupportedOperationException) {
+            // Windows ACLs inherit from the caller-provided private app-data directory.
+        }
+        Files.writeString(config, json, StandardCharsets.UTF_8)
+        return config
+    } catch (error: Exception) {
+        deleteConfig(config)
+        throw error
+    }
+}
+
+private fun deleteConfig(path: Path) {
+    runCatching { Files.deleteIfExists(path) }
 }

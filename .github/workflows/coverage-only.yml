@@ -4,6 +4,11 @@ on:
   push:
     branches:
       - PC
+      - PC-grok-bot
+
+concurrency:
+  group: coverage-only-${{ github.ref }}
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -690,7 +695,7 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Download JaCoCo CLI for execution-data merge
-        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.12/org.jacoco.cli-0.8.12-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
       - name: Test coverage collector
         run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage
       - name: Print whole-repository coverage or an explicit incomplete status

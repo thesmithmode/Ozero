@@ -82,6 +82,68 @@ class LinuxHelperSessionBrokerTest {
     }
 
     @Test
+    fun `route conflicts name well-known third-party VPNs with a safe manual action`() {
+        val tailscale = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "tailscale0").put("owner", "tailscaled"),
+        )
+        assertTrue(tailscale.contains("с VPN Tailscale"), tailscale)
+        assertTrue(tailscale.contains("tailscale down"), tailscale)
+        assertTrue(tailscale.contains("без вашего согласия"), tailscale)
+        val karing =
+            linuxHelperFailureText("ROUTE_CONFLICT", JSONObject().put("interface", "tun0").put("owner", "karing"))
+        assertTrue(karing.contains("Karing"), karing)
+        assertEquals("WireGuard", linuxConflictingVpnProduct("wg0", null)?.name)
+        assertEquals("WireGuard", linuxConflictingVpnProduct("vpn0", "wireguard")?.name)
+        assertEquals("Cloudflare WARP", linuxConflictingVpnProduct("CloudflareWARP", null)?.name)
+        assertEquals("Mullvad", linuxConflictingVpnProduct("x", "mullvad-daemon")?.name)
+        assertEquals("NordVPN", linuxConflictingVpnProduct("nordlynx", null)?.name)
+        assertEquals("Clash/Mihomo", linuxConflictingVpnProduct("Mihomo", null)?.name)
+        assertEquals("Hiddify", linuxConflictingVpnProduct("tun0", "hiddify")?.name)
+        assertEquals("NekoRay/NekoBox", linuxConflictingVpnProduct("tun0", "nekobox_core")?.name)
+        assertEquals("sing-box", linuxConflictingVpnProduct("tun0", "sing-box")?.name)
+        assertEquals("Xray/V2Ray", linuxConflictingVpnProduct("tun0", "xray")?.name)
+        assertEquals("AmneziaVPN", linuxConflictingVpnProduct("amn0", null)?.name)
+        assertEquals("OpenVPN", linuxConflictingVpnProduct("tun0", "openvpn")?.name)
+        assertEquals("ZeroTier", linuxConflictingVpnProduct("ztabcdef", null)?.name)
+        assertEquals(null, linuxConflictingVpnProduct("tun7", "unknown-daemon"))
+        assertEquals(null, linuxConflictingVpnProduct(null, null))
+    }
+
+    @Test
+    fun `specific helper failure codes map to distinct Russian explanations`() {
+        val codes = listOf(
+            "SESSION_ACTIVE", "STALE_SESSION", "INSTALLATION_INVALID", "WARP_HANDSHAKE_TIMEOUT",
+            "VPN_HANDOVER_FAILED", "ROUTE_SETUP_FAILED", "DNS_REDIRECT_FAILED",
+        )
+        val generic = linuxHelperFailureText("HELPER_FAILED", JSONObject())
+        val texts = codes.map { linuxHelperFailureText(it, JSONObject()) }
+        texts.forEach { assertTrue(it != generic && it.any { char -> char in 'а'..'я' }, it) }
+        assertEquals(codes.size, texts.toSet().size)
+        assertTrue(linuxHelperFailureText("INSTALLATION_INVALID", JSONObject()).contains("--reinstall"))
+        assertTrue(linuxHelperFailureText("DNS_REDIRECT_FAILED", JSONObject()).contains("nftables"))
+        val warp = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "warp"))
+        assertTrue(warp.contains("WARP (AmneziaWG)"), warp)
+        val byedpi = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "byedpi"))
+        assertTrue(byedpi.contains("ByeDPI"), byedpi)
+        val unknown = linuxHelperFailureText("ENGINE_START_FAILED", JSONObject().put("engine", "other"))
+        assertTrue(unknown.contains("туннель"), unknown)
+    }
+
+    @Test
+    fun `missing nftables on hosts without systemd-resolved has its own Russian hint`() {
+        val params = JSONObject().put("dependency", "nftables")
+        val nft = requireNotNull(LinuxHelperDependency.fromCode("DEPENDENCY_MISSING", params))
+        assertEquals(LinuxHelperDependency.NFTABLES, nft)
+        assertEquals(nft, LinuxHelperDependency.fromResponse("nft is unavailable"))
+        assertTrue(nft.installHint.contains("sudo apt install nftables"))
+        assertTrue(nft.installHint.contains("/etc/resolv.conf"))
+        assertEquals(nft.installHint, linuxHelperFailureText("DEPENDENCY_MISSING", params))
+        val cause = LinuxHelperBrokerException(nft.response, missingDependency = nft)
+        assertEquals(nft.installHint, linuxHelperInstallHint(IllegalStateException("Wrapped", cause)))
+    }
+
+    @Test
     fun `lease identifier validation accepts canonical UUIDs and rejects malformed values`() {
         val validLeaseId = uuid()
 
@@ -411,7 +473,7 @@ class LinuxHelperSessionBrokerTest {
 
     @Test
     fun `helper cannot report readiness before authorization`() {
-        val process = FakeBrokerProcess(sendAuthorized = false)
+        val process = FakeBrokerProcess(authorizationEvent = null)
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
             expectedUid = { 1000L },
@@ -1079,10 +1141,11 @@ class LinuxHelperSessionBrokerTest {
         stopTimeoutCount: Int = 0,
         private val startErrorParams: JSONObject = JSONObject(),
         private val authorizationDelayMillis: Long = 0,
-        private val sendAuthorized: Boolean = true,
         private val sendReady: Boolean = true,
         private val startResultOverride: JSONObject? = null,
-        private val authorizationEventOverride: JSONObject? = null,
+        /** The authorization event the fake helper sends first; null models a helper that never authorizes. */
+        private val authorizationEvent: JSONObject? =
+            JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000),
         private val readyEventOverride: JSONObject? = null,
         private val responseOverride: ((JSONObject) -> JSONObject)? = null,
         private val awaitExitBeforeFlush: Boolean = false,
@@ -1186,12 +1249,7 @@ class LinuxHelperSessionBrokerTest {
             }
             val sendStartupEvents = {
                 if (authorizationDelayMillis > 0) Thread.sleep(authorizationDelayMillis)
-                if (sendAuthorized) {
-                    send(
-                        authorizationEventOverride
-                            ?: JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000),
-                    )
-                }
+                authorizationEvent?.let(::send)
                 if (sendReady) {
                     send(
                         readyEventOverride ?: JSONObject().put("event", "ready").put("version", 1).put("uid", 1000),

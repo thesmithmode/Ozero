@@ -9,6 +9,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -19,6 +20,9 @@ loader.exec_module(helper)
 
 
 class HelperStartWarpLeaseTest(unittest.TestCase):
+    def setUp(self):
+        pin_systemd_resolved_dns_backend(self, helper)
+
     lease_id = "12345678-1234-1234-1234-123456789abc"
 
     def test_starts_process_configures_routes_and_journals_active_state(self):

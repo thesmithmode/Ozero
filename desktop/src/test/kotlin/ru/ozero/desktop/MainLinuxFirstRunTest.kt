@@ -141,7 +141,7 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         val leaseFailure = "Linux URnetwork requires the privileged TUN lease helper"
         session(ready, first = true) { fixture ->
-            repeat(3) {
+            repeat(4) {
                 awaitState { onAllNodes(hasTestTag("onboarding_next") and isEnabled()).fetchSemanticsNodes().size == 1 }
                 click(onNodeWithTag("onboarding_next"))
             }

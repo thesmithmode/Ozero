@@ -26,9 +26,9 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
-import ru.ozero.desktop.vpn.routing.DesktopRoutingMatchMode
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
+import ru.ozero.shared.routingui.RoutingGroupAction
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainOfflineStartupTest : MainOrchestrationFixture() {
@@ -133,14 +133,16 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
                 click("Подключить FPTN")
             }
             navigate(DesktopTab.SplitTunnel)
-            blockWrites(DesktopPaths.current.routingPolicy()) { click("OR") }
+            val migrated = store.loadConfig()
+            blockWrites(DesktopPaths.current.routingPolicy()) { click("Блокировать") }
             assertEquals(policy, store.load())
+            assertEquals(migrated, store.loadConfig())
             connect()
             awaitMessage("Исправьте ошибки правил маршрутизации перед подключением.")
             assertEquals(0, starts.get())
             navigate(DesktopTab.SplitTunnel)
-            click("OR")
-            assertEquals(listOf(rule.copy(matchMode = DesktopRoutingMatchMode.ANY)), store.load().rules)
+            click("Блокировать")
+            assertEquals(migrated.copy(finalAction = RoutingGroupAction.Block), store.loadConfig())
             connect()
             awaitMessage("Не удалось запустить FPTN.")
             assertEquals(1, starts.get())

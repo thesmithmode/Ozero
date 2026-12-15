@@ -10,8 +10,10 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.X509TrustManager
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import okhttp3.Response
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.singboxfmt.AbstractBean
 import ru.ozero.singboxconfig.BeanSupportDecision
 import ru.ozero.singboxconfig.ConfigBuilder
 import ru.ozero.singboxsubscription.parser.Base64BundleParser
@@ -31,43 +33,38 @@ class DesktopSubscriptionClient(
 ) {
     fun refresh(group: DesktopSubscriptionGroup, now: Long = System.currentTimeMillis()): DesktopSubscriptionGroup {
         requireSupportedUrl(group.url)
+        val (responseBody, userInfo) = fetch(group)
+        val profiles = convertProfiles(group, parseBeans(responseBody))
+        val info = SubscriptionInfoParser.parse(userInfo)
+        val usedBytes = info?.let {
+            runCatching { Math.addExact(it.uploadBytes, it.downloadBytes) }.getOrDefault(Long.MAX_VALUE)
+        }
+        return group.copy(
+            lastUpdated = now,
+            lastAttemptAt = now,
+            lastRefreshErrorCode = null,
+            serverCount = profiles.size,
+            bytesUsed = usedBytes ?: group.bytesUsed,
+            bytesRemaining = info?.let { maxOf(0L, it.totalBytes - minOf(it.totalBytes, usedBytes ?: 0L)) }
+                ?: group.bytesRemaining,
+            expiryDate = info?.expiryTimestamp ?: group.expiryDate,
+            profiles = profiles,
+        )
+    }
+
+    /** Downloads the bounded subscription body and its Subscription-Userinfo header. */
+    private fun fetch(group: DesktopSubscriptionGroup): Pair<String, String?> {
         val request = Request.Builder()
             .url(group.url.trim())
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/plain, application/json, application/yaml, text/yaml, */*")
             .build()
-        val responseBody: String
-        val userInfo: String?
         var responseReceived = false
         try {
             val client = if (group.allowInsecureTls) insecureClient else secureClient
-            client.newCall(request).execute().use { response ->
+            return client.newCall(request).execute().use { response ->
                 responseReceived = true
-                if (!response.isSuccessful) {
-                    throw DesktopSubscriptionRefreshException(
-                        ERROR_HTTP,
-                        "Subscription server returned HTTP ${response.code}.",
-                    )
-                }
-                val body = response.body ?: throw DesktopSubscriptionRefreshException(
-                    ERROR_NO_PROFILES,
-                    "Subscription response is empty.",
-                )
-                if (body.contentLength() > MAX_BODY_BYTES) {
-                    throw DesktopSubscriptionRefreshException(
-                        ERROR_BODY_TOO_LARGE,
-                        "Subscription response is too large.",
-                    )
-                }
-                val bytes = body.byteStream().use { input -> input.readNBytes(MAX_BODY_BYTES + 1) }
-                if (bytes.size > MAX_BODY_BYTES) {
-                    throw DesktopSubscriptionRefreshException(
-                        ERROR_BODY_TOO_LARGE,
-                        "Subscription response is too large.",
-                    )
-                }
-                responseBody = bytes.toString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
-                userInfo = response.header("Subscription-Userinfo")
+                readBoundedBody(response) to response.header("Subscription-Userinfo")
             }
         } catch (failure: DesktopSubscriptionRefreshException) {
             throw failure
@@ -82,7 +79,34 @@ class DesktopSubscriptionClient(
             }
             throw DesktopSubscriptionRefreshException(errorCode, message, failure)
         }
+    }
 
+    private fun readBoundedBody(response: Response): String {
+        if (!response.isSuccessful) {
+            throw DesktopSubscriptionRefreshException(
+                ERROR_HTTP,
+                "Subscription server returned HTTP ${response.code}.",
+            )
+        }
+        val body = response.body ?: throw DesktopSubscriptionRefreshException(
+            ERROR_NO_PROFILES,
+            "Subscription response is empty.",
+        )
+        val bytes = if (body.contentLength() > MAX_BODY_BYTES) {
+            null
+        } else {
+            body.byteStream().use { input -> input.readNBytes(MAX_BODY_BYTES + 1) }
+        }
+        if (bytes == null || bytes.size > MAX_BODY_BYTES) {
+            throw DesktopSubscriptionRefreshException(
+                ERROR_BODY_TOO_LARGE,
+                "Subscription response is too large.",
+            )
+        }
+        return bytes.toString(body.contentType()?.charset(Charsets.UTF_8) ?: Charsets.UTF_8)
+    }
+
+    private fun parseBeans(responseBody: String): List<AbstractBean> {
         val beans = try {
             Base64BundleParser.parse(responseBody).ifEmpty { RawShareLinksParser.parse(responseBody) }
         } catch (failure: Exception) {
@@ -95,35 +119,17 @@ class DesktopSubscriptionClient(
         if (beans.isEmpty()) {
             throw DesktopSubscriptionRefreshException(ERROR_NO_PROFILES, "Subscription contains no servers.")
         }
+        return beans
+    }
+
+    private fun convertProfiles(
+        group: DesktopSubscriptionGroup,
+        beans: List<AbstractBean>,
+    ): List<DesktopSubscriptionProfile> {
         val profiles = try {
             beans.asSequence()
                 .filter { ConfigBuilder.supportDecision(it) is BeanSupportDecision.Supported }
-                .map { bean ->
-                    val canonical = ConfigBuilder.canonicalBean(bean)
-                    val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
-                        selected = canonical,
-                        wrappers = emptyList(),
-                        socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
-                        ipv6Enabled = false,
-                    )
-                    val profile = try {
-                        SingboxDesktopProfile.parse(config)
-                    } catch (_: IllegalArgumentException) {
-                        throw DesktopSubscriptionRefreshException(
-                            ERROR_NO_PROFILES,
-                            "A subscription server produced an unsupported desktop profile.",
-                        )
-                    }
-                    val name = bean.displayName()
-                        .filter { it >= ' ' && it.code != 0x7f }
-                        .take(MAX_PROFILE_NAME_LENGTH)
-                        .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
-                    DesktopSubscriptionProfile(
-                        id = DesktopSubscriptionStore.profileId(group.id, config),
-                        name = name,
-                        profileJson = profile.sourceJson,
-                    )
-                }
+                .map { bean -> toProfile(group, bean) }
                 .distinctBy(DesktopSubscriptionProfile::id)
                 .take(MAX_PROFILES_PER_GROUP)
                 .toList()
@@ -142,20 +148,33 @@ class DesktopSubscriptionClient(
                 "Subscription contains no supported desktop servers.",
             )
         }
-        val info = SubscriptionInfoParser.parse(userInfo)
-        val usedBytes = info?.let {
-            runCatching { Math.addExact(it.uploadBytes, it.downloadBytes) }.getOrDefault(Long.MAX_VALUE)
+        return profiles
+    }
+
+    private fun toProfile(group: DesktopSubscriptionGroup, bean: AbstractBean): DesktopSubscriptionProfile {
+        val canonical = ConfigBuilder.canonicalBean(bean)
+        val config = ConfigBuilder.buildProfileChainProxyConfigFromCanonical(
+            selected = canonical,
+            wrappers = emptyList(),
+            socksPort = DESKTOP_SUBSCRIPTION_SOCKS_PORT,
+            ipv6Enabled = false,
+        )
+        val profile = try {
+            SingboxDesktopProfile.parse(config)
+        } catch (_: IllegalArgumentException) {
+            throw DesktopSubscriptionRefreshException(
+                ERROR_NO_PROFILES,
+                "A subscription server produced an unsupported desktop profile.",
+            )
         }
-        return group.copy(
-            lastUpdated = now,
-            lastAttemptAt = now,
-            lastRefreshErrorCode = null,
-            serverCount = profiles.size,
-            bytesUsed = usedBytes ?: group.bytesUsed,
-            bytesRemaining = info?.let { maxOf(0L, it.totalBytes - minOf(it.totalBytes, usedBytes ?: 0L)) }
-                ?: group.bytesRemaining,
-            expiryDate = info?.expiryTimestamp ?: group.expiryDate,
-            profiles = profiles,
+        val name = bean.displayName()
+            .filter { it >= ' ' && it.code != 0x7f }
+            .take(MAX_PROFILE_NAME_LENGTH)
+            .ifBlank { "${bean.serverAddress}:${bean.serverPort}" }
+        return DesktopSubscriptionProfile(
+            id = DesktopSubscriptionStore.profileId(group.id, config),
+            name = name,
+            profileJson = profile.sourceJson,
         )
     }
 

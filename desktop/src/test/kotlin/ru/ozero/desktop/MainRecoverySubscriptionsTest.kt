@@ -175,7 +175,9 @@ internal class MainRecoverySubscriptionsTest : MainOrchestrationFixture() {
 
     @Test
     fun `TLS retry waits for explicit confirmation and durable preferences before issuing a request`() {
-        val group = cachedSource("Local").copy(url = "$base/fresh", lastAttemptAt = 1, lastRefreshErrorCode = "tls_certificate")
+        val group = cachedSource(
+            "Local",
+        ).copy(url = "$base/fresh", lastAttemptAt = 1, lastRefreshErrorCode = "tls_certificate")
         store.save(listOf(group))
         app(SettingsDestination.Singbox) {
             val review = "Повторить без проверки сертификата"

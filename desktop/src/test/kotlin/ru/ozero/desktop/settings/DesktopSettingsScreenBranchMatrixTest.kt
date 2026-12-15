@@ -22,6 +22,7 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
@@ -73,18 +74,20 @@ class DesktopSettingsScreenBranchMatrixTest {
                 }
             }
         }
-        onNodeWithText("Загрузить список серверов").performClick()
+        // A missing catalog for the saved region is requested automatically, as on Android.
+        waitForIdle()
         assertTrue("check:EU" in events)
         operaState = OperaDesktopServerListState(region = "EU", loading = true)
         waitForIdle()
-        onNodeWithText("Проверяем серверы выбранного региона…").assertIsDisplayed()
-        onNodeWithText("Проверяем серверы…").assertIsNotEnabled()
+        onNodeWithText("Проверяем серверы…").assertIsDisplayed()
         operaState = OperaDesktopServerListState(region = "EU")
         waitForIdle()
-        onNodeWithText("В этом регионе серверы не найдены.").assertIsDisplayed()
+        onNodeWithText("Серверы не найдены").assertIsDisplayed()
         operaState = OperaDesktopServerListState(region = "EU", failed = true)
         waitForIdle()
-        onNodeWithText("Не удалось получить список серверов.", substring = true).assertIsDisplayed()
+        onNodeWithText("Не удалось получить список серверов").assertIsDisplayed()
+        onNodeWithText("Проверить серверы").performClick()
+        assertEquals(2, events.count { it == "check:EU" })
         operaState = OperaDesktopServerListState(
             region = "EU", servers = listOf(OperaDesktopServer("US", "United States", "us.example", "192.0.2.1", 443)),
         )

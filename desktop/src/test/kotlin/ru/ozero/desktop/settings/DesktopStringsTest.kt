@@ -1,0 +1,80 @@
+package ru.ozero.desktop.settings
+
+import java.util.Locale
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.assertThrows
+
+class DesktopStringsTest {
+    @Test
+    fun `bundled Android resources resolve per language with Russian default fallback`() {
+        assertEquals("Подключение", DesktopStrings.get("settings_section_connection", "ru"))
+        assertEquals("Connection", DesktopStrings.get("settings_section_connection", "en"))
+        assertEquals("Verbindung", DesktopStrings.get("settings_section_connection", "de"))
+        assertEquals("Kill switch", DesktopStrings.get("settings_killswitch_title", "en"))
+        // values-ru overrides the English default of the gfVPN resource file, like Android does.
+        assertEquals(
+            "VPN с автоматическим или ручным выбором режима подключения. IPv6 и режим прокси недоступны.",
+            DesktopStrings.get("gfvpn_summary", "ru"),
+        )
+        assertEquals(
+            "VPN with automatic or manual connection selection. IPv6 and proxy-only mode are unavailable.",
+            DesktopStrings.get("gfvpn_summary", "en"),
+        )
+        assertEquals(
+            "P2P network: your IP may relay others' traffic.",
+            DesktopStrings.get("urnetwork_consent_short", "en"),
+        )
+        assertEquals("Активный движок: WARP", DesktopStrings.get("main_active_engine", "ru", "WARP"))
+        assertTrue(DesktopStrings.has("settings_language_title"))
+        assertFalse(DesktopStrings.has("desktop_missing_resource"))
+        val missing = assertThrows<IllegalStateException> { DesktopStrings.get("desktop_missing_resource", "ru") }
+        assertEquals("Android string resource is missing: desktop_missing_resource", missing.message)
+    }
+
+    @Test
+    fun `every supported language has its own name and the language title`() {
+        DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty).forEach { tag ->
+            assertTrue(DesktopStrings.get("settings_language_title", tag).isNotBlank(), tag)
+            assertTrue(DesktopStrings.get(desktopLanguageLabelKey(tag), tag).isNotBlank(), tag)
+        }
+        assertEquals("中文 (简体)", DesktopStrings.get(desktopLanguageLabelKey("zh-CN"), "zh-CN"))
+        assertEquals("Indonesia", DesktopStrings.get(desktopLanguageLabelKey("id"), "id"))
+        assertEquals("Системный", DesktopStrings.get(desktopLanguageLabelKey(null), "ru"))
+    }
+
+    @Test
+    fun `stored preference and system locale resolve like Android LocaleApplier`() {
+        assertEquals("en", DesktopStrings.resolveTag(null, Locale.US))
+        assertEquals("en", DesktopStrings.resolveTag("", Locale.forLanguageTag("en-GB")))
+        assertEquals("ru", DesktopStrings.resolveTag(null, Locale.forLanguageTag("ru-RU")))
+        assertEquals("ru", DesktopStrings.resolveTag(null, Locale.ITALY))
+        assertEquals("zh-CN", DesktopStrings.resolveTag("zh-CN", Locale.US))
+        assertEquals("zh-CN", DesktopStrings.resolveTag(null, Locale.SIMPLIFIED_CHINESE))
+        assertEquals("id", DesktopStrings.resolveTag(null, Locale.forLanguageTag("in-ID")))
+        assertEquals("id", DesktopStrings.resolveTag("id", Locale.US))
+        assertEquals("de", DesktopStrings.resolveTag("de", Locale.US))
+        assertEquals("ja", DesktopStrings.resolveTag("ja", Locale.US))
+    }
+
+    @Test
+    fun `Android escapes, quotes and whitespace are decoded`() {
+        val parsed = DesktopStrings.parse(
+            """<resources xmlns:xliff="urn:oasis:names:tc:xliff:document:1.2">
+                <string name="plain">  a
+                    b  </string>
+                <string name="escaped">it\'s \"x\"\nnext\tTab \@ \\</string>
+                <string name="quoted">"  keep   spaces "</string>
+                <string name="xliff">Count: <xliff:g id="count" example="5">%d</xliff:g></string>
+            </resources>""",
+        )
+        assertEquals("a b", parsed["plain"])
+        assertEquals("it's \"x\"\nnext\tTab @ \\", parsed["escaped"])
+        assertEquals("  keep   spaces ", parsed["quoted"])
+        assertEquals("Count: %d", parsed["xliff"])
+        assertEquals("", DesktopStrings.unescape("   "))
+        assertEquals("trailing\\", DesktopStrings.unescape("trailing\\"))
+    }
+}

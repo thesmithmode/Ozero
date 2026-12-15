@@ -155,6 +155,8 @@ class DesktopAppBackupRestoreMatrixTest {
                 mainClock.advanceTimeBy(500)
                 onNodeWithTag("power_disc").assertDoesNotExist()
                 clickOnboardingButton("onboarding_next")
+                waitForText("Зачем Ozero")
+                clickOnboardingButton("onboarding_next")
                 clickOnboardingButton("onboarding_import")
                 waitForText("Резервная копия восстановлена.")
                 clickOnboardingButton("onboarding_next")

@@ -1,0 +1,50 @@
+package ru.ozero.desktop.session
+
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
+
+internal data class DesktopConnectionTick(
+    val snapshots: DesktopEngineSnapshots,
+    val transition: DesktopConnectionTransition,
+    val traffic: DesktopTrafficHistoryUpdate,
+)
+
+/** Samples engine controllers off the UI thread and publishes one consistent snapshot per tick. */
+internal class DesktopConnectionMonitor(
+    private val read: () -> DesktopEngineSnapshots,
+    private val traffic: DesktopTrafficHistoryTracker,
+    private val intervalMillis: Long = POLL_INTERVAL_MS,
+    private val clock: () -> Long = System::currentTimeMillis,
+    private val io: CoroutineDispatcher = Dispatchers.IO,
+) {
+    private val current = MutableStateFlow(read())
+    val snapshots: StateFlow<DesktopEngineSnapshots> = current.asStateFlow()
+
+    suspend fun tick(): DesktopConnectionTick {
+        val previous = current.value
+        val (next, update) = withContext(io) {
+            val next = read()
+            next to traffic.observe(next, clock())
+        }
+        current.value = next
+        return DesktopConnectionTick(next, desktopConnectionTransition(previous, next), update)
+    }
+
+    suspend fun run(onTick: suspend (DesktopConnectionTick) -> Unit) {
+        while (currentCoroutineContext().isActive) {
+            onTick(tick())
+            delay(intervalMillis)
+        }
+    }
+
+    companion object {
+        const val POLL_INTERVAL_MS = 250L
+    }
+}

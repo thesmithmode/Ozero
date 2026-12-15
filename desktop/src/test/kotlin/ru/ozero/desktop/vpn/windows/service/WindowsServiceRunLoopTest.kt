@@ -105,8 +105,10 @@ class WindowsServiceRunLoopTest {
             api.requestStop()
         }
         assertEquals(
-            listOf("HEV", "retry", "HEV", "WARP", "retry", "HEV", "WARP", "NETWORK", "retry",
-                "HEV", "WARP", "NETWORK", "client"),
+            listOf(
+                "HEV", "retry", "HEV", "WARP", "retry", "HEV", "WARP", "NETWORK", "retry",
+                "HEV", "WARP", "NETWORK", "client"
+            ),
             events,
         )
         assertEquals("NETWORK_RECOVERY_COMPLETE", stage())

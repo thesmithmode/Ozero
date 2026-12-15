@@ -702,7 +702,7 @@ internal object WindowsNetworkServiceHost {
                     require(isInteractiveToken(token)) { "Named-pipe caller is not an interactive user" }
                     val process = nativeCalls.kernelPointer("OpenProcess", arrayOf(0x1000, 0, pid))
                     if (process == null || Pointer.nativeValue(process) == 0L) {
-                        throw win32Failure("open-caller-process")
+                        throw win32Failure("open-caller-process", nativeCalls.lastError())
                     }
                     try {
                         verifyInstalledUiProcess(process)
@@ -782,11 +782,8 @@ internal object WindowsNetworkServiceHost {
         }
 
         internal fun requireWin32Success(stage: String, result: Int) {
-            if (result == 0) throw win32Failure(stage)
+            if (result == 0) throw win32Failure(stage, nativeCalls.lastError())
         }
-
-        private fun win32Failure(stage: String): IllegalStateException =
-            IllegalStateException("Windows service stage $stage failed (Win32 error ${nativeCalls.lastError()})")
 
         internal fun write(pipe: Pointer, memory: Memory, length: Int): Int {
             val count = Memory(4)
@@ -836,3 +833,6 @@ internal class WindowsNetworkServiceStartupRecovery(
         }
     }
 }
+
+private fun win32Failure(stage: String, lastError: Int): IllegalStateException =
+    IllegalStateException("Windows service stage $stage failed (Win32 error $lastError)")

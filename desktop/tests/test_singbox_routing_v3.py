@@ -1,0 +1,253 @@
+"""Helper validation of routing v3 configs: rule-sets, split DNS and the extended match vocabulary."""
+import copy
+import importlib.machinery
+import importlib.util
+import json
+import os
+from pathlib import Path
+import stat
+import tempfile
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_net_helper_routing_v3", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+BUNDLED = "/usr/lib/ozero/rulesets/geosite-ru-blocked.srs"
+CACHED = "/home/user/.local/state/ozero/rulesets/geosite-telegram.srs"
+
+
+def v3_config():
+    return {
+        "log": {"level": "warn"},
+        "inbounds": [{
+            "type": "tun", "interface_name": "ozero-sbox", "address": ["10.89.0.1/30", "fd89::1/126"],
+            "mtu": 1280, "auto_route": False, "strict_route": True, "stack": "mixed",
+        }],
+        "outbounds": [
+            {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": 24000},
+            {"type": "direct", "tag": "direct", "domain_resolver": "ozero-direct-dns"},
+            {"type": "block", "tag": "block"},
+        ],
+        "dns": {
+            "servers": [
+                {"type": "fakeip", "tag": "ozero-fakeip", "inet4_range": "198.18.0.0/15", "inet6_range": "fc00::/18"},
+                {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1", "server_port": 53, "detour": "engine"},
+                {"type": "udp", "tag": "ozero-direct-dns", "server": "77.88.8.8", "server_port": 53},
+            ],
+            "rules": [
+                {"domain": ["ipapi.co"], "action": "route", "server": "ozero-fakeip"},
+                {"rule_set": ["rs-geosite-ru-blocked"], "action": "route", "server": "ozero-fakeip"},
+                {"domain_suffix": ["ru"], "domain_keyword": ["yandex"], "action": "route", "server": "ozero-direct-dns"},
+                {"action": "route", "server": "ozero-direct-dns"},
+            ],
+            "final": "ozero-engine-dns",
+            "reverse_mapping": True,
+        },
+        "route": {
+            "find_process": True,
+            "auto_detect_interface": True,
+            "default_domain_resolver": "ozero-engine-dns",
+            "final": "direct",
+            "rule_set": [
+                {"type": "local", "tag": "rs-geosite-ru-blocked", "format": "binary", "path": BUNDLED},
+                {"type": "local", "tag": "rs-geosite-telegram", "format": "binary", "path": CACHED},
+            ],
+            "rules": [
+                {"action": "sniff"},
+                {"protocol": ["dns"], "action": "hijack-dns"},
+                {"port": [53], "action": "hijack-dns"},
+                {"domain": ["ipapi.co"], "action": "route", "outbound": "engine"},
+                {"rule_set": ["rs-geosite-ru-blocked", "rs-geosite-telegram"], "action": "route", "outbound": "engine"},
+                {"domain_regex": ["^ads\\."], "action": "route", "outbound": "block"},
+                {"port": [443], "action": "route", "outbound": "engine"},
+                {"port_range": ["1000:2000"], "action": "route", "outbound": "engine"},
+                {"network": ["udp"], "action": "route", "outbound": "engine"},
+                {"protocol": ["quic", "bittorrent"], "action": "route", "outbound": "direct"},
+                {"user_id": [0, 1000], "action": "route", "outbound": "engine"},
+                {"ip_is_private": True, "action": "route", "outbound": "direct"},
+                {"action": "route", "outbound": "direct"},
+            ],
+        },
+    }
+
+
+class RoutingV3ValidationTest(unittest.TestCase):
+    def assert_rejected(self, mutate):
+        config = v3_config()
+        mutate(config)
+        with self.assertRaises(helper.HelperError):
+            helper.validate_singbox_policy_config(config)
+
+    def test_accepts_generated_v3_shape(self):
+        self.assertIsNone(helper.validate_singbox_policy_config(v3_config()))
+
+    def test_full_tunnel_shape_without_direct_dns_still_requires_single_fakeip_rule(self):
+        config = v3_config()
+        del config["dns"]["servers"][2]
+        del config["dns"]["reverse_mapping"]
+        del config["outbounds"][1]["domain_resolver"]
+        config["dns"]["rules"] = [{"action": "route", "server": "ozero-fakeip"}]
+        helper.validate_singbox_policy_config(config)
+        config["dns"]["rules"].insert(0, {"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"})
+        with self.assertRaises(helper.HelperError):
+            helper.validate_singbox_policy_config(config)
+
+    def test_rejects_unsafe_rule_sets(self):
+        rs = lambda c: c["route"]["rule_set"]
+        self.assert_rejected(lambda c: rs(c)[0].update(type="remote"))
+        self.assert_rejected(lambda c: rs(c)[0].update(format="source"))
+        self.assert_rejected(lambda c: rs(c)[0].update(url="https://x"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="/etc/shadow"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="/usr/lib/ozero/rulesets/../x.srs"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="relative/ozero/rulesets/a.srs"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="/tmp/evil/a.srs"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="/usr/lib/ozero/rulesets/bad name.srs"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path="/home/u/ozero/rulesets/a\x01.srs"))
+        self.assert_rejected(lambda c: rs(c)[0].update(path=7))
+        self.assert_rejected(lambda c: rs(c)[1].update(tag="rs-geosite-ru-blocked"))
+        self.assert_rejected(lambda c: c["route"].update(rule_set="x"))
+        self.assert_rejected(lambda c: c["route"].update(rule_set=[rs(c)[0]] * 129))
+        self.assert_rejected(lambda c: c["route"]["rules"][4].update(rule_set=["rs-unknown"]))
+        self.assert_rejected(lambda c: c["route"]["rules"][4].update(rule_set=[]))
+
+    def test_rejects_bad_match_values(self):
+        rules = lambda c: c["route"]["rules"]
+        self.assert_rejected(lambda c: rules(c)[6].update(port=["443"]))
+        self.assert_rejected(lambda c: rules(c)[6].update(port=[70000]))
+        self.assert_rejected(lambda c: rules(c)[6].update(port=[True]))
+        self.assert_rejected(lambda c: rules(c)[10].update(user_id=[-1]))
+        self.assert_rejected(lambda c: rules(c)[10].update(user_id=[]))
+        self.assert_rejected(lambda c: rules(c)[8].update(network=["sctp"]))
+        self.assert_rejected(lambda c: rules(c)[8].update(network=[]))
+        self.assert_rejected(lambda c: rules(c)[9].update(protocol=["gopher"]))
+        self.assert_rejected(lambda c: rules(c)[11].update(ip_is_private=False))
+        self.assert_rejected(lambda c: rules(c)[5].update(domain_regex=["x\x00"]))
+        self.assert_rejected(lambda c: rules(c)[5].update(source_ip_cidr=["1.1.1.1/32"]))
+
+    def test_rejects_bad_split_dns(self):
+        dns = lambda c: c["dns"]
+        self.assert_rejected(lambda c: dns(c)["servers"][2].update(detour="direct"))
+        self.assert_rejected(lambda c: dns(c)["servers"][2].update(server="6.6.6.6"))
+        self.assert_rejected(lambda c: dns(c)["servers"][2].update(type="https"))
+        self.assert_rejected(lambda c: dns(c)["servers"][2].update(server_port=5353))
+        self.assert_rejected(lambda c: dns(c)["servers"][2].update(tag="ozero-fakeip"))
+        self.assert_rejected(lambda c: dns(c).update(reverse_mapping=False))
+        self.assert_rejected(lambda c: dns(c)["servers"].append(dict(dns(c)["servers"][2], tag="x")))
+        self.assert_rejected(lambda c: dns(c)["rules"].append({"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"}))
+        self.assert_rejected(lambda c: dns(c)["rules"][0].update(server="ozero-engine-dns"))
+        self.assert_rejected(lambda c: dns(c)["rules"][0].update(action="reject"))
+        self.assert_rejected(lambda c: dns(c)["rules"][0].update(ip_cidr=["1.0.0.0/8"]))
+        self.assert_rejected(lambda c: dns(c)["rules"][1].update(rule_set=["rs-unknown"]))
+        self.assert_rejected(lambda c: dns(c)["rules"][0].pop("domain"))
+        self.assert_rejected(lambda c: dns(c).update(rules=[]))
+        self.assert_rejected(lambda c: dns(c)["rules"].__setitem__(0, "x"))
+
+        def no_direct_server(c):
+            del dns(c)["servers"][2]
+        self.assert_rejected(no_direct_server)
+
+        def direct_resolver_without_server(c):
+            del dns(c)["servers"][2]
+            del dns(c)["reverse_mapping"]
+            dns(c)["rules"] = [{"action": "route", "server": "ozero-fakeip"}]
+        self.assert_rejected(direct_resolver_without_server)
+        self.assert_rejected(lambda c: c["outbounds"][1].update(domain_resolver="ozero-engine-dns"))
+        self.assert_rejected(lambda c: c["outbounds"][2].update(domain_resolver="ozero-direct-dns"))
+
+
+class MaterializeRuleSetsTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cache = Path(self.directory.name) / "ozero" / "rulesets"
+        self.cache.mkdir(parents=True)
+
+    def tearDown(self):
+        self.directory.cleanup()
+
+    def config_with(self, *paths):
+        return json.dumps({"route": {"rule_set": [
+            {"type": "local", "tag": "t%d" % index, "format": "binary", "path": str(path)}
+            for index, path in enumerate(paths)
+        ]}})
+
+    def test_copies_cached_files_into_sealed_memfds_and_keeps_packaged_paths(self):
+        cached = self.cache / "geosite-telegram.srs"
+        cached.write_bytes(b"SRS\x01payload")
+        rewritten, descriptors = helper.materialize_singbox_rule_sets(self.config_with(BUNDLED, cached), os.getuid())
+        try:
+            paths = [item["path"] for item in json.loads(rewritten)["route"]["rule_set"]]
+            self.assertEqual(BUNDLED, paths[0])
+            self.assertEqual("/dev/fd/%d" % descriptors[0], paths[1])
+            self.assertEqual(b"SRS\x01payload", os.pread(descriptors[0], 64, 0))
+            seals = helper.fcntl.fcntl(descriptors[0], helper.fcntl.F_GET_SEALS)
+            self.assertTrue(seals & helper.fcntl.F_SEAL_WRITE)
+            self.assertTrue(os.get_inheritable(descriptors[0]))
+        finally:
+            for descriptor in descriptors:
+                os.close(descriptor)
+
+    def test_config_without_rule_sets_is_unchanged(self):
+        rewritten, descriptors = helper.materialize_singbox_rule_sets('{"route":{"rules":[]}}', os.getuid())
+        self.assertEqual([], descriptors)
+        self.assertEqual({"route": {"rules": []}}, json.loads(rewritten))
+
+    def test_rejects_foreign_missing_linked_oversized_or_invalid_files(self):
+        cached = self.cache / "a.srs"
+        cached.write_bytes(b"SRS")
+        with self.assertRaises(helper.HelperError):
+            helper.materialize_singbox_rule_sets(self.config_with(cached), os.getuid() + 1)
+        with self.assertRaises(helper.HelperError):
+            helper.materialize_singbox_rule_sets(self.config_with(self.cache / "missing.srs"), os.getuid())
+        link = self.cache / "link.srs"
+        link.symlink_to(cached)
+        with self.assertRaises(helper.HelperError):
+            helper.materialize_singbox_rule_sets(self.config_with(link), os.getuid())
+        fifo = self.cache / "fifo.srs"
+        os.mkfifo(fifo)
+        with self.assertRaises(helper.HelperError):
+            helper.materialize_singbox_rule_sets(self.config_with(fifo), os.getuid())
+        bad = self.cache / "bad.srs"
+        bad.write_bytes(b"NOTSRS")
+        with self.assertRaises(helper.HelperError):
+            helper.materialize_singbox_rule_sets(self.config_with(bad), os.getuid())
+        with mock.patch.object(helper, "SINGBOX_MAX_RULE_SET_BYTES", 4):
+            big = self.cache / "big.srs"
+            big.write_bytes(b"SRS" + b"x" * 10)
+            with self.assertRaises(helper.HelperError):
+                helper.materialize_singbox_rule_sets(self.config_with(big), os.getuid())
+
+    def test_growth_after_stat_is_rejected_and_descriptors_are_closed(self):
+        good = self.cache / "good.srs"
+        good.write_bytes(b"SRS")
+        growing = self.cache / "growing.srs"
+        growing.write_bytes(b"SRS")
+        real_read = os.read
+        opened = []
+        real_memfd = os.memfd_create
+
+        def tracking_memfd(*args):
+            descriptor = real_memfd(*args)
+            opened.append(descriptor)
+            return descriptor
+
+        def growing_read(fd, size):
+            data = real_read(fd, size)
+            return data + b"y" * 8 if data else data
+
+        with mock.patch.object(helper, "SINGBOX_MAX_RULE_SET_BYTES", 6), \
+                mock.patch.object(helper.os, "memfd_create", side_effect=tracking_memfd):
+            with mock.patch.object(helper.os, "read", side_effect=lambda fd, size: growing_read(fd, size) if opened else real_read(fd, size)):
+                with self.assertRaises(helper.HelperError):
+                    helper.materialize_singbox_rule_sets(self.config_with(good, growing), os.getuid())
+        self.assertEqual(1, len(opened))
+        with self.assertRaises(OSError):
+            os.fstat(opened[0])
+
+
+if __name__ == "__main__":
+    unittest.main()

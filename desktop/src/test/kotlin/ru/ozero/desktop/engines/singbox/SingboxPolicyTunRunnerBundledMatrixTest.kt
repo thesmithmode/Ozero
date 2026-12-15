@@ -99,7 +99,11 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             assertTrue(Files.isRegularFile(runtime.executable))
             assertTrue(Files.isRegularFile(runtime.runtimeDirectory.resolve("libcronet.so")))
             assertEquals(
-                setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE, PosixFilePermission.OWNER_EXECUTE),
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
                 Files.getPosixFilePermissions(runtime.executable),
             )
             assertEquals(
@@ -129,7 +133,10 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
     }
 
     @Test
-    fun `Windows extraction uses injected copy and fake process then closes runtime`() = withRuntime { runtime, directory ->
+    fun `Windows extraction uses injected copy and fake process then closes runtime`() = withRuntime {
+            runtime,
+            directory
+        ->
         val copiedTo = mutableListOf<Path>()
         var selectedLinux: Boolean? = null
         val fakeProcess = stoppedProcess()
@@ -137,7 +144,10 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             runtimeExtractor = { runtime },
             operatingSystem = "Windows 11",
             copyWintun = { copiedTo.add(it) },
-            processFactory = { linux, _ -> selectedLinux = linux; fakeProcess },
+            processFactory = { linux, _ ->
+                selectedLinux = linux
+                fakeProcess
+            },
         )
 
         assertEquals(listOf(runtime.runtimeDirectory.resolve("wintun.dll")), copiedTo)
@@ -224,7 +234,9 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
         try {
             block(directory)
         } finally {
-            Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+            Files.walk(directory).use { paths ->
+                paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+            }
         }
     }
 
@@ -252,7 +264,9 @@ class SingboxPolicyTunRunnerBundledMatrixTest {
             block(runtime, directory)
         } finally {
             if (Files.exists(directory)) {
-                Files.walk(directory).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
+                Files.walk(directory).use { paths ->
+                    paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+                }
             }
         }
     }
