@@ -123,7 +123,12 @@ internal class SingboxPolicyTunRunner(
                     }
                     routeLease = routeFactory.activate(config, consentHandover)
                 }
-                val processState = process.start(config.sourceJson, privateDataDirectory)
+                val processState = process.start(
+                    config.sourceJson,
+                    privateDataDirectory,
+                    readinessProbe = { interfaceProbe.isReady(config.interfaceName) },
+                    readinessTimeoutMillis = startupTimeoutMillis,
+                )
                 if (processState !is PolicyTunProcess.State.Running) {
                     val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
                         ?: "sing-box did not start."
@@ -146,7 +151,12 @@ internal class SingboxPolicyTunRunner(
                 if (this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("An engine target exited before sing-box started.")
                 }
-                val processState = process.start(config.sourceJson, privateDataDirectory)
+                val processState = process.start(
+                    config.sourceJson,
+                    privateDataDirectory,
+                    readinessProbe = { interfaceProbe.isReady(config.interfaceName) },
+                    readinessTimeoutMillis = startupTimeoutMillis,
+                )
                 if (processState !is PolicyTunProcess.State.Running) {
                     val reason = (processState as? PolicyTunProcess.State.Failed)?.failure
                         ?: "sing-box did not start."
@@ -551,6 +561,12 @@ internal class RetryableWindowsDeviceLease(
 
 internal interface PolicyTunProcess {
     fun start(configJson: String, privateDataDirectory: Path): State
+    fun start(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: () -> Boolean,
+        readinessTimeoutMillis: Long,
+    ): State = start(configJson, privateDataDirectory)
     fun state(): State
     fun exitSignal(): CompletionStage<Int>?
     fun stop(): State
@@ -565,6 +581,17 @@ internal interface PolicyTunProcess {
 internal class BundledPolicyTunProcess(private val delegate: DesktopSingboxProcess) : PolicyTunProcess {
     override fun start(configJson: String, privateDataDirectory: Path): PolicyTunProcess.State =
         delegate.start(configJson, privateDataDirectory).toPolicyState()
+    override fun start(
+        configJson: String,
+        privateDataDirectory: Path,
+        readinessProbe: () -> Boolean,
+        readinessTimeoutMillis: Long,
+    ): PolicyTunProcess.State = delegate.start(
+        configJson,
+        privateDataDirectory,
+        readinessProbe,
+        readinessTimeoutMillis,
+    ).toPolicyState()
     override fun state(): PolicyTunProcess.State = delegate.state().toPolicyState()
     override fun exitSignal(): CompletionStage<Int>? = delegate.exitSignal()
     override fun stop(): PolicyTunProcess.State = delegate.stop().toPolicyState()
