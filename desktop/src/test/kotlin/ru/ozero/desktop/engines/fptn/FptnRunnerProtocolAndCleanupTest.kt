@@ -238,7 +238,7 @@ class FptnRunnerProtocolAndCleanupTest {
     }
 
     private fun connection(exists: () -> Boolean = { true }, onRouteClose: () -> Unit = {}) =
-        FptnDesktopConnection(
+        FptnDesktopConnection.forTesting(
             tunInterfaceExists = exists,
             runnerStarter = { _, _, _, _, _ ->
                 FptnRunnerSession(

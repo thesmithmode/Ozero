@@ -55,7 +55,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val fixture = FakeRunnerFixture()
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ ->
                 entered.countDown()
@@ -134,7 +134,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
-    private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection(
+    private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         runnerStarter = { _, _, _, _, _ -> fixture.session },
     )

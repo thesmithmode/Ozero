@@ -47,7 +47,7 @@ class FptnDesktopConnectionGuardAdmissionMatrixTest {
             workspace = workspace,
             egressTarget = null,
         )
-        val connection = FptnDesktopConnection(
+        val connection = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             runnerStarter = { _, _, _, _, _ -> session },
         )

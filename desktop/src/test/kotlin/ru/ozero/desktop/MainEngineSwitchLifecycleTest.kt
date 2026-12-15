@@ -68,7 +68,7 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
         )
         val release = CountDownLatch(1)
         val starts = AtomicInteger()
-        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
             if (starts.incrementAndGet() == 1) check(release.await(15, TimeUnit.SECONDS))
             throw IOException("FPTN server could not be reached")
         })

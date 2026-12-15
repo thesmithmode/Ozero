@@ -39,7 +39,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
         )
         DesktopPreferencesStore().save(preferences)
         val starts = AtomicInteger()
-        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
             starts.incrementAndGet()
             throw IOException("FPTN server could not be reached")
         })

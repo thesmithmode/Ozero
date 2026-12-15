@@ -53,7 +53,7 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         }
     }
     private val fptn by lazy {
-        FptnDesktopConnection(
+        FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             resolveServerIpv4 = { "192.0.2.3" },
             runnerStarter = { _, _, _, _, mode ->

@@ -48,7 +48,7 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
             throw IOException("Ошибка повторного запуска.")
         }
         saveLocalFptnToken()
-        val fptn = FptnDesktopConnection(
+        val fptn = FptnDesktopConnection.forTesting(
             tunInterfaceExists = { true },
             resolveServerIpv4 = { "192.0.2.3" },
             runnerStarter = { _, _, _, _, mode ->
