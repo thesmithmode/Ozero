@@ -23,12 +23,16 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
         try {
             connection.connect(profile())
             await { connection.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED }
+            val beforeVerify = connection.observedState.value.version
             assertTrue(connection.markVerified())
             assertEquals(DesktopVpnController.State.VERIFIED, connection.snapshot().state)
+            assertEquals(beforeVerify + 1, connection.observedState.value.version)
+            assertEquals(DesktopVpnController.State.VERIFIED, connection.observedState.value.snapshot.state)
 
             connection.disconnect()
             await { !connection.snapshot().operationPending }
             assertEquals(DesktopVpnController.State.STOPPED, connection.snapshot().state)
+            assertEquals(DesktopVpnController.State.STOPPED, connection.observedState.value.snapshot.state)
             assertEquals(1, engine.sessionCloseCount)
             assertEquals(1, engine.engineCloseCount)
         } finally {
