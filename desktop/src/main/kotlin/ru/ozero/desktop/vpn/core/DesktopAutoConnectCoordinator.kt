@@ -311,8 +311,8 @@ internal class DesktopAutoConnectCoordinator(
             if (manualEngineId != null && manualEngineId != "WARP") return NO_CONFIGURED_ENGINE
             if ("WARP" !in priority) return NO_CONFIGURED_ENGINE
             if (warpCanConnect) return NO_CONFIGURED_ENGINE
-            return "WARP сейчас недоступен: ${warpUnavailableReason.trim().trimEnd('.')}. " +
-                "Установите требуемый системный компонент или устраните указанную причину."
+            val reason = warpUnavailableReason.trim().trimEnd('.')
+            return if (reason.isEmpty()) "WARP сейчас недоступен." else "WARP сейчас недоступен: $reason."
         }
 
         const val NO_CONFIGURED_ENGINE =

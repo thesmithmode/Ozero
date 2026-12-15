@@ -185,14 +185,17 @@ class DesktopAutoConnectCoordinatorTest {
     @Test
     fun `auto failure identifies unavailable WARP runtime instead of missing configuration`() {
         assertEquals(
-            "WARP сейчас недоступен: Установите пакет Ozero с сетевым помощником. " +
-                "Установите требуемый системный компонент или устраните указанную причину.",
+            "WARP сейчас недоступен: Установите пакет Ozero с сетевым помощником.",
             DesktopAutoConnectCoordinator.noEligibleEngineMessage(
                 priority = listOf("WARP", "SINGBOX"),
                 manualEngineId = null,
                 warpCanConnect = false,
                 warpUnavailableReason = "Установите пакет Ozero с сетевым помощником",
             ),
+        )
+        assertEquals(
+            "WARP сейчас недоступен: Установите пакет Ozero.",
+            DesktopAutoConnectCoordinator.noEligibleEngineMessage(listOf("WARP"), null, false, "Установите пакет Ozero."),
         )
         assertEquals(
             DesktopAutoConnectCoordinator.NO_CONFIGURED_ENGINE,
