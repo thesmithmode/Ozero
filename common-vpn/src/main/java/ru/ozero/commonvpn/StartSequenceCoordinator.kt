@@ -85,12 +85,29 @@ class StartSequenceCoordinator(
         val trafficMode = effectiveSettings.trafficMode
         val killswitch = effectiveSettings.killswitchEnabled
         killswitchSetter(trafficMode == TrafficMode.TUN && killswitch)
+        establishStartupLockdown(effectiveSettings, trafficMode, killswitch)
+
+        val manualEngine = effectiveSettings.manualEngine
+        val picks = resolveEnginePicks(effectiveSettings, trafficMode, manualEngine)
+        if (state.stopping.get()) return
+        if (picks.isEmpty()) {
+            handleNoEnginePicks(manualEngine, effectiveSettings)
+            return
+        }
+        startCandidates(picks, manualEngine, effectiveSettings, splitConfig, trafficMode, killswitch)
+    }
+
+    private suspend fun establishStartupLockdown(
+        settings: SettingsModel,
+        trafficMode: TrafficMode,
+        killswitch: Boolean,
+    ) {
         if (trafficMode == TrafficMode.TUN && killswitch) {
             runCatching {
                 deps.tunBuilderHelper.buildTunBuilder(
                     splitConfig = SplitTunnelConfig(),
-                    ipv6Enabled = effectiveSettings.ipv6Enabled,
-                    customDnsServers = effectiveSettings.customDnsServers,
+                    ipv6Enabled = settings.ipv6Enabled,
+                    customDnsServers = settings.customDnsServers,
                     applyUnderlying = false,
                 ).establish()
             }
@@ -102,19 +119,24 @@ class StartSequenceCoordinator(
                 }
                 .onFailure { PersistentLoggers.error(TAG, "lockdown startup TUN failed: ${it.message}") }
         }
+    }
 
-        val manualEngine = effectiveSettings.manualEngine
+    private suspend fun resolveEnginePicks(
+        settings: SettingsModel,
+        trafficMode: TrafficMode,
+        manualEngine: EngineId?,
+    ): List<Pair<EngineId, EngineConfig>> {
         val autoPicks = if (manualEngine == null) {
             if (trafficMode == TrafficMode.TUN) {
-                autoCandidates(effectiveSettings, trafficMode)
+                autoCandidates(settings, trafficMode)
             } else {
-                autoCandidatesWithPreflight(effectiveSettings, trafficMode)
+                autoCandidatesWithPreflight(settings, trafficMode)
             }
         } else {
             emptyList()
         }
-        val picks = if (manualEngine != null) {
-            val cfg = buildEngineConfig(manualEngine, effectiveSettings, trafficMode)
+        return if (manualEngine != null) {
+            val cfg = buildEngineConfig(manualEngine, settings, trafficMode)
             if (cfg == null || !engineAllowedForTrafficMode(manualEngine, trafficMode)) {
                 emptyList()
             } else {
@@ -123,28 +145,37 @@ class StartSequenceCoordinator(
         } else {
             autoPicks
         }
-        if (state.stopping.get()) return
-        if (picks.isEmpty()) {
-            val mode = if (manualEngine == null) "auto" else "manual"
-            val targetForUi = resolveTargetForUi(manualEngine, effectiveSettings)
-            if (targetForUi == null) {
-                PersistentLoggers.error(TAG, "no plugins registered — отказ старта")
-            } else {
-                PersistentLoggers.error(TAG, "no engine reachable ($mode mode) — отказ старта")
-                deps.tunnelController.onProbing(targetForUi)
-                deps.engineWatchdog.handleEngineFailure(targetForUi, "no engine reachable ($mode mode)")
-                if (deps.tunnelController.killswitchActive.value) return
-            }
-            stopVpnRequest()
-            return
+    }
+
+    private suspend fun handleNoEnginePicks(manualEngine: EngineId?, settings: SettingsModel) {
+        val mode = if (manualEngine == null) "auto" else "manual"
+        val targetForUi = resolveTargetForUi(manualEngine, settings)
+        if (targetForUi == null) {
+            PersistentLoggers.error(TAG, "no plugins registered — отказ старта")
+        } else {
+            PersistentLoggers.error(TAG, "no engine reachable ($mode mode) — отказ старта")
+            deps.tunnelController.onProbing(targetForUi)
+            deps.engineWatchdog.handleEngineFailure(targetForUi, "no engine reachable ($mode mode)")
+            if (deps.tunnelController.killswitchActive.value) return
         }
+        stopVpnRequest()
+    }
+
+    private suspend fun startCandidates(
+        picks: List<Pair<EngineId, EngineConfig>>,
+        manualEngine: EngineId?,
+        settings: SettingsModel,
+        splitConfig: SplitTunnelConfig,
+        trafficMode: TrafficMode,
+        killswitch: Boolean,
+    ) {
         picks.forEachIndexed { index, pick ->
             val isLast = index == picks.lastIndex
             val preserveTunOnFailure = shouldPreserveTunOnAutoRetry(manualEngine, isLast, trafficMode, killswitch)
             val success = startSingleEngineCandidate(
                 activeEngineId = pick.first,
                 activeConfig = pick.second,
-                settings = effectiveSettings,
+                settings = settings,
                 splitConfig = splitConfig,
                 trafficMode = trafficMode,
                 notifyFailure = manualEngine != null || isLast,
