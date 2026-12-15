@@ -57,8 +57,8 @@ class LinuxDesktopVpnRuntime(
     private val tunnelConfig: HevSocksTunnelConfig = HevSocksTunnelConfig(),
     private val privilegedProvider: HevPrivilegedProvider = LinuxHevPrivilegedProvider(),
     private val engineFactory: (String) -> DesktopProxyEngine = LinuxDesktopEngineRegistry::create,
+    private val afterControllerConnect: () -> Unit = {},
 ) : AutoCloseable {
-    internal var afterControllerConnect: () -> Unit = {}
 
     @Volatile
     private var activeEngine: DesktopProxyEngine? = null

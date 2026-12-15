@@ -66,7 +66,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         val session = Session()
         session.runtime.use { runtime ->
             val startFailure = IllegalStateException("activation verification failed")
-            runtime.afterControllerConnect = {
+            session.afterControllerConnect = {
                 session.failRouteCleanup = true
                 throw startFailure
             }
@@ -92,7 +92,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
                 val first = IllegalStateException("startup verification")
                 val cleanup = if (sameFailure) first else IllegalStateException("owner cleanup")
                 session.engineFailure = cleanup
-                runtime.afterControllerConnect = { throw first }
+                session.afterControllerConnect = { throw first }
                 assertSame(first, assertThrows(IllegalStateException::class.java) { runtime.connect("fptn", "{}") })
                 assertEquals(if (sameFailure) emptyList() else listOf(cleanup), first.suppressed.toList())
                 assertEquals(1, session.tunnelStops)
@@ -111,7 +111,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         session.runtime.use { runtime ->
             runtime.connect("fptn", "{}")
             var accepted = false
-            runtime.afterControllerConnect = { accepted = runtime.markVerified() }
+            session.afterControllerConnect = { accepted = runtime.markVerified() }
             val published = runtime.connect("fptn", "{}")
 
             assertFalse(accepted)
@@ -212,6 +212,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
         var engineFailure: Throwable? = null
         var engineStops = 0
         var tunnelStops = 0
+        var afterControllerConnect: () -> Unit = {}
         lateinit var tunnelExit: CompletableFuture<Int>
         val runtime = LinuxDesktopVpnRuntime(
             controller = DesktopVpnController(
@@ -240,6 +241,7 @@ class LinuxDesktopRouteOwnershipRecoveryTest {
                     }
                 }
             },
+            afterControllerConnect = { afterControllerConnect() },
             engineFactory = { engineId ->
                 object : DesktopProxyEngine, AutoCloseable {
                     override val id = engineId
