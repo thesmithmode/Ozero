@@ -18,7 +18,7 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
     fun `public connect verifies and disconnects an owned session`() {
         val engine = RecordingEngine()
         val controller = RecordingController()
-        val connection = SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
+        val connection = SingboxDesktopConnection(controller) { engine }
 
         try {
             connection.connect(profile())
@@ -41,7 +41,7 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
         val originalOsName = System.getProperty("os.name")
         val engine = RecordingEngine()
         val controller = RecordingController(stopFailures = 1)
-        val connection = SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
+        val connection = SingboxDesktopConnection(controller) { engine }
         try {
             System.setProperty("os.name", "Windows 11")
             connection.connect(profile())

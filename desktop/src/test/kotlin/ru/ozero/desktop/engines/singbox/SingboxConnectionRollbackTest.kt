@@ -26,7 +26,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 class SingboxConnectionRollbackTest {
     private val engine = Engine()
     private val controller = Controller()
-    private val connection = SingboxDesktopConnection(controller).apply { engineFactoryOverride = { engine } }
+    private val connection = SingboxDesktopConnection(controller) { engine }
 
     private fun profile(port: Int = 1081) = SingboxDesktopProfile.parse(
         """
