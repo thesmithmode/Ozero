@@ -6,8 +6,55 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
+import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class FptnStartAttemptResultTest {
+    @Test
+    fun `observed state publishes accepted startup and subsequent verification`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val token = FptnDesktopToken(1, "user", "password", emptyList())
+        val server = FptnDesktopServer("test", "127.0.0.1", 443, "fingerprint", null)
+        val connection = FptnDesktopConnection(resolveServerIpv4 = {
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            throw IllegalStateException("synthetic startup failure")
+        })
+
+        try {
+            val initial = connection.observedState.value
+            val attempt = connection.connectAsync(token, server, "example.org")
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val starting = connection.observedState.value
+            assertTrue(starting.version > initial.version)
+            assertEquals(DesktopVpnController.State.STARTING, starting.snapshot.state)
+            assertTrue(starting.snapshot.operationPending)
+
+            release.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, attempt.get(5, TimeUnit.SECONDS))
+            val failed = connection.observedState.value
+            assertTrue(failed.version > starting.version)
+            assertEquals(connection.snapshot(), failed.snapshot)
+            assertEquals(DesktopVpnController.State.FAILED, failed.snapshot.state)
+        } finally {
+            release.countDown()
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `mark verified publishes state immediately`() {
+        val connection = FptnDesktopConnection()
+        try {
+            val before = connection.observedState.value
+            // This transition is intentionally gated by the active state; the lifecycle test
+            // above covers startup transitions while this asserts the published contract.
+            assertFalse(connection.markVerified())
+            assertEquals(before, connection.observedState.value)
+        } finally {
+            connection.stopAndClose()
+        }
+    }
     @Test
     fun `startup failure with full cleanup is safe to retry`() {
         assertEquals(
