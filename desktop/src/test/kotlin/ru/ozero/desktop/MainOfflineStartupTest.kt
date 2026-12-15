@@ -87,12 +87,11 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     fun `home cancels FPTN startup before the runner becomes available`() {
         saveLocalFptnToken()
         val token = checkNotNull(DesktopFptnTokenStore().load()).token
-        val fptn = FptnDesktopConnection()
-        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
             entered.countDown()
             release.await(20, TimeUnit.SECONDS)
             throw IOException("offline runner")
-        }
+        })
         app(fixture = DesktopAppTestFixture(home, fptnConnection = fptn)) {
             val result = fptn.connectEgressAsync(token, token.servers.single(), DesktopUserPreferences().fptnSniDomain)
             cancelStartup()
@@ -116,11 +115,10 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
         val store = DesktopRoutingPolicyStore()
         store.save(policy)
         val starts = AtomicInteger()
-        val fptn = FptnDesktopConnection()
-        fptn.runnerStarterForTests = { _, _, _, _, _ ->
+        val fptn = FptnDesktopConnection(runnerStarter = { _, _, _, _, _ ->
             starts.incrementAndGet()
             throw IOException("offline runner")
-        }
+        })
         app(fixture = DesktopAppTestFixture(home, routingPolicyStore = store, fptnConnection = fptn)) { fixture ->
             fun navigate(tab: DesktopTab) {
                 runOnIdle { fixture.navigationState.openTab(tab) }

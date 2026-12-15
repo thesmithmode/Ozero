@@ -55,13 +55,14 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val fixture = FakeRunnerFixture()
-        val connection = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
-            runnerStarterForTests = { _, _, _, _, _ ->
+        val connection = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ ->
                 entered.countDown()
                 check(release.await(3, TimeUnit.SECONDS))
                 fixture.session
-            }
-        }
+            },
+        )
         try {
             val attempt = connection.connectAsync(token, server, "example.org")
             assertTrue(entered.await(2, TimeUnit.SECONDS))
@@ -133,9 +134,10 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
-    private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
-        runnerStarterForTests = { _, _, _, _, _ -> fixture.session }
-    }
+    private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection(
+        tunInterfaceExists = { true },
+        runnerStarter = { _, _, _, _, _ -> fixture.session },
+    )
 
     private fun awaitState(connection: FptnDesktopConnection, expected: DesktopVpnController.State) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)

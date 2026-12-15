@@ -47,9 +47,10 @@ class FptnDesktopConnectionGuardAdmissionMatrixTest {
             workspace = workspace,
             egressTarget = null,
         )
-        val connection = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
-            runnerStarterForTests = { _, _, _, _, _ -> session }
-        }
+        val connection = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ -> session },
+        )
         val token = FptnDesktopToken(1, "user", "password", emptyList())
         val server = FptnDesktopServer("test", "server.example", 443, "fingerprint", null)
 

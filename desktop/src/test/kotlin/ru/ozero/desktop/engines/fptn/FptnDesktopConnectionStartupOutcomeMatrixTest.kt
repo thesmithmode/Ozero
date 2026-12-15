@@ -36,12 +36,13 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
     ) {
         val failure = failureMessage?.let(::IllegalStateException)
         val fixture = if (failure == null) SessionFixture() else null
-        val connection = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
-            runnerStarterForTests = { _, _, _, _, _ ->
+        val connection = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ ->
                 if (failure != null) throw failure
                 requireNotNull(fixture).session
-            }
-        }
+            },
+        )
 
         try {
             assertEquals(
@@ -102,9 +103,10 @@ class FptnDesktopConnectionStartupOutcomeMatrixTest {
     @Test
     fun `runner cleanup failure retains leases until a successful disconnect retry`() {
         val fixture = SessionFixture(failRouteCloseCount = 1)
-        val connection = FptnDesktopConnection(tunInterfaceExists = { true }).apply {
-            runnerStarterForTests = { _, _, _, _, _ -> fixture.session }
-        }
+        val connection = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            runnerStarter = { _, _, _, _, _ -> fixture.session },
+        )
 
         try {
             assertEquals(

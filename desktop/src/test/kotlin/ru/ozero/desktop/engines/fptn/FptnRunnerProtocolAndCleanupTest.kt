@@ -238,8 +238,9 @@ class FptnRunnerProtocolAndCleanupTest {
     }
 
     private fun connection(exists: () -> Boolean = { true }, onRouteClose: () -> Unit = {}) =
-        FptnDesktopConnection(tunInterfaceExists = exists).apply {
-            runnerStarterForTests = { _, _, _, _, _ ->
+        FptnDesktopConnection(
+            tunInterfaceExists = exists,
+            runnerStarter = { _, _, _, _, _ ->
                 FptnRunnerSession(
                     child,
                     "".reader().buffered(),
@@ -252,8 +253,8 @@ class FptnRunnerProtocolAndCleanupTest {
                     Files.createDirectory(root.resolve("session")),
                     null,
                 )
-            }
-        }
+            },
+        )
 
     private class Child : Process() {
         val control = ByteArrayOutputStream()

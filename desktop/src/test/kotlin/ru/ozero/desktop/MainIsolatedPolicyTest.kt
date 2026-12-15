@@ -116,8 +116,10 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     }
 
     private fun offlineFptn(events: MutableList<String>): FptnDesktopConnection {
-        val fptn = FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
-        fptn.runnerStarterForTests = { _, _, _, _, mode ->
+        val fptn = FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            resolveServerIpv4 = { "192.0.2.3" },
+            runnerStarter = { _, _, _, _, mode ->
             check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
             val process = OfflineProcess()
             FptnRunnerSession(
@@ -131,7 +133,8 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     CompletableFuture(), process::isAlive, { true },
                 ),
             )
-        }
+            },
+        )
         return fptn
     }
 

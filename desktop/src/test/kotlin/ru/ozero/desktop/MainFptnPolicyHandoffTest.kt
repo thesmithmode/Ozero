@@ -53,7 +53,26 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
         }
     }
     private val fptn by lazy {
-        FptnDesktopConnection(tunInterfaceExists = { true }, resolveServerIpv4 = { "192.0.2.3" })
+        FptnDesktopConnection(
+            tunInterfaceExists = { true },
+            resolveServerIpv4 = { "192.0.2.3" },
+            runnerStarter = { _, _, _, _, mode ->
+                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+                events += "prepare"
+                val process = BridgeProcess()
+                FptnRunnerSession(
+                    process, "".reader().buffered(), process.outputStream,
+                    AutoCloseable { events += "routes" },
+                    AutoCloseable { events += "tun" },
+                    Files.createTempDirectory(home, "bridge"),
+                    DesktopFptnEgressTarget(
+                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                        CompletableFuture(), process::isAlive, { true },
+                    ),
+                )
+            },
+        )
     }
 
     @Test
@@ -112,22 +131,6 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
 
     private fun verifyFailure(message: String, classifierStarted: Boolean = false) {
         saveLocalFptnToken()
-        fptn.runnerStarterForTests = { _, _, _, _, mode ->
-            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-            events += "prepare"
-            val process = BridgeProcess()
-            FptnRunnerSession(
-                process, "".reader().buffered(), process.outputStream,
-                AutoCloseable { events += "routes" },
-                AutoCloseable { events += "tun" },
-                Files.createTempDirectory(home, "bridge"),
-                DesktopFptnEgressTarget(
-                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                    CompletableFuture(), process::isAlive, { true },
-                ),
-            )
-        }
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         app(SettingsDestination.Fptn, fixture) {
             click("Подключить FPTN")
