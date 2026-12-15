@@ -581,11 +581,11 @@ def add_route_operation(operation, plan):
     run_ip(arguments)
 
 
-def remove_route_operation(operation, plan):
+def remove_route_operation(operation, plan, dns_backend=None):
     if operation["kind"] == "dns":
         interface_name = plan["interfaceName"]
         if os.path.exists("/sys/class/net/" + interface_name):
-            revert_warp_dns(interface_name)
+            revert_warp_dns(interface_name, dns_backend)
         else:
             remove_nft_dns_redirect()
         return
