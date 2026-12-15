@@ -201,6 +201,21 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
         remove.assert_called_once_with()
         resolvectl.assert_not_called()
 
+    def test_journaled_backend_controls_apply_after_host_backend_changes(self):
+        with (
+            mock.patch.object(helper, "warp_dns_backend", return_value="nftables") as select,
+            mock.patch.object(helper, "run_resolvectl") as resolver,
+            mock.patch.object(helper, "verify_system_dns") as verify,
+        ):
+            helper.apply_warp_dns("ozero0", ["1.1.1.1"], "resolved")
+        select.assert_not_called()
+        resolver.assert_has_calls([
+            mock.call(["dns", "ozero0", "1.1.1.1"]),
+            mock.call(["domain", "ozero0", "~."]),
+            mock.call(["default-route", "ozero0", "yes"]),
+        ])
+        verify.assert_called_once_with(["1.1.1.1"])
+
     def test_cleanup_after_crash_removes_the_redirect_even_without_the_interface(self):
         plan = {"interfaceName": "ozero-gone0", "bridgeRouteTables": []}
         with (

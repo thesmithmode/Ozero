@@ -474,9 +474,9 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
-def add_route_operation(operation, plan):
+def add_route_operation(operation, plan, dns_backend=None):
     if operation["kind"] == "dns":
-        apply_warp_dns(plan["interfaceName"], operation["servers"])
+        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:

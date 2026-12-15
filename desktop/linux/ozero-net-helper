@@ -3865,9 +3865,9 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
-def add_route_operation(operation, plan):
+def add_route_operation(operation, plan, dns_backend=None):
     if operation["kind"] == "dns":
-        apply_warp_dns(plan["interfaceName"], operation["servers"])
+        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -4157,7 +4157,7 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, plan)
+            add_route_operation(operation, plan, state.get("dnsBackend"))
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -4611,8 +4611,8 @@ def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
     return False
 
 
-def apply_warp_dns(interface_name, dns_servers):
-    if warp_dns_backend() != "resolved":
+def apply_warp_dns(interface_name, dns_servers, backend=None):
+    if (backend or warp_dns_backend()) != "resolved":
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
         return
     run_resolvectl(["dns", interface_name, *dns_servers])
@@ -4627,7 +4627,7 @@ def apply_warp_routes(state, plan, cancel_event=None):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan)
+        add_route_operation(operation, plan, state.get("dnsBackend"))
 
 
 def rollback_warp_routes(state):
@@ -4911,7 +4911,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["dnsBackend"] = warp_dns_backend()
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"])
+            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"])
         verify_warp_handshake(interface_name, process, cancel_event)
         check_cancelled()
         state["phase"] = "active"

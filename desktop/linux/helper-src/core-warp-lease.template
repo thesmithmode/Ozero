@@ -4,7 +4,7 @@ def apply_warp_routes(state, plan, cancel_event=None):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan)
+        add_route_operation(operation, plan, state.get("dnsBackend"))
 
 
 def rollback_warp_routes(state):
@@ -288,7 +288,7 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
             state["dnsBackend"] = warp_dns_backend()
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"])
+            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"])
         verify_warp_handshake(interface_name, process, cancel_event)
         check_cancelled()
         state["phase"] = "active"
