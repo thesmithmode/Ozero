@@ -111,7 +111,9 @@ tasks.test {
     }
     useJUnitPlatform()
     doFirst {
-        val testHome = Files.createTempDirectory(temporaryDir.toPath(), "home-").toFile()
+        val testHome = temporaryDir.resolve("home")
+        check(!testHome.exists() || testHome.deleteRecursively())
+        check(testHome.mkdirs())
         systemProperty("user.home", testHome.absolutePath)
         environment("HOME", testHome.absolutePath)
         environment("USERPROFILE", testHome.absolutePath)
