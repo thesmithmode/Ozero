@@ -80,6 +80,61 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
     }
 
     @Test
+    fun `both startup paths pass interface readiness probe and startup timeout to sing-box`() {
+        for (deferred in listOf(false, true)) {
+            val events = mutableListOf<String>()
+            val probes = mutableListOf<String>()
+            val process = object : PolicyTunProcess {
+                private var current: PolicyTunProcess.State = PolicyTunProcess.State.Stopped
+                var receivedTimeout: Long? = null
+                override fun start(configJson: String, privateDataDirectory: java.nio.file.Path) =
+                    error("runner must provide an explicit readiness probe")
+                override fun start(
+                    configJson: String,
+                    privateDataDirectory: java.nio.file.Path,
+                    readinessProbe: () -> Boolean,
+                    readinessTimeoutMillis: Long,
+                ): PolicyTunProcess.State {
+                    receivedTimeout = readinessTimeoutMillis
+                    assertTrue(readinessProbe())
+                    current = PolicyTunProcess.State.Running(1)
+                    return current
+                }
+                override fun state() = current
+                override fun exitSignal(): java.util.concurrent.CompletionStage<Int>? = null
+                override fun stop() = PolicyTunProcess.State.Stopped
+            }
+            val outbound = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4"))
+            val target = PolicyTunTargetBridge(
+                outbound, AutoCloseable {}, { false }, null,
+                startAfterRoutes = if (deferred) ({ _ -> events += "target.start" }) else null,
+            )
+            val config = SingboxPolicyTunConfig.build(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()), outbound,
+            )
+            val runner = SingboxPolicyTunRunner(
+                process,
+                PolicyTunDeviceLeaseFactory { AutoCloseable {} },
+                PolicyTunRouteLeaseFactory { _, _ -> AutoCloseable {} },
+                java.nio.file.Path.of("/private"),
+                interfaceProbe = object : PolicyTunInterfaceProbe {
+                    override fun isReady(interfaceName: String): Boolean {
+                        probes += interfaceName
+                        return true
+                    }
+                    override fun isConfigured(interfaceName: String) = true
+                },
+                startupTimeoutMillis = 3210,
+            )
+
+            assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
+            assertEquals(listOf("ozero-sbox"), probes)
+            assertEquals(3210, process.receivedTimeout)
+            runner.stop()
+        }
+    }
+
+    @Test
     fun `failed helper start releases installed bridge routes and permits reconnect`() {
         val events = mutableListOf<String>()
         var attempts = 0
