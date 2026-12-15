@@ -103,16 +103,13 @@ def probe():
     context = ssl.create_default_context()
     if not context.cert_store_stats()["x509_ca"]:
         finish("unavailable")
-    failed_lookups = set()
     for host in sys.argv[5:]:
         if host not in paths:
             finish("unavailable")
         check_dns(owner[0], host)
         try:
             results = socket.getaddrinfo(host + ".", 443, socket.AF_INET, socket.SOCK_STREAM)
-        except socket.gaierror as error:
-            if error.errno in (socket.EAI_AGAIN, socket.EAI_FAIL):
-                failed_lookups.add(host)
+        except socket.gaierror:
             continue
         addresses = [entry[4][0] for entry in results]
         network = ipaddress.ip_network(fake_range)
@@ -132,7 +129,7 @@ def probe():
             if identity() != owner:
                 finish("route")
             finish("ok", **info)
-    finish("dns" if len(failed_lookups) > 1 else "unavailable")
+    finish("unavailable")
 
 
 try:
