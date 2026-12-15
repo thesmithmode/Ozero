@@ -466,6 +466,7 @@ internal fun OzeroDesktopApp(
             }
         }
         LaunchedEffect(connectionMonitor) {
+            launch { connectionMonitor.collectSingboxState() }
             connectionMonitor.run { tick ->
                 for (event in tick.transition.events) {
                     val failure = event.failure

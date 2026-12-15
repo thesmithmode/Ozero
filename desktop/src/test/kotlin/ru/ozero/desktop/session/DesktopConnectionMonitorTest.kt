@@ -5,11 +5,13 @@ import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import java.nio.file.Path
@@ -56,6 +58,35 @@ class DesktopConnectionMonitorTest {
         assertEquals(starting, monitor.snapshots.value)
         assertEquals(listOf("STARTING"), tick.transition.events.map { it.message })
         assertTrue(monitor.tick().transition.events.isEmpty())
+    }
+
+    @Test
+    fun `singbox flow updates snapshots independently of traffic polling`() = runBlocking {
+        val source = AtomicReference(idle)
+        val singbox = MutableStateFlow(SingboxDesktopConnection.VersionedSnapshot(0, idle.singbox))
+        val store = DesktopTrafficStatsStore(directory.resolve("flow-traffic.json"))
+        val monitor = DesktopConnectionMonitor(
+            source::get,
+            DesktopTrafficHistoryTracker(
+                store = store,
+                recorder = store.sessionRecorder(),
+                byeDpi = object : DesktopByeDpiTrafficSource {
+                    override val selectedEngineId: String? = null
+                    override val tunnelInterfaceName = "ozero"
+                },
+                linuxHost = false,
+            ),
+            io = Dispatchers.Unconfined,
+            singboxState = singbox,
+        )
+        val collector = launch { monitor.collectSingboxState() }
+        val active = idle.singbox.copy(state = DesktopVpnController.State.VERIFIED)
+        singbox.value = SingboxDesktopConnection.VersionedSnapshot(1, active)
+        withTimeout(1_000) {
+            while (monitor.snapshots.value.singbox != active) kotlinx.coroutines.yield()
+        }
+        assertEquals(idle.warp, monitor.snapshots.value.warp)
+        collector.cancelAndJoin()
     }
 
     @Test

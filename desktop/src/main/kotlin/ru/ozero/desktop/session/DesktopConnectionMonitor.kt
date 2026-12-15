@@ -7,6 +7,8 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collect
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -23,9 +25,17 @@ internal class DesktopConnectionMonitor(
     private val intervalMillis: Long = POLL_INTERVAL_MS,
     private val clock: () -> Long = System::currentTimeMillis,
     private val io: CoroutineDispatcher = Dispatchers.IO,
+    private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
 ) {
     private val current = MutableStateFlow(read())
     val snapshots: StateFlow<DesktopEngineSnapshots> = current.asStateFlow()
+
+    suspend fun collectSingboxState() {
+        val source = singboxState ?: return
+        source.collect { update ->
+            current.value = current.value.copy(singbox = update.snapshot)
+        }
+    }
 
     suspend fun tick(): DesktopConnectionTick {
         val previous = current.value
