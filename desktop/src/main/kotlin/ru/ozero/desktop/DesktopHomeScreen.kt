@@ -109,7 +109,7 @@ internal fun HomePage(
     val otherSessionOperationPending = model.session.otherSession.operationPending
     val onConnect = actions.onConnect
     val showSwitchEngine = model.controls.showSwitchEngine
-    HomeAutoConnect(model.autoConnectAtLaunch, selectedEngineAvailable, actions)
+    HomeAutoConnect(model.autoConnectAtLaunch, model.controls.selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     val idleUnavailableReason = model.controls.unavailableReason.takeIf { idle && !otherSessionActive }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
