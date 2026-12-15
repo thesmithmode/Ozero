@@ -14,7 +14,9 @@ def validate_route_network_state(
         )
         safe_message = (
             f"Active VPN route: table {table} device {device}{owner_text}. "
-            "Turn it off in its app or NetworkManager, then retry; "
+            "Turn it off in its VPN app or NetworkManager, then retry. "
+            "If no manager recognizes it, inspect the interface with `ip link show dev "
+            f"{device}` and disable that VPN using the app or service that created it; "
             "Ozero left routes unchanged."
         )
         if allow_managed_vpn_handover and recognition_status == "dependency_missing":
@@ -83,6 +85,8 @@ def validate_route_network_state(
             else:
                 message = "No unique active NetworkManager VPN or supported systemd VPN owns this tunnel. "
             safe_message = f"Active VPN route: table {table} device {device}{owner_text}. " + message + \
+                f"If no manager recognizes {device}, inspect it with `ip link show dev {device}` " + \
+                "and disable it using the VPN app or service that created it. " + \
                 "Ozero left routes and processes unchanged."
             if recognition_status == "unavailable":
                 raise RouteConflictError(
