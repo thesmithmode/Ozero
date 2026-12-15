@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.update
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -33,7 +34,7 @@ internal class DesktopConnectionMonitor(
     suspend fun collectSingboxState() {
         val source = singboxState ?: return
         source.collect { update ->
-            current.value = current.value.copy(singbox = update.snapshot)
+            current.update { it.copy(singbox = update.snapshot) }
         }
     }
 
@@ -43,8 +44,9 @@ internal class DesktopConnectionMonitor(
             val next = read()
             next to traffic.observe(next, clock())
         }
-        current.value = next
-        return DesktopConnectionTick(next, desktopConnectionTransition(previous, next), update)
+        val merged = next.copy(singbox = current.value.singbox)
+        current.update { latest -> next.copy(singbox = latest.singbox) }
+        return DesktopConnectionTick(merged, desktopConnectionTransition(previous, merged), update)
     }
 
     suspend fun run(onTick: suspend (DesktopConnectionTick) -> Unit) {
