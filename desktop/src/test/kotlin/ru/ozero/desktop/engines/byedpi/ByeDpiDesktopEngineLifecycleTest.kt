@@ -285,7 +285,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         startupTimeoutMillis: Long = 1,
         readinessProbe: (Int) -> Boolean = { true },
         portAllocator: () -> Int = { 24_001 },
-    ) = ByeDpiDesktopEngine(
+    ) = ByeDpiDesktopEngine.forTesting(
         executable = executable,
         startupTimeoutMillis = startupTimeoutMillis,
         shutdownTimeoutMillis = 1,
@@ -300,7 +300,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         },
         portAllocator = portAllocator,
         readinessProbe = readinessProbe,
-    }
+    )
 
     private fun withExecutable(block: (Path) -> Unit) {
         val executable = Files.createTempFile("ozero-byedpi-test-", "runtime")
