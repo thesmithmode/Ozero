@@ -110,8 +110,16 @@ tasks.test {
         }
     }
     useJUnitPlatform()
-    listOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")
-        .forEach { environment(it, "") }
+    val testHome = temporaryDir.resolve("home")
+    testHome.mkdirs()
+    systemProperty("user.home", testHome.absolutePath)
+    environment("HOME", testHome.absolutePath)
+    environment("XDG_CONFIG_HOME", testHome.resolve("config").absolutePath)
+    environment("XDG_STATE_HOME", testHome.resolve("state").absolutePath)
+    environment("XDG_DATA_HOME", testHome.resolve("data").absolutePath)
+    environment("XDG_CACHE_HOME", testHome.resolve("cache").absolutePath)
+    environment("APPDATA", testHome.resolve("appdata").absolutePath)
+    environment("LOCALAPPDATA", testHome.resolve("localappdata").absolutePath)
 }
 
 evaluationDependsOn(":shared-routing-ui")
