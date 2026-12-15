@@ -12,7 +12,7 @@ The `PC` branch contains an experimental Compose Desktop shell. Its [desktop wor
 
 The workflow defines a Debian package smoke matrix for Ubuntu 22.04, Ubuntu 24.04, and Debian 12. The Ubuntu 24.04 and Debian 12 jobs run only if the primary `linux-deb` job succeeds. This matrix definition is not evidence that those jobs passed; check the specific CI run. The Linux update mechanism remains design-only: no automatic publishing or update repository is provided ([design](../desktop/linux/UPDATES.md)).
 
-## Open release blockers
+## Known open release blockers (non-exhaustive)
 
 - The desktop CI run cited above was pending at the time of review; platform jobs and artifacts remain unverified until it completes.
 - Desktop remains an experimental preview; Linux Mint and real desktop acceptance have not been completed.
