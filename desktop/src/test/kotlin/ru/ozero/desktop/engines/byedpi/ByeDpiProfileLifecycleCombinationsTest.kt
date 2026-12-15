@@ -24,9 +24,18 @@ class ByeDpiProfileLifecycleCombinationsTest {
         failures: Int,
     ) {
         val process = FakeProcess(failures)
-        val engine = engine()
         var launches = 0
-        engine.processLauncher = ByeDpiProcessLauncher { _, port, arguments ->
+        lateinit var engineUnderTest: ByeDpiDesktopEngine
+        val engine = engine(
+            readinessProbe = { port ->
+                assertEquals(ByeDpiDesktopEngine.State.Starting(port), engineUnderTest.state())
+                when (readiness) {
+                    "interrupt", "probe" -> throw if (readiness == "interrupt") InterruptedException() else IOException()
+                    "exit" -> process.exitSignal.complete(8)
+                }
+                true
+            },
+            processLauncher = ByeDpiProcessLauncher { _, port, arguments ->
             launches++
             assertEquals(24001, port)
             val filter = "-H:A-b2.example 0-9.example"
@@ -37,16 +46,9 @@ class ByeDpiProfileLifecycleCombinationsTest {
             }
             assertEquals(listOf("-Kt,h", "-o1", "-e97", "-An") + expected, arguments)
             process
-        }
-        val error = if (readiness == "interrupt") InterruptedException() else IOException()
-        engine.readinessProbe = { port ->
-            assertEquals(ByeDpiDesktopEngine.State.Starting(port), engine.state())
-            when (readiness) {
-                "interrupt", "probe" -> throw error
-                "exit" -> process.exitSignal.complete(8)
-            }
-            true
-        }
+            },
+        )
+        engineUnderTest = engine
         val profile = JSONObject()
             .put("args", "-Kt,h -o1 -e97 -An")
             .put("socksPort", 0)
@@ -112,15 +114,20 @@ class ByeDpiProfileLifecycleCombinationsTest {
         assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
     }
 
-    private fun engine(): ByeDpiDesktopEngine {
+    private fun engine(
+        processLauncher: ByeDpiProcessLauncher = ByeDpiProcessLauncher { _, _, _ -> error("Unexpected launch") },
+        readinessProbe: (Int) -> Boolean = { error("Unexpected probe") },
+    ): ByeDpiDesktopEngine {
         val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
         val executable = Path.of(System.getProperty("java.home"), "bin", if (windows) "java.exe" else "java")
-        return ByeDpiDesktopEngine(executable, shutdownTimeoutMillis = 47).apply {
-            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") }
-            portAllocator = { 24001 }
-            readinessProbe = { error("Unexpected probe") }
-            processLauncher = ByeDpiProcessLauncher { _, _, _ -> error("Unexpected launch") }
-        }
+        return ByeDpiDesktopEngine(
+            executable,
+            shutdownTimeoutMillis = 47,
+            processLauncher = processLauncher,
+            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
+            portAllocator = { 24001 },
+            readinessProbe = readinessProbe,
+        )
     }
 
     private class FakeProcess(private val failures: Int) : ByeDpiManagedProcess {

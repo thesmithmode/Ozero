@@ -102,13 +102,11 @@ class ByeDpiDesktopEngineAdmissionTest {
     @Test
     fun `capability rejection records its reason and does not launch`() {
         var launches = 0
-        val engine = engine { _, _, _ ->
+        val engine = engine(availability = {
+                ByeDpiDesktopCapabilities(false, false, false, "platform unavailable")
+            }) { _, _, _ ->
             launches++
             FakeProcess()
-        }.also {
-            it.availabilityProvider = {
-                ByeDpiDesktopCapabilities(false, false, false, "platform unavailable")
-            }
         }
 
         val failure = assertThrows(IllegalStateException::class.java) {
@@ -153,7 +151,10 @@ class ByeDpiDesktopEngineAdmissionTest {
         assertEquals(ByeDpiDesktopEngine.State.Failed(failure.message.orEmpty()), engine.state())
     }
 
-    private fun engine(launcher: ByeDpiProcessLauncher): ByeDpiDesktopEngine {
+    private fun engine(
+        availability: () -> ByeDpiDesktopCapabilities = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
+        launcher: ByeDpiProcessLauncher,
+    ): ByeDpiDesktopEngine {
         val executable = Files.createTempFile(directory, "ciadpi-", ".bin")
         if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             Files.setPosixFilePermissions(
@@ -161,19 +162,15 @@ class ByeDpiDesktopEngineAdmissionTest {
                 setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_EXECUTE),
             )
         }
-        return ByeDpiDesktopEngine(executable, startupTimeoutMillis = 50, shutdownTimeoutMillis = 50).also {
-            it.processLauncher = launcher
-            it.availabilityProvider = {
-                ByeDpiDesktopCapabilities(
-                    runtimePlatformSupported = true,
-                    localSocksSupported = true,
-                    fullTunnelRoutingSupported = true,
-                    reason = "ready",
-                )
-            }
-            it.portAllocator = { 24_001 }
-            it.readinessProbe = { true }
-        }
+        return ByeDpiDesktopEngine(
+            executable,
+            startupTimeoutMillis = 50,
+            shutdownTimeoutMillis = 50,
+            processLauncher = launcher,
+            availabilityProvider = availability,
+            portAllocator = { 24_001 },
+            readinessProbe = { true },
+        )
     }
 
     private class FakeProcess : ByeDpiManagedProcess {
