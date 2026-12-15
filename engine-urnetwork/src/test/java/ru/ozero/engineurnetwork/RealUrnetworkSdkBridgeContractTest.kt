@@ -316,7 +316,20 @@ class RealUrnetworkSdkBridgeContractTest {
     fun `IoLoopDoneCallback вызывает onIoLoopDied только при wasRunning`() {
         val attachBlock = source.substringAfter("override suspend fun attachTun")
             .substringBefore("private fun cleanupOnFailure")
-        val callbackBody = attachBlock.substringAfter("IoLoopDoneCallback {").substringBefore("}\n")
+        val callbackStart = attachBlock.indexOf("IoLoopDoneCallback {")
+        assertTrue(callbackStart >= 0, "IoLoopDoneCallback обязан присутствовать в attachTun")
+        val callbackBodyStart = callbackStart + "IoLoopDoneCallback {".length
+        var depth = 1
+        var callbackEnd = callbackBodyStart
+        while (callbackEnd < attachBlock.length && depth > 0) {
+            when (attachBlock[callbackEnd]) {
+                '{' -> depth++
+                '}' -> depth--
+            }
+            callbackEnd++
+        }
+        assertEquals(0, depth, "Тело IoLoopDoneCallback должно быть закрыто")
+        val callbackBody = attachBlock.substring(callbackBodyStart, callbackEnd - 1)
         assertTrue(
             callbackBody.contains("if (wasRunning)"),
             "IoLoopDoneCallback обязан вызывать onIoLoopDied ТОЛЬКО если compareAndSet вернул true — " +
