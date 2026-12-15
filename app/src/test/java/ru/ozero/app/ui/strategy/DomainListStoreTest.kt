@@ -86,4 +86,23 @@ class DomainListStoreTest {
         assertEquals("site1.com", loaded[0].domains.first())
         assertEquals("site200.com", loaded[0].domains.last())
     }
+
+    @Test
+    fun `load filters invalid domains and applies legacy defaults`() {
+        File(tempDir, "domain_lists.json").writeText(
+            """[{"id":"legacy","name":"Legacy","domains":["ok.example","bad..example","-bad.example","","${"a".repeat(254)}"]}]""",
+        )
+
+        assertEquals(
+            listOf(DomainList("legacy", "Legacy", listOf("ok.example"), isActive = true, isBuiltIn = false)),
+            store.load(),
+        )
+    }
+
+    @Test
+    fun `load returns empty when a required field is malformed`() {
+        File(tempDir, "domain_lists.json").writeText("""[{"id":"x","name":"X","domains":null}]""")
+
+        assertEquals(emptyList(), store.load())
+    }
 }
