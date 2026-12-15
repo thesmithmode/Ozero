@@ -98,8 +98,9 @@ internal object DesktopWarpPackageSmoke {
         profile: DesktopWarpProfile,
         reportStage: (String) -> Unit,
     ) {
-        val connection = DesktopWarpConnection()
-        connection.windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") }
+        val connection = DesktopWarpConnection(
+            windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
+        )
         try {
             reportStage("package:warp-installed-connect-started")
             val result = try {

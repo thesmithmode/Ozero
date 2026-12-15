@@ -108,12 +108,11 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
 
     @Test
     fun `disconnect from home closes the current standalone WARP session and allows a second session`() {
-        val warp = DesktopWarpConnection()
         val slot = localWarpSlot("Reconnect")
         val closed = AtomicInteger()
-        warp.startupOutcomeProvider = { _, _ ->
+        val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
             DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closed.incrementAndGet() })
-        }
+        })
         app(fixture = DesktopAppTestFixture(home, warpConnection = warp)) {
             repeat(2) { index ->
                 assertEquals(

@@ -31,14 +31,14 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
-    private val warp = DesktopWarpConnection()
+    private var outcome: () -> DesktopWarpConnection.StartupOutcome = {
+        DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closes.incrementAndGet() })
+    }
+    private val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ -> outcome() })
     private val slot = localWarpSlot("Recovery")
     private val closes = AtomicInteger()
 
     private fun connect() {
-        warp.startupOutcomeProvider = { _, _ ->
-            DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closes.incrementAndGet() })
-        }
         assertEquals(
             DesktopWarpConnection.StartupAttemptResult.Active,
             warp.connect(slot.profile, slot.name).get(5, TimeUnit.SECONDS),
@@ -93,7 +93,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             blockWrites(log.location()) {
                 click("Обновить")
                 awaitMessage(readError)
-                warp.startupOutcomeProvider = { _, _ ->
+                outcome = {
                     DesktopWarpConnection.StartupOutcome.Failed(IOException("Unavailable local interface"))
                 }
                 assertEquals(

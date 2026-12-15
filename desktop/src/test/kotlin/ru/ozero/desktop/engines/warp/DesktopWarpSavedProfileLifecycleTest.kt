@@ -76,8 +76,7 @@ class DesktopWarpSavedProfileLifecycleTest {
         assertEquals(listOf("192.0.2.2"), selected.profile.config.dnsServers)
         val exitFailure = IOException("Provider lost before publication")
         val closed = mutableListOf<String>()
-        DesktopWarpConnection().use { connection ->
-            connection.egressStartupOutcomeProvider = { profile, consent ->
+        DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
                 val name = if (consent && profile.config.mtu == 1360) "Second" else "Initial"
                 StartupOutcome.Started(
                     session = AutoCloseable { closed += name },
@@ -85,7 +84,7 @@ class DesktopWarpSavedProfileLifecycleTest {
                     upstreamHosts = listOf("192.0.2.1"),
                     onExit = if (consent) CompletableFuture() else CompletableFuture.failedFuture(exitFailure),
                 )
-            }
+        }).use { connection ->
             val attempt = connection.connectEgressOnly(original.profile, original.name).get(3, TimeUnit.SECONDS)
             assertEquals(StartupAttemptResult.FailedCleanupLeasePending, attempt)
             assertSame(exitFailure, connection.snapshot().diagnosticFailure)
@@ -125,8 +124,7 @@ class DesktopWarpSavedProfileLifecycleTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         var closes = 0
-        DesktopWarpConnection().use { connection ->
-            connection.egressStartupOutcomeProvider = { _, _ ->
+        DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
                 entered.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
                 StartupOutcome.Started(
@@ -134,7 +132,7 @@ class DesktopWarpSavedProfileLifecycleTest {
                     interfaceName = "ozero-test",
                     upstreamHosts = listOf("192.0.2.1"),
                 )
-            }
+        }).use { connection ->
             val attempt = connection.connectEgressOnly(slot.profile, slot.name)
             try {
                 assertTrue(entered.await(3, TimeUnit.SECONDS))

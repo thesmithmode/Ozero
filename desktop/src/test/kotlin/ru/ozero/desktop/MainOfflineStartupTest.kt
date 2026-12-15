@@ -50,12 +50,11 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     fun `home cancels an independent WARP start and disposes its late session exactly once`() {
         val slot = localWarpSlot("Pending")
         val closed = AtomicInteger()
-        val warp = DesktopWarpConnection()
-        warp.startupOutcomeProvider = { _, _ ->
+        val warp = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
             entered.countDown()
             check(release.await(20, TimeUnit.SECONDS))
             DesktopWarpConnection.StartupOutcome.Started(AutoCloseable { closed.incrementAndGet() })
-        }
+        })
         app(fixture = DesktopAppTestFixture(home, warpConnection = warp)) {
             val result = warp.connect(slot.profile, slot.name)
             cancelStartup()

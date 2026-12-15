@@ -78,12 +78,11 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
 
     @Test
     fun firstConnectCancellationAndRegistrationFailureDoNotStartAnEgressSession() {
-        val connection = DesktopWarpConnection()
         val starts = AtomicInteger()
-        connection.egressStartupOutcomeProvider = { _, _ ->
+        val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
             starts.incrementAndGet()
             DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
-        }
+        })
         preferences.save(DesktopUserPreferences(manualEngineId = "WARP", engineAutoPriority = listOf("WARP")))
         val pending = AtomicInteger()
         var cancel = true
@@ -116,17 +115,16 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
 
     @Test
     fun firstConnectPersistsBeforeEgressAndReusesSelectionAfterEgressFailure() {
-        val connection = DesktopWarpConnection()
         val starts = AtomicInteger()
         val requests = AtomicInteger()
-        connection.egressStartupOutcomeProvider = { profile, consent ->
+        val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
             check(!consent)
             val slot = store.load().single()
             check(slot.profile.runtimeConfig() == profile.runtimeConfig())
             check(preferences.load().selectedServerId == "warp-profile-${slot.id}")
             starts.incrementAndGet()
             DesktopWarpConnection.StartupOutcome.Failed(IOException("offline"))
-        }
+        })
         preferences.save(DesktopUserPreferences(manualEngineId = "WARP", engineAutoPriority = listOf("WARP")))
         registration({
             requests.incrementAndGet()
