@@ -89,7 +89,8 @@ internal fun DesktopDnsSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         Text(
-            "Общий DNS для движков ПК-версии, подключённых через policy-TUN.",
+            "Выбранный DNS используется для трафика через VPN в policy-TUN. Для правил DIRECT используется " +
+                "отдельный DNS Яндекса.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
