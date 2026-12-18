@@ -11,7 +11,7 @@ function Get-SafeSmokeStages {
     $mainLinePattern = '^main-entered$'
     $healthEnteredPattern = '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
     $healthReturnedPattern = '^health-rpc-returned(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
-    $healthClientPattern = '^request=[0-9a-fA-F-]{36} clientPid=[0-9]+ client:([A-Za-z0-9-]+)(?: [A-Za-z0-9]+=(?:true|false|[0-9]+))*$'
+    $healthClientPattern = '^request=[0-9a-fA-F-]{36} clientPid=[0-9]+ client:([A-Za-z0-9-]+)(?: category=(IO|SECURITY|INVALID_ARGUMENT|INVALID_STATE|OTHER)| [A-Za-z0-9]+=(?:true|false|[0-9]+))*$'
     $packageFailurePattern = '^package:failed type=([A-Za-z0-9]{1,64})$'
     $processCreatedPattern = '^process-created pid=[0-9]+$'
     $processLifecyclePattern = '^(process-resumed|process-exited|process-wait-timeout|deadline-expired)$'
