@@ -184,8 +184,9 @@ class DesktopConnectionMonitorTest {
         val tick = monitor.tick()
         assertEquals(exited, tick.snapshots.warp)
         assertEquals(listOf("FAILED"), tick.transition.events.map { it.message })
-        assertEquals(exited, monitor.tick().snapshots.warp)
-        assertTrue(monitor.tick().transition.events.isEmpty())
+        val nextTick = monitor.tick()
+        assertEquals(exited, nextTick.snapshots.warp)
+        assertTrue(nextTick.transition.events.isEmpty())
         collector.cancelAndJoin()
     }
 
