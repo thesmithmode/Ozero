@@ -17,17 +17,18 @@ import org.junit.jupiter.api.Test
 @OptIn(ExperimentalTestApi::class)
 class DesktopKillSwitchInfoTest {
     @Test
-    fun `Linux shows the Android Killswitch switch fixed on because TUN routing blocks leaks`() = checkRow(
+    fun `Linux explains TUN kill switch applies only during active full tunnel`() = checkRow(
         osName = "Linux",
-        platformDetail = "В ПК-версии всегда включён: в Linux таблица маршрутов TUN содержит блокирующий маршрут " +
-            "по умолчанию, поэтому выключить его отдельно нельзя.",
+        platformDetail = "Защита действует во время активного полнотуннельного подключения: маршрут TUN блокирует обход VPN " +
+            "при сбое. Без активного подключения системный трафик не блокируется; настройка отдельно не отключается.",
     )
 
     @Test
-    fun `Windows shows the Android Killswitch switch fixed on because WFP filters block leaks`() = checkRow(
+    fun `Windows explains WFP kill switch applies only during guarded tunnel modes`() = checkRow(
         osName = "Windows 11",
-        platformDetail = "В ПК-версии всегда включён: в Windows сетевые фильтры защищают маршруты полного туннеля " +
-            "и режима обхода локальной сети, поэтому выключить его отдельно нельзя.",
+        platformDetail = "Защита действует во время активного полнотуннельного подключения или режима обхода локальной сети: " +
+            "сетевые фильтры блокируют обход VPN при сбое. Без активного подключения трафик не блокируется; " +
+            "настройка отдельно не отключается.",
     )
 
     @Test
@@ -51,7 +52,7 @@ class DesktopKillSwitchInfoTest {
             onNodeWithText(platformDetail).assertExists()
         } else {
             switch.assertIsOff()
-            onNodeWithText("всегда включён", substring = true).assertDoesNotExist()
+            onNodeWithText("Защита действует", substring = true).assertDoesNotExist()
         }
     }
 }
