@@ -696,7 +696,7 @@ class DesktopWarpConnection internal constructor(
 
     private fun safeError(): String = when (currentPlatform()) {
         HostPlatform.LINUX ->
-            "Подключение WARP не удалось. Проверьте пакет systemd-resolved и работу службы, " +
+            "Подключение WARP не удалось. Проверьте nftables или работу службы systemd-resolved, " +
                 "установку helper/runtime и права pkexec."
         HostPlatform.WINDOWS ->
             "Подключение WARP не удалось. Проверьте установленную системную VPN-службу Windows и профиль."

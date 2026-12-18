@@ -197,10 +197,6 @@ for package in required:
     if not any(is_direct_dependency(item, package) for item in dependencies):
         dependencies.append(package)
 
-resolver_dependency = "systemd-resolved | systemd (<< 252~)"
-if resolver_dependency not in dependencies and not any(is_direct_dependency(item, "systemd-resolved") for item in dependencies):
-    dependencies.append(resolver_dependency)
-
 recommendations = [
     item.strip()
     for item in (" ".join(recommends_fields[0]["values"]).split(",") if recommends_fields else [])
@@ -208,7 +204,7 @@ recommendations = [
 ]
 if not any(is_direct_dependency(item, "network-manager") for item in recommendations):
     recommendations.append("network-manager")
-recommendations = [item for item in recommendations if item not in ("systemd-resolved | systemd", resolver_dependency)]
+recommendations = [item for item in recommendations if item != "systemd-resolved | systemd"]
 
 def format_dependencies(field, items):
     # Fold only at dependency boundaries, which keeps the control syntax clear.
@@ -472,8 +468,6 @@ def is_direct_dependency(expression, package):
 missing = [package for package in required if not any(is_direct_dependency(item, package) for item in entries)]
 if missing:
     raise SystemExit("package is missing required direct Depends entries: " + ", ".join(missing))
-if "systemd-resolved | systemd (<< 252~)" not in entries and not any(is_direct_dependency(item, "systemd-resolved") for item in entries):
-    raise SystemExit("package is missing the required systemd-resolved dependency")
 PY
 
 replacement="$(mktemp "$deb_dir/.$(basename -- "$package_file").repack.XXXXXX")"

@@ -26,8 +26,8 @@ class DesktopWarpPlatformStartupMatrixTest {
             PlatformCase(
                 "Linux",
                 "amd64",
-                "Подключение WARP не удалось. Проверьте пакет " +
-                    "systemd-resolved и работу службы, " +
+                "Подключение WARP не удалось. Проверьте " +
+                    "nftables или работу службы systemd-resolved, " +
                     "установку helper/runtime и права pkexec.",
             ),
             PlatformCase(

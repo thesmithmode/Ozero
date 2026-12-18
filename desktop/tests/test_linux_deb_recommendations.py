@@ -204,7 +204,6 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",
-                        "systemd-resolved | systemd (<< 252~)",
                     } | ({
                         "libbrotli1", "libpng16-16t64 (>= 1.6.2) | libpng16-16 (>= 1.6.2)",
                     } if "libbrotli1" in host_depends else set()),
@@ -218,19 +217,6 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 self.assertNotIn("systemd-resolved | systemd", recommends)
                 if recommendations:
                     self.assertIn("xdg-utils", recommends)
-
-    def test_resolver_recommendation_matches_jammy_but_not_split_systemd_packages(self):
-        jammy_systemd = subprocess.run(
-            ["dpkg", "--compare-versions", "249.11-0ubuntu3.23", "lt", "252~"],
-            check=False,
-        )
-        bookworm_systemd = subprocess.run(
-            ["dpkg", "--compare-versions", "252.39-1~deb12u2", "lt", "252~"],
-            check=False,
-        )
-
-        self.assertEqual(0, jammy_systemd.returncode)
-        self.assertNotEqual(0, bookworm_systemd.returncode)
 
     def package_entries(self, package, field):
         value = subprocess.check_output(["dpkg-deb", "--field", str(package), field], text=True)
