@@ -179,11 +179,18 @@ object DesktopWarpSupport {
         ) {
             add(DesktopUiText.warpLinuxPackagePrerequisite)
         }
-        if (!Files.isExecutable(Path.of("/usr/bin/resolvectl"))) {
+        if (!hasDnsBackend(
+                resolvedExecutable = Files.isExecutable(Path.of("/usr/bin/resolvectl")),
+                nftablesExecutable = Files.isExecutable(Path.of("/usr/sbin/nft")),
+            )
+        ) {
             add(DesktopUiText.warpLinuxDnsPrerequisite)
         }
         if (!Files.exists(Path.of("/dev/net/tun"))) add(DesktopUiText.warpLinuxTunPrerequisite)
     }
+
+    internal fun hasDnsBackend(resolvedExecutable: Boolean, nftablesExecutable: Boolean): Boolean =
+        resolvedExecutable || nftablesExecutable
 
     private fun windowsRequirements(): List<String> = buildList {
         if (!hasResource("/native/warp/windows-x86_64/amneziawg.exe") ||
