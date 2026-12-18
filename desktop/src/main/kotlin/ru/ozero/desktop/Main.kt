@@ -116,11 +116,15 @@ fun main(args: Array<String>) {
                 }
                 recordWindowsHealthcheckStage("health-rpc-returned")
             } catch (failure: Throwable) {
-                val failureType = failure.javaClass.simpleName
-                    .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
-                    ?: "Unknown"
+                val failureCategory = when (failure) {
+                    is java.io.IOException -> "IO"
+                    is SecurityException -> "SECURITY"
+                    is IllegalArgumentException -> "INVALID_ARGUMENT"
+                    is IllegalStateException -> "INVALID_STATE"
+                    else -> "OTHER"
+                }
                 recordWindowsHealthcheckStage(
-                    "request=$requestId clientPid=$clientProcessId client:health-check-failed type=$failureType",
+                    "request=$requestId clientPid=$clientProcessId client:health-check-failed category=$failureCategory",
                 )
                 DesktopApplicationExceptionLogging.recordCaught("Windows network service", "Run health check", failure)
                 kotlin.system.exitProcess(1)
