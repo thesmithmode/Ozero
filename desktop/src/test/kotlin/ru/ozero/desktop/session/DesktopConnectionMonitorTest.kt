@@ -153,6 +153,43 @@ class DesktopConnectionMonitorTest {
     }
 
     @Test
+    fun `newer warp exit snapshot survives stale polling and emits transition once`() = runBlocking {
+        val source = AtomicReference(idle)
+        val warp = MutableStateFlow(DesktopWarpConnection.VersionedSnapshot(0, idle.warp))
+        val store = DesktopTrafficStatsStore(directory.resolve("warp-flow-traffic.json"))
+        val monitor = DesktopConnectionMonitor(
+            source::get,
+            DesktopTrafficHistoryTracker(
+                store = store,
+                recorder = store.sessionRecorder(),
+                byeDpi = object : DesktopByeDpiTrafficSource {
+                    override val selectedEngineId: String? = null
+                    override val tunnelInterfaceName = "ozero"
+                },
+                linuxHost = false,
+            ),
+            io = Dispatchers.Unconfined,
+            warpState = warp,
+        )
+        val collector = launch { monitor.collectWarpState() }
+        val exited = idle.warp.copy(
+            state = DesktopWarpConnection.State.FAILED,
+            errorMessage = "The Linux WARP helper stopped unexpectedly.",
+        )
+        warp.value = DesktopWarpConnection.VersionedSnapshot(1, exited)
+        withTimeout(1_000) {
+            while (monitor.snapshots.value.warp != exited) kotlinx.coroutines.yield()
+        }
+
+        val tick = monitor.tick()
+        assertEquals(exited, tick.snapshots.warp)
+        assertEquals(listOf("FAILED"), tick.transition.events.map { it.message })
+        assertEquals(exited, monitor.tick().snapshots.warp)
+        assertTrue(monitor.tick().transition.events.isEmpty())
+        collector.cancelAndJoin()
+    }
+
+    @Test
     fun `run keeps observing until cancelled`() = runBlocking {
         val source = AtomicReference(idle)
         val monitor = monitor(source, interval = 5L)
