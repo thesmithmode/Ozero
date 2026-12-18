@@ -64,7 +64,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         return result.stdout
     }
 
-    private fun requireRoute(dependencies: RunDependencies, destination: String, device: String) {
+    internal fun requireRoute(dependencies: RunDependencies, destination: String, device: String) {
         val family = if (':' in destination) "-6" else "-4"
         val route = dependencies.output(family, "route", "get", destination)
         check(route.split(Regex("\\s+")).zipWithNext().contains("dev" to device)) {
