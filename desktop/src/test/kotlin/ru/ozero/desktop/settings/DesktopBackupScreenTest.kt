@@ -61,6 +61,11 @@ class DesktopBackupScreenTest {
         onNodeWithText("Импортировать настройки из зашифрованной копии")
             .assertIsEnabled()
             .performSemanticsAction(SemanticsActions.OnClick)
+        onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+        onNodeWithText("Отмена").performClick()
+        runOnIdle { assertEquals(listOf("export"), actions) }
+        onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+        onNodeWithText("Продолжить импорт").performClick()
 
         runOnIdle { assertEquals(listOf("export", "import"), actions) }
     }
@@ -98,8 +103,10 @@ class DesktopBackupScreenTest {
         onNodeWithText("Импортировать настройки из зашифрованной копии")
             .performScrollTo()
             .performClick()
+        onNodeWithText("Заменить текущие настройки?").assertExists()
+        onNodeWithText("Отмена").performClick()
 
         assertEquals(1, exports)
-        assertEquals(1, imports)
+        assertEquals(0, imports)
     }
 }
