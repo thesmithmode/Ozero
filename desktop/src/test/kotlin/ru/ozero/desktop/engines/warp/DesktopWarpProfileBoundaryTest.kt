@@ -7,6 +7,13 @@ import org.junit.jupiter.api.Test
 
 class DesktopWarpProfileBoundaryTest {
     @Test
+    fun `Linux DNS runtime accepts either resolved or nftables backend`() {
+        assertTrue(DesktopWarpSupport.hasDnsBackend(resolvedExecutable = true, nftablesExecutable = false))
+        assertTrue(DesktopWarpSupport.hasDnsBackend(resolvedExecutable = false, nftablesExecutable = true))
+        assertFalse(DesktopWarpSupport.hasDnsBackend(resolvedExecutable = false, nftablesExecutable = false))
+    }
+
+    @Test
     fun `profile parser rejects inputs above character and encoded byte limits`() {
         assertEquals(DesktopWarpProfileResult.TooLarge, DesktopWarpProfile.parse("x".repeat(65_537)))
         assertEquals(DesktopWarpProfileResult.TooLarge, DesktopWarpProfile.parse("é".repeat(32_769)))
