@@ -302,8 +302,12 @@ private fun routeConflictFailureText(params: JSONObject): String {
         append(".")
     }
     if (product == null) {
-        return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение. " +
-            "Ozero оставил его маршруты без изменений."
+        val inspectInterface = interfaceName?.let {
+            " Если интерфейс незнаком, проверьте его командой `ip link show dev $it` и отключите VPN " +
+                "в приложении или службе, которая его создала."
+        }.orEmpty()
+        return "$conflict Отключите этот VPN в его приложении или NetworkManager и повторите подключение." +
+            "$inspectInterface Ozero оставил его маршруты без изменений."
     }
     return "$conflict ${product.disconnectHint} и повторите подключение. " +
         "Ozero не отключает чужие VPN без вашего согласия и оставил его маршруты без изменений."

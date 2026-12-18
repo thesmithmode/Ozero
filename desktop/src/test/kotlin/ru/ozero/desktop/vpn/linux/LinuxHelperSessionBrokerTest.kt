@@ -44,6 +44,8 @@ class LinuxHelperSessionBrokerTest {
         )
         assertTrue(identified.contains("tailscale0"))
         assertTrue(identified.contains("tailscaled"))
+        assertTrue(identified.contains("ip link show dev tailscale0"))
+        assertTrue(identified.contains("службе, которая его создала"))
         assertTrue(linuxHelperFailureText("HELPER_FAILED", JSONObject()).startsWith("Сетевой помощник не смог"))
         assertEquals(
             LinuxHelperDependency.NETWORK_MANAGER.installHint,
