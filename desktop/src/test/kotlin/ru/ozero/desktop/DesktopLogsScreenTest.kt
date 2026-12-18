@@ -180,12 +180,15 @@ class DesktopLogsScreenTest {
 
         onAllNodesWithText("WARP")[0].performClick()
         onNodeWithText("Копировать").assertIsDisplayed().performClick()
+        onNodeWithText("Копировать всё").assertIsDisplayed().performClick()
         onNodeWithText("Экспорт .log").assertIsDisplayed().performClick()
 
-        assertEquals(1, copied.size)
+        assertEquals(2, copied.size)
         assertEquals(1, exported.size)
-        assertTrue(copied.single().contains("[WARP] connected"))
-        assertFalse(copied.single().contains("[Desktop] failed"))
+        assertTrue(copied[0].contains("[WARP] connected"))
+        assertFalse(copied[0].contains("[Desktop] failed"))
+        assertTrue(copied[1].contains("[WARP] connected"))
+        assertTrue(copied[1].contains("[Desktop] failed"))
         assertTrue(exported.single().contains("[WARP] connected"))
         assertFalse(exported.single().contains("[Desktop] failed"))
     }
