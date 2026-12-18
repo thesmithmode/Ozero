@@ -380,7 +380,9 @@ for destination in \
   [[ ! -L "$destination" ]] || fail "package contains a symlink at a required payload path: ${destination#"$package_root"}"
   [[ ! -e "$destination" || ! -d "$destination" ]] || fail "package contains a directory at a required payload path: ${destination#"$package_root"}"
 done
-install -m 0755 "$helper_source" "$package_root/usr/libexec/ozero/ozero-net-helper"
+staged_helper="$package_root/usr/libexec/ozero/ozero-net-helper"
+python3 "$helper_assembler" --output "$staged_helper" || fail "failed to generate staged Linux helper"
+[[ -f "$staged_helper" && ! -L "$staged_helper" ]] || fail "staged Linux helper was not generated as a regular file"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
 install -m 0644 "$hev_sha256_source" "$package_root/usr/libexec/ozero/hev-runtime.sha256"
 install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"

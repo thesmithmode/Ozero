@@ -94,14 +94,17 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="fail if the checked-in helper is stale")
     mode.add_argument("--write", action="store_true", help="regenerate the checked-in helper")
+    parser.add_argument("--output", type=Path, help="write assembled helper to this path")
     args = parser.parse_args(argv)
     try:
         assembled = assemble()
-        if args.write:
-            if OUTPUT.is_symlink() or (OUTPUT.exists() and not OUTPUT.is_file()):
+        if args.write or args.output is not None:
+            output = args.output if args.output is not None else OUTPUT
+            if output.is_symlink() or (output.exists() and not output.is_file()):
                 raise ValueError("Linux helper output must be a regular file")
-            OUTPUT.write_bytes(assembled)
-            OUTPUT.chmod(0o755)
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_bytes(assembled)
+            output.chmod(0o755)
             return 0
         if not OUTPUT.is_file() or OUTPUT.is_symlink() or OUTPUT.read_bytes() != assembled:
             raise ValueError("checked-in Linux helper is stale; run the assembler with --write")
