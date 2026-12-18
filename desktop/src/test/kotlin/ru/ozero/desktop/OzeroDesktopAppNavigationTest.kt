@@ -180,7 +180,10 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                         onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
                     }
                     if (destination == "DNS для TUN") {
-                        onNodeWithText("Общий DNS для движков ПК-версии, подключённых через policy-TUN.")
+                        onNodeWithText(
+                            "Выбранный DNS используется для трафика через VPN в policy-TUN. Для правил DIRECT " +
+                                "используется отдельный DNS Яндекса.",
+                        )
                             .assertIsDisplayed()
                         onNodeWithText("DNS-сервер").assertIsDisplayed()
                     }
