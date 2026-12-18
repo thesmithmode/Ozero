@@ -7,10 +7,16 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -25,6 +31,7 @@ internal fun DesktopBackupScreen(
     onExport: () -> Unit,
     onImport: () -> Unit,
 ) {
+    var confirmImport by remember { mutableStateOf(false) }
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -51,9 +58,27 @@ internal fun DesktopBackupScreen(
         Button(onClick = onExport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text(if (busy) "Обработка резервной копии…" else "Экспортировать настройки в зашифрованную копию")
         }
-        OutlinedButton(onClick = onImport, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+        OutlinedButton(onClick = { confirmImport = true }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
             Text("Импортировать настройки из зашифрованной копии")
         }
         message?.let { InfoCard(it) }
+    }
+    if (confirmImport) {
+        AlertDialog(
+            onDismissRequest = { confirmImport = false },
+            title = { Text("Заменить текущие настройки?") },
+            text = {
+                Text("Импорт заменит сохранённые настройки, профили и группы подписок данными из копии.")
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmImport = false
+                    onImport()
+                }) { Text("Продолжить импорт") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmImport = false }) { Text("Отмена") }
+            },
+        )
     }
 }
