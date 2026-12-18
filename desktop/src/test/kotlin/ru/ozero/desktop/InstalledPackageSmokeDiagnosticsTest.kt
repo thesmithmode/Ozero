@@ -50,29 +50,23 @@ class InstalledPackageSmokeDiagnosticsTest {
     @Test
     fun `policy inspection selects the destination family and matches the entire interface name`() {
         val dependencies = RouteInspection()
-        val requireRoute = InstalledLinuxPolicyTunSmoke::class.java.getDeclaredMethod(
-            "requireRoute",
-            RunDependencies::class.java,
-            String::class.java,
-            String::class.java,
-        ).apply { isAccessible = true }
         for ((family, destination) in listOf("-4" to "203.0.113.7", "-6" to "2001:db8::7")) {
             val command = listOf(family, "route", "get", destination)
             dependencies.response = CommandResult(0, "$destination via gateway\n  dev\tlab0  metric 5")
-            requireRoute.invoke(InstalledLinuxPolicyTunSmoke, dependencies, destination, "lab0")
+            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, destination, "lab0")
             assertEquals(command, dependencies.commands.last())
             for (output in listOf("", "dev", "lab0 dev other", "dev lab01", "nodev lab0", "dev other lab0")) {
                 dependencies.response = CommandResult(0, output)
-                val failure = assertThrows(InvocationTargetException::class.java) {
-                    requireRoute.invoke(InstalledLinuxPolicyTunSmoke, dependencies, destination, "lab0")
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, destination, "lab0")
                 }
-                assertEquals("$destination is not routed through lab0", failure.cause?.message)
+                assertEquals("$destination is not routed through lab0", failure.message)
             }
             dependencies.response = CommandResult(2, "dev lab0")
-            val failure = assertThrows(InvocationTargetException::class.java) {
-                requireRoute.invoke(InstalledLinuxPolicyTunSmoke, dependencies, destination, "lab0")
+            val failure = assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, destination, "lab0")
             }
-            assertEquals("Policy lab inspection failed: ${command.joinToString(" ")}", failure.cause?.message)
+            assertEquals("Policy lab inspection failed: ${command.joinToString(" ")}", failure.message)
             assertTrue(dependencies.commands.takeLast(8).all { it == command })
         }
         assertEquals(16, dependencies.commands.size)
