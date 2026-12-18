@@ -1,5 +1,6 @@
 import importlib.util
 from pathlib import Path
+import tempfile
 import unittest
 
 
@@ -38,6 +39,13 @@ class HelperAssemblyTest(unittest.TestCase):
         self.assertEqual(sorted(positions), positions)
         for name in ASSEMBLER.CORE_PARTS:
             self.assertEqual(1, core.count(ASSEMBLER.marker(name)))
+
+    def test_output_is_a_standalone_assembler_mode(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            output = Path(temporary_directory) / "ozero-net-helper"
+            self.assertEqual(0, ASSEMBLER.main(["--output", str(output)]))
+            self.assertEqual(ASSEMBLER.assemble(), output.read_bytes())
+            self.assertEqual(0o755, output.stat().st_mode & 0o777)
 
 
 if __name__ == "__main__":

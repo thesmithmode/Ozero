@@ -94,7 +94,7 @@ def main(argv=None):
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--check", action="store_true", help="fail if the checked-in helper is stale")
     mode.add_argument("--write", action="store_true", help="regenerate the checked-in helper")
-    parser.add_argument("--output", type=Path, help="write assembled helper to this path")
+    mode.add_argument("--output", type=Path, help="write assembled helper to this path")
     args = parser.parse_args(argv)
     try:
         assembled = assemble()
