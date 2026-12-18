@@ -13,6 +13,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 
@@ -31,6 +32,7 @@ internal class DesktopConnectionMonitor(
     private val io: CoroutineDispatcher = Dispatchers.IO,
     private val singboxState: StateFlow<SingboxDesktopConnection.VersionedSnapshot>? = null,
     private val fptnState: StateFlow<FptnDesktopConnection.VersionedSnapshot>? = null,
+    private val warpState: StateFlow<DesktopWarpConnection.VersionedSnapshot>? = null,
 ) {
     private val current = MutableStateFlow(read())
     private val tickMutex = Mutex()
@@ -49,12 +51,18 @@ internal class DesktopConnectionMonitor(
         source.collect { update -> current.update { it.copy(fptn = update.snapshot) } }
     }
 
+    suspend fun collectWarpState() {
+        val source = warpState ?: return
+        source.collect { update -> current.update { it.copy(warp = update.snapshot) } }
+    }
+
     suspend fun tick(): DesktopConnectionTick = tickMutex.withLock {
         val next = withContext(io) { read() }
         val merged = current.updateAndGet { latest ->
             next.copy(
                 singbox = if (singboxState == null) next.singbox else latest.singbox,
                 fptn = if (fptnState == null) next.fptn else latest.fptn,
+                warp = if (warpState == null) next.warp else latest.warp,
             )
         }
         val update = withContext(io) { traffic.observe(merged, clock()) }
