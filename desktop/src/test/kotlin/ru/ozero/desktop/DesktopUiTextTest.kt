@@ -12,7 +12,7 @@ class DesktopUiTextTest {
             DesktopUiText.warpLinuxPackagePrerequisite,
         )
         assertEquals(
-            "Для DNS в WARP необходимы systemd-resolved и /usr/bin/resolvectl.",
+            "Для DNS в WARP нужен nftables; если DNS управляет systemd-resolved, Ozero использует его настройки для туннеля.",
             DesktopUiText.warpLinuxDnsPrerequisite,
         )
         assertEquals(
