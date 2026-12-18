@@ -81,6 +81,10 @@ internal fun DesktopLogsScreen(
             )
             TextButton(onClick = onRefresh) { Text("Обновить") }
             TextButton(
+                onClick = { onCopy(DesktopLogExport.sanitize(entries.joinToString("\n") { it })) },
+                enabled = entries.isNotEmpty(),
+            ) { Text("Копировать всё") }
+            TextButton(
                 onClick = {
                     onCopy(DesktopLogExport.sanitize(filteredEntries.joinToString("\n") { it.source }))
                 },
