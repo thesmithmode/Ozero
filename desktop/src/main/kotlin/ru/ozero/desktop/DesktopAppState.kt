@@ -276,6 +276,7 @@ internal class DesktopAppState(
         DesktopConnectionMonitor(
             singboxState = connection.observedState,
             fptnState = fptnConnection.observedState,
+            warpState = warpConnection.observedState,
             read = {
                 DesktopEngineSnapshots.read(
                     singbox = connection::snapshot,

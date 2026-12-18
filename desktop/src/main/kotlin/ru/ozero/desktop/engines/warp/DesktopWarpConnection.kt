@@ -18,6 +18,9 @@ import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /** Dedicated host runtime boundary: the generic proxy/HEV controller does not own AWG sessions. */
 class DesktopWarpConnection internal constructor(
@@ -139,6 +142,16 @@ class DesktopWarpConnection internal constructor(
     @Volatile
     private var activeEgressTarget: DesktopWarpEgressTarget? = null
 
+    data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
+
+    private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
+    val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
+
+    private fun publishSnapshot() = synchronized(lock) {
+        val previous = _observedState.value
+        _observedState.value = VersionedSnapshot(previous.version + 1, snapshot())
+    }
+
     fun snapshot(): Snapshot = synchronized(lock) {
         Snapshot(
             state = state,
@@ -156,6 +169,7 @@ class DesktopWarpConnection internal constructor(
     fun markVerified(): Boolean = synchronized(lock) {
         if (state != State.ACTIVE_UNVERIFIED || operation != null) return@synchronized false
         state = State.VERIFIED
+        publishSnapshot()
         true
     }
 
@@ -185,6 +199,7 @@ class DesktopWarpConnection internal constructor(
             return@synchronized
         }
         state = State.STOPPED
+            publishSnapshot()
         errorMessage = null
         diagnosticFailure = null
         activeProfileName = null
@@ -259,6 +274,7 @@ class DesktopWarpConnection internal constructor(
             cancelConnectRequested = false
             connectPublicationStarted = false
             state = State.STARTING
+            publishSnapshot()
             errorMessage = null
             diagnosticFailure = null
             peerHandshakeConfirmed = false
@@ -304,12 +320,14 @@ class DesktopWarpConnection internal constructor(
                                     errorMessage = null
                                     diagnosticFailure = null
                                     state = State.STOPPED
+            publishSnapshot()
                                     result = StartupAttemptResult.Cancelled
                                 } else {
                                     session = cleanup
                                     errorMessage = safeStopError()
                                     diagnosticFailure = cleanupFailure
                                     state = State.FAILED
+            publishSnapshot()
                                     result = StartupAttemptResult.FailedCleanupLeasePending
                                 }
                             }
@@ -343,6 +361,7 @@ class DesktopWarpConnection internal constructor(
                                             )
                                         }
                                         state = State.ACTIVE_UNVERIFIED
+            publishSnapshot()
                                         outcome.onExit?.whenComplete { exitCode, failure ->
                                             onLinuxSessionExit(sessionGeneration, exitCode, failure)
                                         }
@@ -372,6 +391,7 @@ class DesktopWarpConnection internal constructor(
                                         }
                                         diagnosticFailure = outcome.failure
                                         state = State.FAILED
+            publishSnapshot()
                                         result = if (outcome.pendingCleanup == null) {
                                             StartupAttemptResult.FailedCleanupComplete
                                         } else {
@@ -402,11 +422,13 @@ class DesktopWarpConnection internal constructor(
                                 activeProfileName = null
                                 errorMessage = safeError(failure)
                                 state = State.STOPPED
+            publishSnapshot()
                                 result = StartupAttemptResult.FailedCleanupComplete
                             } else {
                                 session = uncommittedSession
                                 errorMessage = safeStopError()
                                 state = State.FAILED
+            publishSnapshot()
                                 result = StartupAttemptResult.FailedCleanupLeasePending
                             }
                         }
@@ -522,6 +544,7 @@ class DesktopWarpConnection internal constructor(
     private fun beginDisconnect() {
         operation = Operation.DISCONNECT
         state = State.STOPPING
+            publishSnapshot()
         errorMessage = null
     }
 
@@ -543,6 +566,7 @@ class DesktopWarpConnection internal constructor(
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
                 state = State.STOPPING
+            publishSnapshot()
                 try {
                     routedSocksServer?.close()
                     val current = session
@@ -557,10 +581,12 @@ class DesktopWarpConnection internal constructor(
                     activeEgressTarget = null
                     activeProfileName = null
                     state = State.STOPPED
+            publishSnapshot()
                     errorMessage = null
                     true
                 } catch (failure: Throwable) {
                     state = State.FAILED
+            publishSnapshot()
                     errorMessage = safeStopError()
                     diagnosticFailure = failure
                     false
@@ -613,9 +639,11 @@ class DesktopWarpConnection internal constructor(
             activeEgressTarget = null
             activeProfileName = null
             state = State.STOPPED
+            publishSnapshot()
             errorMessage = null
         } catch (failure: Throwable) {
             state = State.FAILED
+            publishSnapshot()
             errorMessage = safeStopError()
             diagnosticFailure = failure
         } finally {
@@ -627,6 +655,7 @@ class DesktopWarpConnection internal constructor(
         val server = synchronized(lock) {
             if (generation != generationAtStart || !state.isActive()) return
             state = State.FAILED
+            publishSnapshot()
             routedSocksAllowed = false
             routedSocksServer
         }
@@ -638,6 +667,7 @@ class DesktopWarpConnection internal constructor(
             activeEgressTarget = null
             routedSocksServer = if (cleanupFailed) server else null
             state = State.FAILED
+            publishSnapshot()
             errorMessage = if (failure == null && exitCode == 0) {
                 "The Linux WARP helper stopped unexpectedly. Routes remain fail-closed until Disconnect succeeds."
             } else {
