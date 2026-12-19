@@ -13,8 +13,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import java.awt.Toolkit
-import java.awt.datatransfer.StringSelection
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -902,22 +900,20 @@ private fun DesktopAppState.AppSettingsLogs(modifier: Modifier) {
         onRefresh = refreshDesktopLogs,
         onClear = clearDesktopLogs,
         onCopy = { text ->
-            runCatching {
-                Toolkit.getDefaultToolkit().systemClipboard
-                    .setContents(StringSelection(text), null)
-            }.onSuccess {
+            runCatching { ui.copyText(text) }.onSuccess {
                 desktopLogActionMessage = "Журнал скопирован в буфер обмена."
             }.onFailure {
                 desktopLogActionMessage = "Не удалось скопировать журнал."
             }
         },
-        onExport = { text ->
-            chooseDesktopLogExportFile()?.let { target ->
-                runCatching { DesktopLogExport.write(target.toPath(), text) }
-                    .onSuccess { desktopLogActionMessage = "Файл журнала сохранён." }
-                    .onFailure {
-                        desktopLogActionMessage = "Не удалось сохранить файл журнала."
-                    }
+        onExport = export@{ text ->
+            runCatching {
+                val target = ui.chooseLogExportFile() ?: return@export
+                DesktopLogExport.write(target.toPath(), text)
+            }.onSuccess {
+                desktopLogActionMessage = "Файл журнала сохранён."
+            }.onFailure {
+                desktopLogActionMessage = "Не удалось сохранить файл журнала."
             }
         },
     )
@@ -980,9 +976,7 @@ private fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
         runningProcesses = DesktopRunningProcesses::list,
         selectedMode = userPreferences.splitTunnelMode,
         onExport = { json ->
-            runCatching {
-                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
-            }.fold(
+            runCatching { ui.copyText(json) }.fold(
                 onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
                 onFailure = {
                     routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.")

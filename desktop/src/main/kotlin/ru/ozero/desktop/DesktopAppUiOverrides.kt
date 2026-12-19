@@ -3,6 +3,8 @@ package ru.ozero.desktop
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.runtime.compositionLocalOf
+import java.awt.Toolkit
+import java.awt.datatransfer.StringSelection
 import java.io.File
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 
@@ -24,6 +26,10 @@ internal data class DesktopAppUiOverrides(
     val initialOnboarding: Boolean = false,
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
     val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
+    val chooseLogExportFile: () -> File? = ::chooseDesktopLogExportFile,
+    val copyText: (String) -> Unit = { text ->
+        Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(text), null)
+    },
 )
 
 internal val LocalDesktopAppUiOverrides = compositionLocalOf { DesktopAppUiOverrides() }
