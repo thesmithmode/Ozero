@@ -27,6 +27,59 @@ class DesktopLiveTrafficTest {
         val history = DesktopSpeedHistory(maxSamples = 3)
         repeat(10) { history.record(1_000L * (it + 1), it * 10L, it * 10L) }
         assertEquals(3, history.record(11_000, 100, 100).samples.size)
+        val noSamples = DesktopSpeedHistory(maxSamples = 0)
+        noSamples.record(1_000, 0, 0)
+        assertTrue(noSamples.record(1_250, 250, 500).samples.isEmpty())
+        assertTrue(noSamples.record(1_500, 500, 1_000).samples.isEmpty())
+        assertTrue(runCatching { DesktopSpeedHistory(maxSamples = -1) }.isFailure)
+    }
+
+    @Test
+    fun `default history retains one averaged sample per second for an hour`() {
+        val history = DesktopSpeedHistory()
+        repeat(14_400) { index ->
+            history.record(1_000L + index * 250L, index * 250L, index * 500L)
+        }
+        val samples = history.record(3_601_000, 3_600_000, 7_200_000).samples
+        assertEquals(3_600, samples.size)
+        assertEquals(1_000f to 2_000f, samples.first().rxBps to samples.first().txBps)
+        assertEquals(1_000f to 2_000f, samples.last().rxBps to samples.last().txBps)
+        val buckets = bucketizeTimeAligned(samples, 3_600_000, 60)
+        assertTrue(buckets.all { it == (1_000f to 2_000f) })
+    }
+
+    @Test
+    fun `subsecond speeds are averaged while current speed and totals stay immediate`() {
+        val history = DesktopSpeedHistory()
+        history.record(1_000, 0, 0)
+        history.record(1_250, 250, 500)
+        val current = history.record(1_500, 750, 1_000)
+        assertEquals(2_000.0, current.rxBps)
+        assertEquals(2_000.0, current.txBps)
+        assertEquals(750L, current.rxBytes)
+        assertEquals(1_000L, current.txBytes)
+        assertEquals(1, current.samples.size)
+        assertEquals(1_500f to 2_000f, current.samples.single().rxBps to current.samples.single().txBps)
+        val beforeRollback = current.samples
+        val afterRollback = history.record(1_750, 1, 1)
+        assertEquals(0.0, afterRollback.rxBps)
+        assertEquals(0.0, afterRollback.txBps)
+        assertEquals(beforeRollback, afterRollback.samples)
+        history.record(2_000, 500, 500)
+        val afterExplicitReset = history.reset()
+        assertEquals(DesktopLiveTraffic.EMPTY, afterExplicitReset)
+        history.record(3_000, 0, 0)
+        val firstAfterRestart = history.record(3_250, 250, 500)
+        assertEquals(listOf(1_000f to 2_000f), firstAfterRestart.samples.map { it.rxBps to it.txBps })
+    }
+
+    @Test
+    fun `same-second speed is weighted by elapsed time`() {
+        val history = DesktopSpeedHistory()
+        history.record(1_000, 0, 0)
+        history.record(1_100, 100, 100)
+        val current = history.record(1_500, 900, 500)
+        assertEquals(1_800f to 1_000f, current.samples.single().rxBps to current.samples.single().txBps)
     }
 
     @Test

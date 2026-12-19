@@ -32,7 +32,15 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
     private var lastTx = 0L
     private var startMs = 0L
     private var hasPrevious = false
+    private var sampleSecond = Long.MIN_VALUE
+    private var sampleElapsedTotal = 0L
+    private var sampleRxBytes = 0L
+    private var sampleTxBytes = 0L
     private var current = DesktopLiveTraffic.EMPTY
+
+    init {
+        require(maxSamples >= 0) { "maxSamples must not be negative" }
+    }
 
     fun record(nowMs: Long, rxBytes: Long, txBytes: Long): DesktopLiveTraffic {
         if (startMs == 0L) startMs = nowMs
@@ -42,8 +50,7 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
         if (hasPrevious && elapsed > 0L && rxBytes >= lastRx && txBytes >= lastTx) {
             rxBps = (rxBytes - lastRx) * 1000.0 / elapsed
             txBps = (txBytes - lastTx) * 1000.0 / elapsed
-            samples.addLast(DesktopSpeedSample(nowMs, rxBps.toFloat(), txBps.toFloat()))
-            while (samples.size > maxSamples) samples.removeFirst()
+            recordSample(nowMs, elapsed, rxBytes - lastRx, txBytes - lastTx)
         }
         if (!hasPrevious || elapsed > 0L) {
             lastTs = nowMs
@@ -65,10 +72,38 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
 
     fun reset(): DesktopLiveTraffic {
         samples.clear()
+        sampleSecond = Long.MIN_VALUE
+        sampleElapsedTotal = 0L
+        sampleRxBytes = 0L
+        sampleTxBytes = 0L
         hasPrevious = false
         startMs = 0L
         current = DesktopLiveTraffic.EMPTY
         return current
+    }
+
+    private fun recordSample(nowMs: Long, elapsedMs: Long, rxDelta: Long, txDelta: Long) {
+        if (maxSamples == 0) return
+        val second = Math.floorDiv(nowMs, 1_000L)
+        if (second != sampleSecond) {
+            sampleSecond = second
+            sampleElapsedTotal = 0L
+            sampleRxBytes = 0L
+            sampleTxBytes = 0L
+        } else {
+            samples.removeLast()
+        }
+        sampleElapsedTotal += elapsedMs
+        sampleRxBytes += rxDelta
+        sampleTxBytes += txDelta
+        samples.addLast(
+            DesktopSpeedSample(
+                nowMs,
+                (sampleRxBytes * 1_000.0 / sampleElapsedTotal).toFloat(),
+                (sampleTxBytes * 1_000.0 / sampleElapsedTotal).toFloat(),
+            ),
+        )
+        while (samples.size > maxSamples) samples.removeFirst()
     }
 
     companion object {
