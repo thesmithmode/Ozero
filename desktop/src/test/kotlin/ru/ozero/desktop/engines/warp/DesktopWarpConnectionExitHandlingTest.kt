@@ -6,6 +6,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
@@ -195,6 +196,42 @@ class DesktopWarpConnectionExitHandlingTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(1, secondSession.closeCalls.get())
+    }
+
+    @Test
+    fun `startup decorator rejects a session and preserves its lease through a failed close`() {
+        val attempts = AtomicInteger()
+        val stopFailure = IllegalStateException("cleanup failed")
+        val validationFailure = IllegalStateException("invalid adapter")
+        val session = AutoCloseable {
+            if (attempts.incrementAndGet() == 1) throw stopFailure
+        }
+        val original = profile()
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+            startupOutcomeDecorator = { selected, bypass, outcome ->
+                check(selected === original && bypass)
+                val started = outcome as DesktopWarpConnection.StartupOutcome.Started
+                DesktopWarpConnection.StartupOutcome.Failed(validationFailure, started.session)
+            },
+        )
+
+        connection.use {
+            val attempt = it.connect(original, "Primary", bypassLan = true).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, attempt)
+            assertEquals(validationFailure, it.snapshot().diagnosticFailure)
+            assertTrue(it.snapshot().sessionPresent)
+            val failed = assertThrows(IllegalStateException::class.java) { it.closeEgressSession() }
+            assertEquals(stopFailure, failed.cause)
+            it.clearRecoverableFailure()
+            assertEquals(DesktopWarpConnection.State.FAILED, it.snapshot().state)
+            assertTrue(it.snapshot().sessionPresent)
+            it.closeEgressSession()
+            it.closeEgressSession()
+            assertEquals(2, attempts.get())
+            assertEquals(DesktopWarpConnection.State.STOPPED, it.snapshot().state)
+            assertFalse(it.snapshot().sessionPresent)
+        }
     }
 
     private fun profile() = (

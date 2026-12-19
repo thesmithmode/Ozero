@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -50,6 +51,7 @@ class WarpSocksSocketFactoryLifecycleTest {
                     assertTrue(socket.tcpNoDelay)
                     assertTrue(socket.keepAlive)
 
+                    assertConnectedOptions(socket, proxy.port)
                     if (expectedType == DOMAIN) assertEquals("telegram.example", request.domain)
                     val payload = byteArrayOf(1, 2, 3, 4)
                     socket.getOutputStream().write(payload)
@@ -108,6 +110,75 @@ class WarpSocksSocketFactoryLifecycleTest {
             assertEquals(DOMAIN, proxy.request.get(2, TimeUnit.SECONDS).addressType)
             socket.close()
         }
+    }
+
+    @Test
+    fun `factory rejects invalid session parameters and caller selected local bindings`() {
+        listOf(0, 65536).forEach { port ->
+            assertThrows(IllegalArgumentException::class.java) { WarpSocksSocketFactory(port, USERNAME, PASSWORD) }
+        }
+        listOf("", "a".repeat(256), "a b").forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) { WarpSocksSocketFactory(1, invalid, PASSWORD) }
+            assertThrows(IllegalArgumentException::class.java) { WarpSocksSocketFactory(1, USERNAME, invalid) }
+        }
+        val factory = WarpSocksSocketFactory(65535, USERNAME, PASSWORD)
+        val address = InetAddress.getLoopbackAddress()
+        val wildcard = InetAddress.getByAddress(ByteArray(4))
+        listOf(address to 0, wildcard to 1234).forEach { (local, port) ->
+            assertThrows(IOException::class.java) { factory.createSocket(address, 443, local, port) }
+            assertThrows(IOException::class.java) { factory.createSocket("127.0.0.1", 443, local, port) }
+        }
+    }
+
+    @Test
+    fun `unconnected socket defers options and refuses IO and invalid destinations`() {
+        val socket = WarpSocksSocketFactory(1, USERNAME, PASSWORD).createSocket()
+        socket.use {
+            assertFalse(it.isClosed)
+            assertFalse(it.isConnected)
+            assertFalse(it.isBound)
+            assertFalse(it.isInputShutdown)
+            assertFalse(it.isOutputShutdown)
+            assertNull(it.channel)
+            assertNull(it.inetAddress)
+            assertNull(it.remoteSocketAddress)
+            assertNull(it.localSocketAddress)
+            assertTrue(it.localAddress.isLoopbackAddress)
+            assertEquals(-1, it.localPort)
+            assertEquals(0, it.port)
+            it.soTimeout = 500
+            it.keepAlive = true
+            it.tcpNoDelay = true
+            assertThrows(IllegalArgumentException::class.java) { socket.soTimeout = -1 }
+            assertEquals(500, it.soTimeout)
+            assertTrue(it.keepAlive)
+            assertTrue(it.tcpNoDelay)
+            assertThrows(IOException::class.java) { socket.getInputStream() }
+            assertThrows(IOException::class.java) { socket.getOutputStream() }
+            assertThrows(IOException::class.java) { socket.shutdownInput() }
+            assertThrows(IOException::class.java) { socket.shutdownOutput() }
+            assertThrows(IOException::class.java) { socket.connect(null, 1000) }
+            assertThrows(IOException::class.java) { socket.connect(InetSocketAddress(0), 1000) }
+        }
+        assertTrue(socket.isClosed)
+        assertThrows(IOException::class.java) { socket.connect(InetSocketAddress(443), 1000) }
+    }
+
+    private fun assertConnectedOptions(socket: java.net.Socket, proxyPort: Int) {
+        assertFalse(socket.isClosed)
+        assertFalse(socket.isInputShutdown)
+        assertFalse(socket.isOutputShutdown)
+        assertEquals(proxyPort, socket.port)
+        assertEquals(InetSocketAddress(socket.inetAddress, proxyPort), socket.remoteSocketAddress)
+        assertEquals(InetSocketAddress(socket.localAddress, socket.localPort), socket.localSocketAddress)
+        assertTrue(socket.inetAddress.isLoopbackAddress)
+        assertNull(socket.channel)
+        socket.soTimeout = 2_000
+        socket.keepAlive = false
+        socket.tcpNoDelay = false
+        assertEquals(2_000, socket.soTimeout)
+        assertFalse(socket.keepAlive)
+        assertFalse(socket.tcpNoDelay)
     }
 
     private class SocksProxy(
