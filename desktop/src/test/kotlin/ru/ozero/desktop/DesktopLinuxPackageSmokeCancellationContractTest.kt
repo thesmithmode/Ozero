@@ -21,6 +21,48 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
     lateinit var directory: Path
 
     @Test
+    fun `an authorized helper cannot pass the authorization denial check even if its shutdown fails`() {
+        val process = FakeBrokerProcess(startError = "request rejected", shutdownExitCode = 1)
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                DesktopLinuxPackageSmoke.verifyAuthorizationDeniedStopDoesNotRelaunchHelper(1000L) { process }
+            }
+            assertEquals("Authorization denial was not recognized as a helper that never ran", failure.message)
+            assertEquals(
+                "Linux helper reported failed lease cleanup during shutdown",
+                failure.suppressed.single().message,
+            )
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            assertTrue(process.requestCount.get() >= 1)
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
+    fun `factory failure after handing off the child still terminates the child`() {
+        val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false)
+        val expected = IOException("factory failed after launch")
+        try {
+            val thrown = assertThrows(IOException::class.java) {
+                DesktopLinuxPackageSmoke.verifyPkexecCommandCancellationWithClientFactory(
+                    directory.resolve("pkexec"),
+                    directory.resolve("helper"),
+                    1000,
+                ) { _, _, _, reference, _ ->
+                    reference.set(process)
+                    throw expected
+                }
+            }
+            assertSame(expected, thrown)
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            assertEquals(0, process.requestCount.get())
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
     fun `factory failure before a process exists leaves the original failure intact`() {
         val failure = IOException("factory unavailable")
         val thrown = assertThrows(IOException::class.java) {
