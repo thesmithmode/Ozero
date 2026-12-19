@@ -234,6 +234,24 @@ class DesktopWarpConnectionExitHandlingTest {
         }
     }
 
+    @Test
+    fun `missing helper exit status is treated as an unexpected runtime exit`() {
+        val exit = CompletableFuture<Int>()
+        val session = RecordingSession()
+        DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
+            DesktopWarpConnection.StartupOutcome.Started(session, onExit = exit)
+        }).use { connection ->
+            connection.connect(profile(), "Primary").get(3, TimeUnit.SECONDS)
+            exit.complete(null)
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
+            assertTrue(snapshot.errorMessage.orEmpty().contains("runtime exited unexpectedly"))
+            assertTrue(snapshot.sessionPresent)
+            assertEquals(0, session.closeCalls.get())
+        }
+        assertEquals(1, session.closeCalls.get())
+    }
+
     private fun profile() = (
         DesktopWarpProfile.parse(
             """
