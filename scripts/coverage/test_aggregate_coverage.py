@@ -647,7 +647,7 @@ class AggregateTest(unittest.TestCase):
             self.assertIn("            " + stamp + "\n", upload)
             uploads[artifact] = stamp
         expected = {
-            "coverage-android": "coverage-origin.txt",
+            "coverage-android-${{ matrix.shard }}": "coverage-origin.txt",
             "coverage-gfvpn": "coverage-origin.txt",
             "coverage-python": "coverage-origin.txt",
             "coverage-go": "coverage-origin.txt",

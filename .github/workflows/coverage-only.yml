@@ -152,9 +152,13 @@ jobs:
           retention-days: 7
 
   android:
-    name: Android module line and branch coverage >= 95%
+    name: Android coverage (${{ matrix.shard }})
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [app, modules-1, modules-2, modules-3]
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
       - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
@@ -166,7 +170,7 @@ jobs:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' || matrix.shard != 'app' }}
           gradle-home-cache-excludes: |
             caches/transforms-4
             caches/*/transforms
@@ -202,34 +206,21 @@ jobs:
             cp -r /tmp/aar-exploded/jni/* singbox-core/src/main/jniLibs/
           fi
       - name: Run Android modules and enforce JaCoCo thresholds
+        env:
+          ANDROID_SHARD: ${{ matrix.shard }}
         run: |
+          set -euo pipefail
+          tasks=$(python3 -m scripts.coverage.android_shards "$ANDROID_SHARD")
           xvfb-run -a ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
-            --build-cache --init-script .github/scripts/android-coverage.init.gradle \
-            :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
-            :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
-            :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
-            :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification \
-            :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification \
-            :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification \
-            :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification \
-            :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification \
-            :core-storage:testDebugUnitTest :core-storage:jacocoTestReport :core-storage:jacocoTestCoverageVerification \
-            :core-backup:testDebugUnitTest :core-backup:jacocoTestReport :core-backup:jacocoTestCoverageVerification \
-            :engines-core:testDebugUnitTest :engines-core:jacocoTestReport :engines-core:jacocoTestCoverageVerification \
-            :common-dns:testDebugUnitTest :common-dns:jacocoTestReport :common-dns:jacocoTestCoverageVerification \
-            :common-crypto:testDebugUnitTest :common-crypto:jacocoTestReport :common-crypto:jacocoTestCoverageVerification \
-            :common-net:testDebugUnitTest :common-net:jacocoTestReport :common-net:jacocoTestCoverageVerification \
-            :engine-tgwss:testDebugUnitTest :engine-tgwss:jacocoTestReport :engine-tgwss:jacocoTestCoverageVerification \
-            :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification \
-            :engine-singbox:testDebugUnitTest :engine-singbox:jacocoTestReport :engine-singbox:jacocoTestCoverageVerification \
-            :singbox-process:testDebugUnitTest :singbox-process:jacocoTestReport :singbox-process:jacocoTestCoverageVerification \
-            :singbox-core:testDebugUnitTest :singbox-core:jacocoTestReport :singbox-core:jacocoTestCoverageVerification \
-            :singbox-fmt:testDebugUnitTest :singbox-fmt:jacocoTestReport :singbox-fmt:jacocoTestCoverageVerification \
-            :singbox-config:testDebugUnitTest :singbox-config:jacocoTestReport :singbox-config:jacocoTestCoverageVerification \
-            :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification \
-            :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification \
-            :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification \
-            :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification
+            --build-cache --init-script .github/scripts/android-coverage.init.gradle $tasks
+      - name: Verify Android tests were discovered
+        if: always()
+        env:
+          ANDROID_SHARD: ${{ matrix.shard }}
+        run: |
+          python3 -m pip install --quiet defusedxml
+          modules=$(python3 -m scripts.coverage.android_shards modules "$ANDROID_SHARD")
+          python3 scripts/verify-junit-nonzero.py $modules
       - name: Print Android line and branch percentages from JaCoCo XML
         if: always()
         run: |
@@ -292,7 +283,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: coverage-android
+          name: coverage-android-${{ matrix.shard }}
           path: |
             **/build/reports/jacoco/**
             **/build/jacoco/**
@@ -713,6 +704,6 @@ jobs:
       - name: Download JaCoCo CLI for execution-data merge
         run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
       - name: Test coverage collector
-        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage
+        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage scripts.coverage.test_android_shards
       - name: Print whole-repository coverage or an explicit incomplete status
-        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --jacoco-cli /tmp/jacococli.jar
+        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --android-shards --jacoco-cli /tmp/jacococli.jar

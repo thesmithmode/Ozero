@@ -927,12 +927,21 @@ def print_target(label: str, sources, lines: dict, branches: dict) -> None:
 
 def main() -> int:
     parser = argparse.ArgumentParser()
+    parser.add_argument("--android-shards", action="store_true")
     parser.add_argument("artifact_root", type=Path)
     parser.add_argument("--jacoco-cli", type=Path, required=True)
     args = parser.parse_args()
     root = args.artifact_root
     repo = Path.cwd()
+    shard_missing = []
+    if args.android_shards:
+        if __package__:
+            from .android_shards import assemble
+        else:
+            from android_shards import assemble
+        assemble(root, (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", "")), shard_missing)
     reports, missing = collect_reports(root)
+    missing.extend(shard_missing)
     expected = None
     if "GITHUB_RUN_ID" in os.environ or "GITHUB_SHA" in os.environ:
         expected = (os.environ.get("GITHUB_RUN_ID", ""), os.environ.get("GITHUB_SHA", ""))
