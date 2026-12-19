@@ -91,7 +91,7 @@ class DesktopAutoStartManagerTest {
     }
 
     @Test
-    fun `packaged launcher follows each native jpackage layout and rejects missing roots`() = withLauncher { root, file ->
+    fun `packaged launchers follow native jpackage layouts`() = withLauncher { root, file ->
         val windows = root.resolve("runtime")
         val linux = root.resolve("lib/runtime")
         val exe = root.resolve("Ozero.exe")
@@ -109,7 +109,7 @@ class DesktopAutoStartManagerTest {
 
     @Test
     @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
-    fun `autostart never owns a symlink even when its destination carries the managed marker`() = withLauncher { root, file ->
+    fun `autostart rejects links to managed entries`() = withLauncher { root, file ->
         val manager = DesktopAutoStartManager("Linux", { file }, { root })
         val target = Files.createDirectories(root.resolve("autostart")).resolve("ozero.desktop")
         val original = Files.writeString(root.resolve("other.desktop"), "X-Ozero-Managed=true")
