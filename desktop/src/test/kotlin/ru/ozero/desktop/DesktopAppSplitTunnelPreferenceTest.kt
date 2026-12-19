@@ -70,7 +70,8 @@ class DesktopAppSplitTunnelPreferenceTest {
                 onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all").assertIsNotSelected()
                 assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, preferencesStore.load().splitTunnelMode)
                 onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-                    "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
+                    "Локальные и специальные адреса обходят туннель. " +
+                        "Для остальных действуют правила и маршрут по умолчанию.",
                 )
             }
         }
@@ -85,7 +86,8 @@ class DesktopAppSplitTunnelPreferenceTest {
                 onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "bypass_lan").assertIsSelected()
                 onNodeWithTag(SplitTunnelContentTags.MODE_SEGMENT_PREFIX + "all").assertIsNotSelected()
                 onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-                    "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.",
+                    "Локальные и специальные адреса обходят туннель. " +
+                        "Для остальных действуют правила и маршрут по умолчанию.",
                 )
             }
         }

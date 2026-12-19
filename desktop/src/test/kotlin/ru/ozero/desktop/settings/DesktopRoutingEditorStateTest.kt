@@ -33,7 +33,7 @@ class DesktopRoutingEditorStateTest {
             for (detail in listOf(null, "", "  ")) {
                 assertEquals(fallback, routingFailureMessage(IllegalStateException(detail), fallback))
             }
-            assertEquals("invalid host", routingFailureMessage(IllegalArgumentException("invalid host"), fallback))
+            assertEquals(fallback, routingFailureMessage(IllegalArgumentException("invalid host"), fallback))
         }
     }
 
@@ -104,14 +104,14 @@ class DesktopRoutingEditorStateTest {
         assertFalse(
             state.update(added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Upper.example")))),
         )
-        assertEquals("Domains must be canonical", state.error)
+        assertEquals("Домены должны быть в каноническом формате.", state.error)
         assertEquals(before, state.config)
         assertFalse(
             state.update(
                 added.copy(enabled = true, sources = RoutingGroupSources(domains = listOf("Not Canonical.example"))),
             ),
         )
-        assertEquals("Domain selector is invalid", state.error)
+        assertEquals("Проверьте доменное имя.", state.error)
         assertEquals(before, state.config)
         assertFalse(state.update(added.copy(id = "unknown")))
         assertEquals(before, state.config)
@@ -137,7 +137,7 @@ class DesktopRoutingEditorStateTest {
         Files.createDirectory(file)
         assertFalse(state.setFinal(RoutingGroupAction.Block))
         assertFalse(state.valid)
-        assertEquals("Routing policy path is not a regular file", state.error)
+        assertEquals(DesktopRoutingEditorState.SAVE_FAILED, state.error)
         assertEquals(RoutingGroupAction.Block, state.config.finalAction)
         Files.delete(file)
         assertTrue(state.setPrivateDirect(false))
@@ -157,7 +157,7 @@ class DesktopRoutingEditorStateTest {
         assertEquals(DesktopRoutingConfigJson.toJson(v3), state.exportJson())
         val bytes = Files.readAllBytes(file)
         assertFalse(state.importJson("{invalid"))
-        assertEquals("Routing policy JSON is invalid", state.error)
+        assertEquals("Некорректный JSON. Проверьте синтаксис и повторите импорт.", state.error)
         assertArrayEquals(bytes, Files.readAllBytes(file))
         assertTrue(state.importJson(DesktopRoutingPolicyJsonFixtures.V2_ENGINE_DEFAULT))
         assertEquals(RoutingGroupAction.Auto, store().loadConfig().finalAction)

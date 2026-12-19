@@ -26,8 +26,9 @@ internal class DesktopRoutingEditorState(
 
     var config: RoutingConfig by mutableStateOf(defaultConfig)
         private set
-    var error: String? by mutableStateOf(null)
-        private set
+    private var actionError: String? by mutableStateOf(null)
+    private var blockingError: String? by mutableStateOf(null)
+    val error: String? get() = actionError ?: blockingError
 
     /** False while the stored file is unreadable; connecting is refused until a valid config is saved. */
     var valid: Boolean by mutableStateOf(true)
@@ -38,13 +39,13 @@ internal class DesktopRoutingEditorState(
             .onSuccess { config = it }
             .onFailure {
                 valid = false
-                error = LOAD_FAILED
+                blockingError = LOAD_FAILED
             }
     }
 
     fun setEnabled(id: String, enabled: Boolean): Boolean {
         if (enabled && config.groups.firstOrNull { it.id == id }?.sources?.isEmpty() == true) {
-            error = EMPTY_GROUP_MESSAGE
+            actionError = EMPTY_GROUP_MESSAGE
             return false
         }
         return commit { RoutingGroupOps.setEnabled(config, id, enabled) }
@@ -75,7 +76,7 @@ internal class DesktopRoutingEditorState(
     fun applyFullTunnelPreset(): Boolean = commit { RoutingPresets.fullTunnel() }
 
     fun showMessage(message: String?) {
-        error = message
+        actionError = message
     }
 
     /** Replaces the config with v1/v2/v3 JSON; invalid input leaves the stored file untouched. */
@@ -90,19 +91,21 @@ internal class DesktopRoutingEditorState(
      */
     private fun commit(change: () -> RoutingConfig): Boolean {
         val next = runCatching { change().also(::checkPlatform) }.getOrElse {
-            error = routingFailureMessage(it, INVALID_CHANGE)
+            actionError = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
         config = next
         return runCatching { store.saveConfig(next) }.fold(
             onSuccess = {
                 valid = true
-                error = null
+                actionError = null
+                blockingError = null
                 true
             },
             onFailure = {
                 valid = false
-                error = routingFailureMessage(it, SAVE_FAILED)
+                actionError = null
+                blockingError = routingFailureMessage(it, SAVE_FAILED)
                 false
             },
         )
@@ -126,12 +129,19 @@ internal class DesktopRoutingEditorState(
     }
 }
 
-internal fun routingFailureMessage(failure: Throwable, fallback: String): String {
-    val detail = failure.message.orEmpty()
-    return when {
-        detail.isBlank() -> fallback
-        detail == RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE ->
-            DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
-        else -> detail
+internal fun routingFailureMessage(failure: Throwable, fallback: String): String =
+    when (failure.message) {
+        RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+        "Routing policy JSON is invalid" -> "Некорректный JSON. Проверьте синтаксис и повторите импорт."
+        "Routing policy version is unsupported" -> "Версия JSON не поддерживается."
+        "Routing policy JSON exceeds the size limit" -> "JSON превышает допустимый размер."
+        "Domains must be canonical" -> "Домены должны быть в каноническом формате."
+        "Domain suffixes must be canonical" -> "Проверьте суффиксы доменов."
+        "Domain selector is invalid", "Domain selector must not be an IP address" -> "Проверьте доменное имя."
+        "IP networks must be canonical CIDR prefixes" -> "Проверьте IP-адреса и подсети."
+        "Domain keywords must not contain whitespace" -> "Ключевые слова не должны содержать пробелы."
+        "Domain regex is invalid" -> "Проверьте регулярное выражение домена."
+        "Process names must be file names" -> "Укажите имя файла процесса."
+        "Process paths must be absolute" -> "Укажите абсолютный путь к процессу."
+        else -> fallback
     }
-}

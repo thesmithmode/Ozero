@@ -38,9 +38,11 @@ import ru.ozero.shared.routingui.SplitTunnelContentTags
 class DesktopSplitTunnelScreenTest {
     @Test
     fun `mode descriptions remain visible in a narrow desktop window`() = runComposeUiTest {
-        val allDescription = "Системный трафик направляется через VPN."
+        val allDescription = "Правила действуют для всех приложений. " +
+            "Если совпадений нет, используется маршрут по умолчанию."
         val bypassLanDescription =
-            "Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN."
+            "Локальные и специальные адреса обходят туннель. " +
+                "Для остальных действуют правила и маршрут по умолчанию."
         val selectedMode = mutableStateOf(DesktopSplitTunnelMode.ALL)
         setContent {
             OzeroDesktopTheme {
@@ -146,7 +148,8 @@ class DesktopSplitTunnelScreenTest {
         }
 
         onNodeWithTag(SplitTunnelContentTags.MODE_DESCRIPTION).assertTextEquals(
-            "Системный трафик направляется через VPN.",
+            "Правила действуют для всех приложений. " +
+                "Если совпадений нет, используется маршрут по умолчанию.",
         )
         onNodeWithText(modeError).assertExists()
         onNodeWithText(screenError).assertExists()

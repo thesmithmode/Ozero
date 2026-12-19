@@ -76,7 +76,7 @@ class DesktopAppRoutingPolicyEditorTest {
                 onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performTextInput("{invalid")
                 scrollToEnd(splitTunnelScroll)
                 onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performClick()
-                val importError = onNodeWithText("Routing policy JSON is invalid")
+                val importError = onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.")
                 scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, importError)
                 importError.assertIsDisplayed()
                 assertArrayEquals(savedBytes, Files.readAllBytes(policyFile))

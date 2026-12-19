@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
@@ -240,7 +241,7 @@ class DesktopRoutingScreenTest {
         field("Домены (точное совпадение)").performScrollTo().performTextInput("bad domain")
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Неверный домен: bad domain").assertExists()
+        onNodeWithText("Проверьте поле «домен».").assertExists()
         onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
         onNodeWithText("Отмена").performScrollTo().performClick()
         waitForIdle()
@@ -292,10 +293,12 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performScrollTo().performTextInput("{")
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Routing policy JSON is invalid").assertExists()
-        onNodeWithTag(
-            RoutingPolicyEditorTags.IMPORT_JSON,
-        ).performScrollTo().performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
+        val importError = onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.")
+        importError.assertIsDisplayed()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON)
+            .performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))
+        waitForIdle()
+        importError.assertDoesNotExist()
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).assertDoesNotExist()
