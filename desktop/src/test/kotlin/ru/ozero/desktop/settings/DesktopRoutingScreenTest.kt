@@ -145,6 +145,88 @@ class DesktopRoutingScreenTest {
     }
 
     @Test
+    fun `check is cleared when input or policy changes and can be retried`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(
+            state,
+            checker = DesktopRoutingChecker { _, value ->
+                RoutingCheckResult(null, RoutingGroupAction.Direct, listOf(value))
+            },
+        )
+        val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
+        val result = onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
+        input.performScrollTo().performTextInput("youtube.com")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        input.performScrollTo().performTextReplacement("example.invalid")
+        result.assertDoesNotExist()
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        runOnIdle { state.setPrivateDirect(!state.config.privateDirect) }
+        result.assertDoesNotExist()
+        input.assertTextContains("example.invalid")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
+    fun `rule set refresh clears previous check and preserves input`() = runComposeUiTest {
+        show(DesktopRoutingEditorState(store(), "Linux"))
+        val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
+        input.performScrollTo().performTextInput("youtube.com")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText("Обновить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertDoesNotExist()
+        input.assertTextContains("youtube.com")
+    }
+
+    @Test
+    fun `late check cannot restore result after input changes`() = runComposeUiTest {
+        val started = java.util.concurrent.CountDownLatch(1)
+        val release = java.util.concurrent.CountDownLatch(1)
+        val finished = java.util.concurrent.CountDownLatch(1)
+        show(
+            DesktopRoutingEditorState(store(), "Linux"),
+            checker = DesktopRoutingChecker { _, value ->
+                if (value == "youtube.com") {
+                    started.countDown()
+                    release.await(5, java.util.concurrent.TimeUnit.SECONDS)
+                    finished.countDown()
+                }
+                RoutingCheckResult(null, RoutingGroupAction.Direct, listOf(value))
+            },
+        )
+        val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
+        try {
+            input.performScrollTo().performTextInput("youtube.com")
+            onNodeWithText("Проверить").performScrollTo().performClick()
+            waitUntil(timeoutMillis = 5_000) { started.count == 0L }
+            input.performScrollTo().performTextReplacement("example.invalid")
+        } finally {
+            release.countDown()
+        }
+        waitUntil(timeoutMillis = 5_000) { finished.count == 0L }
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertDoesNotExist()
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+    }
+
+    @Test
     fun `check failure without a message still explains the result`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         show(state, checker = DesktopRoutingChecker { _, _ -> throw java.io.IOException() })
