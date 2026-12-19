@@ -17,6 +17,30 @@ class DesktopWindowsPackageSmokeObserverMatrixTest {
     private lateinit var tempDirectory: Path
 
     @Test
+    fun `empty route and observer inputs cannot publish a request in the working directory`() {
+        assertThrows(IllegalArgumentException::class.java) { DesktopWindowsPackageSmoke.routeSnapshot(emptySet()) }
+        for (configured in listOf(null, "", "   ")) {
+            val error = assertThrows(IllegalStateException::class.java) {
+                DesktopWindowsPackageSmoke.observerDirectory(configured)
+            }
+            assertEquals("The Windows route observer is not configured", error.message)
+        }
+        val nested = tempDirectory.resolve("observer").resolve("..")
+        val configured = DesktopWindowsPackageSmoke.observerDirectory(nested.toString())
+        assertEquals(tempDirectory.toAbsolutePath().normalize(), configured)
+    }
+
+    @Test
+    fun `observer stops waiting at the deadline without accepting a missing response`() {
+        val ticks = ArrayDeque(listOf(0L, TimeUnit.SECONDS.toNanos(20)))
+        val failure = assertThrows(IllegalStateException::class.java) {
+            DesktopWindowsPackageSmoke.awaitObserverResponse(tempDirectory.resolve("missing"), ticks::removeFirst)
+        }
+        assertEquals("The Windows route observer timed out", failure.message)
+        assertTrue(ticks.isEmpty())
+    }
+
+    @Test
     fun `route and service snapshots validate responses sort rows and report stages`() {
         val directory = observerDirectory()
         val stages = mutableListOf<String>()

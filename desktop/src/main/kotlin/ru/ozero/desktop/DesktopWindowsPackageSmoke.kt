@@ -205,15 +205,7 @@ internal object DesktopWindowsPackageSmoke {
             else -> error("The synthetic Windows WARP rollback profile could not be parsed")
         }
         val routePlan = DesktopWarpRoutePlanFactory.create(profile.config, linux = false).routePlan
-        check(routePlan.tunnelRoutes == listOf(TUNNEL_ROUTE)) {
-            "The rollback profile must install only its isolated documentation-prefix route"
-        }
-        check(routePlan.bypassRoutes == listOf(PEER_ROUTE)) {
-            "The rollback profile must bypass only its synthetic peer endpoint"
-        }
-        check(!routePlan.egressOnly && !routePlan.bypassLan) {
-            "The rollback profile must exercise the regular WARP route lease"
-        }
+        requireIsolatedRollbackPlan(routePlan)
         val prefixes = buildSet {
             addAll(routePlan.addresses)
             addAll(routePlan.tunnelRoutes)
@@ -266,7 +258,10 @@ internal object DesktopWindowsPackageSmoke {
                 }
             },
         )
-        try {
+        withRollbackCleanup(
+            stop = connection::stopAndClose,
+            reportFailure = { reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED) },
+        ) {
             reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
                 .get(120, TimeUnit.SECONDS)
@@ -303,14 +298,27 @@ internal object DesktopWindowsPackageSmoke {
             check(!serviceExists(tunnelName)) {
                 "The installed WARP rollback left its AmneziaWG tunnel service registered"
             }
-        } finally {
-            val cleanupSucceeded = runCatching { connection.stopAndClose() }
-                .onFailure { reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED) }
-                .getOrThrow()
-            if (!cleanupSucceeded) {
-                reportPhase(InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED)
-                error("The installed WARP rollback smoke could not complete final lease cleanup")
-            }
+        }
+    }
+
+    internal fun withRollbackCleanup(stop: () -> Boolean, reportFailure: () -> Unit, exercise: () -> Unit) {
+        val cleanup = {
+            runCatching {
+                check(stop()) { "The installed WARP rollback smoke could not complete final lease cleanup" }
+            }.onFailure { reportFailure() }.getOrThrow()
+        }
+        withSmokeCleanup(cleanup, exercise = exercise)
+    }
+
+    internal fun requireIsolatedRollbackPlan(routePlan: RoutePlan) {
+        check(!routePlan.egressOnly && !routePlan.bypassLan) {
+            "The rollback profile must exercise the regular WARP route lease"
+        }
+        check(routePlan.tunnelRoutes == listOf(TUNNEL_ROUTE)) {
+            "The rollback profile must install only its isolated documentation-prefix route"
+        }
+        check(routePlan.bypassRoutes == listOf(PEER_ROUTE)) {
+            "The rollback profile must bypass only its synthetic peer endpoint"
         }
     }
 
@@ -374,10 +382,13 @@ internal object DesktopWindowsPackageSmoke {
         values: List<String>,
         reportStage: ((String) -> Unit)? = null,
     ): List<String> {
-        val directory = System.getenv("OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY")
-            ?.let { Path.of(it).toAbsolutePath().normalize() }
-            ?: error("The Windows route observer is not configured")
+        val directory = observerDirectory(System.getenv("OZERO_WINDOWS_ROUTE_OBSERVER_DIRECTORY"))
         return requestObserverSnapshotAt(directory, operation, values, reportStage)
+    }
+
+    internal fun observerDirectory(configured: String?): Path {
+        check(!configured.isNullOrBlank()) { "The Windows route observer is not configured" }
+        return Path.of(configured).toAbsolutePath().normalize()
     }
 
     internal fun requestObserverSnapshotAt(
@@ -421,9 +432,7 @@ internal object DesktopWindowsPackageSmoke {
         )
         Files.move(requestTemp, request, ATOMIC_MOVE)
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-requested") } }
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
-        while (System.nanoTime() < deadline && !Files.exists(response)) Thread.sleep(25)
-        check(Files.isRegularFile(response)) { "The Windows route observer timed out" }
+        awaitObserverResponse(response)
         val lines = Files.readAllLines(response, Charsets.US_ASCII)
         check(lines.firstOrNull() == "OK|$nonce") { "The Windows route observer rejected its snapshot request" }
         val rows = lines.drop(1).filter { it.isNotBlank() }
@@ -448,6 +457,12 @@ internal object DesktopWindowsPackageSmoke {
         check(rows.all { it in values }) { "The Windows route observer returned an invalid service snapshot" }
         reportStage?.let { runCatching { it("package:warp-rollback-route-query-result-validated") } }
         return rows.sorted()
+    }
+
+    internal fun awaitObserverResponse(response: Path, nanoTime: () -> Long = System::nanoTime) {
+        val deadline = nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while (nanoTime() < deadline && !Files.exists(response)) Thread.sleep(25)
+        check(Files.isRegularFile(response)) { "The Windows route observer timed out" }
     }
 
     private val OBSERVER_CIDR = Regex("[.0-9A-Fa-f:]{1,45}/[0-9]{1,3}")

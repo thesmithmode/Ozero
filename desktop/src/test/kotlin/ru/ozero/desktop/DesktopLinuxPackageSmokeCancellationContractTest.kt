@@ -170,6 +170,40 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
     )
 
     @Test
+    fun `concurrent cancellation leaves no outstanding starts when authorization never arrives`() {
+        val process = FakeBrokerProcess(authorizationEvent = null, sendReady = false)
+        val launches = AtomicInteger()
+        try {
+            client {
+                launches.incrementAndGet()
+                process
+            }.use { broker ->
+                assertTrue(DesktopLinuxPackageSmoke.cancelPendingSmokeStart(broker, 1000L))
+                assertFalse(broker.cancelPendingStarts(setOf("tgwss-underlay")))
+                assertTrue(launches.get() <= 1)
+                assertEquals(0, process.requestCount.get())
+            }
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
+    fun `a successful lease is never classified as denied authorization`() {
+        val process = FakeBrokerProcess()
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                DesktopLinuxPackageSmoke.verifyAuthorizationDeniedStopDoesNotRelaunchHelper(1000L) { process }
+            }
+            assertEquals("Authorization denial was not recognized as a helper that never ran", failure.message)
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            assertTrue(process.requestCount.get() >= 1)
+        } finally {
+            process.destroy()
+        }
+    }
+
+    @Test
     fun `closed client cannot report a successful concurrent cancellation or reopen the broker`() {
         val launches = AtomicInteger()
         val closed = client {
@@ -178,12 +212,7 @@ class DesktopLinuxPackageSmokeCancellationContractTest {
         }
         closed.close()
 
-        val cancel = DesktopLinuxPackageSmoke::class.java.getDeclaredMethod(
-            "cancelPendingSmokeStart",
-            LinuxHelperSessionBrokerClient::class.java,
-            Long::class.javaPrimitiveType,
-        ).apply { isAccessible = true }
-        assertEquals(false, cancel.invoke(DesktopLinuxPackageSmoke, closed, 1000L))
+        assertFalse(DesktopLinuxPackageSmoke.cancelPendingSmokeStart(closed, 1000L))
         assertEquals(0, launches.get())
         assertFalse(closed.cancelPendingStarts(setOf("tgwss-underlay")))
     }

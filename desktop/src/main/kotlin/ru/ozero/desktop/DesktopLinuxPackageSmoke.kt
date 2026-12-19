@@ -324,32 +324,19 @@ internal object DesktopLinuxPackageSmoke {
             check(outcome == DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete) {
                 "The WARP connection did not finish after the broker failed before readiness"
             }
-            awaitWarpSmokeSnapshot(connection) {
-                !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
-            }
-            WarpReadinessDiagnostics.verifyReadinessFailure(connection.snapshot())
+            val failed = WarpReadinessDiagnostics.awaitState(connection::snapshot, DesktopWarpConnection.State.FAILED)
+            WarpReadinessDiagnostics.verifyReadinessFailure(failed)
 
             connection.disconnect()
-            awaitWarpSmokeSnapshot(connection) {
-                !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
-            }
+            WarpReadinessDiagnostics.awaitState(connection::snapshot, DesktopWarpConnection.State.STOPPED)
             BrokerSmokeChecks.verifySingleLaunch(launches.get(), commands, helperPath)
-            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
-                "The timed-out broker process remained alive after the WARP startup adapter failed"
-            }
+            WarpReadinessDiagnostics.verifyBrokerExit(process.get())
             WarpReadinessDiagnostics.verifyReadinessLog(store.readRecent().joinToString("\n"))
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
         } finally {
-            val cleanupFailures = mutableListOf<Throwable>()
-            runCatching {
-                check(connection.stopAndClose()) { "The WARP timeout smoke connection did not close" }
-            }.onFailure(cleanupFailures::add)
-            runCatching { client.close() }.onFailure(cleanupFailures::add)
-            runCatching { brokerScope.close() }.onFailure(cleanupFailures::add)
-
-            WarpReadinessDiagnostics.finishReadinessCleanup(primaryFailure, cleanupFailures)
+            WarpReadinessDiagnostics.cleanup(primaryFailure, connection::stopAndClose, client, brokerScope)
         }
     }
 
@@ -365,18 +352,6 @@ internal object DesktopLinuxPackageSmoke {
         processLauncher = processLauncher,
         diagnosticLogger = diagnosticLogger,
     )
-
-    private fun awaitWarpSmokeSnapshot(
-        connection: DesktopWarpConnection,
-        predicate: (DesktopWarpConnection.Snapshot) -> Boolean,
-    ) {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(3)
-        while (System.nanoTime() < deadline) {
-            if (predicate(connection.snapshot())) return
-            Thread.sleep(10)
-        }
-        error("The installed WARP connection did not finish its expected state transition")
-    }
 
     internal fun verifyAuthorizationDeniedStopDoesNotRelaunchHelper(
         uid: Long,
@@ -476,7 +451,10 @@ internal object DesktopLinuxPackageSmoke {
                     listOf("sudo", "-n", "mktemp", "-d", "--", "/tmp/ozero-pkexec-smoke.XXXXXX"),
                 ).trim(),
             )
-            check(createdHelperDirectory.toString().startsWith("/tmp/ozero-pkexec-smoke.")) {
+            check(
+                createdHelperDirectory.parent == Path.of("/tmp") &&
+                    createdHelperDirectory.fileName.toString().matches(Regex("ozero-pkexec-smoke[.][a-zA-Z0-9]+"))
+            ) {
                 "The privileged pkexec smoke directory was outside its temporary location"
             }
             helperDirectory = createdHelperDirectory
@@ -586,7 +564,7 @@ internal object DesktopLinuxPackageSmoke {
         client.start(leaseId, tgwssRequest(uid), timeoutMillis).also { it.ready.token?.fill(0) }
     }
 
-    private fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
+    internal fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
         repeat(3) {
             if (cancelPendingSmokeStartRound(client, uid)) return true
         }
@@ -646,6 +624,41 @@ internal object DesktopLinuxPackageSmoke {
 }
 
 internal object WarpReadinessDiagnostics {
+    fun awaitState(
+        snapshot: () -> DesktopWarpConnection.Snapshot,
+        expected: DesktopWarpConnection.State,
+        nanoTime: () -> Long = System::nanoTime,
+    ): DesktopWarpConnection.Snapshot {
+        val deadline = nanoTime() + TimeUnit.SECONDS.toNanos(3)
+        while (nanoTime() < deadline) {
+            val current = snapshot()
+            if (!current.operationPending && current.state == expected) return current
+            Thread.sleep(10)
+        }
+        error("The installed WARP connection did not finish its expected state transition")
+    }
+
+    fun verifyBrokerExit(process: Process?) {
+        check(process?.waitFor(2, TimeUnit.SECONDS) == true) {
+            "The timed-out broker process remained alive after the WARP startup adapter failed"
+        }
+    }
+
+    fun cleanup(
+        originalFailure: Throwable?,
+        stop: () -> Boolean,
+        client: AutoCloseable,
+        brokerScope: AutoCloseable,
+    ) {
+        val failures = mutableListOf<Throwable>()
+        runCatching {
+            check(stop()) { "The WARP timeout smoke connection did not close" }
+        }.onFailure(failures::add)
+        runCatching { client.close() }.onFailure(failures::add)
+        runCatching { brokerScope.close() }.onFailure(failures::add)
+        finishReadinessCleanup(originalFailure, failures)
+    }
+
     fun verifyReadinessFailure(failedSnapshot: DesktopWarpConnection.Snapshot) {
         check(failedSnapshot.errorMessage.orEmpty().isNotBlank()) {
             "The WARP connection did not retain a safe error after the broker readiness timeout"
