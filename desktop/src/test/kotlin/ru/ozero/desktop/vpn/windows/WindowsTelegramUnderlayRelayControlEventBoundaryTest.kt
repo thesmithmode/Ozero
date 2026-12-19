@@ -294,6 +294,23 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
     }
 
     @Test
+    fun `force stop and runtime cleanup cannot mask command failure`() {
+        val secondary = IOException("forced stop")
+        val helper = FakeHelper(failClose = true, destroyFailure = secondary)
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            Files.createTempDirectory(temp, "runtime"),
+            12,
+            removeRuntime = { throw IOException("cleanup") },
+        ) { error("Unexpected permit") }
+        session.initialize()
+        val failure = assertThrows(IOException::class.java) { session.close() }
+        val cause = requireNotNull(failure.cause)
+        assertEquals("command close", cause.message)
+        assertEquals(listOf("forced stop", "cleanup"), cause.suppressed.map { it.message })
+    }
+
+    @Test
     fun `runtime deletion failures preserve earlier shutdown errors`() {
         for (failClose in listOf(false, true)) {
             val helper = FakeHelper(failClose)
@@ -418,6 +435,7 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
     private class FakeHelper(
         private val failClose: Boolean = false,
         private val failAllow: Boolean = false,
+        private val destroyFailure: IOException? = null,
         private val readyKeyword: String = "READY",
     ) : Process() {
         val stopped = CountDownLatch(1)
@@ -473,7 +491,10 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         override fun destroy() {
             output.close()
         }
-        override fun destroyForcibly(): Process = this.also { output.close() }
+        override fun destroyForcibly(): Process = this.also {
+            output.close()
+            destroyFailure?.let { throw it }
+        }
         override fun isAlive(): Boolean = alive.get() == 1
     }
 }

@@ -7,6 +7,7 @@ import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import com.sun.jna.ptr.PointerByReference
+import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 internal class UrnetworkDesktopSdkSession private constructor(
@@ -54,29 +55,29 @@ internal class UrnetworkDesktopSdkSession private constructor(
         var failure: Throwable? = null
         if (connectController != 0L) {
             runCatching { nativeApi.urnet_connect_view_controller_disconnect(connectController) }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
             closeNative(connectController, nativeApi::urnet_connect_view_controller_close)
                 .onSuccess { connectController = 0L }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
         if (deviceHandle != 0L) {
             closeDevice(deviceHandle)
                 .onSuccess { deviceHandle = 0L }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
         if (managerHandle != 0L) {
             runCatching { nativeApi.urnet_network_space_manager_set_active_network_space(managerHandle, 0L) }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
         if (networkSpaceHandle != 0L) {
             closeNative(networkSpaceHandle, nativeApi::urnet_network_space_close)
                 .onSuccess { networkSpaceHandle = 0L }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
         if (managerHandle != 0L) {
             closeNative(managerHandle, nativeApi::urnet_network_space_manager_close)
                 .onSuccess { managerHandle = 0L }
-                .onFailure { next -> if (failure == null) failure = next else failure?.addSuppressed(next) }
+                .onFailure { next -> failure = failure.withCleanupFailure(next) }
         }
         if (failure == null) {
             runCatching { nativeApi.urnet_free_memory() }
