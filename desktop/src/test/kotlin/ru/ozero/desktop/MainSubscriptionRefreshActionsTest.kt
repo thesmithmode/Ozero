@@ -178,4 +178,25 @@ internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
             assertEquals(before, preferencesStore.load())
         }
     }
+
+    @Test
+    fun `refreshing the same server preserves the selected profile without rewriting preferences`() {
+        with(desktop) {
+            refreshSubscription(source.id, null)
+            awaitUi { refreshingSubscriptionId == null }
+            val server = subscriptionGroups.first().profiles.single()
+            selectSubscriptionProfile(server)
+            val selected = checkNotNull(profile)
+            val saved = preferencesStore.load()
+            blockWrites(DesktopPaths.current.preferences()) {
+                refreshSubscription(source.id, null)
+                awaitUi { refreshingSubscriptionId == null }
+                assertNull(profileSaveError)
+            }
+            assertSame(selected, profile)
+            assertEquals(server.id, selectedSubscriptionProfileId)
+            assertEquals(saved, preferencesStore.load())
+            assertEquals(listOf(source.url, source.url), requests.toList())
+        }
+    }
 }
