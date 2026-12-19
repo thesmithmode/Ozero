@@ -276,30 +276,30 @@ object DesktopRoutingConfigJson {
     private fun requireExactKeys(value: JSONObject, allowed: Set<String>, description: String) {
         require(value.keySet() == allowed) { "$description has missing or unsupported fields" }
     }
+}
 
-    private fun JSONObject.stringValue(key: String): String =
-        opt(key) as? String ?: throw IllegalArgumentException("Routing policy field has an invalid type")
+private fun JSONObject.stringValue(key: String): String =
+    opt(key) as? String ?: throw IllegalArgumentException("Routing policy field has an invalid type")
 
-    private fun JSONObject.booleanValue(key: String): Boolean =
-        opt(key) as? Boolean ?: throw IllegalArgumentException("Routing policy field has an invalid type")
+private fun JSONObject.booleanValue(key: String): Boolean =
+    opt(key) as? Boolean ?: throw IllegalArgumentException("Routing policy field has an invalid type")
 
-    private fun JSONObject.objectValue(key: String): JSONObject =
-        opt(key) as? JSONObject ?: throw IllegalArgumentException("Routing policy field has an invalid type")
+private fun JSONObject.objectValue(key: String): JSONObject =
+    opt(key) as? JSONObject ?: throw IllegalArgumentException("Routing policy field has an invalid type")
 
-    private fun JSONObject.arrayValue(key: String): JSONArray =
-        opt(key) as? JSONArray ?: throw IllegalArgumentException("Routing policy field has an invalid type")
+private fun JSONObject.arrayValue(key: String): JSONArray =
+    opt(key) as? JSONArray ?: throw IllegalArgumentException("Routing policy field has an invalid type")
 
-    private fun JSONObject.strings(key: String): List<String> {
-        val values = arrayValue(key)
-        return (0 until values.length()).map {
-            values.get(it) as? String ?: throw IllegalArgumentException("Routing selector values must be strings")
-        }
+private fun JSONObject.strings(key: String): List<String> {
+    val values = arrayValue(key)
+    return (0 until values.length()).map {
+        values.get(it) as? String ?: throw IllegalArgumentException("Routing selector values must be strings")
     }
+}
 
-    private fun JSONObject.ints(key: String): List<Int> {
-        val values = arrayValue(key)
-        return (0 until values.length()).map {
-            values.get(it) as? Int ?: throw IllegalArgumentException("Routing selector values must be integers")
-        }
+private fun JSONObject.ints(key: String): List<Int> {
+    val values = arrayValue(key)
+    return (0 until values.length()).map {
+        values.get(it) as? Int ?: throw IllegalArgumentException("Routing selector values must be integers")
     }
 }
