@@ -1,10 +1,14 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.window.ApplicationScope
 import java.util.concurrent.Callable
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.Future
@@ -40,6 +44,7 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
+@OptIn(ExperimentalTestApi::class)
 internal class MainWindowShutdownTest : MainOrchestrationFixture() {
     // The local close handlers live on the application lambda. Resolve by scope,
     // not by a generated lambda number or the order of its captured values.
@@ -60,9 +65,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
         val coordinatorWorker = Executors.newSingleThreadExecutor()
         private val coordinator = DesktopAutoConnectCoordinator(coordinatorWorker)
         private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-        private val state = mutableStateOf(
-            Class.forName("ru.ozero.desktop.DesktopShutdownUiState").enumConstants.single { it.toString() == "IDLE" },
-        )
+        val state = mutableStateOf(DesktopShutdownUiState.IDLE)
         val phase get() = state.value.toString()
         private val policy = DesktopPolicyRuntime(DesktopRoutingPolicyStore())
         private val singbox = SingboxDesktopConnection()
@@ -124,18 +127,17 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
         private val executor: ExecutorService = Executors.newSingleThreadExecutor(),
     ) : ExecutorService by executor {
         val submissions = AtomicInteger()
-        var expireNext = false
+        var waitFailure: Exception? = null
         var waiting: Future<*>? = null
 
         override fun <T> submit(task: Callable<T>): Future<T> {
             submissions.incrementAndGet()
-            if (!expireNext) return executor.submit(task)
-            expireNext = false
-            // A queued task whose deadline expires before the worker gets to it.
+            val failure = waitFailure ?: return executor.submit(task)
+            waitFailure = null
             return object : FutureTask<T>(task) {
                 override fun get(timeout: Long, unit: TimeUnit): T {
                     check(unit.toSeconds(timeout) == 60L)
-                    throw TimeoutException()
+                    throw failure
                 }
             }.also { waiting = it }
         }
@@ -203,7 +205,7 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
     @Test
     fun timeoutCancelsQueuedStopAndWaitsForExplicitExitAcknowledgement() {
         Window().use { window ->
-            window.worker.expireNext = true
+            window.worker.waitFailure = TimeoutException()
             window.dispatch("requestShutdown")
             window.awaitDecision()
             assertTrue(checkNotNull(window.worker.waiting).isCancelled)
@@ -218,6 +220,60 @@ internal class MainWindowShutdownTest : MainOrchestrationFixture() {
             val afterRestart = DesktopTrafficStatsStore(home.resolve("traffic.json")).load()
             assertEquals(2, afterRestart.size)
             assertTrue(afterRestart.all { it.status == DesktopSessionStatus.FAILED })
+        }
+    }
+
+    @Test
+    fun `interruption leaves the warning visible and retry closes the retained session`() {
+        Window().use { window ->
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    DesktopShutdownDialog(
+                        window.state.value,
+                        onRetry = { window.dispatch("requestShutdown") },
+                        onLeave = { window.dispatch("leaveWithLeaseWarning") },
+                    )
+                }
+                settle()
+                onNodeWithText("Повторить остановку").assertDoesNotExist()
+                window.worker.waitFailure = InterruptedException()
+                window.dispatch("requestShutdown")
+                window.awaitDecision()
+                settle()
+                assertEquals(0, window.exits.get())
+                onNodeWithText("защитный сетевой lease", substring = true).assertExists()
+                click("Повторить остановку")
+                onNodeWithText("Останавливаю подключения").assertExists()
+                onNodeWithText("Закрыть приложение").assertDoesNotExist()
+                window.awaitDecision()
+                assertEquals(2, window.worker.submissions.get())
+                assertEquals(1, window.exits.get())
+                assertFalse(window.ur.snapshot().cleanupPending)
+            }
+        }
+    }
+
+    @Test
+    fun `a failed worker permits explicit exit only after the lease warning`() {
+        Window().use { window ->
+            window.worker.waitFailure = ExecutionException(IllegalStateException("worker stopped"))
+            window.dispatch("requestShutdown")
+            window.awaitDecision()
+            assertEquals(0, window.exits.get())
+            runComposeUiTest {
+                setContent {
+                    DesktopShutdownDialog(
+                        window.state.value,
+                        onRetry = { error("Unexpected retry") },
+                        onLeave = { window.dispatch("leaveWithLeaseWarning") },
+                    )
+                }
+                onNodeWithText("Не удалось полностью остановить подключения").assertExists()
+                click("Закрыть приложение")
+                assertEquals(1, window.exits.get())
+                assertTrue(window.worker.isShutdown)
+            }
         }
     }
 }
