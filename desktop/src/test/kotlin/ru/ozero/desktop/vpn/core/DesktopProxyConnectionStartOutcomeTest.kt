@@ -3,6 +3,9 @@ package ru.ozero.desktop.vpn.core
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
@@ -14,6 +17,143 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.CountDownLatch
 
 class DesktopProxyConnectionStartOutcomeTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [true, false])
+    fun `cancellation queued from a failed start callback interrupts the next start before publication`(
+        useDisconnect: Boolean,
+    ) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val controller = FakeController().apply {
+            connectFailure = IllegalStateException()
+            connectBarrier = {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val engine = FakeEngine()
+        var interrupted = false
+        newConnection(controller).use { connection ->
+            val initial = connection.connectWithOutcome(FakeEngine(), "{}", listOf(UPSTREAM_HOST))
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val retry = initial.thenCompose {
+                controller.connectFailure = null
+                controller.connectBarrier = { interrupted = Thread.interrupted() }
+                val next = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
+                if (useDisconnect) connection.disconnect() else check(connection.cancelConnect())
+                next
+            }
+            release.countDown()
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, retry.get(5, TimeUnit.SECONDS))
+            assertTrue(interrupted)
+            assertTrue(engine.closed)
+            assertFalse(connection.snapshot().operationPending)
+        }
+    }
+
+    @Test
+    fun `controller losing its active state before publication rejects startup`() {
+        val controller = FakeController().apply { afterConnect = DesktopVpnController.State.FAILED }
+        val engine = FakeEngine()
+        newConnection(controller).use { connection ->
+            val outcome = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(outcome.cleanupComplete)
+            assertTrue(outcome.failure is IllegalStateException)
+            assertTrue(engine.closed)
+            assertFalse(connection.markVerified())
+        }
+    }
+
+    @Test
+    fun `stop result alone cannot release a proxy if the current controller state still needs cleanup`() {
+        val controller = FakeController().apply {
+            connectFailure = IllegalStateException()
+            afterStop = DesktopVpnController.State.FAILED
+        }
+        val engine = FakeEngine()
+        newConnection(controller).use { connection ->
+            val outcome = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertFalse(outcome.cleanupComplete)
+            assertFalse(engine.closed)
+            controller.afterStop = null
+            controller.currentState = DesktopVpnController.State.STOPPED
+            assertEquals(DesktopVpnController.State.FAILED, connection.snapshot().state)
+            val rejected = connection.connectWithOutcome(FakeEngine(), "{}", listOf(UPSTREAM_HOST))
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, rejected.get(5, TimeUnit.SECONDS))
+            connection.disconnect()
+        }
+        assertTrue(engine.closed)
+    }
+
+    @Test
+    fun `idle and repeated disconnect requests do not enqueue redundant controller stops`() {
+        val controller = FakeController()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val stops = java.util.concurrent.atomic.AtomicInteger()
+        controller.stopBarrier = {
+            if (stops.incrementAndGet() == 1) {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val engine = FakeEngine()
+        newConnection(controller).use { connection ->
+            connection.disconnect()
+            assertFalse(connection.snapshot().operationPending)
+            val outcome = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST))
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome.get(5, TimeUnit.SECONDS))
+            connection.disconnect()
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertTrue(connection.snapshot().disconnecting)
+                connection.disconnect()
+                assertFalse(engine.closed)
+            } finally {
+                release.countDown()
+            }
+        }
+        assertEquals(2, stops.get())
+        assertTrue(engine.closed)
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `platform provider selection and missing diagnostics use the corresponding host fallback`() {
+        val original = System.getProperty("os.name")
+        try {
+            for ((host, detail) in listOf(
+                "Linux" to "права доступа к TUN.",
+                "Windows 11" to "права доступа.",
+            )) {
+                System.setProperty("os.name", host)
+                val controller = FakeController().apply { connectFailure = IllegalStateException() }
+                DesktopProxyConnection(controller = controller).use { connection ->
+                    val failure = connection.connectWithOutcome(FakeEngine(), "{}", listOf(UPSTREAM_HOST))
+                        .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+                    assertTrue(failure.message.endsWith(detail), failure.message)
+                }
+            }
+            System.setProperty("os.name", "Other")
+            assertThrows(UnsupportedOperationException::class.java) {
+                DesktopProxyConnection(controller = FakeController())
+            }
+            newConnection(FakeController()).use { connection ->
+                val failure = connection.connectWithOutcome(FakeEngine(), "{}", listOf(UPSTREAM_HOST))
+                    .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+                assertTrue(failure.failure is ru.ozero.desktop.vpn.routing.RouteConfigurationException)
+                assertEquals(
+                    "Не удалось выполнить операцию VPN. Подробности и причина ошибки доступны в журнале.",
+                    failure.message,
+                )
+            }
+        } finally {
+            if (original == null) System.clearProperty("os.name") else System.setProperty("os.name", original)
+        }
+    }
+
     @Test
     fun `successful start reports active and later runtime failure does not change the outcome`() {
         val controller = FakeController()
@@ -332,6 +472,8 @@ class DesktopProxyConnectionStartOutcomeTest {
         var stopFailure: Throwable? = null
         var stopBarrier: (() -> Unit)? = null
         var publishedState = DesktopVpnController.State.ACTIVE_UNVERIFIED
+        var afterConnect: DesktopVpnController.State? = null
+        var afterStop: DesktopVpnController.State? = null
 
         override fun markVerified(): Boolean {
             if (currentState != DesktopVpnController.State.ACTIVE_UNVERIFIED) return false
@@ -351,15 +493,15 @@ class DesktopProxyConnectionStartOutcomeTest {
                 currentState = DesktopVpnController.State.FAILED
                 throw it
             }
-            currentState = publishedState
-            return currentState
+            currentState = afterConnect ?: publishedState
+            return publishedState
         }
 
         override fun stop(): DesktopVpnController.State {
             stopBarrier?.invoke()
             stopFailure?.let { throw it }
-            currentState = stopState
-            return currentState
+            currentState = afterStop ?: stopState
+            return stopState
         }
     }
 

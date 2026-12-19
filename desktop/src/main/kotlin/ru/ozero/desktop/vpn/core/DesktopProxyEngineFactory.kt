@@ -31,14 +31,7 @@ object DesktopProxyEngineFactory {
         createWorkspace = ::createPrivateDirectory,
         setPermissions = ::setPrivatePermissions,
         deleteTree = ::deleteTree,
-        createAdapter = { engineId, binary, workspace ->
-            when (engineId) {
-                MASQUE_ID -> DesktopMasqueAdapter(binary, workspace)
-                MASTER_DNS_ID -> MasterDnsDesktopAdapter(binary, workspace)
-                OPERA_ID -> OperaDesktopEngine(binary, workspace)
-                else -> error("Unsupported desktop proxy engine")
-            }
-        },
+        createAdapter = ::createAdapter,
         registerMasque = { binary, registrationDirectory, acceptedTerms ->
             DesktopMasqueAdapter(binary, registrationDirectory).register(acceptedTerms)
         },
@@ -46,6 +39,14 @@ object DesktopProxyEngineFactory {
             OperaDesktopServerCatalog(binary.toFile(), catalogDirectory.toFile()).list(region)
         },
     )
+
+    internal fun createAdapter(engineId: String, binary: Path, workspace: Path): DesktopLoopbackOnlyProxyEngine =
+        when (engineId) {
+            MASQUE_ID -> DesktopMasqueAdapter(binary, workspace)
+            MASTER_DNS_ID -> MasterDnsDesktopAdapter(binary, workspace)
+            OPERA_ID -> OperaDesktopEngine(binary, workspace)
+            else -> error("Unsupported desktop proxy engine")
+        }
 
     fun supportedEngineIds(): Set<String> = implementation.supportedEngineIds()
 
