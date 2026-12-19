@@ -27,19 +27,20 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 
-internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = {
+internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = attempt@{
         engineId,
         consentHandover
     ->
+    val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
+    if (warpCancellation != null && !warpFirstConnectCancellation.compareAndSet(null, warpCancellation)) {
+        return@attempt CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+    }
     cancelDesktopIpMetadataLookup()
     val metadataRequestGeneration = desktopIpMetadataRequestGeneration.get()
-    val warpCancellation = AtomicBoolean(false).takeIf { engineId == DesktopEngineOption.WARP.name }
-    warpCancellation?.let(warpFirstConnectCancellation::set)
     coroutineScope.future {
-        try {
-            if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
-                return@future failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
-            }
+        if (engineId != DesktopEngineOption.BYEDPI.name && !routingEditor.valid) {
+            failedBeforeStart("Исправьте ошибки правил маршрутизации перед подключением.").await()
+        } else {
             engineSwitch.connect(engineId, switchSessions) {
                 if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
                 val warpProfileForAttempt = if (engineId == DesktopEngineOption.WARP.name) {
@@ -221,9 +222,10 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 }
                 finalized
             }
-        } finally {
-            if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
         }
+    }.whenComplete { _, _ ->
+        // Cancellation can happen before the coroutine starts. Release ownership on future completion.
+        if (warpCancellation != null) warpFirstConnectCancellation.compareAndSet(warpCancellation, null)
     }.whenComplete { result, _ ->
         val failedOutcome = result as? DesktopEngineStartOutcome.Failed
         if (!consentHandover && failedOutcome != null) {

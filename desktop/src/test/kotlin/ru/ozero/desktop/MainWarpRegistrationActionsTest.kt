@@ -1,11 +1,14 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -228,5 +231,41 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             assertNull(preferredWarpProfileId)
             assertReleased()
         }
+    }
+
+    @Test
+    fun `a rejected duplicate cannot steal cancellation after registration finishes`() {
+        val response = CompletableDeferred<Result<String>>()
+        configure { response.await() }
+        val accepted = AtomicBoolean()
+        with(desktop) {
+            val first = startDesktopEngine("WARP")
+            try {
+                awaitUi { warpRegistrationJob?.isActive == true }
+                val duplicate = startDesktopEngine("WARP")
+                assertEquals(DesktopEngineStartOutcome.Rejected, duplicate.get(5, TimeUnit.SECONDS))
+                checkNotNull(warpRegistrationJob).invokeOnCompletion { accepted.set(cancelWarpConnect()) }
+                response.complete(Result.success(offlineWarpIni))
+                assertEquals(DesktopEngineStartOutcome.Cancelled, first.get(10, TimeUnit.SECONDS))
+                assertTrue(accepted.get())
+                assertEquals(1, warpProfiles.size)
+                assertReleased()
+            } finally {
+                response.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `closing the UI before the first connect dispatch leaves no stale cancellation handle`() {
+        configure { error("Registration must not start") }
+        lateinit var attempt: CompletableFuture<DesktopEngineStartOutcome>
+        SwingUtilities.invokeAndWait {
+            attempt = desktop.startDesktopEngine("WARP")
+            desktop.coroutineScope.cancel()
+        }
+        awaitUi { attempt.isCompletedExceptionally }
+        assertFalse(desktop.cancelWarpConnect())
+        assertReleased()
     }
 }
