@@ -39,12 +39,11 @@ internal enum class DesktopTab(
     Settings(OzeroDesktopNavigationIcon.Settings, "Настройки"),
 }
 
-/** Android string resource of the dock label (MainScreen simpleDockTabs / expertDockTabs). */
-internal fun DesktopTab.dockTitleKey(mode: ru.ozero.desktop.settings.DesktopAppMode): String = when (this) {
+/** Android string resource of the dock label. */
+internal fun DesktopTab.dockTitleKey(): String = when (this) {
     DesktopTab.Home -> "tab_main"
     DesktopTab.Servers -> "tab_servers"
-    DesktopTab.SplitTunnel ->
-        if (mode == ru.ozero.desktop.settings.DesktopAppMode.SIMPLE) "tab_split_tunnel" else "tab_tunneling"
+    DesktopTab.SplitTunnel -> "tab_tunneling"
     DesktopTab.Settings -> "tab_settings"
 }
 
