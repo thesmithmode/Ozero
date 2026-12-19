@@ -1463,6 +1463,24 @@ internal class LinuxHelperLeaseRecoveryRegistry {
         orphanedLeaseIds.remove(leaseId)
     }
 
+    fun stop(
+        leaseId: String,
+        timeoutMillis: Long,
+        active: LinuxHelperSessionBrokerClient?,
+        replacement: () -> LinuxHelperSessionBrokerClient,
+    ) {
+        // A replacement's local lease map cannot confirm cleanup for the previous broker.
+        val orphaned = synchronized(lock) { leaseId in orphanedLeaseIds }
+        if (active == null || orphaned) {
+            if (!contains(leaseId)) return
+            validateLinuxHelperLeaseId(leaseId)
+            (active ?: replacement()).stopOrphanedLease(leaseId, timeoutMillis)
+        } else {
+            active.stop(leaseId, timeoutMillis)
+        }
+        stopped(leaseId)
+    }
+
     fun orphanedInCleanupOrder(): List<String> = synchronized(lock) {
         orphanedLeaseIds.toList().asReversed()
     }
@@ -1523,15 +1541,7 @@ internal object LinuxHelperSessionBroker {
     }
 
     fun stop(leaseId: String, timeoutMillis: Long = 120_000) {
-        val active = client
-        if (active == null) {
-            if (recoveryRegistry.contains(leaseId)) {
-                stopOrphanedLease(leaseId, timeoutMillis)
-            }
-        } else {
-            active.stop(leaseId, timeoutMillis)
-            recoveryRegistry.stopped(leaseId)
-        }
+        recoveryRegistry.stop(leaseId, timeoutMillis, client, ::getClient)
     }
 
     fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = 120_000): Boolean =
