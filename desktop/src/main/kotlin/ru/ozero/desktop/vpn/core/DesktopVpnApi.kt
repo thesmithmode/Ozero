@@ -55,12 +55,9 @@ class ProxyEngineSession(
     private var closed = false
 
     init {
-        onExit?.whenComplete { _, _ -> processExited.set(true) }
-    }
-
-    init {
         require(host.isNotBlank()) { "Proxy host must not be blank" }
         require(port in 1..65_535) { "Proxy port must be between 1 and 65535" }
+        onExit?.whenComplete { _, _ -> processExited.set(true) }
     }
 
     /** Idempotently stop the engine process and release its resources. */
