@@ -19,6 +19,86 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
     @Test
+    fun `HEV death before or during activation unwinds only the resources already acquired`() {
+        for (phase in listOf("before", "during")) {
+            var alive = true
+            val fixture = fixture(
+                processAlive = { alive },
+                onActivate = { alive = false },
+            )
+            val provider = HevPrivilegedProvider { request ->
+                val handle = fixture.provider.start(request)
+                object : HevProcessHandle by handle {
+                    override val onExit: CompletionStage<Int>
+                        get() {
+                            if (phase == "before") alive = false
+                            return handle.onExit
+                        }
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) {
+                fixture.controller.connect(fixture.engine, "{}", fixture.tunnelConfig, fixture.routePlan, provider)
+            }
+            assertEquals("HEV process exited $phase route activation", failure.message)
+            assertEquals(DesktopVpnController.State.FAILED, fixture.controller.state)
+            assertEquals(if (phase == "during") 1 else 0, fixture.routeCloseCalls)
+            assertEquals(1, fixture.events.count { it == "hev-close" })
+            assertEquals(1, fixture.events.count { it == "proxy-close" })
+            assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        }
+    }
+
+    @Test
+    fun `verification refuses a dead process even before its exit future completes`() {
+        var alive = true
+        val fixture = fixture(processAlive = { alive })
+        fixture.controller.use {
+            fixture.connect()
+            alive = false
+            assertFalse(fixture.processExit.isDone)
+            assertFalse(it.markVerified())
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, it.state)
+            assertEquals(0, fixture.routeCloseCalls)
+        }
+        assertEquals(1, fixture.routeCloseCalls)
+    }
+
+    @Test
+    fun `exit listener registration failure after activation unpublishes the session and closes routes once`() {
+        val failure = IllegalStateException("listener unavailable")
+        val exit = object : CompletableFuture<Int>() {
+            var registrations = 0
+            override fun whenComplete(
+                action: java.util.function.BiConsumer<in Int, in Throwable>,
+            ): CompletableFuture<Int> {
+                if (++registrations == 2) throw failure
+                return super.whenComplete(action)
+            }
+        }
+        val fixture = fixture(exitSignal = exit)
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { fixture.connect() })
+        assertFalse(fixture.controller.markVerified())
+        assertEquals(1, fixture.routeCloseCalls)
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(1, fixture.routeCloseCalls)
+    }
+
+    @Test
+    fun `shared activation and proxy shutdown failure is retained for retry without self suppression`() {
+        val failure = IllegalStateException("runtime unavailable")
+        var attempts = 0
+        val fixture = fixture(
+            onActivate = { throw failure },
+            onProxyClose = { if (++attempts <= 2) throw failure },
+        )
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { fixture.connect() })
+        assertTrue(failure.suppressed.isEmpty())
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.controller.stop())
+        assertEquals(3, attempts)
+        assertEquals(0, fixture.routeCloseCalls)
+    }
+
+    @Test
     fun `engine exit after verification retains route lease until explicit stop`() {
         val fixture = fixture()
         try {
@@ -103,7 +183,13 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
         }
     }
 
-    private fun fixture(routeCloseFailures: Int = 0): Fixture {
+    private fun fixture(
+        routeCloseFailures: Int = 0,
+        processAlive: () -> Boolean = { true },
+        exitSignal: CompletableFuture<Int> = CompletableFuture(),
+        onProxyClose: () -> Unit = {},
+        onActivate: () -> Unit = {},
+    ): Fixture {
         val events = mutableListOf<String>()
         var routeCloseCalls = 0
         var engineStarts = 0
@@ -111,12 +197,13 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
         val routeFailure = IllegalStateException("temporary route close failure")
         val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
-        val processExit = CompletableFuture<Int>()
+        val processExit = exitSignal
         val engineExit = CompletableFuture<Int>()
         val controller = DesktopVpnController(
             routeConfigurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable {
                     events += "routes"
+                    onActivate()
                     return AutoCloseable {
                         routeCloseCalls++
                         events += "routes-close-$routeCloseCalls"
@@ -134,6 +221,7 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
                 events += "engine"
                 return ProxyEngineSession("127.0.0.1", 10_801, onExit = engineExit) {
                     events += "proxy-close"
+                    onProxyClose()
                 }
             }
         }
@@ -144,7 +232,7 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
                 override val onExit: CompletionStage<Int> = processExit
                 private var alive = true
 
-                override fun isAlive(): Boolean = alive
+                override fun isAlive(): Boolean = alive && processAlive()
                 override fun awaitExit(timeoutMillis: Long): Boolean = false
                 override fun exitCodeOrNull(): Int? = null
                 override fun close() {

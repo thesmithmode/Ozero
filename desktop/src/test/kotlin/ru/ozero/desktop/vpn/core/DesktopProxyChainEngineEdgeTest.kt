@@ -11,6 +11,48 @@ import org.junit.jupiter.api.Test
 
 class DesktopProxyChainEngineEdgeTest {
     @Test
+    fun `tail startup failure retains a failed head cleanup for an explicit retry`() {
+        val failure = IllegalStateException("head stop")
+        var attempts = 0
+        val session = ProxyEngineSession("127.0.0.1", 10001) {
+            if (++attempts == 1) throw failure
+        }
+        val head = SessionEngine("head", session)
+        val startup = IllegalStateException("tail startup")
+        val tail = object : DesktopProxyEngine {
+            override val id = "tail"
+            override fun start(configJson: String): ProxyEngineSession = throw startup
+        }
+        val engine = chain(head, tail)
+        assertSame(startup, assertThrows(IllegalStateException::class.java) { engine.start("{}") })
+        assertSame(failure, startup.suppressed.single().cause)
+        assertThrows(IllegalStateException::class.java) { engine.start("{}") }
+        engine.close()
+        assertEquals(2, attempts)
+    }
+
+    @Test
+    fun `closing an obsolete chain session cannot stop the replacement tail`() {
+        val head = SessionEngine("head", ProxyEngineSession("127.0.0.1", 10001) {})
+        var closes = 0
+        val tail = RotatingEngine(
+            "tail",
+            mutableListOf(
+                ProxyEngineSession("127.0.0.1", 10002) { closes++ },
+                ProxyEngineSession("127.0.0.1", 10003) { closes++ },
+            ),
+        )
+        val engine = chain(head, tail)
+        val obsolete = engine.start("{}")
+        engine.close()
+        val current = engine.start("{}")
+        obsolete.close()
+        assertEquals(1, closes)
+        current.close()
+        assertEquals(2, closes)
+    }
+
+    @Test
     fun `rewrites only eligible outbounds and validates chain config shape`() {
         val original = """{"outbounds":[
             {"type":"vless","server":"one.example"},

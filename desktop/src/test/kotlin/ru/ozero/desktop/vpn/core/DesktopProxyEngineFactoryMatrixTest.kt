@@ -26,6 +26,46 @@ class DesktopProxyEngineFactoryMatrixTest {
     lateinit var temp: Path
 
     @Test
+    fun `absent host properties fail closed before creating any workspace`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("missing"))
+        val factory = rig.factory()
+        System.clearProperty("os.name")
+        assertThrows(UnsupportedOperationException::class.java) { factory.create(DesktopProxyEngineFactory.OPERA_ID) }
+        System.clearProperty("os.arch")
+        assertThrows(IllegalArgumentException::class.java) { factory.create(DesktopProxyEngineFactory.OPERA_ID) }
+        assertFalse(Files.exists(rig.workspace))
+    }
+
+    @Test
+    fun `packaged adapters retain identity and close without starting a process`() = withLinuxX64 {
+        for (id in DesktopProxyEngineFactory.supportedEngineIds()) {
+            val rig = Rig(temp.resolve(id))
+            rig.resources[expectedResource(id)] = byteArrayOf(1)
+            rig.resources["/native/masque/linux-x86_64/ozero-masque-ready"] = byteArrayOf(1)
+            val managed = rig.factory(usePackagedAdapter = true).create(id)
+            assertEquals(id, managed.id)
+            (managed as AutoCloseable).close()
+            assertEquals(listOf(rig.workspace), rig.deletedWorkspaces)
+            assertFalse(Files.exists(rig.workspace))
+        }
+    }
+
+    @Test
+    fun `workspace cleanup alone can fail after a non-closeable delegate`() = withLinuxX64 {
+        val rig = Rig(temp.resolve("opera"))
+        val id = DesktopProxyEngineFactory.OPERA_ID
+        rig.resources[expectedResource(id)] = byteArrayOf(1)
+        val managed = rig.factory(usePackagedAdapter = true).create(id) as AutoCloseable
+        val failure = IOException("workspace in use")
+        rig.deleteFailure = failure
+        assertSame(failure, assertThrows(IOException::class.java) { managed.close() })
+        assertTrue(Files.exists(rig.workspace))
+        rig.deleteFailure = null
+        managed.close()
+        assertFalse(Files.exists(rig.workspace))
+    }
+
+    @Test
     fun `each engine stages its selected resource and delegates without starting a native runtime`() = withLinuxX64 {
         for (engineId in DesktopProxyEngineFactory.supportedEngineIds().sorted()) {
             val rig = Rig(temp.resolve(engineId))
@@ -136,6 +176,12 @@ class DesktopProxyEngineFactoryMatrixTest {
         assertThrows(IllegalArgumentException::class.java) { engine.start("""{"other":true}""") }
         assertThrows(IllegalArgumentException::class.java) {
             engine.start("""{"configToml":1,"resolvers":[],"socksPort":1080}""")
+        }
+        for (invalid in listOf(
+            """{"configToml":"","resolvers":"not-an-array","socksPort":1080}""",
+            """{"configToml":"","resolvers":[],"socksPort":"1080"}""",
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { engine.start(invalid) }
         }
         assertEquals(null, rig.delegate.lastConfig)
 
@@ -258,7 +304,7 @@ class DesktopProxyEngineFactoryMatrixTest {
         var registrationFailure: Throwable? = null
         var operaRows = emptyList<ru.ozero.desktop.engines.opera.OperaDesktopServer>()
 
-        fun factory(): DesktopProxyEngineFactoryImplementation = DesktopProxyEngineFactoryImplementation(
+        fun factory(usePackagedAdapter: Boolean = false) = DesktopProxyEngineFactoryImplementation(
             resourceOpener = { resource -> resources[resource]?.let(::ByteArrayInputStream) },
             createWorkspace = {
                 Files.createDirectories(workspace.parent)
@@ -285,7 +331,11 @@ class DesktopProxyEngineFactoryMatrixTest {
                 binaryPaths.add(binary)
                 dataDirectories.add(dataDirectory)
                 createAdapterFailure?.let { throw it }
-                delegate.apply { id = engineId }
+                if (usePackagedAdapter) {
+                    DesktopProxyEngineFactory.createAdapter(engineId, binary, dataDirectory)
+                } else {
+                    delegate.apply { id = engineId }
+                }
             },
             registerMasque = { _, _, accepted ->
                 assertTrue(accepted)

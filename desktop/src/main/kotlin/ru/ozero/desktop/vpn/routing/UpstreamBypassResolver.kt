@@ -5,6 +5,7 @@ import java.net.InetAddress
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.ExecutionException
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadFactory
@@ -15,6 +16,8 @@ import java.util.concurrent.TimeoutException
 class UpstreamBypassResolver private constructor(
     private val backend: LookupBackend,
     private val totalTimeoutMillis: Long,
+    private val executor: ExecutorService = LOOKUP_EXECUTOR,
+    private val nanoTime: () -> Long = System::nanoTime,
 ) {
     constructor(
         lookup: (String) -> Array<InetAddress>,
@@ -25,7 +28,9 @@ class UpstreamBypassResolver private constructor(
     internal constructor(
         scopedLookup: (String, UpstreamDnsCancellation) -> Array<InetAddress>,
         totalTimeoutMillis: Long = DEFAULT_TOTAL_TIMEOUT_MILLIS,
-    ) : this(LookupBackend(scopedLookup, {}), totalTimeoutMillis)
+        executor: ExecutorService = LOOKUP_EXECUTOR,
+        nanoTime: () -> Long = System::nanoTime,
+    ) : this(LookupBackend(scopedLookup, {}), totalTimeoutMillis, executor, nanoTime)
 
     constructor() : this(defaultBackend(), DEFAULT_TOTAL_TIMEOUT_MILLIS)
 
@@ -43,7 +48,7 @@ class UpstreamBypassResolver private constructor(
         require(timeoutMillis > 0) { "Upstream DNS deadline must be positive" }
         val requiredHosts = hostnames.map(::normalizeHost).toSortedSet()
         val optionalHosts = normalizeOptionalHosts(optionalHostnames, requiredHosts)
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
+        val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
         val cancellation = UpstreamDnsCancellation()
         val batch = ResolutionBatch()
 
@@ -114,7 +119,7 @@ class UpstreamBypassResolver private constructor(
         try {
             batch.pending += PendingHost(
                 required = required,
-                future = LOOKUP_EXECUTOR.submit<List<String>> { resolveHostnameRoutes(host, cancellation) },
+                future = executor.submit<List<String>> { resolveHostnameRoutes(host, cancellation) },
             )
         } catch (failure: RejectedExecutionException) {
             if (required) throw RouteConfigurationException("Secure upstream DNS is at capacity", failure)
@@ -151,7 +156,7 @@ class UpstreamBypassResolver private constructor(
     }
 
     private fun awaitHostnameLookup(item: PendingHost, deadline: Long, routes: MutableSet<String>) {
-        val remainingNanos = deadline - System.nanoTime()
+        val remainingNanos = deadline - nanoTime()
         if (remainingNanos <= 0) {
             if (item.required) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
             return
