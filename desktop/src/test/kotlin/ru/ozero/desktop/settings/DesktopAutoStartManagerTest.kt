@@ -90,6 +90,40 @@ class DesktopAutoStartManagerTest {
         )
     }
 
+    @Test
+    fun `packaged launcher follows each native jpackage layout and rejects missing roots`() = withLauncher { root, file ->
+        val windows = root.resolve("runtime")
+        val linux = root.resolve("lib/runtime")
+        val exe = root.resolve("Ozero.exe")
+        val binary = Files.createDirectories(root.resolve("bin")).resolve("Ozero")
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Windows 11", windows))
+        Files.move(file, exe)
+        assertEquals(exe, DesktopAutoStartManager.defaultPackagedLauncher("Windows 11", windows))
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Linux", linux))
+        Files.move(exe, binary)
+        assertEquals(binary, DesktopAutoStartManager.defaultPackagedLauncher("Linux", linux))
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Other", linux))
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Linux", root.root))
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Linux", root.root.resolve("runtime")))
+    }
+
+    @Test
+    @org.junit.jupiter.api.condition.EnabledOnOs(org.junit.jupiter.api.condition.OS.LINUX)
+    fun `autostart never owns a symlink even when its destination carries the managed marker`() = withLauncher { root, file ->
+        val manager = DesktopAutoStartManager("Linux", { file }, { root })
+        val target = Files.createDirectories(root.resolve("autostart")).resolve("ozero.desktop")
+        val original = Files.writeString(root.resolve("other.desktop"), "X-Ozero-Managed=true")
+        Files.createSymbolicLink(target, original)
+        assertFalse(manager.isEnabled())
+        assertThrows(java.io.IOException::class.java) { manager.enable() }
+        assertThrows(java.io.IOException::class.java) { manager.disable() }
+        assertEquals(original, Files.readSymbolicLink(target))
+        assertEquals("X-Ozero-Managed=true", Files.readString(original))
+        Files.setPosixFilePermissions(file, setOf(PosixFilePermission.OWNER_READ))
+        Files.move(file, root.resolve("Ozero.exe"))
+        assertEquals(null, DesktopAutoStartManager.defaultPackagedLauncher("Windows", root.resolve("runtime")))
+    }
+
     private fun withLauncher(block: (Path, Path) -> Unit) {
         val root = Files.createTempDirectory("ozero-auto-start-")
         val launcher = root.resolve("Ozero VPN")
