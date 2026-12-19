@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import org.json.JSONArray
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -10,8 +11,83 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.shared.routingui.RoutingPresets
 
 class SingboxPolicyTunConfigAdmissionTest {
+    @Test
+    fun `v3 builder validates both resolvers and every live target including unused ones`() {
+        val config = RoutingPresets.russia()
+        val active = socks("masque")
+        for (invalid in listOf("1.2.3.256", "9..9.9", "1.1.s.1", "2001:db8::1", "1.1.1.01")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(config, active, dnsServerAddress = invalid)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(config, active, directDnsAddress = invalid)
+            }
+        }
+        val invalidTargets = listOf(
+            socks("opera", upstreamHosts = emptyList()),
+            socks("opera", outboundType = "direct"),
+            socks("opera", outboundType = "bridge"),
+        )
+        invalidTargets.forEach { extra ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(config, active, listOf(active, extra))
+            }
+        }
+    }
+
+    @Test
+    fun `bridge admission bounds interface names engine identifiers and bypass lists`() {
+        val hosts = List(128) { "proxy-$it.example" }
+        val bridge = DesktopPolicyTunBridgeTarget("a".repeat(128), "ozero1234567890", hosts)
+        assertEquals(128, bridge.upstreamHosts.size)
+        assertEquals("ozero1234567890", bridge.outboundJson().getString("interface"))
+        assertNull(bridge.host)
+        assertNull(bridge.port)
+        assertThrows(IllegalArgumentException::class.java) { bridge.copy(upstreamHosts = emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { bridge.copy(upstreamHosts = hosts + "extra.example") }
+        for (id in listOf("-engine", "a".repeat(129), "bad tag")) {
+            assertThrows(IllegalArgumentException::class.java) { bridge.copy(engineId = id) }
+        }
+        for (name in listOf("eth0", "ozero12345678901", "ozero/alias")) {
+            assertThrows(IllegalArgumentException::class.java) { bridge.copy(interfaceName = name) }
+        }
+    }
+
+    @Test
+    fun `parser rejects mistyped logging and missing reserved tags even with unrelated extra outbounds`() {
+        val target = socks("opera")
+        val source = JSONObject(build(target))
+        val invalid = listOf(
+            mutate(source) { getJSONObject("log").put("level", 2) },
+            mutate(source) { getJSONArray("outbounds").getJSONObject(1).put("tag", "alternate") },
+            mutate(source) { getJSONArray("outbounds").getJSONObject(2).put("tag", "alternate") },
+        )
+        invalid.forEach { json ->
+            assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(json, target) }
+        }
+        val unknownPort = object : DesktopPolicyTunOutboundTarget by target {
+            override val port: Int? = null
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.parse(source.toString(), unknownPort)
+        }
+    }
+
+    @Test
+    fun `route plan rejects loopback bypass addresses in both families`() {
+        val target = socks("masque")
+        val config = SingboxPolicyTunConfig.parse(build(target), target)
+        for (route in listOf("127.0.0.2/32", "::1/128")) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunRunner.policyRoutePlan(config, listOf(route), linux = true, consentHandover = false)
+            }
+            assertTrue(failure.message.orEmpty().contains("loopback"))
+        }
+    }
+
     @Test
     fun `builder rejects incomplete or ambiguous live target sets`() {
         val active = socks("opera")

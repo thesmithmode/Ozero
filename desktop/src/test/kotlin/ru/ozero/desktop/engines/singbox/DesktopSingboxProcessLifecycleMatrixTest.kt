@@ -27,6 +27,37 @@ class DesktopSingboxProcessLifecycleMatrixTest {
     lateinit var temp: Path
 
     @Test
+    fun `bundled policy process forwards probe readiness and child exit state`() {
+        val observer = CompletableFuture<Process>()
+        val child = Running(observer)
+        val directory = Files.createDirectory(temp.resolve("policy"))
+        val process = BundledPolicyTunProcess(
+            DesktopSingboxProcess(executable(), processStarter = { builder ->
+                if (builder.command().contains("check")) Exited(0) else child
+            }),
+        )
+        assertEquals(PolicyTunProcess.State.Stopped, process.state())
+        assertNull(process.exitSignal())
+        val invalid = process.start("", directory) as PolicyTunProcess.State.Failed
+        assertTrue(invalid.failure.contains("configuration is empty"))
+        assertEquals(invalid, process.state())
+
+        var probes = 0
+        val started = process.start("{}", directory, { ++probes == 1 }, 1000)
+        assertEquals(PolicyTunProcess.State.Running(77), started)
+        assertEquals(1, probes)
+        assertEquals(started, process.state())
+        val signal = checkNotNull(process.exitSignal()).toCompletableFuture()
+        child.destroyForcibly()
+        observer.complete(child)
+
+        assertEquals(137, signal.get(5, TimeUnit.SECONDS))
+        assertTrue((process.state() as PolicyTunProcess.State.Failed).failure.contains("exit 137"))
+        assertEquals(PolicyTunProcess.State.Stopped, process.stop())
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `availability covers unsupported missing non executable and supported files`() {
         val previous = System.getProperty("os.name")
