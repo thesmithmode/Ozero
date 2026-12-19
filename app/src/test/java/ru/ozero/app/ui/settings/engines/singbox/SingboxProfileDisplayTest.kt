@@ -12,6 +12,13 @@ private const val MAX_EXPECTED_SUBTITLE_LENGTH = 533
 class SingboxProfileDisplayTest {
 
     @Test
+    fun `missing or empty SNI falls back to first nonempty part and omits blank fields`() {
+        val expected = SingboxProfileDisplay("North", "North · TLS")
+        assertEquals(expected, " | North | | TLS | ".toSingboxProfileDisplay())
+        assertEquals(expected, "North | SNI: ✅ | TLS".toSingboxProfileDisplay())
+    }
+
+    @Test
     fun `profile display extracts SNI host and subtitle`() {
         val display = "Group | SNI: example.com ✅ | vless".toSingboxProfileDisplay()
 

@@ -40,6 +40,8 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
+import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.EndpointPresets
 import ru.ozero.enginewarp.WarpConfig
@@ -66,6 +68,49 @@ class EngineScreenRecompositionTest {
     private fun replace(field: String, value: String) {
         tag(field).performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(value)) }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun byeDpiReloadRetargetsDnsAndNavigationAndHidesThePreviousDraftWhileLoading() {
+        val settings = ByeDpiUiSettings.DEFAULT
+        val content = ByeDpiSettingsUiState.Content(
+            args = "-Ku",
+            savedArgs = "-Ku",
+            defaultArgs = "-An",
+            defaultAccepted = false,
+            dnsText = "192.0.2.1",
+            savedDnsText = "192.0.2.1",
+            useUiMode = false,
+            savedUseUiMode = false,
+            uiSettings = settings,
+            savedUiSettings = settings,
+        )
+        val old = mockk<ByeDpiEngineSettingsViewModel>(relaxed = true)
+        val next = mockk<ByeDpiEngineSettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow<ByeDpiSettingsUiState>(ByeDpiSettingsUiState.Loading)
+        every { old.uiState } returns MutableStateFlow<ByeDpiSettingsUiState>(content)
+        every { next.uiState } returns state
+        val owner = mutableStateOf(old)
+        val exits = mutableListOf<ByeDpiEngineSettingsViewModel>()
+        val opens = mutableListOf<ByeDpiEngineSettingsViewModel>()
+        rule.setContent {
+            val current = owner.value
+            OzeroTheme { ByeDpiEngineSettingsScreen({ exits += current }, { opens += current }, current) }
+        }
+        tag("byedpi_dns_field").assertTextContains("192.0.2.1")
+        update { owner.value = next }
+        tag("byedpi_dns_field").assertDoesNotExist()
+        update { state.value = content.copy(dnsText = "192.0.2.2") }
+        tag("byedpi_dns_field").assertTextContains("192.0.2.2")
+        replace("byedpi_dns_field", "192.0.2.3")
+        tag("byedpi_save_btn").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
+        tag("byedpi_open_strategy_test_btn").performSemanticsAction(SemanticsActions.OnClick)
+        update { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        verify(exactly = 1) { next.onDnsChange("192.0.2.3") }
+        verify(exactly = 1) { next.onSave() }
+        verify(exactly = 0) { old.onSave() }
+        assertEquals(listOf(next), exits)
+        assertEquals(listOf(next), opens)
     }
 
     private fun slot(id: String, active: Boolean) = WarpConfigSlot(
@@ -209,6 +254,29 @@ class EngineScreenRecompositionTest {
         verify(exactly = 1) { next.model.onEditCancel() }
     }
 
+    @Test
+    fun masterDnsReplacingTheControllerRetargetsResetAndSystemBack() {
+        val first = mockk<MasterDnsSettingsViewModel>(relaxed = true)
+        val next = mockk<MasterDnsSettingsViewModel>(relaxed = true)
+        val error = MasterDnsSettingsState(deployState = MasterDnsDeployState.Error("connection_failed"))
+        every { first.state } returns MutableStateFlow(error)
+        every { next.state } returns MutableStateFlow(error.copy(deployState = MasterDnsDeployState.Removed))
+        val owner = mutableStateOf(first)
+        val exits = mutableListOf<MasterDnsSettingsViewModel>()
+        rule.setContent {
+            val current = owner.value
+            OzeroTheme { MasterDnsSettingsScreen({ exits += current }, current) }
+        }
+        text(R.string.masterdns_deploy_retry_button).assertExists()
+        update { owner.value = next }
+        text(R.string.masterdns_deploy_state_removed).assertExists()
+        text(R.string.masterdns_deploy_retry_button).performClick()
+        update { rule.activity.onBackPressedDispatcher.onBackPressed() }
+        verify(exactly = 1) { next.onDeployReset() }
+        verify(exactly = 0) { first.onDeployReset() }
+        assertEquals(listOf(next), exits)
+    }
+
     private class SingboxOwner(initial: SingboxSettingsUiState) {
         val state = MutableStateFlow(initial)
         val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
@@ -219,6 +287,28 @@ class EngineScreenRecompositionTest {
 
     private fun profile(id: Long, name: String, group: Long = 1) =
         ProxyProfile(id, group, name, byteArrayOf(), 0, latencyMs = 22)
+
+    @Test
+    fun removedSelectionDisappearsAndThePickerAllowsProfilesWhenNoServerIsSelected() {
+        val server = profile(1, "North")
+        val group = SubscriptionGroup(id = 1, name = "Manual")
+        val initial = SingboxSettingsUiState(
+            groups = listOf(group),
+            selectedProfileId = server.id,
+            allProfiles = listOf(server),
+        )
+        val controller = SingboxOwner(initial)
+        rule.setContent { OzeroTheme { SingboxEngineSettingsScreen({}, viewModel = controller.model) } }
+        val current = rule.onNodeWithText(rule.activity.getString(R.string.singbox_current_server, server.name))
+        current.assertExists()
+        tag("singbox_chain_add").assertIsNotEnabled()
+        update { controller.state.value = initial.copy(selectedProfileId = null) }
+        current.assertDoesNotExist()
+        tag("singbox_chain_add").assertIsEnabled().performClick()
+        rule.onNode(hasText(server.name) and hasAnyAncestor(isDialog())).performClick()
+        verify(exactly = 1) { controller.model.onChainProfileAdd(server) }
+        verify(exactly = 0) { controller.model.onProfileSelect(any()) }
+    }
 
     @Test
     fun singboxRefreshReplacesProfileDataWithoutRedirectingActionsToThePreviousGroup() {

@@ -95,6 +95,12 @@ class EngineSettingsWrapperComposeMatrixTest {
         composeRule.runOnIdle { insufficientBalance.value = true }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag("urnetwork_insufficient_balance_banner").assertIsDisplayed()
+        composeRule.runOnIdle { locationState.value = UrnetworkSettingsUiState.NotConnected }
+        composeRule.onNodeWithText(connectFirst).assertIsDisplayed()
+        composeRule.onNodeWithTag("urnetwork_insufficient_balance_banner").assertIsDisplayed()
+        composeRule.runOnIdle { insufficientBalance.value = false }
+        composeRule.onNodeWithTag("urnetwork_insufficient_balance_banner").assertDoesNotExist()
+        composeRule.onNodeWithText(connectFirst).assertIsDisplayed()
     }
 
     @Test

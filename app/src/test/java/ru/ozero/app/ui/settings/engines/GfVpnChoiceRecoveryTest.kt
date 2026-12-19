@@ -67,6 +67,19 @@ class GfVpnChoiceRecoveryTest {
     private fun options() = rule.runOnIdle { model.settings.value.gfVpnOptions }
 
     @Test
+    fun startingTunnelDismissesOpenTransportMenuWithoutSavingAChoice() {
+        screen()
+        icon(R.string.gfvpn_advanced_title).performClick()
+        auto()[0].performClick()
+        rule.onNodeWithText("Meek").assertExists()
+        rule.runOnIdle { tunnel.onProbing(EngineId.GFVPN) }
+        text(R.string.gfvpn_disconnect_to_edit).assertExists()
+        rule.onNodeWithText("Meek").assertDoesNotExist()
+        auto()[0].assertIsNotEnabled()
+        assertEquals(0, repository.gfVpnOptionsUpdates.size)
+    }
+
+    @Test
     fun countryGroupSurvivesNavigationAndReturningToAutomaticRemovesTheGroupPicker() {
         screen()
         val japan = Locale("", "JP").displayCountry

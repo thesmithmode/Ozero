@@ -9,6 +9,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasSetTextAction
@@ -57,6 +58,51 @@ class EngineDraftRecoveryComposeTest {
     private fun text(id: Int) = rule.onNodeWithText(rule.activity.getString(id))
 
     @Test
+    fun serverSheetReflectsAutomaticAndMissingSelectionsAndClosesWhenTokenDisappears() {
+        val model = mockk<FptnEngineSettingsViewModel>(relaxed = true)
+        val data = requireNotNull(FptnToken.parse(token()))
+        val server = data.servers.single().copy(countryCode = "unknown")
+        val initial = FptnSettingsUiState(savedToken = token(), tokenData = data.copy(servers = listOf(server)))
+        val state = MutableStateFlow(initial)
+        every { model.uiState } returns state
+        rule.setContent { OzeroTheme { FptnEngineSettingsScreen(onBack = {}, viewModel = model) } }
+        click("fptn_server_list")
+        tag("fptn_server_auto").assertIsSelected()
+        tag("fptn_server_Sample").assertIsNotSelected().performClick()
+        verify(exactly = 1) { model.onServerSelect("Sample") }
+        rule.runOnIdle { state.value = initial.copy(autoSelect = false) }
+        tag("fptn_server_list").assertTextContains(rule.activity.getString(R.string.fptn_server_auto))
+        click("fptn_server_list")
+        tag("fptn_server_auto").assertIsNotSelected()
+        tag("fptn_server_Sample").assertIsNotSelected()
+        rule.runOnIdle { state.value = FptnSettingsUiState() }
+        tag("fptn_server_auto").assertDoesNotExist()
+        tag("fptn_server_Sample").assertDoesNotExist()
+        text(R.string.fptn_no_token).assertExists()
+        verify(exactly = 0) { model.onAutoSelect() }
+    }
+
+    @Test
+    fun removalRequiresNonblankLoginAndFallsBackToDefaultPort() {
+        val model = mockk<MasterDnsSettingsViewModel>(relaxed = true)
+        val done = MasterDnsSettingsState(serverIp = "node.example", deployState = MasterDnsDeployState.Done("config"))
+        every { model.state } returns MutableStateFlow(done)
+        rule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
+        val fields = rule.onAllNodes(hasSetTextAction())
+        val remove = text(R.string.masterdns_remove_button)
+        fields[2].performTextReplacement("   ")
+        remove.assertIsNotEnabled()
+        fields[1].performTextReplacement("")
+        fields[2].performTextReplacement("operator")
+        fields[3].performTextReplacement("sample")
+        remove.assertIsEnabled().performScrollTo().performClick()
+        verify(exactly = 1) {
+            model.onUndeployClick("node.example", 22, "operator", match { it.contentEquals("sample".toCharArray()) })
+        }
+        fields[3].assertTextContains("")
+    }
+
+    @Test
     fun methodChangesKeepIndependentDraftsAndFilterNumericFields() {
         val initial = ByeDpiUiSettings(desyncMethod = DesyncMethod.NONE, tlsRecordSplit = false)
         val state = mutableStateOf(initial)
@@ -70,6 +116,8 @@ class EngineDraftRecoveryComposeTest {
         tag("byedpi_ui_split_position").assertDoesNotExist()
         click("byedpi_ui_method_FAKE")
         tag("byedpi_ui_method_FAKE").assertIsNotEnabled()
+        edit("byedpi_ui_split_position", "x1-2")
+        rule.runOnIdle { assertEquals(12, state.value.splitPosition) }
         edit("byedpi_ui_split_position", "-1x-2")
         edit("byedpi_ui_fake_ttl", "-8x4")
         edit("byedpi_ui_fake_offset", "999999999999")
@@ -177,6 +225,8 @@ class EngineDraftRecoveryComposeTest {
         tag("fptn_sni_field").assertDoesNotExist()
         click("fptn_bypass_reality")
         rule.runOnIdle { assertEquals(FptnBypassMethod.DEFAULT_REALITY, state.value.bypassMethod) }
+        click("fptn_bypass_reality")
+        verify(exactly = 1) { model.onBypassMethodChange(FptnBypassMethod.DEFAULT_REALITY) }
         FptnBypassMethod.REALITY_METHODS.forEach { method ->
             val name = "fptn_bypass_reality_${method.name.lowercase()}"
             click(name)
@@ -246,6 +296,12 @@ class EngineDraftRecoveryComposeTest {
         every { model.onDeployReset() } answers { flow.value = MasterDnsSettingsState(serverIp = "node.example") }
         rule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
         val failures = mapOf(
+            "insufficient_resources" to R.string.masterdns_deploy_error_resources,
+            "docker_install_failed" to R.string.masterdns_deploy_error_docker,
+            "dpkg_locked" to R.string.masterdns_deploy_error_dpkg_locked,
+            "build_failed" to R.string.masterdns_deploy_error_build,
+            "run_failed" to R.string.masterdns_deploy_error_run,
+            "key_extraction_failed" to R.string.masterdns_deploy_error_key,
             "amnezia_dns_cancelled" to R.string.masterdns_deploy_error_amnezia_dns_cancelled,
             "amnezia_dns_remove_failed" to R.string.masterdns_deploy_error_amnezia_dns_remove_failed,
             "sudo_not_installed" to R.string.masterdns_deploy_error_sudo_not_installed,
