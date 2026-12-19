@@ -229,7 +229,7 @@ class OzeroVpnServiceLockdownKillswitchTest {
     fun `killswitch startup TUN игнорирует split tunnel bypass rules`() {
         val block = runBody
             .substringAfter("if (trafficMode == TrafficMode.TUN && killswitch)")
-            .substringBefore("val manualEngine")
+            .substringBefore("private suspend fun resolveEnginePicks")
         assertTrue(
             block.contains("splitConfig = SplitTunnelConfig()"),
             "killswitch startup TUN обязан использовать catch-all SplitTunnelConfig(), а не user splitConfig " +

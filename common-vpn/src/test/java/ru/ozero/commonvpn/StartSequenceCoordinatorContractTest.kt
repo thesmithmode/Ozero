@@ -193,8 +193,8 @@ class StartSequenceCoordinatorContractTest {
     fun `autoCandidatesWithPreflight используется только в PROXY auto-mode`() {
         val runBody = source.substringAfter("suspend fun run(").substringBefore("suspend fun engineNeedsCustomTun(")
         val tunGateIdx = runBody.indexOf("if (trafficMode == TrafficMode.TUN)")
-        val plainAutoIdx = runBody.indexOf("autoCandidates(effectiveSettings, trafficMode)")
-        val preflightIdx = runBody.indexOf("autoCandidatesWithPreflight(effectiveSettings, trafficMode)")
+        val plainAutoIdx = runBody.indexOf("autoCandidates(settings, trafficMode)")
+        val preflightIdx = runBody.indexOf("autoCandidatesWithPreflight(settings, trafficMode)")
         assertTrue(tunGateIdx >= 0, "TUN/PROXY gate не найден в run.")
         assertTrue(plainAutoIdx in tunGateIdx until preflightIdx, "TUN auto-mode должен идти без preflight.")
         assertTrue(preflightIdx > plainAutoIdx, "Preflight должен остаться только в PROXY ветке.")
@@ -253,8 +253,12 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `run — onProbing вызывается ДО watchdog failure при no engine reachable — UI не застревает в Idle`() {
-        val body = source.substringAfter("suspend fun run(").substringBefore("suspend fun engineNeedsCustomTun(")
-        val failBlock = body.substringAfter("if (picks.isEmpty()) {").substringBefore("return")
+        val runBody = source.substringAfter("suspend fun run()").substringBefore("private suspend fun resolveEnginePicks(")
+        val noPicksIdx = runBody.indexOf("if (picks.isEmpty()) {")
+        val handleIdx = runBody.indexOf("handleNoEnginePicks(manualEngine, effectiveSettings)")
+        assertTrue(noPicksIdx >= 0 && handleIdx > noPicksIdx, "run обязан делегировать пустые picks в обработчик")
+        val failBlock = source.substringAfter("private suspend fun handleNoEnginePicks(")
+            .substringBefore("private suspend fun startCandidates(")
         val probingIdx = failBlock.indexOf("tunnelController.onProbing(")
         val diedIdx = failBlock.indexOf("engineWatchdog.handleEngineFailure(")
         assertTrue(
