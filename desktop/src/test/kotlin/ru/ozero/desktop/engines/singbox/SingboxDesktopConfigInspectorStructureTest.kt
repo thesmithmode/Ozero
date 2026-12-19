@@ -77,6 +77,14 @@ class SingboxDesktopConfigInspectorStructureTest {
     }
 
     @Test
+    fun `fractional port cannot round to a valid integer listener`() {
+        val config = validConfig().replace("1080", "1080.00000000000000000001")
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxDesktopConfigInspector.inspect(config)
+        }
+    }
+
+    @Test
     fun `non finite port values and non loopback listeners are rejected`() {
         val nonFinitePort = """
             {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1e309}],

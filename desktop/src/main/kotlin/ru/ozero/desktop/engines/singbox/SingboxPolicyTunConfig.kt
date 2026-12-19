@@ -15,6 +15,8 @@ import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routingui.RoutingConfig
 
+private fun JSONObject.policyInt(key: String): Int? = (opt(key) as? Number)?.exactSingboxInt()
+
 /** Redacted, structurally validated config for the helper-owned desktop policy TUN. */
 internal class SingboxPolicyTunConfig private constructor(
     val interfaceName: String,
@@ -354,7 +356,7 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val mtuValue = inbound.opt("mtu") as? Number
                 ?: throw IllegalArgumentException("sing-box TUN MTU must be explicit.")
-            require(mtuValue.toDouble() == RoutePlan.SINGBOX_TUN_MTU.toDouble()) {
+            require(mtuValue.exactSingboxInt() == RoutePlan.SINGBOX_TUN_MTU) {
                 "sing-box TUN MTU must match the helper-owned policy interface."
             }
             require(inbound.opt("auto_route") == false) {
@@ -367,9 +369,6 @@ internal class SingboxPolicyTunConfig private constructor(
                 if (it.engineId == target.engineId) "engine" else targetTag(it.engineId)
             }
             val bridgeTags = expectedTargets.filterValues(DesktopPolicyTunOutboundTarget::isBridge).keys
-            require(!isLinuxHost() || bridgeTags.size <= 1) {
-                "Linux supports one helper-owned bridge egress target at a time."
-            }
             val outbounds = root.optJSONArray("outbounds")
                 ?: throw IllegalArgumentException("sing-box policy TUN configuration must contain outbounds.")
             require(outbounds.length() in POLICY_TAGS.size..64) {
@@ -394,8 +393,8 @@ internal class SingboxPolicyTunConfig private constructor(
                         }
                         val expectedIndex = bridgeTags.indexOf(tag)
                         require(
-                            outbound.optInt("iproute2_table_index", -1) == BRIDGE_TABLE_INDEX_BASE + expectedIndex &&
-                                outbound.optInt("iproute2_rule_index", -1) == BRIDGE_RULE_INDEX_BASE + expectedIndex * 2
+                            outbound.policyInt("iproute2_table_index") == BRIDGE_TABLE_INDEX_BASE + expectedIndex &&
+                                outbound.policyInt("iproute2_rule_index") == BRIDGE_RULE_INDEX_BASE + expectedIndex * 2
                         ) { "The engine bridge route table or rule index is outside the Ozero reserved range." }
                     } else {
                         require(type == "socks") {
@@ -408,7 +407,7 @@ internal class SingboxPolicyTunConfig private constructor(
                         val portValue = outbound.opt("server_port") as? Number
                             ?: throw IllegalArgumentException("The engine outbound port must be explicit.")
                         require(
-                            host == expectedTarget.host && portValue.toDouble() == expectedTarget.port?.toDouble(),
+                            host == expectedTarget.host && portValue.exactSingboxInt() == expectedTarget.port,
                         ) {
                             "The engine outbound does not match the selected desktop proxy session."
                         }
@@ -474,7 +473,7 @@ internal class SingboxPolicyTunConfig private constructor(
             require(
                 resolveServer.optString("type") == "udp" &&
                     isIpv4Literal(dnsServerAddress) &&
-                    resolveServer.optInt("server_port", -1) == 53 &&
+                    resolveServer.policyInt("server_port") == 53 &&
                     dns.optString("final") == realDnsTag
             ) { "The policy DNS resolver configuration is invalid." }
             val activeBridgeInterface = target.interfaceName?.takeIf { target.isBridge }
@@ -547,15 +546,8 @@ internal class SingboxPolicyTunConfig private constructor(
         private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
             if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())
 
-        private fun isIpv4Literal(address: String): Boolean {
-            val octets = address.split('.')
-            return octets.size == 4 &&
-                octets.all { octet ->
-                    octet.isNotEmpty() &&
-                        (octet == "0" || !octet.startsWith('0')) &&
-                        octet.toIntOrNull()?.let { it in 0..255 } == true
-                }
-        }
+        private fun isIpv4Literal(address: String): Boolean =
+            SingboxDesktopConfigInspector.parseIpv4(address) != null
 
         private fun supportsIpv6(
             usedTags: Set<String>,
@@ -623,13 +615,14 @@ internal class SingboxPolicyTunConfig private constructor(
             ) {
                 "Live policy engine identifiers must be unique."
             }
-            require(availableTargets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
+            val targets = listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
+            require(targets.count { it.isBridge && it.parentHelperLeaseId != null } <= 1) {
                 "Linux policy TUN supports one helper-owned egress target at a time."
             }
-            require(!isLinuxHost() || availableTargets.count(DesktopPolicyTunOutboundTarget::isBridge) <= 1) {
+            require(!isLinuxHost() || targets.count(DesktopPolicyTunOutboundTarget::isBridge) <= 1) {
                 "Linux supports one helper-owned bridge egress target at a time."
             }
-            return listOf(activeTarget) + availableTargets.filterNot { it.engineId == activeTarget.engineId }
+            return targets
         }
 
         private fun targetTag(engineId: String): String {
