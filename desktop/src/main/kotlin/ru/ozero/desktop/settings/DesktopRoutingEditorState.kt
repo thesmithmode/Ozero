@@ -126,12 +126,19 @@ internal class DesktopRoutingEditorState(
     }
 }
 
-internal fun routingFailureMessage(failure: Throwable, fallback: String): String {
-    val detail = failure.message.orEmpty()
-    return when {
-        detail.isBlank() -> fallback
-        detail == RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE ->
-            DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
-        else -> detail
+internal fun routingFailureMessage(failure: Throwable, fallback: String): String =
+    when (failure.message) {
+        RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+        "Routing policy JSON is invalid" -> "Некорректный JSON. Проверьте синтаксис и повторите импорт."
+        "Routing policy version is unsupported" -> "Версия JSON не поддерживается."
+        "Routing policy JSON exceeds the size limit" -> "JSON превышает допустимый размер."
+        "Domains must be canonical" -> "Домены должны быть в каноническом формате."
+        "Domain suffixes must be canonical" -> "Проверьте суффиксы доменов."
+        "Domain selector is invalid", "Domain selector must not be an IP address" -> "Проверьте доменное имя."
+        "IP networks must be canonical CIDR prefixes" -> "Проверьте IP-адреса и подсети."
+        "Domain keywords must not contain whitespace" -> "Ключевые слова не должны содержать пробелы."
+        "Domain regex is invalid" -> "Проверьте регулярное выражение домена."
+        "Process names must be file names" -> "Укажите имя файла процесса."
+        "Process paths must be absolute" -> "Укажите абсолютный путь к процессу."
+        else -> fallback
     }
-}
