@@ -1,0 +1,142 @@
+package ru.ozero.desktop
+
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopGfVpnController
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.shared.routingui.RoutingGroupAction
+
+internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
+    private fun failure(id: String): String {
+        val result = desktop.startIdleDesktopEngine(id, false, null).get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed, id)
+        assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete, id)
+        assertNull(desktop.policyRuntime.currentPolicySession)
+        return result.message
+    }
+
+    @Test
+    fun `missing credentials and unsupported engines stop before creating any session`() {
+        assertEquals("Подтвердите условия URnetwork перед Auto-подключением.", failure("URNETWORK"))
+        assertEquals("Импортируйте профиль WARP перед подключением.", failure("WARP"))
+        assertEquals("Импортируйте профиль sing-box в настройках движка.", failure("SINGBOX"))
+        assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", failure("FPTN"))
+        assertEquals("Закрепите сервер Opera перед подключением.", failure("OPERA"))
+        assertEquals("Зарегистрируйте MASQUE-профиль перед подключением.", failure("MASQUE"))
+        assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", failure("MASTERDNS"))
+        desktop.masterDnsConfig = DesktopMasterDnsConfig("[client]")
+        assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", failure("MASTERDNS"))
+        assertEquals("Для этого движка на ПК ещё не подключён runtime.", failure("TGWSS"))
+        val reason = if (desktop.gfVpnController.supported) {
+            DesktopGfVpnController.MISSING_NODES_MESSAGE
+        } else {
+            GfVpnV2Runtime.UNSUPPORTED_MESSAGE
+        }
+        assertEquals(reason, failure("GFVPN"))
+        assertNull(desktop.activeEngineId)
+    }
+
+    @Test
+    fun `a loaded FPTN token still needs a server belonging to it`() {
+        saveLocalFptnToken()
+        with(desktop) {
+            val server = checkNotNull(fptnToken).servers.single()
+            selectedFptnServer = null
+            selectFptnServer(server.copy(host = "other.example"))
+            assertNull(selectedFptnServer)
+            assertFalse(desktopEngineReadiness.fptnConfigured)
+            assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", failure("FPTN"))
+            fptnToken = null
+            selectFptnServer(server)
+            assertNull(selectedFptnServer)
+            assertNull(userPreferences.fptnServerId)
+        }
+    }
+
+    @Test
+    fun `corrupt rules prevent direct and coordinated startup without enabling standalone ByeDPI`() {
+        val file = DesktopPaths.current.routingPolicy()
+        Files.createDirectories(file.parent)
+        Files.writeString(file, "{broken")
+        assertFalse(desktop.routingEditor.valid)
+        val message = "Исправьте ошибки правил маршрутизации перед подключением."
+        assertEquals(message, failure("FPTN"))
+        assertEquals(
+            DesktopEngineStartOutcome.Failed(true, message),
+            desktop.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
+        )
+        assertEquals("Offline ByeDPI", failure("BYEDPI"))
+        assertEquals("{broken", Files.readString(file))
+    }
+
+    @Test
+    fun `a malformed subscription wrapper cannot become an unwrapped connection`() {
+        val group = cachedSource("Chain")
+        val selected = group.profiles.first()
+        val invalid = group.profiles.last().copy(profileJson = "{}")
+        with(desktop) {
+            subscriptionGroups = listOf(group.copy(profiles = listOf(selected, invalid)))
+            userPreferences = userPreferences.copy(
+                lastEngineId = "singbox",
+                selectedServerId = "sb-${selected.id}",
+                singboxChainProfileIds = listOf(invalid.id),
+            )
+            profile = SingboxDesktopProfile.parse(selected.profileJson)
+            assertEquals("Не удалось собрать цепочку sing-box из выбранных профилей.", failure("SINGBOX"))
+            assertEquals(listOf(invalid.id), userPreferences.singboxChainProfileIds)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(DesktopSplitTunnelMode::class)
+    fun `missing policy target stops prepared engines before launch`(mode: DesktopSplitTunnelMode) {
+        with(desktop) {
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            userPreferences = userPreferences.copy(splitTunnelMode = mode)
+            assertEquals("Offline ByeDPI", failure("BYEDPI"))
+            if (gfVpnController.supported) {
+                gfVpnSettings = GfVpnV2Settings(manualLinks = "trojan://pw@node.example:443#Manual")
+                assertTrue(failure("GFVPN").contains("unavailable live targets: warp"))
+            }
+            profile = SingboxDesktopProfile.parse(cachedSource("Chain").profiles.first().profileJson)
+            userPreferences = userPreferences.copy(desktopProxyChainEnabled = true)
+            if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+                assertTrue(failure("BYEDPI").contains("unavailable live targets: warp"))
+                byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
+                assertEquals("Параметры ByeDPI некорректны.", failure("BYEDPI"))
+            }
+        }
+    }
+
+    @Test
+    fun `active engine follows the session owner and normalizes chained ByeDPI`() {
+        with(desktop) {
+            byeDpiState = State.STARTING
+            assertEquals("BYEDPI", activeEngineId)
+            connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED)
+            assertEquals("SINGBOX", activeEngineId)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = null)
+            assertNull(activeEngineId)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "byedpi-singbox")
+            assertEquals("BYEDPI", activeEngineId)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "masterdns")
+            assertEquals("MASTERDNS", activeEngineId)
+        }
+    }
+}
