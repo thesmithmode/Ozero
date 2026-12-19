@@ -10,6 +10,19 @@ import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
 class DesktopRoutingProxyTargetTest {
     @Test
+    fun `normalized local names cannot be used as external bypass targets`() {
+        for (host in listOf("Edge.Localhost.", "Printer.LOCAL.")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopRoutingProxyTarget.fromRunningSession(
+                    session = ProxyEngineSession("127.0.0.1", 1080) {},
+                    engineId = "singbox",
+                    upstreamHosts = listOf(host),
+                )
+            }
+        }
+    }
+
+    @Test
     fun `adapts an active loopback SOCKS endpoint into the stable classifier outbound`() {
         val session = ProxyEngineSession("localhost", 43127) {}
         val target = DesktopRoutingProxyTarget.fromRunningSession(
