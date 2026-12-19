@@ -4,6 +4,7 @@ import java.net.IDN
 import java.net.InetAddress
 import java.util.Locale
 import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.CancellationException
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Future
@@ -153,18 +154,21 @@ class UpstreamBypassResolver private constructor(
     }
 
     private fun awaitHostnameLookup(item: PendingHost, deadline: Long, routes: MutableSet<String>) {
-        val remainingNanos = deadline - nanoTime()
-        if (remainingNanos <= 0) {
-            if (item.required) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
-            return
-        }
         try {
-            includeRoutes(routes, item.future.get(remainingNanos, TimeUnit.NANOSECONDS), item.required)
+            includeRoutes(routes, awaitRoutes(item.future, deadline), item.required)
         } catch (failure: TimeoutException) {
             if (item.required) throw failure
+        } catch (failure: CancellationException) {
+            if (item.required) throw RouteConfigurationException("Required upstream DNS lookup was cancelled", failure)
         } catch (failure: ExecutionException) {
             if (item.required) throw requiredHostnameFailure(failure)
         }
+    }
+
+    private fun awaitRoutes(future: Future<List<String>>, deadline: Long): List<String> {
+        val remainingNanos = deadline - nanoTime()
+        if (remainingNanos <= 0) throw TimeoutException("Upstream DNS resolution exceeded its total deadline")
+        return future.get(remainingNanos, TimeUnit.NANOSECONDS)
     }
 
     private fun requiredHostnameFailure(failure: ExecutionException): Throwable {
@@ -179,9 +183,9 @@ class UpstreamBypassResolver private constructor(
     private fun cancel(pending: List<PendingHost>, cancellation: UpstreamDnsCancellation) {
         val unfinished = pending.filterNot { it.future.isDone }
         unfinished.forEach { it.future.cancel(true) }
-        if (unfinished.isNotEmpty()) {
+        if (unfinished.isNotEmpty() || pending.any { it.future.isCancelled }) {
             cancellation.cancel()
-            backend.cancelPending()
+            runCatching(backend.cancelPending)
         }
     }
 
