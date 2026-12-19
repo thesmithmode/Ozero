@@ -400,6 +400,4 @@ class DesktopPreferencesStoreTest {
         }
         assertThrows(IllegalArgumentException::class.java) { DesktopUserPreferences(lastEngineId = "bad id") }
     }
-
-
 }

@@ -137,6 +137,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     fun `routing editor keeps failed changes in memory until group persistence recovers`() {
         val path = DesktopPaths.current.routingPolicy()
         assertTrue(path.startsWith(home))
+        Files.createDirectories(path.parent)
         withApp {
             clickDock("Туннелирование")
             val initial = DesktopRoutingPolicyStore().loadConfig()
@@ -178,6 +179,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     fun `unreadable policy remains untouched across navigation until the first explicit edit`() {
         val path = DesktopPaths.current.routingPolicy()
         assertTrue(path.startsWith(home))
+        Files.createDirectories(path.parent)
         Files.writeString(path, "{")
         val message = "Не удалось загрузить правила маршрутизации."
         withApp {

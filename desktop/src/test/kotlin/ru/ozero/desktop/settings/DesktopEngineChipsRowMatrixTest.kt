@@ -92,6 +92,7 @@ class DesktopEngineChipsRowMatrixTest {
             val chips = ScrollState(0)
             val page = ScrollState(0)
             var selected by mutableStateOf<String?>("OPERA")
+            var refreshed by mutableStateOf(false)
             setContent {
                 OzeroDesktopTheme {
                     Column(Modifier.width(340.dp).height(240.dp).verticalScroll(page)) {
@@ -102,7 +103,7 @@ class DesktopEngineChipsRowMatrixTest {
                             onSelect = { selected = it },
                             scrollState = chips,
                         )
-                        Spacer(Modifier.height(600.dp))
+                        Spacer(Modifier.height(if (refreshed) 620.dp else 600.dp))
                     }
                 }
             }
@@ -117,13 +118,26 @@ class DesktopEngineChipsRowMatrixTest {
             }
 
             assertRevealed()
-            row.performMouseInput { scroll(-100f) }
+            row.performMouseInput {
+                moveTo(center)
+                scroll(-100f)
+            }
             waitForIdle()
             assertEquals(0, chips.value)
+            assertEquals(0, page.value)
+            val opera = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA")
+            assertTrue(opera.fetchSemanticsNode().config[SemanticsProperties.Selected])
+            assertTrue(opera.getUnclippedBoundsInRoot().right > row.getUnclippedBoundsInRoot().right)
+            runOnIdle { refreshed = true }
             waitForIdle()
             assertEquals(0, chips.value)
-            runOnIdle { selected = null }
+            assertEquals(0, page.value)
+            runOnIdle { selected = "FPTN" }
             waitForIdle()
+            val viewport = row.getUnclippedBoundsInRoot()
+            val fptn = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}FPTN").getUnclippedBoundsInRoot()
+            assertTrue(fptn.left >= viewport.left && fptn.right <= viewport.right)
+            assertEquals(0, page.value)
             runOnIdle { selected = "OPERA" }
             waitForIdle()
             assertRevealed()
