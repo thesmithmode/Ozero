@@ -23,9 +23,18 @@ class WindowsWarpNativeRuntimeTest {
     private val provider = WindowsAmneziaWarpSessionProvider()
 
     @Test
+    fun `pipe ownership refuses invalid adapter names before querying service identity`() {
+        listOf("", "ozero", "ozero1234567890", "ozero12345678/").forEach { name ->
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsAmneziaWarpServiceProcessInspector.ownsPipe(name, 42)
+            }
+        }
+    }
+
+    @Test
     fun `machine protection validates returned buffer and erases both plaintext copies on every outcome`() {
         val encrypted = Memory(3).apply { write(0, byteArrayOf(5, 6, 7), 0, 3) }
-        for (case in listOf("success", "failed", "null", "empty", "large", "free failed")) {
+        for (case in listOf("success", "failed", "null", "empty", "large", "free failed", "call threw")) {
             val api = FakeWindowsLibrary()
             val profile = byteArrayOf(1, 2, 3)
             lateinit var input: Pointer
@@ -46,6 +55,7 @@ class WindowsWarpNativeRuntimeTest {
                     }
                     write()
                 }
+                if (case == "call threw") throw IOException("native call failed after allocation")
                 if (case == "failed") 0 else 1
             }
             api.onPointer = { _, args ->

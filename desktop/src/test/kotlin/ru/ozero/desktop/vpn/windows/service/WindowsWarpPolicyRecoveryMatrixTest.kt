@@ -79,6 +79,36 @@ class WindowsWarpPolicyRecoveryMatrixTest {
         service.startWarp(caller, lease, "fixture", false, egress, stages::add)
 
     @Test
+    fun `a full tunnel backend cannot silently drop a requested LAN bypass`() {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            service.startWarp(caller, lease, "fixture", true, false, stages::add)
+        }
+        assertTrue(failure.message.orEmpty().contains("outside its service-owned tunnel identity"))
+        assertEquals(WindowsWarpStartupStage.FAILED_PLAN_VALIDATION, stages.last())
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `clean rollback after policy activation refusal permits immediate reattachment`() {
+        val policy = plan(start(), false).copy(interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE)
+        events.clear()
+        val denied = IOException("route refused")
+        faults["routes.open"] = denied
+        val failure = assertThrows(IOException::class.java) {
+            service.attachWarpPolicy(caller, lease, attachment, policy)
+        }
+        assertSame(denied, failure)
+        assertTrue(failure.suppressed.isEmpty())
+        assertEquals(listOf("routes.pending", "routes.open", "routes.clear"), events)
+
+        events.clear()
+        service.attachWarpPolicy(caller, lease, attachment, policy)
+        service.detachWarpPolicy(caller, lease, attachment)
+        assertEquals(listOf("routes.pending", "routes.open", "routes.active", "routes.close", "routes.clear"), events)
+        service.stop(caller, lease)
+    }
+
+    @Test
     fun `cancel during full tunnel handshake keeps routes guarded until retry closes the tunnel`() {
         val cancelled = CancellationException("client left")
         val busy = IOException("tunnel busy")
@@ -172,6 +202,7 @@ class WindowsWarpPolicyRecoveryMatrixTest {
         val noBackend = WindowsNetworkLeaseService(routes, journal, warpJournal = warpJournal)
         val noJournal = WindowsNetworkLeaseService(routes, journal, warpBackend = backend)
         for (incomplete in listOf(noBackend, noJournal)) {
+            incomplete.retryDisconnectedOwnerCleanup()
             assertThrows(IllegalStateException::class.java) {
                 incomplete.startWarp(caller, lease, "fixture", false, true)
             }

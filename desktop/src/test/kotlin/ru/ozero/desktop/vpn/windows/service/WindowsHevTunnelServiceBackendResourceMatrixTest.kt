@@ -25,6 +25,16 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class WindowsHevTunnelServiceBackendResourceMatrixTest {
     @Test
+    fun `classpath resource loading enforces the byte budget at the exact resource length`() {
+        val resource = "/warp/windows-source-manifest.json"
+        val expected = checkNotNull(javaClass.getResourceAsStream(resource)).use { it.readBytes() }
+        val backend = WindowsHevTunnelServiceBackend()
+
+        assertArrayEquals(expected, backend.readResource(resource, expected.size))
+        assertThrows(IllegalArgumentException::class.java) { backend.readResource(resource, expected.size - 1) }
+    }
+
+    @Test
     fun `missing DLL identity blocks startup and preserves cleanup failure`(@TempDir root: Path) {
         val bytes = byteArrayOf(1)
         val cleanup = IOException("locked")

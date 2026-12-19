@@ -22,6 +22,49 @@ class WindowsBrokerPolicyBoundaryTest {
     )
 
     @Test
+    fun `broker limits the combined frame size even when each route string fits`() {
+        fun hostRoute(size: Int): String {
+            val host = "192.0.2.1/"
+            return host + "32".padStart(size - host.length, '0')
+        }
+        val routes = List(RoutePlan.MAX_PLAN_ENTRIES) { hostRoute(125) }
+        val start = Request.Start(request, lease, plan.copy(addresses = routes, tunnelRoutes = routes))
+        assertEquals(start, protocol.decodeRequest(protocol.encode(start)))
+
+        val largePlan = start.plan.copy(bypassRoutes = List(4) { hostRoute(128) })
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            protocol.encode(start.copy(plan = largePlan))
+        }
+        assertEquals("Broker frame is too large", failure.message)
+    }
+
+    @Test
+    fun `encoder rechecks a route list that grew after plan validation`() {
+        val routes = MutableList(RoutePlan.MAX_PLAN_ENTRIES) { "198.51.100.8/32" }
+        val start = Request.Start(request, lease, plan.copy(bypassRoutes = routes))
+        assertEquals(start, protocol.decodeRequest(protocol.encode(start)))
+        routes += "192.0.2.7/32"
+
+        val failure = assertThrows(IllegalArgumentException::class.java) { protocol.encode(start) }
+        assertEquals("Too many broker plan entries", failure.message)
+    }
+
+    @Test
+    fun `WARP flow permits require a nonzero unsigned 16 bit socket port`() {
+        val flow = Request.PermitWarpFlow(
+            request, lease, UUID(7, 8), "ozero123456789", 1, "192.0.2.1", 1, "149.154.175.50",
+        )
+        listOf(1, 65_535).forEach { port ->
+            val permit = flow.copy(localPort = port)
+            assertEquals(permit, protocol.decodeRequest(protocol.encode(permit)))
+        }
+        listOf(0, 65_536).forEach { port ->
+            val encoded = protocol.encode(flow.copy(localPort = port))
+            assertThrows(IllegalArgumentException::class.java) { protocol.decodeRequest(encoded) }
+        }
+    }
+
+    @Test
     fun `attachment identity must be distinct even in a forged frame`() {
         val detach = Request.DetachWarpPolicy(request, lease, attachment)
         val attach = Request.AttachWarpPolicy(request, lease, attachment, plan)

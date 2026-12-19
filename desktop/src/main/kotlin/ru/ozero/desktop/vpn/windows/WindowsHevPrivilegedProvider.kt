@@ -10,7 +10,11 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerProtocol
 import java.util.UUID
 
-class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
+class WindowsHevPrivilegedProvider internal constructor(
+    private val broker: WindowsNetworkBrokerClient,
+) : HevPrivilegedProvider {
+    constructor() : this(WindowsNetworkBrokerClient.shared)
+
     override fun start(request: HevPrivilegedStartRequest): HevProcessHandle =
         throw IllegalStateException("Windows HEV must start with a broker-owned route plan")
 
@@ -25,7 +29,7 @@ class WindowsHevPrivilegedProvider : HevPrivilegedProvider {
         require(routePlan.interfaceName == request.tunnel.interfaceName && routePlan.mtu == request.tunnel.mtu) {
             "Windows HEV route plan must match the typed tunnel settings"
         }
-        return WindowsNetworkBrokerClient.shared.startHevSession(
+        return broker.startHevSession(
             WindowsNetworkBrokerProtocol.Request.StartHev(
                 requestId = UUID.randomUUID(),
                 leaseId = UUID.randomUUID(),

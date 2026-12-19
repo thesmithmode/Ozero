@@ -20,6 +20,17 @@ class WindowsNetworkServiceJournalProtectedIoMatrixTest {
     lateinit var temp: Path
 
     @Test
+    fun `missing service directories still require checking the existing ProgramData ancestor`() {
+        val security = FakeSecurity(temp).apply { reparsePath = temp }
+        val directory = temp.resolve("Ozero/NetworkService")
+        val journal = WindowsNetworkServiceJournal(directory, security)
+
+        assertThrows(IllegalArgumentException::class.java) { journal.beginHealthRpcTrace() }
+        assertEquals(listOf(temp), security.checkedReparsePaths)
+        assertFalse(Files.exists(directory.parent))
+    }
+
+    @Test
     fun `native path attribute interpretation rejects inaccessible and reparse paths`() {
         assertDoesNotThrow { requireWindowsJournalPathAttributes(0x10) }
         assertThrows(IllegalArgumentException::class.java) {
