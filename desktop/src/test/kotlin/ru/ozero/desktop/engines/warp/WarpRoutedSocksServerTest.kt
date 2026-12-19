@@ -43,10 +43,9 @@ class WarpRoutedSocksServerTest {
                 val output = control.getOutputStream()
                 handshake(input, output, endpoint)
                 DatagramSocket(0, LOOPBACK).use { source ->
-                    val associate = connectRequest(source.localPort).apply {
-                        this[1] = 3
-                        fill(0, 4, 8)
-                    }
+                    val associate = connectRequest(source.localPort)
+                    associate[1] = 3
+                    associate.fill(0, 4, 8)
                     output.write(associate)
                     assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1), input.readNBytes(8))
                     val relay = InetSocketAddress(LOOPBACK, input.readUnsignedShort())
