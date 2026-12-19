@@ -179,6 +179,7 @@ private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
         Spacer(Modifier.height(8.dp))
         Text(
             description,
+            modifier = Modifier.testTag("onboarding_backup_description"),
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -209,25 +210,34 @@ private fun backupImportLabel(language: String): String = when (language) {
 }
 
 private fun backupSetupText(language: String): Pair<String, String> = when (language) {
-    "en" -> "Restore from backup" to
-        "If you have an Ozero backup, choose the file to restore available settings."
+    "en" ->
+        "Restore from backup" to
+            "If you have an Ozero backup, choose the file to restore available settings."
     "zh-CN" -> "从备份恢复" to "如果您有 Ozero 备份，请选择文件以恢复可用的设置。"
-    "es" -> "Restaurar desde una copia" to
-        "Si tienes una copia de seguridad de Ozero, elige el archivo para restaurar los ajustes disponibles."
-    "ar" -> "الاستعادة من نسخة احتياطية" to
-        "إذا كان لديك ملف نسخ احتياطي من Ozero، فاختره لاستعادة الإعدادات المتاحة."
-    "fr" -> "Restaurer une sauvegarde" to
-        "Si vous avez une sauvegarde Ozero, choisissez le fichier pour restaurer les paramètres disponibles."
-    "hi" -> "बैकअप से पुनर्स्थापित करें" to
-        "यदि आपके पास Ozero का बैकअप है, तो उपलब्ध सेटिंग्स पुनर्स्थापित करने के लिए फ़ाइल चुनें।"
-    "pt" -> "Restaurar de backup" to
-        "Se você tem um backup do Ozero, escolha o arquivo para restaurar as configurações disponíveis."
-    "de" -> "Aus Sicherung wiederherstellen" to
-        "Wenn Sie eine Ozero-Sicherung haben, wählen Sie die Datei, um verfügbare Einstellungen wiederherzustellen."
-    "ja" -> "バックアップから復元" to
-        "Ozero のバックアップがある場合は、ファイルを選択して利用可能な設定を復元してください。"
-    else -> "Загрузка из резервной копии" to
-        "Если у вас есть резервная копия Ozero, выберите файл для восстановления доступных настроек."
+    "es" ->
+        "Restaurar desde una copia" to
+            "Si tienes una copia de seguridad de Ozero, elige el archivo para restaurar los ajustes disponibles."
+    "ar" ->
+        "الاستعادة من نسخة احتياطية" to
+            "إذا كان لديك ملف نسخ احتياطي من Ozero، فاختره لاستعادة الإعدادات المتاحة."
+    "fr" ->
+        "Restaurer une sauvegarde" to
+            "Si vous avez une sauvegarde Ozero, choisissez le fichier pour restaurer les paramètres disponibles."
+    "hi" ->
+        "बैकअप से पुनर्स्थापित करें" to
+            "यदि आपके पास Ozero का बैकअप है, तो उपलब्ध सेटिंग्स पुनर्स्थापित करने के लिए फ़ाइल चुनें।"
+    "pt" ->
+        "Restaurar de backup" to
+            "Se você tem um backup do Ozero, escolha o arquivo para restaurar as configurações disponíveis."
+    "de" ->
+        "Aus Sicherung wiederherstellen" to
+            "Wenn Sie eine Ozero-Sicherung haben, wählen Sie die Datei, um verfügbare Einstellungen wiederherzustellen."
+    "ja" ->
+        "バックアップから復元" to
+            "Ozero のバックアップがある場合は、ファイルを選択して利用可能な設定を復元してください。"
+    else ->
+        "Загрузка из резервной копии" to
+            "Если у вас есть резервная копия Ozero, выберите файл для восстановления доступных настроек."
 }
 
 @Composable

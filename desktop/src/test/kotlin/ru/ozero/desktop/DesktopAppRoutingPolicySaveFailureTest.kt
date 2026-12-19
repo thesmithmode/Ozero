@@ -73,7 +73,7 @@ class DesktopAppRoutingPolicySaveFailureTest {
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, blockOption)
                     blockOption.performClick()
                     settle()
-                    val saveError = onNodeWithText("Routing policy directory path is not a real directory")
+                    val saveError = onNodeWithText("Не удалось сохранить правила маршрутизации.")
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, saveError)
                     saveError.assertIsDisplayed()
 
