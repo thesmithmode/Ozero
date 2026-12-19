@@ -3,8 +3,9 @@ package ru.ozero.desktop
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -25,11 +26,13 @@ import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
     protected open val capabilities = ByeDpiDesktopCapabilities(false, false, false, "Offline ByeDPI")
 
+    protected open fun createWarpConnection() = DesktopWarpConnection()
+
     private val state = lazy {
         val policy = DesktopRoutingPolicyStore()
         DesktopAppState(
             SingboxDesktopConnection(),
-            DesktopWarpConnection(),
+            createWarpConnection(),
             LinuxDesktopVpnRuntime(),
             FptnDesktopConnection(),
             DesktopTrafficStatsStore(),
@@ -61,7 +64,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
     fun closeDesktopActions() {
         if (!state.isInitialized()) return
         with(desktop) {
-            coroutineScope.cancel()
+            runBlocking { coroutineScope.coroutineContext.job.cancelAndJoin() }
             autoConnectCoordinator.close()
             policyRuntime.stopAndClose()
             connection.stopAndClose()
