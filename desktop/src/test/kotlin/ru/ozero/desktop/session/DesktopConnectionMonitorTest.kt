@@ -1,6 +1,7 @@
 package ru.ozero.desktop.session
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.launch
@@ -80,7 +81,7 @@ class DesktopConnectionMonitorTest {
         val release = CountDownLatch(1)
         val activeReads = AtomicInteger()
         val maxActiveReads = AtomicInteger()
-        val calls = AtomicInteger(1)
+        val calls = AtomicInteger(0)
         val store = DesktopTrafficStatsStore(directory.resolve("concurrent-traffic.json"))
         val tracker = DesktopTrafficHistoryTracker(
             store = store,
@@ -92,8 +93,8 @@ class DesktopConnectionMonitorTest {
             linuxHost = false,
         )
         val monitor = DesktopConnectionMonitor(
-            read = {
-                calls.incrementAndGet()
+            read = read@{
+                if (calls.getAndIncrement() == 0) return@read idle
                 val concurrent = activeReads.incrementAndGet()
                 maxActiveReads.updateAndGet { maxOf(it, concurrent) }
                 entered.countDown()
@@ -108,10 +109,13 @@ class DesktopConnectionMonitorTest {
         try {
             val first = async(Dispatchers.Default) { monitor.tick() }
             check(entered.await(5, TimeUnit.SECONDS))
-            val second = async(Dispatchers.Default) { monitor.tick() }
+            val second = async(Dispatchers.Default, start = CoroutineStart.UNDISPATCHED) {
+                monitor.tick()
+            }
             release.countDown()
             first.await()
             second.await()
+            assertEquals(3, calls.get())
             assertEquals(1, maxActiveReads.get())
         } finally {
             release.countDown()

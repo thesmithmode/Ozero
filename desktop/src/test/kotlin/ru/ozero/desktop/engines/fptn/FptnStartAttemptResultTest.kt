@@ -10,6 +10,14 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class FptnStartAttemptResultTest {
     @Test
+    fun `observed state is initialized from stopped snapshot`() {
+        FptnDesktopConnection().use { connection ->
+            assertEquals(DesktopVpnController.State.STOPPED, connection.observedState.value.snapshot.state)
+            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
+        }
+    }
+
+    @Test
     fun `observed state publishes accepted startup and subsequent verification`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
