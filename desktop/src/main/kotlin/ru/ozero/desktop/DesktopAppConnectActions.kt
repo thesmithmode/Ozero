@@ -416,36 +416,52 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
         ).whenComplete { result, failure ->
             SwingUtilities.invokeLater {
                 autoConnectPending = false
-                profileError = when {
-                    failure != null ->
-                        "Не удалось получить безопасный результат подключения. " +
-                            "Очистите текущий сеанс перед повтором."
-                    result is DesktopAutoConnectCoordinator.Result.Connected -> null
-                    result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
-                    result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
-                        val message = "Не удалось подключиться: ${result.lastFailure}"
-                        val alternative = DesktopEngineOption.URNETWORK.name
-                        val shouldOfferUrnetwork = manualEngineId == null &&
-                            alternative in priority &&
-                            desktopEngineSupported(alternative) &&
-                            !userPreferences.urNetworkTermsAccepted
-                        if (shouldOfferUrnetwork) {
-                            "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
-                                "и ознакомьтесь с условиями."
-                        } else {
-                            message
-                        }
-                    }
-                    result is DesktopAutoConnectCoordinator.Result.Blocked ->
-                        result.message
-                    result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
-                        "Auto-подключение уже выполняется."
-                    else -> "Не удалось подключиться."
-                }
+                profileError = autoConnectFeedback(
+                    result,
+                    failure,
+                    manualEngineId,
+                    priority,
+                    userPreferences.urNetworkTermsAccepted,
+                    desktopEngineSupported,
+                )
                 profileError?.let { message ->
                     recordDesktopEvent(DesktopLogStore.Level.WARN, desktopEngineLogLabel(manualEngineId), message)
                 }
             }
         }
     }
+}
+
+internal fun autoConnectFeedback(
+    result: DesktopAutoConnectCoordinator.Result?,
+    failure: Throwable?,
+    manualEngineId: String?,
+    priority: List<String>,
+    termsAccepted: Boolean,
+    desktopEngineSupported: (String) -> Boolean,
+): String? = when {
+    failure != null ->
+        "Не удалось получить безопасный результат подключения. " +
+            "Очистите текущий сеанс перед повтором."
+    result is DesktopAutoConnectCoordinator.Result.Connected -> null
+    result == DesktopAutoConnectCoordinator.Result.Cancelled -> null
+    result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
+        val message = "Не удалось подключиться: ${result.lastFailure}"
+        val alternative = DesktopEngineOption.URNETWORK.name
+        val shouldOfferUrnetwork = manualEngineId == null &&
+            alternative in priority &&
+            desktopEngineSupported(alternative) &&
+            !termsAccepted
+        if (shouldOfferUrnetwork) {
+            "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
+                "и ознакомьтесь с условиями."
+        } else {
+            message
+        }
+    }
+    result is DesktopAutoConnectCoordinator.Result.Blocked ->
+        result.message
+    result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
+        "Auto-подключение уже выполняется."
+    else -> "Не удалось подключиться."
 }
