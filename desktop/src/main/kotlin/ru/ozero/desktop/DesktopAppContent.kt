@@ -341,43 +341,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                             onSaveSelection = saveDesktopServerSelection,
                             onClearSelection = clearDesktopServerSelection,
                         )
-                        DesktopTab.SplitTunnel -> DesktopRoutingScreen(
-                            modifier = Modifier.weight(1f),
-                            scrollState = splitTunnelScrollState,
-                            state = routingEditor,
-                            availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
-                                .filterNot {
-                                    it == "singbox" &&
-                                        "byedpi-singbox" in proxyConnectionSnapshot.liveEngineIds
-                                },
-                            ruleSets = ruleSetStore,
-                            checker = remember(ruleSetStore) { DesktopRoutingValueChecker.bundled(ruleSetStore) },
-                            runningProcesses = DesktopRunningProcesses::list,
-                            selectedMode = userPreferences.splitTunnelMode,
-                            onExport = { json ->
-                                runCatching {
-                                    Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
-                                }.fold(
-                                    onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
-                                    onFailure = {
-                                        routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.")
-                                    },
-                                )
-                            },
-                            error = splitTunnelError,
-                            onModeChange = { mode ->
-                                val updated = userPreferences.copy(splitTunnelMode = mode)
-                                runCatching { preferencesStore.save(updated) }
-                                    .onSuccess {
-                                        userPreferences = updated
-                                        splitTunnelError = null
-                                    }
-                                    .onFailure {
-                                        splitTunnelError =
-                                            "Не удалось сохранить режим раздельного туннелирования."
-                                    }
-                            },
-                        )
+                        DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
                         DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
                     }
                     if (selectedTab == DesktopTab.Home) {
@@ -388,60 +352,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                         )
                     }
                 }
-                handoverPrompt?.let { prompt ->
-                    AlertDialog(
-                        onDismissRequest = {
-                            if (!handoverRetryInProgress) handoverPrompt = null
-                        },
-                        title = {
-                            Text(desktopRouteConflictTitle(prompt))
-                        },
-                        text = {
-                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Text(desktopRouteConflictInstructions(prompt))
-                                handoverRetryError?.let {
-                                    Text(it, color = MaterialTheme.colorScheme.error)
-                                }
-                            }
-                        },
-                        confirmButton = {
-                            Button(
-                                enabled = !handoverRetryInProgress,
-                                onClick = {
-                                    handoverRetryInProgress = true
-                                    handoverRetryError = null
-                                    startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
-                                        SwingUtilities.invokeLater {
-                                            handoverRetryInProgress = false
-                                            when {
-                                                result == DesktopEngineStartOutcome.Started -> {
-                                                    handoverPrompt = null
-                                                    handoverRetryError = null
-                                                }
-                                                failure != null ->
-                                                    handoverRetryError =
-                                                        failure.message ?: "Не удалось повторить подключение."
-                                                result is DesktopEngineStartOutcome.Failed ->
-                                                    handoverRetryError = result.message
-                                                result == DesktopEngineStartOutcome.Cancelled ->
-                                                    handoverRetryError = "Подключение отменено."
-                                                else -> handoverRetryError = "Не удалось запустить выбранный движок."
-                                            }
-                                        }
-                                    }
-                                },
-                            ) {
-                                Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
-                            }
-                        },
-                        dismissButton = {
-                            TextButton(
-                                enabled = !handoverRetryInProgress,
-                                onClick = { handoverPrompt = null },
-                            ) { Text("Оставить как есть") }
-                        },
-                    )
-                }
+                HandoverPromptDialog()
             }
         }
     }
@@ -1049,4 +960,103 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
                 .getOrDefault(false)
         },
     )
+}
+
+@Composable
+private fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
+    DesktopRoutingScreen(
+        modifier = modifier,
+        scrollState = splitTunnelScrollState,
+        state = routingEditor,
+        availableEngineIds = proxyConnectionSnapshot.liveEngineIds + configuredProxyEngineIds()
+            .filterNot {
+                it == "singbox" &&
+                    "byedpi-singbox" in proxyConnectionSnapshot.liveEngineIds
+            },
+        ruleSets = ruleSetStore,
+        checker = remember(ruleSetStore) { DesktopRoutingValueChecker.bundled(ruleSetStore) },
+        runningProcesses = DesktopRunningProcesses::list,
+        selectedMode = userPreferences.splitTunnelMode,
+        onExport = { json ->
+            runCatching {
+                Toolkit.getDefaultToolkit().systemClipboard.setContents(StringSelection(json), null)
+            }.fold(
+                onSuccess = { routingEditor.showMessage("JSON правил скопирован в буфер обмена.") },
+                onFailure = {
+                    routingEditor.showMessage("Не удалось экспортировать правила маршрутизации.")
+                },
+            )
+        },
+        error = splitTunnelError,
+        onModeChange = { mode ->
+            val updated = userPreferences.copy(splitTunnelMode = mode)
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess {
+                    userPreferences = updated
+                    splitTunnelError = null
+                }
+                .onFailure {
+                    splitTunnelError =
+                        "Не удалось сохранить режим раздельного туннелирования."
+                }
+        },
+    )
+}
+
+@Composable
+private fun DesktopAppState.HandoverPromptDialog() {
+    handoverPrompt?.let { prompt ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!handoverRetryInProgress) handoverPrompt = null
+            },
+            title = {
+                Text(desktopRouteConflictTitle(prompt))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(desktopRouteConflictInstructions(prompt))
+                    handoverRetryError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !handoverRetryInProgress,
+                    onClick = {
+                        handoverRetryInProgress = true
+                        handoverRetryError = null
+                        startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
+                            SwingUtilities.invokeLater {
+                                handoverRetryInProgress = false
+                                when {
+                                    result == DesktopEngineStartOutcome.Started -> {
+                                        handoverPrompt = null
+                                        handoverRetryError = null
+                                    }
+                                    failure != null ->
+                                        handoverRetryError =
+                                            failure.message ?: "Не удалось повторить подключение."
+                                    result is DesktopEngineStartOutcome.Failed ->
+                                        handoverRetryError = result.message
+                                    result == DesktopEngineStartOutcome.Cancelled ->
+                                        handoverRetryError = "Подключение отменено."
+                                    else -> handoverRetryError = "Не удалось запустить выбранный движок."
+                                }
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !handoverRetryInProgress,
+                    onClick = { handoverPrompt = null },
+                ) { Text("Оставить как есть") }
+            },
+        )
+    }
 }
