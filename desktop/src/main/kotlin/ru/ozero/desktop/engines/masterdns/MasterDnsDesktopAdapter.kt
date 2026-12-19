@@ -106,7 +106,7 @@ class MasterDnsDesktopAdapter(
                         onExit = child.onExit().thenApply { it.exitValue() },
                     ) {
                         synchronized(this) {
-                            if (generation == lifecycleGeneration && process === child) {
+                            if (ownsChild(generation, child)) {
                                 lifecycleGeneration++
                                 stopLocked()
                             }
@@ -138,10 +138,12 @@ class MasterDnsDesktopAdapter(
             lifecycleGeneration
         }
         var attemptConfig = config
-        repeat(MAX_PORT_IN_USE_RETRIES + 1) { attempt ->
+        var retries = 0
+        while (true) {
             val result = startAttempt(attemptConfig, generation)
             if (result !is MasterDnsDesktopState.Failed || result.reason != PORT_IN_USE_FAILURE) return result
-            if (attempt == MAX_PORT_IN_USE_RETRIES) return result
+            if (retries == MAX_PORT_IN_USE_RETRIES) return result
+            retries++
             currentStateIfStale(generation)?.let { return it }
             val retryPort = try {
                 allocateRetryPort()
@@ -154,7 +156,6 @@ class MasterDnsDesktopAdapter(
             if (retryPort !in PORT_RANGE || retryPort == attemptConfig.socksPort) return result
             attemptConfig = config.copy(socksPort = retryPort)
         }
-        error("MasterDNS retry loop completed without a result")
     }
 
     private fun startAttempt(config: MasterDnsDesktopConfig, generation: Long): MasterDnsDesktopState {
@@ -218,19 +219,18 @@ class MasterDnsDesktopAdapter(
                 resolversFile,
                 if (config.resolvers.isEmpty()) "" else config.resolvers.joinToString("\n", postfix = "\n"),
             )
-            process = processLauncher(executable, configFile, resolversFile, dir)
+            val child = processLauncher(executable, configFile, resolversFile, dir)
+            process = child
             processOutputTail.set(null)
-            processOutputReader = DesktopEngineOutputLogger(id, engineLog).drain(process!!.inputStream) { line ->
+            processOutputReader = DesktopEngineOutputLogger(id, engineLog).drain(child.inputStream) { line ->
                 processOutputTail.set(line.take(MAX_FAILURE_LOG_CHARS))
             }
+            return MasterDnsStartPreparation.Ready(child, logFile)
         } catch (e: Exception) {
+            stopProcess()
             cleanupFiles()
             return MasterDnsStartPreparation.Complete(fail("Cannot start MasterDNS subprocess: ${e.message}"))
         }
-
-        val child = process
-            ?: return MasterDnsStartPreparation.Complete(fail("MasterDNS process was not created"))
-        return MasterDnsStartPreparation.Ready(child, logFile)
     }
 
     private fun awaitReadiness(
@@ -243,7 +243,7 @@ class MasterDnsDesktopAdapter(
         while (nanoTime() < deadline) {
             val startupState = synchronized(this) {
                 when {
-                    generation != lifecycleGeneration || process !== child -> MasterDnsDesktopState.Idle
+                    !ownsChild(generation, child) -> MasterDnsDesktopState.Idle
                     currentState == MasterDnsDesktopState.Starting -> null
                     else -> currentState
                 }
@@ -252,7 +252,7 @@ class MasterDnsDesktopAdapter(
             if (!child.isAlive) return handleExitedChild(config, child, logFile, generation)
             if (readinessProbe("127.0.0.1", config.socksPort, readinessHost, readinessPort, connectTimeoutMillis)) {
                 return synchronized(this) {
-                    if (generation != lifecycleGeneration || process !== child) {
+                    if (!ownsChild(generation, child)) {
                         MasterDnsDesktopState.Idle
                     } else {
                         MasterDnsDesktopState.Running(config.socksPort, logFile).also { currentState = it }
@@ -264,7 +264,7 @@ class MasterDnsDesktopAdapter(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 return synchronized(this) {
-                    if (generation != lifecycleGeneration || process !== child) {
+                    if (!ownsChild(generation, child)) {
                         return@synchronized MasterDnsDesktopState.Idle
                     }
                     recordLogFile(logFile)
@@ -274,7 +274,7 @@ class MasterDnsDesktopAdapter(
             }
         }
         return synchronized(this) {
-            if (generation != lifecycleGeneration || process !== child) {
+            if (!ownsChild(generation, child)) {
                 return@synchronized MasterDnsDesktopState.Idle
             }
             recordLogFile(logFile)
@@ -291,11 +291,10 @@ class MasterDnsDesktopAdapter(
         stopLocked()
     }
 
-    @Synchronized
-    override fun close() {
-        lifecycleGeneration++
-        stopLocked()
-    }
+    override fun close() = stop()
+
+    private fun ownsChild(generation: Long, child: Process): Boolean =
+        generation == lifecycleGeneration && process === child
 
     private fun currentStateIfStale(generation: Long): MasterDnsDesktopState? = synchronized(this) {
         if (generation == lifecycleGeneration) null else MasterDnsDesktopState.Idle
@@ -307,7 +306,7 @@ class MasterDnsDesktopAdapter(
         logFile: Path,
         generation: Long,
     ): MasterDnsDesktopState = synchronized(this) {
-        if (generation != lifecycleGeneration || process !== child) return@synchronized MasterDnsDesktopState.Idle
+        if (!ownsChild(generation, child)) return@synchronized MasterDnsDesktopState.Idle
         val exitCode = runCatching { child.exitValue() }.getOrNull()
         recordLogFile(logFile)
         val outputTail = recordProcessTail()
@@ -373,7 +372,7 @@ class MasterDnsDesktopAdapter(
     private fun recordProcessTail(): String? {
         runCatching { processOutputReader?.join(OUTPUT_DRAIN_TIMEOUT_MILLIS) }
         processOutputReader = null
-        val outputTail = processOutputTail.getAndSet(null)?.takeIf(String::isNotBlank)
+        val outputTail = processOutputTail.getAndSet(null)
         outputTail?.let {
             runCatching { engineLog(DesktopLogStore.Level.WARN, id, it) }
         }
@@ -382,19 +381,6 @@ class MasterDnsDesktopAdapter(
 
     private fun fail(message: String): MasterDnsDesktopState.Failed {
         return MasterDnsDesktopState.Failed(message).also { currentState = it }
-    }
-
-    private fun buildToml(config: MasterDnsDesktopConfig): String {
-        val preserved = config.configToml.lineSequence()
-            .filterNot { line -> line.substringBefore('=').trim().uppercase(Locale.ROOT) in OVERRIDDEN_KEYS }
-            .joinToString("\n")
-            .trimEnd()
-        return buildString {
-            append(preserved)
-            append("\n\nLISTEN_IP = \"127.0.0.1\"\n")
-            append("LISTEN_PORT = ${config.socksPort}\n")
-            append("LOCAL_DNS_ENABLED = false\n")
-        }
     }
 
     private companion object {
@@ -410,6 +396,19 @@ class MasterDnsDesktopAdapter(
             "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
+
+        private fun buildToml(config: MasterDnsDesktopConfig): String {
+            val preserved = config.configToml.lineSequence()
+                .filterNot { line -> line.substringBefore('=').trim().uppercase(Locale.ROOT) in OVERRIDDEN_KEYS }
+                .joinToString("\n")
+                .trimEnd()
+            return buildString {
+                append(preserved)
+                append("\n\nLISTEN_IP = \"127.0.0.1\"\n")
+                append("LISTEN_PORT = ${config.socksPort}\n")
+                append("LOCAL_DNS_ENABLED = false\n")
+            }
+        }
     }
 }
 
@@ -536,9 +535,9 @@ private class MasterDnsJsonReader(private val input: String) {
 
     private fun integer(): Int {
         val start = index
-        if (peek() == '-') index++
+        consume('-')
         val digitsStart = index
-        while (peek()?.isDigit() == true) index++
+        while (index < input.length && input[index] in '0'..'9') index++
         require(index > digitsStart) { "Expected integer in MasterDNS config" }
         val raw = input.substring(start, index)
         val digits = raw.removePrefix("-")
@@ -550,11 +549,11 @@ private class MasterDnsJsonReader(private val input: String) {
         expect('"')
         return buildString {
             while (true) {
-                val char = next() ?: invalidJsonString("Unterminated JSON string")
+                val char = requireNotNull(next()) { "Unterminated JSON string" }
                 when {
                     char == '"' -> return@buildString
                     char == '\\' -> append(escapedCharacter())
-                    char.code < 0x20 -> invalidJsonString("Control character in JSON string")
+                    char.code < 0x20 -> throw IllegalArgumentException("Control character in JSON string")
                     else -> append(char)
                 }
             }
@@ -562,7 +561,7 @@ private class MasterDnsJsonReader(private val input: String) {
     }
 
     private fun escapedCharacter(): Char {
-        val escaped = next() ?: invalidJsonString("Incomplete JSON escape")
+        val escaped = requireNotNull(next()) { "Incomplete JSON escape" }
         return when (escaped) {
             '"' -> '"'
             '\\' -> '\\'
@@ -573,18 +572,16 @@ private class MasterDnsJsonReader(private val input: String) {
             'r' -> '\r'
             't' -> '\t'
             'u' -> unicodeEscape()
-            else -> invalidJsonString("Invalid JSON escape")
+            else -> throw IllegalArgumentException("Invalid JSON escape")
         }
     }
 
-    private fun invalidJsonString(message: String): Nothing = throw IllegalArgumentException(message)
-
     private fun unicodeEscape(): Char {
         require(index + 4 <= input.length) { "Incomplete JSON unicode escape" }
-        val value = input.substring(index, index + 4).toIntOrNull(16)
-            ?: throw IllegalArgumentException("Invalid JSON unicode escape")
+        val digits = input.substring(index, index + 4)
+        require(digits.all { it in HEX_DIGITS }) { "Invalid JSON unicode escape" }
         index += 4
-        return value.toChar()
+        return digits.toInt(16).toChar()
     }
 
     private fun whitespace() {
@@ -606,6 +603,7 @@ private class MasterDnsJsonReader(private val input: String) {
     private fun next(): Char? = input.getOrNull(index++)
 
     private companion object {
+        const val HEX_DIGITS = "0123456789abcdefABCDEF"
         val JSON_WHITESPACE = setOf(' ', '\t', '\n', '\r')
     }
 }
@@ -634,9 +632,8 @@ private fun socksConnectProbe(
     targetPort: Int,
     timeoutMillis: Int,
 ): Boolean = runCatching {
-    require(port in 1..65535 && targetPort in 1..65535 && timeoutMillis > 0)
     val hostBytes = targetHost.toByteArray(Charsets.US_ASCII)
-    require(hostBytes.isNotEmpty() && hostBytes.size <= 255)
+    require(hostBytes.size <= 255)
     Socket().use { socket ->
         socket.soTimeout = timeoutMillis
         socket.connect(InetSocketAddress(host, port), timeoutMillis)

@@ -636,6 +636,103 @@ internal abstract class MasterDnsReadinessContract {
     lateinit var directory: Path
 
     @Test
+    fun `non ASCII integers and signed unicode escapes fail before launch`() {
+        val root = directory.resolve("sessions")
+        val adapter = createAdapter(root, processLauncher = { _, _, _, _ -> error("Unexpected launch") })
+        val input = configJson()
+        for (invalid in listOf(
+            input.replace("18000", "１８０００"),
+            input.replace("placeholder", "\\u+041"),
+            input.replace("placeholder", "\\u-041"),
+            input.replace("placeholder", "\\u００４１"),
+        )) {
+            assertThrows(IllegalArgumentException::class.java) { adapter.start(invalid) }
+        }
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `output stream setup failure stops the launched process before removing private files`() {
+        val root = directory.resolve("sessions")
+        val child = object : FakeProcess(true) {
+            override fun getInputStream(): InputStream = throw java.io.IOException("no output pipe")
+        }
+        createAdapter(root, processLauncher = { _, _, _, _ -> child }).use { adapter ->
+            val failure = adapter.start(config()) as MasterDnsDesktopState.Failed
+            assertTrue(failure.reason.contains("no output pipe"))
+            assertFalse(child.isAlive)
+            assertTrue(Files.list(root).use { it.findAny().isEmpty })
+        }
+        assertEquals(1, child.destroyCalls)
+    }
+
+    @Test
+    fun `failed wait after normal exit does not force termination of a dead child`() {
+        val root = directory.resolve("sessions")
+        val child = object : FakeProcess(true) {
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = error("wait unavailable")
+        }
+        val adapter = createAdapter(
+            root,
+            processLauncher = { _, _, _, _ -> child },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+        adapter.use { assertTrue(it.start(config()) is MasterDnsDesktopState.Running) }
+        assertFalse(child.isAlive)
+        assertEquals(1, child.destroyCalls)
+        assertEquals(0, child.destroyForciblyCalls)
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `unreadable exit status and missing log still allow cleanup before and after readiness`() {
+        val root = directory.resolve("sessions")
+        for (ready in listOf(false, true)) {
+            val child = object : FakeProcess(true) {
+                override fun exitValue(): Int = throw IllegalThreadStateException("unknown exit status")
+            }
+            val adapter = createAdapter(
+                root,
+                processLauncher = { _, _, _, dir ->
+                    Files.delete(dir.resolve("masterdns.log"))
+                    if (!ready) child.exitUnexpectedly()
+                    child
+                },
+                readinessProbe = { _, _, _, _, _ -> true },
+            )
+            adapter.use {
+                val result = it.start(config())
+                if (ready) {
+                    assertTrue(result is MasterDnsDesktopState.Running)
+                    child.exitUnexpectedly()
+                }
+                val failure = it.state() as MasterDnsDesktopState.Failed
+                assertTrue(failure.reason.contains(if (ready) "after readiness" else "during startup"))
+                assertTrue(Files.list(root).use { paths -> paths.findAny().isEmpty })
+            }
+        }
+    }
+
+    @Test
+    fun `exit reported just after stop cannot replace idle state with stale failure`() {
+        val root = directory.resolve("sessions")
+        lateinit var adapter: MasterDnsDesktopAdapter
+        val child = object : FakeProcess(true) {
+            override fun isAlive(): Boolean {
+                if (super.isAlive()) {
+                    exitUnexpectedly()
+                    adapter.stop()
+                }
+                return false
+            }
+        }
+        adapter = createAdapter(root, processLauncher = { _, _, _, _ -> child })
+        assertEquals(MasterDnsDesktopState.Idle, adapter.start(config()))
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `desktop config json rejects malformed and unsupported fields before launching`() {
         val workRoot = directory.resolve("masterdns-work")
         var launcherCalls = 0
@@ -767,6 +864,11 @@ internal abstract class MasterDnsReadinessContract {
                     server.accept().use { socket ->
                         socket.soTimeout = 3_000
                         assertTrue(socket.getInputStream().readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
+                        socket.getOutputStream().write(byteArrayOf(4, 0))
+                    }
+                    server.accept().use { socket ->
+                        socket.soTimeout = 3_000
+                        assertTrue(socket.getInputStream().readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
                         socket.getOutputStream().write(byteArrayOf(5, -1))
                     }
                     replies.forEach { reply ->
@@ -787,12 +889,12 @@ internal abstract class MasterDnsReadinessContract {
                     readinessHost = "probe.example",
                     processLauncher = { _, _, _, _ -> child },
                     engineLog = { _, _, _ -> },
-                    waitForStartup = { check(++waits <= replies.size) },
+                    waitForStartup = { check(++waits <= replies.size + 1) },
                 ).use { adapter ->
                     val result = adapter.start(config().copy(socksPort = server.localPort))
                     responder.get(5, TimeUnit.SECONDS)
                     assertTrue(result is MasterDnsDesktopState.Running)
-                    assertEquals(replies.size, waits)
+                    assertEquals(replies.size + 1, waits)
                 }
                 assertFalse(child.isAlive)
                 assertEquals(0L, Files.list(root).use { it.count() })
@@ -981,7 +1083,7 @@ internal abstract class MasterDnsReadinessContract {
 
     protected fun adapterExecutable(): Path = directory.resolve("masterdnsvpn-client")
 
-    protected class FakeProcess(
+    protected open class FakeProcess(
         private val cooperativeStop: Boolean,
         private val output: String = "",
     ) : Process() {
