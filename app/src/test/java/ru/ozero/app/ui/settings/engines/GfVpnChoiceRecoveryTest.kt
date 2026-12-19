@@ -16,6 +16,9 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.lifecycle.viewModelScope
+import io.mockk.every
+import io.mockk.mockkStatic
+import io.mockk.unmockkStatic
 import kotlinx.coroutines.cancel
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -28,6 +31,7 @@ import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.commonvpn.TunnelController
+import ru.ozero.enginegfvpn.GfVpnBundledSdk
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.GfVpnOptions
 import java.util.Locale
@@ -65,6 +69,24 @@ class GfVpnChoiceRecoveryTest {
     private fun text(id: Int) = rule.onNodeWithText(rule.activity.getString(id))
     private fun auto() = rule.onAllNodesWithText(rule.activity.getString(R.string.gfvpn_auto))
     private fun options() = rule.runOnIdle { model.settings.value.gfVpnOptions }
+
+    @Test
+    fun restoringSettingsRechecksBundledRuntimeAvailabilityWithoutChangingPreferences() {
+        mockkStatic(GfVpnBundledSdk::class)
+        try {
+            every { GfVpnBundledSdk.isAvailable(any()) } returns false
+            val restoration = screen()
+            text(R.string.gfvpn_missing).assertExists()
+            text(R.string.gfvpn_installed).assertDoesNotExist()
+            every { GfVpnBundledSdk.isAvailable(any()) } returns true
+            restoration.emulateSavedInstanceStateRestore()
+            text(R.string.gfvpn_missing).assertDoesNotExist()
+            text(R.string.gfvpn_installed).assertExists()
+            assertEquals(0, repository.gfVpnOptionsUpdates.size)
+        } finally {
+            unmockkStatic(GfVpnBundledSdk::class)
+        }
+    }
 
     @Test
     fun startingTunnelDismissesOpenTransportMenuWithoutSavingAChoice() {

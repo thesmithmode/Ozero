@@ -2,6 +2,8 @@ package ru.ozero.app.ui.settings.engines
 
 import android.app.Activity
 import android.app.Application
+import android.content.ContentResolver
+import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.LocalActivityResultRegistryOwner
@@ -9,6 +11,9 @@ import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onNodeWithTag
@@ -108,6 +113,52 @@ class WarpAndSingboxImportComposeTest {
         cursor.setResults(if (name == null) emptyArray() else arrayOf(arrayOf<Any>(name)))
         resolver.setCursor(uri, cursor)
         return cursor
+    }
+
+    @Test
+    fun providerReturningNoStreamDoesNotStartEitherImportAndCanBeRetried() {
+        val missing = document("missing.conf")
+        val provider = mockk<ContentResolver>()
+        every { provider.query(missing, any(), null, null, null) } returns null
+        every { provider.openInputStream(missing) } returns null
+        val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
+        every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
+        every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
+        val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow(SingboxSettingsUiState())
+        every { singbox.state } returns state
+        every { singbox.onShowAddMenu(any()) } answers {
+            state.value = state.value.copy(showAddMenu = firstArg())
+        }
+        val showWarp = mutableStateOf(true)
+        compose.setContent {
+            val base = LocalContext.current
+            val context = remember(base) {
+                object : ContextWrapper(base) {
+                    override fun getContentResolver() = provider
+                }
+            }
+            CompositionLocalProvider(LocalActivityResultRegistryOwner provides picker, LocalContext provides context) {
+                OzeroTheme {
+                    if (showWarp.value) {
+                        WarpEngineSettingsScreen(onBack = {}, viewModel = warp)
+                    } else {
+                        SingboxEngineSettingsScreen(onBack = {}, viewModel = singbox)
+                    }
+                }
+            }
+        }
+        chooseWarp(missing)
+        verify(exactly = 0) { warp.onImportFile(any(), any()) }
+        verify(exactly = 0) { warp.onImportOpenFailed(any()) }
+        compose.runOnIdle { showWarp.value = false }
+        chooseSingbox(missing)
+        verify(exactly = 2) { provider.openInputStream(missing) }
+        verify(exactly = 0) { singbox.onImportFromFile(any(), any()) }
+        val content = "fixture://example.invalid/#North"
+        every { provider.openInputStream(missing) } returns content.byteInputStream()
+        chooseSingbox(missing)
+        verify(exactly = 1) { singbox.onImportFromFile(content, "missing.conf") }
     }
 
     @Test
