@@ -404,7 +404,7 @@ class WindowsTelegramUnderlayRelayTest {
 
     private fun manifest(
         version: Int = 1,
-        source: String = "8fb97633c021141abfef6672abbceac2128f919f04aecf536a621ed612298b4a",
+        source: String = "9b63c60090d424cb79672831f51169f9275e09f4627565305baef6959cdf32c6",
         digest: String = MessageDigest.getInstance("SHA-256").digest("fixture".toByteArray())
             .joinToString("") { "%02x".format(it) },
     ) = JSONObject()
