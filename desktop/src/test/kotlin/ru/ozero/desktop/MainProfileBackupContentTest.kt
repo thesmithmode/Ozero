@@ -41,6 +41,7 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
             assertEquals(initial, state.preferencesStore.load().manualEngineId)
             click(onNodeWithTag(from))
             click(onNodeWithTag(to))
+            assertNull(state.profileSaveError)
             assertEquals(next, state.preferencesStore.load().manualEngineId)
             assertEquals(next, state.userPreferences.manualEngineId)
             click(onNodeWithTag(from))

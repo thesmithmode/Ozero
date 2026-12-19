@@ -10,6 +10,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -447,7 +448,6 @@ internal fun OzeroDesktopApp(
                 initialOnboarding,
             )
         }
-    val coroutineScope = rememberCoroutineScope { state.coroutineExceptionHandler }
     state.ui = ui
     state.settingsScrollState = settingsScrollState
     state.singboxSettingsScrollState = singboxSettingsScrollState
@@ -462,38 +462,42 @@ internal fun OzeroDesktopApp(
     state.backupDialogLauncher = backupDialogLauncher
     state.warpRuntimeSupport = warpRuntimeSupport
     state.policyProbe = policyProbe
-    state.coroutineScope = coroutineScope
-    with(state) {
-        MonitorDesktopConnections()
+    // Keep navigation and scroll positions, but cancel work owned by the previous runtime.
+    key(state) { state.DesktopSession() }
+}
 
-        LaunchedEffect(engineUnavailableReason) {
-            engineUnavailableReason?.let { recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", it) }
-        }
+@Composable
+private fun DesktopAppState.DesktopSession() {
+    coroutineScope = rememberCoroutineScope { coroutineExceptionHandler }
+    MonitorDesktopConnections()
 
-        LaunchedEffect(activeEngineId) {
-            if (activeEngineId == null) {
-                if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
-            } else {
-                val metadataEngineId = desktopIpMetadataLookupEngineId.get()
-                if (metadataEngineId != null && !metadataEngineId.equals(activeEngineId, ignoreCase = true)) {
-                    cancelDesktopIpMetadataLookup()
-                }
-            }
-            previousActiveEngineId = activeEngineId
-        }
-        LaunchedEffect(settingsDestination) {
-            if (settingsDestination == SettingsDestination.Logs) refreshDesktopLogs()
-        }
-        LaunchedEffect(Unit) {
-            recordDesktopEvent(
-                DesktopLogStore.Level.INFO,
-                "Ozero",
-                "Desktop запущен: ${System.getProperty("os.name")}, режим ${appMode.name}",
-            )
-        }
-
-        DesktopAppContent()
+    LaunchedEffect(engineUnavailableReason) {
+        engineUnavailableReason?.let { recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", it) }
     }
+
+    LaunchedEffect(activeEngineId) {
+        if (activeEngineId == null) {
+            if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
+        } else {
+            val metadataEngineId = desktopIpMetadataLookupEngineId.get()
+            if (metadataEngineId != null && !metadataEngineId.equals(activeEngineId, ignoreCase = true)) {
+                cancelDesktopIpMetadataLookup()
+            }
+        }
+        previousActiveEngineId = activeEngineId
+    }
+    LaunchedEffect(settingsDestination) {
+        if (settingsDestination == SettingsDestination.Logs) refreshDesktopLogs()
+    }
+    LaunchedEffect(Unit) {
+        recordDesktopEvent(
+            DesktopLogStore.Level.INFO,
+            "Ozero",
+            "Desktop запущен: ${System.getProperty("os.name")}, режим ${appMode.name}",
+        )
+    }
+
+    DesktopAppContent()
 }
 
 @Composable
@@ -520,11 +524,13 @@ private fun DesktopAppState.MonitorDesktopConnections() {
                 subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
             }
             if (saved != null) {
+                val unsupported = "Сохранённый сервер подписки больше не поддерживается desktop."
                 runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
-                    .onSuccess { profile = it }
-                    .onFailure {
-                        subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop."
+                    .onSuccess {
+                        profile = it
+                        if (subscriptionError == unsupported) subscriptionError = null
                     }
+                    .onFailure { subscriptionError = unsupported }
             }
         }
     }

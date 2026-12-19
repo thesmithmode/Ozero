@@ -37,11 +37,21 @@ fun DesktopAutoModeSettingsScreen(
     modifier: Modifier = Modifier,
     urNetworkTermsAccepted: Boolean = false,
     onEnableUrNetworkAuto: (() -> Boolean)? = null,
+    saveError: String? = null,
 ) {
     LazyColumn(
         modifier = modifier.fillMaxSize(),
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
+        if (saveError != null) {
+            item {
+                Text(
+                    text = saveError,
+                    color = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+                )
+            }
+        }
         if (manualEngineId != null) {
             item {
                 Text(

@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
@@ -25,6 +26,39 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
             cancelStart = { error("No active start") },
             stop = { error("No active session") },
         )
+    }
+
+    @Test
+    fun `queued handover clicks cannot duplicate a retry or dismiss a newer prompt`() {
+        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        content(configure = {
+            handoverPrompt = prompt
+            cancelSwitchDuringCleanup()
+        }) { state ->
+            fun queued(text: String) = checkNotNull(onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            val retry = queued("Отключить и продолжить")
+            val dismiss = queued("Оставить как есть")
+            val generation = state.desktopIpMetadataRequestGeneration.get()
+            runOnIdle {
+                retry()
+                retry()
+                dismiss()
+                assertSame(prompt, state.handoverPrompt)
+                assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+            }
+            awaitMessage("Подключение отменено.")
+            val replacement = prompt.copy(engineId = "WARP")
+            runOnIdle {
+                state.handoverPrompt = replacement
+                retry()
+                dismiss()
+                assertSame(replacement, state.handoverPrompt)
+                assertEquals(generation + 1, state.desktopIpMetadataRequestGeneration.get())
+            }
+            settle()
+            click("Оставить как есть")
+            assertNull(state.handoverPrompt)
+        }
     }
 
     @Test

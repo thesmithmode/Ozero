@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -87,6 +88,36 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `queued cancel after WARP startup cannot disconnect the established session`() {
+        content(configure = { showPendingSession("direct-warp") }) { state ->
+            val cancel = onNodeWithContentDescription("Отменить подключение")
+            val queued = checkNotNull(cancel.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            runOnIdle {
+                state.warpConnectionSnapshot = state.warpConnectionSnapshot.copy(
+                    state = DesktopWarpConnection.State.VERIFIED,
+                    sessionPresent = true,
+                    operationPending = false,
+                )
+                queued()
+            }
+            settle()
+            assertEquals("Подключение уже завершилось; проверьте состояние соединения.", state.profileError)
+            assertEquals("WARP", state.activeEngineId)
+            onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
+            cancel.assertDoesNotExist()
+            runOnIdle {
+                state.warpConnectionSnapshot = state.warpConnectionSnapshot.copy(
+                    state = DesktopWarpConnection.State.STOPPING,
+                    operationPending = true,
+                )
+            }
+            settle()
+            cancel.assertDoesNotExist()
+            onNodeWithContentDescription("Отключить VPN").assertIsNotEnabled()
+        }
+    }
+
+    @Test
     fun `disconnecting sessions never expose a second cancellation action`() {
         content { state ->
             runOnIdle {
@@ -134,6 +165,7 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             }
             click(auto)
             onNodeWithText("Переключить движок").assertDoesNotExist()
+            assertNull(state.profileSaveError)
             assertNull(state.preferencesStore.load().manualEngineId)
         }
     }
