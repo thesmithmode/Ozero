@@ -27,7 +27,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                 "Linux",
                 "amd64",
                 "Подключение WARP не удалось. Проверьте " +
-                    "nftables или настройте systemd-resolved для управления системным DNS, " +
+                    "nftables или работу службы systemd-resolved, " +
                     "установку helper/runtime и права pkexec.",
             ),
             PlatformCase(
