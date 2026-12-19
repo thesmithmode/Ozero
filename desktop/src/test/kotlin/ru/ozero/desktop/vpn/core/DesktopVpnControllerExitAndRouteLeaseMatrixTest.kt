@@ -22,11 +22,9 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
     fun `verification cannot race past engine death while controller notification is queued`() {
         val notifications = ArrayDeque<Runnable>()
         val signal = object : CompletableFuture<Int>() {
-            var registrations = 0
             override fun whenComplete(
                 action: java.util.function.BiConsumer<in Int, in Throwable>,
             ): CompletableFuture<Int> {
-                if (++registrations == 1) return super.whenComplete(action)
                 return super.whenCompleteAsync(action, notifications::addLast)
             }
         }

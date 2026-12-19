@@ -1,7 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
 import java.util.concurrent.CompletionStage
-import java.util.concurrent.atomic.AtomicBoolean
 
 /** OS-independent parameters used when creating a packet tunnel device. */
 data class TunnelOptions(
@@ -51,13 +50,11 @@ class ProxyEngineSession(
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()
-    private val processExited = AtomicBoolean(false)
     private var closed = false
 
     init {
         require(host.isNotBlank()) { "Proxy host must not be blank" }
         require(port in 1..65_535) { "Proxy port must be between 1 and 65535" }
-        onExit?.whenComplete { _, _ -> processExited.set(true) }
     }
 
     /** Idempotently stop the engine process and release its resources. */
@@ -67,7 +64,7 @@ class ProxyEngineSession(
         closed = true
     }
 
-    fun isAlive(): Boolean = !processExited.get()
+    fun isAlive(): Boolean = onExit?.toCompletableFuture()?.isDone != true
 }
 
 class SocksCredentials(val username: String, val password: String) {
