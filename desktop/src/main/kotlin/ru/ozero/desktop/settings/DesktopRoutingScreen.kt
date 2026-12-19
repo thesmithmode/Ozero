@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -22,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,7 +135,7 @@ internal fun routingGroupSummary(group: RoutingGroup): String {
 
 private val ruleSetDateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DesktopRoutingScreen(
     state: DesktopRoutingEditorState,
@@ -148,6 +152,10 @@ internal fun DesktopRoutingScreen(
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
+    val editorHeader = remember { BringIntoViewRequester() }
+    LaunchedEffect(editing?.original?.id) {
+        if (editing != null) editorHeader.bringIntoView()
+    }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
             scrollState,
@@ -225,6 +233,7 @@ internal fun DesktopRoutingScreen(
         editing?.let { draft ->
             GroupEditor(
                 draft = draft,
+                headerModifier = Modifier.bringIntoViewRequester(editorHeader),
                 availableEngineIds = availableEngineIds,
                 directAllowed = state.directAllowed,
                 runningProcesses = runningProcesses,
@@ -324,6 +333,7 @@ private fun ActionChips(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GroupRow(
     group: RoutingGroup,
@@ -334,34 +344,43 @@ private fun GroupRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.GROUP + group.id),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Switch(
-            checked = group.enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
-        )
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(group.name, fontWeight = FontWeight.Medium)
-            Text(
-                routingGroupSummary(group),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(group.name, fontWeight = FontWeight.Medium)
+                Text(
+                    routingGroupSummary(group),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+            Switch(
+                checked = group.enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
             )
         }
-        TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
-        TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
-        TextButton(onClick = onEdit) { Text("Изменить") }
-        TextButton(onClick = onRemove) { Text("Удалить") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
+            TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
+            TextButton(onClick = onEdit) { Text("Изменить") }
+            TextButton(onClick = onRemove) { Text("Удалить") }
+        }
     }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupEditor(
     draft: DesktopRoutingGroupDraft,
+    headerModifier: Modifier,
     availableEngineIds: List<String>,
     directAllowed: Boolean,
     runningProcesses: () -> List<DesktopRunningProcess>,
@@ -374,7 +393,7 @@ private fun GroupEditor(
     var processQuery by remember { mutableStateOf("") }
     Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Группа", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Группа", modifier = headerModifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
@@ -472,7 +491,7 @@ private fun GroupEditor(
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onSave) { Text("Сохранить") }
                 TextButton(onClick = onCancel) { Text("Отмена") }
             }
