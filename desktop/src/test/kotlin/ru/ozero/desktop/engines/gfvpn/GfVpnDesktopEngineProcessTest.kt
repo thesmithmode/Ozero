@@ -191,7 +191,7 @@ class GfVpnDesktopEngineProcessTest {
         for (mode in listOf("ignore-stdin", "ignore-term")) {
             val session = GfVpnDesktopEngine(runtime(mode), workingRoot(), 20_000, 300).start(config)
             session.close()
-            assertTrue(session.onExit!!.toCompletableFuture().isDone, mode)
+            assertTrue(session.onExit!!.toCompletableFuture().get(2, TimeUnit.SECONDS) != 0, mode)
             assertWorkingRootEmpty()
         }
     }
