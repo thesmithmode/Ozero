@@ -148,12 +148,8 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    if (!routingEditor.valid) {
-        runCatching { (engine as? AutoCloseable)?.close() }
-        return CompletableFuture.completedFuture(
-            DesktopEngineStartOutcome.Failed(true, "Исправьте ошибки правил маршрутизации перед подключением."),
-        )
-    }
+    val resources = listOfNotNull(engine as? AutoCloseable)
+    if (!routingEditor.valid) return rejectInvalidRouting(resources)
     val additional = try {
         configuredProxyTargetFactories(
             requiredPolicyEngineIds(routingEngineId),
@@ -161,10 +157,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
             ipv6Enabled,
         )
     } catch (failure: Throwable) {
-        val closed = runCatching {
-            (engine as? AutoCloseable)?.close()
-            true
-        }.getOrDefault(false)
+        val closed = closeUnusedResources(resources)
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
                 closed,
@@ -183,32 +176,7 @@ internal fun DesktopAppState.connectPolicyProxyEngine(
         ipv6Enabled,
         dnsServerAddress,
     ).thenApply { result ->
-        when (result) {
-            DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
-            DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
-            DesktopProxyConnection.StartOutcome.Rejected -> {
-                val closed = runCatching {
-                    (engine as? AutoCloseable)?.close()
-                    true
-                }.getOrDefault(false)
-                if (closed) {
-                    DesktopEngineStartOutcome.Rejected
-                } else {
-                    DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованный runtime движка.")
-                }
-            }
-            is DesktopProxyConnection.StartOutcome.Failed -> {
-                val details = linuxHelperFailureDetails(result.failure)
-                DesktopEngineStartOutcome.Failed(
-                    result.cleanupComplete,
-                    result.message,
-                    details?.errorCode,
-                    details?.conflictInterface,
-                    details?.conflictOwner,
-                    details?.handoverManager,
-                )
-            }
-        }
+        result.toPolicyOutcome(resources, "Не удалось закрыть неиспользованный runtime движка.")
     }
 }
 
@@ -247,18 +215,7 @@ internal fun DesktopAppState.startPolicyTargets(
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    if (!routingEditor.valid) {
-        val cleaned = runCatching {
-            targets.asReversed().forEach(AutoCloseable::close)
-            true
-        }.getOrDefault(false)
-        return CompletableFuture.completedFuture(
-            DesktopEngineStartOutcome.Failed(
-                cleaned,
-                "Исправьте ошибки правил маршрутизации перед подключением.",
-            ),
-        )
-    }
+    if (!routingEditor.valid) return rejectInvalidRouting(targets)
     val activeEngineId = targets.firstOrNull()?.engineId.orEmpty()
     val additional = try {
         configuredProxyTargetFactories(
@@ -267,10 +224,7 @@ internal fun DesktopAppState.startPolicyTargets(
             ipv6Enabled,
         )
     } catch (failure: Throwable) {
-        val cleaned = runCatching {
-            targets.asReversed().forEach(AutoCloseable::close)
-            true
-        }.getOrDefault(false)
+        val cleaned = closeUnusedResources(targets)
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
                 cleaned,
@@ -287,32 +241,49 @@ internal fun DesktopAppState.startPolicyTargets(
         ipv6Enabled = ipv6Enabled,
         dnsServerAddress = dnsServerAddress,
     ).thenApply { result ->
-        when (result) {
-            DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
-            DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
-            DesktopProxyConnection.StartOutcome.Rejected -> {
-                val closed = runCatching {
-                    targets.asReversed().forEach(AutoCloseable::close)
-                    true
-                }.getOrDefault(false)
-                if (closed) {
-                    DesktopEngineStartOutcome.Rejected
-                } else {
-                    DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользуемый egress target.")
-                }
-            }
-            is DesktopProxyConnection.StartOutcome.Failed -> {
-                val details = linuxHelperFailureDetails(result.failure)
-                DesktopEngineStartOutcome.Failed(
-                    result.cleanupComplete,
-                    result.message,
-                    details?.errorCode,
-                    details?.conflictInterface,
-                    details?.conflictOwner,
-                    details?.handoverManager,
-                )
-            }
+        result.toPolicyOutcome(targets, "Не удалось закрыть неиспользуемый egress target.")
+    }
+}
+
+private fun rejectInvalidRouting(resources: List<AutoCloseable>): CompletableFuture<DesktopEngineStartOutcome> =
+    CompletableFuture.completedFuture(
+        DesktopEngineStartOutcome.Failed(
+            closeUnusedResources(resources),
+            "Исправьте ошибки правил маршрутизации перед подключением.",
+        ),
+    )
+
+internal fun closeUnusedResources(resources: List<AutoCloseable>): Boolean {
+    var complete = true
+    for (resource in resources.asReversed()) {
+        runCatching { resource.close() }.onFailure { complete = false }
+    }
+    return complete
+}
+
+internal fun DesktopProxyConnection.StartOutcome.toPolicyOutcome(
+    resources: List<AutoCloseable>,
+    cleanupError: String,
+): DesktopEngineStartOutcome = when (this) {
+    DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+    DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
+    DesktopProxyConnection.StartOutcome.Rejected -> {
+        if (closeUnusedResources(resources)) {
+            DesktopEngineStartOutcome.Rejected
+        } else {
+            DesktopEngineStartOutcome.Failed(false, cleanupError)
         }
+    }
+    is DesktopProxyConnection.StartOutcome.Failed -> {
+        val details = linuxHelperFailureDetails(failure)
+        DesktopEngineStartOutcome.Failed(
+            cleanupComplete,
+            message,
+            details?.errorCode,
+            details?.conflictInterface,
+            details?.conflictOwner,
+            details?.handoverManager,
+        )
     }
 }
 

@@ -9,7 +9,6 @@ import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
-import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 internal fun startByeDpiSingboxChainWithOutcome(
     profile: SingboxDesktopProfile,
@@ -51,15 +50,8 @@ internal fun startByeDpiSingboxChainWithOutcome(
             dnsServerAddress = dnsServerAddress,
         ).thenApply { result -> result.toChainOutcome(engineChain) }
     } catch (failure: Throwable) {
-        val cleaned = runCatching {
-            if (chain != null) {
-                chain?.close()
-            } else {
-                head?.close()
-                tailRuntime?.close()
-            }
-            true
-        }.getOrDefault(false)
+        // Ownership transfers to the chain only after both runtimes are ready.
+        val cleaned = closeUnusedResources(listOfNotNull<AutoCloseable>(head, tailRuntime, chain))
         CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
                 cleanupComplete = cleaned,
@@ -71,32 +63,8 @@ internal fun startByeDpiSingboxChainWithOutcome(
 
 internal fun DesktopProxyConnection.StartOutcome.toChainOutcome(
     engineChain: AutoCloseable,
-): DesktopEngineStartOutcome = when (this) {
-    DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
-    DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
-    DesktopProxyConnection.StartOutcome.Rejected -> {
-        val closed = runCatching {
-            engineChain.close()
-            true
-        }.getOrDefault(false)
-        if (closed) {
-            DesktopEngineStartOutcome.Rejected
-        } else {
-            DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
-        }
-    }
-    is DesktopProxyConnection.StartOutcome.Failed -> {
-        val details = linuxHelperFailureDetails(failure)
-        DesktopEngineStartOutcome.Failed(
-            cleanupComplete,
-            message,
-            details?.errorCode,
-            details?.conflictInterface,
-            details?.conflictOwner,
-            details?.handoverManager,
-        )
-    }
-}
+): DesktopEngineStartOutcome =
+    toPolicyOutcome(listOf(engineChain), "Не удалось закрыть неиспользованную цепочку движков.")
 
 internal class OwnedSingboxProxyEngine(
     runtime: BundledSingboxRuntime,
