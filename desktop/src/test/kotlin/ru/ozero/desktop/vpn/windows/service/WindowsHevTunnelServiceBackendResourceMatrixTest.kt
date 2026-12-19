@@ -17,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeIdentity
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
@@ -60,6 +61,9 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             val live = backend.start(liveRequest)
             val liveDirectory = root.resolve(liveRequest.leaseId.toString())
             assertTrue(live.isAlive())
+            assertFalse(live.awaitExit(100L))
+            assertNull(live.exitCodeOrNull())
+            assertEquals("", live.diagnosticTail())
             live.close()
             assertTrue(handles[0].closed)
             assertFalse(Files.exists(liveDirectory))
@@ -109,6 +113,38 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
             Files.newDirectoryStream(root).use { entries -> entries.forEach { Files.deleteIfExists(it) } }
             Files.deleteIfExists(root)
         }
+    }
+
+    @Test
+    fun `startup verifies each new service directory before writing the runtime`(@TempDir root: Path) {
+        val request = startRequest()
+        val app = root.resolve("Ozero")
+        val runtime = app.resolve("HevRuntime")
+        val lease = runtime.resolve(request.leaseId.toString())
+        val verified = mutableListOf<String>()
+        val bytes = "fixture".toByteArray()
+        val backend = WindowsHevTunnelServiceBackend(
+            isWindowsHost = { true },
+            environment = { root.toString() },
+            directoryAttributes = { 0 },
+            executeAcl = { command ->
+                if (command.last() == "/verify") verified += command[1]
+                WindowsCommandResult(true, true, 0, "")
+            },
+            runtimeProvider = {
+                windowsRuntime().copy(executableSha256 = sha256(bytes), wintunDllSha256 = sha256(bytes))
+            },
+            resourceReader = { _, _ ->
+                assertEquals(listOf(app, runtime, lease).map(Path::toString), verified)
+                bytes
+            },
+            processStarter = { _, _, _ -> FakeHevProcess() },
+        )
+        backend.start(request).use {
+            assertTrue(Files.isRegularFile(lease.resolve("hev.yaml")))
+        }
+        assertFalse(Files.exists(lease))
+        assertTrue(Files.isDirectory(runtime))
     }
 
     @Test

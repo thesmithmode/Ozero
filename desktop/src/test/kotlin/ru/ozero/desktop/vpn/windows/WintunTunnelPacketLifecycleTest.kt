@@ -1,6 +1,8 @@
 package ru.ozero.desktop.vpn.windows
 
 import com.sun.jna.Pointer
+import java.nio.file.Files
+import java.nio.file.Path
 import java.time.Duration
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -9,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class WintunTunnelPacketLifecycleTest {
     @Test
@@ -91,6 +94,90 @@ class WintunTunnelPacketLifecycleTest {
         assertEquals(listOf("end-session", "close-adapter", "close-library"), failingApi.calls)
     }
 
+    @Test
+    fun `opening a packet session reuses or creates an adapter and transfers ownership`(@TempDir root: Path) {
+        val dll = Files.createFile(root.resolve("wintun.dll"))
+        for (existing in listOf(false, true)) {
+            val api = FakeWintunApi().apply { existingAdapter = existing }
+            WintunTunnel.open(dll, WintunConfig(), true) { path ->
+                assertEquals(dll, path)
+                api
+            }.use { tunnel ->
+                assertEquals("Ozero", tunnel.name)
+                assertEquals(listOf("open", "start"), api.calls.filterNot { it == "create" })
+                assertEquals(!existing, "create" in api.calls)
+            }
+            assertEquals(listOf("end-session", "close-adapter", "close-library"), api.calls.takeLast(3))
+        }
+    }
+
+    @Test
+    fun `packet startup failures clean only resources already acquired`(@TempDir root: Path) {
+        val config = WintunConfig()
+        assertThrows(IllegalStateException::class.java) {
+            WintunTunnel.open(root, config, false) { throw AssertionError() }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WintunTunnel.open(root, config, true) { throw AssertionError() }
+        }
+        val dll = Files.createFile(root.resolve("wintun.dll"))
+        val absent = FakeWintunApi().apply { canCreate = false }
+        assertThrows(WintunException::class.java) { WintunTunnel.open(dll, config, true) { absent } }
+        assertEquals(listOf("open", "create", "close-library"), absent.calls)
+        val failed = FakeWintunApi().apply {
+            canStart = false
+            closeAdapterFailure = IllegalStateException("cleanup")
+        }
+        val failure = assertThrows(WintunException::class.java) { WintunTunnel.open(dll, config, true) { failed } }
+        assertTrue(failure.message.orEmpty().contains("packet session"))
+        assertEquals(listOf("open", "create", "start", "close-adapter", "close-library"), failed.calls)
+    }
+
+    @Test
+    fun `adapter lease retries cleanup while retaining exclusive ownership and never starts a session`() {
+        for (existing in listOf(false, true)) {
+            val api = FakeWintunApi().apply {
+                existingAdapter = existing
+                closeAdapterFailure = IllegalStateException("busy")
+            }
+            val lease = WintunAdapterLease.openOrCreate("Ozero", "Ozero VPN", true, {
+                AutoCloseable { api.calls += "unlock" }
+            }) { api }
+            assertThrows(IllegalStateException::class.java) { lease.close() }
+            val acquisition = if (existing) listOf("open") else listOf("open", "create")
+            assertEquals(acquisition + "close-adapter", api.calls)
+            api.closeAdapterFailure = null
+            lease.close()
+            lease.close()
+            assertEquals(acquisition + listOf("close-adapter", "close-adapter", "close-library", "unlock"), api.calls)
+        }
+    }
+
+    @Test
+    fun `adapter rejects invalid hosts and names before locking and unlocks after native failures`() {
+        val api = FakeWintunApi().apply { canCreate = false }
+        val mutex = {
+            api.calls += "lock"
+            AutoCloseable { api.calls += "unlock" }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            WintunAdapterLease.openOrCreate("Ozero", "VPN", false, mutex) { api }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            WintunAdapterLease.openOrCreate("Other", "VPN", true, mutex) { api }
+        }
+        assertTrue(api.calls.isEmpty())
+        assertThrows(UnsatisfiedLinkError::class.java) {
+            WintunAdapterLease.openOrCreate("Ozero", "VPN", true, mutex) { throw UnsatisfiedLinkError() }
+        }
+        assertEquals(listOf("lock", "unlock"), api.calls)
+        api.calls.clear()
+        assertThrows(WintunException::class.java) {
+            WintunAdapterLease.openOrCreate("Ozero", "VPN", true, mutex) { api }
+        }
+        assertEquals(listOf("lock", "open", "create", "close-library", "unlock"), api.calls)
+    }
+
     private fun tunnel(api: FakeWintunApi) = WintunTunnel(
         api = api,
         adapter = ADAPTER,
@@ -109,9 +196,29 @@ class WintunTunnelPacketLifecycleTest {
         var closeAdapterFailure: Throwable? = null
         var closeLibraryFailure: Throwable? = null
 
-        override fun openAdapter(name: String): Pointer? = null
-        override fun createAdapter(name: String, type: String): Pointer? = null
-        override fun startSession(adapter: Pointer, capacity: Long): Pointer? = null
+        var existingAdapter = false
+        var canCreate = true
+        var canStart = true
+
+        override fun openAdapter(name: String): Pointer? {
+            assertEquals("Ozero", name)
+            calls += "open"
+            return ADAPTER.takeIf { existingAdapter }
+        }
+
+        override fun createAdapter(name: String, type: String): Pointer? {
+            assertEquals("Ozero", name)
+            calls += "create"
+            return ADAPTER.takeIf { canCreate }
+        }
+
+        override fun startSession(adapter: Pointer, capacity: Long): Pointer? {
+            assertSame(ADAPTER, adapter)
+            assertEquals(WintunConfig.DEFAULT_PACKET_RING_CAPACITY, capacity)
+            calls += "start"
+            return SESSION.takeIf { canStart }
+        }
+
         override fun receive(session: Pointer): ByteArray? = receivedPacket?.copyOf()
 
         override fun send(session: Pointer, bytes: ByteArray) {

@@ -10,6 +10,7 @@ import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
+import java.security.MessageDigest
 import java.util.Base64
 import java.util.Collections
 import java.util.concurrent.CountDownLatch
@@ -17,6 +18,7 @@ import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -252,6 +254,115 @@ class WindowsTelegramUnderlayRelayTest {
 
         assertFalse(Files.exists(runtimeDirectory))
     }
+
+    @Test
+    fun `relay checks platform and packaged resource limits before helper launch`() {
+        assertThrows(IllegalArgumentException::class.java) { relay(windows = false).start() }
+        val invalid = listOf(
+            null to "missing",
+            byteArrayOf() to "empty",
+            ByteArray(16 * 1024 + 1) to "size limit",
+            "not JSON".toByteArray() to "manifest is invalid",
+        )
+        for ((bytes, reason) in invalid) {
+            val failure = assertThrows(IOException::class.java) { relay(manifest = bytes).start() }
+            assertTrue(failure.message.orEmpty().contains(reason))
+        }
+        val missing = assertThrows(IOException::class.java) { relay(binary = null).start() }
+        assertTrue(missing.message.orEmpty().contains("missing"))
+    }
+
+    @Test
+    fun `relay validates version source identity and binary digest before extraction`() {
+        val invalid = listOf(
+            manifest(version = 2) to "version",
+            manifest(source = "0".repeat(64)) to "source identity",
+            manifest(digest = "short") to "digest is invalid",
+            manifest(digest = "0".repeat(64)) to "SHA-256 verification failed",
+        )
+        for ((bytes, reason) in invalid) {
+            val failure = assertThrows(IllegalArgumentException::class.java) { relay(manifest = bytes).start() }
+            assertTrue(failure.message.orEmpty().contains(reason))
+        }
+    }
+
+    @Test
+    fun `failed preparation launch and readiness each clean the extracted helper`() {
+        lateinit var directory: Path
+        val prepareFailure = assertThrows(IOException::class.java) {
+            relay(prepare = {
+                directory = it
+                throw IOException("configuration failure")
+            }).start()
+        }
+        assertEquals("configuration failure", prepareFailure.cause?.message)
+        assertFalse(Files.exists(directory))
+        val launchFailure = assertThrows(IOException::class.java) {
+            relay { executable ->
+                directory = executable.parent
+                throw IOException("launch failure")
+            }.start()
+        }
+        assertEquals("launch failure", launchFailure.cause?.message)
+        assertFalse(Files.exists(directory))
+        val helper = FakeHelper("READY 0 invalid-token")
+        val readiness = assertThrows(ExecutionException::class.java) {
+            relay { executable ->
+                directory = executable.parent
+                helper
+            }.start()
+        }
+        assertTrue(readiness.cause is IOException)
+        assertFalse(helper.isAlive)
+        assertFalse(Files.exists(directory))
+    }
+
+    @Test
+    fun `verified helper lives until relay close and receives the selected interface`() {
+        val helper = FakeHelper()
+        lateinit var binary: Path
+        relay {
+            binary = it
+            helper
+        }.start().use {
+            assertEquals("ozero-tgwss-underlay.exe", binary.fileName.toString())
+            assertEquals("fixture", Files.readString(binary))
+            assertTrue(helper.isAlive)
+            assertTrue(helper.commands.poll(2, TimeUnit.SECONDS)!!.contains("\"interfaceIndex\":12"))
+        }
+        assertFalse(helper.isAlive)
+        assertFalse(Files.exists(binary.parent))
+    }
+
+    private fun relay(
+        windows: Boolean = true,
+        manifest: ByteArray? = manifest(),
+        binary: ByteArray? = "fixture".toByteArray(),
+        prepare: (Path) -> Unit = {},
+        launch: (Path) -> Process = { throw AssertionError("Unexpected launch") },
+    ) = WindowsTelegramUnderlayRelay(
+        currentUnderlayInterfaceIndex = { 12 },
+        installFlowPermit = { throw AssertionError("Unexpected permit") },
+        isWindowsHost = { windows },
+        openResource = { path ->
+            val bytes = if (path.endsWith(".json")) manifest else binary
+            bytes?.inputStream()
+        },
+        prepareDirectory = prepare,
+        startHelper = launch,
+    )
+
+    private fun manifest(
+        version: Int = 1,
+        source: String = "8fb97633c021141abfef6672abbceac2128f919f04aecf536a621ed612298b4a",
+        digest: String = MessageDigest.getInstance("SHA-256").digest("fixture".toByteArray())
+            .joinToString("") { "%02x".format(it) },
+    ) = JSONObject()
+        .put("version", version)
+        .put("sourceSha256", source)
+        .put("binarySha256", digest)
+        .toString()
+        .toByteArray()
 
     private class Fixture(parent: Path, private val failPermit: Boolean = false) {
         val runtimeDirectory = Files.createDirectory(parent.resolve("runtime"))
