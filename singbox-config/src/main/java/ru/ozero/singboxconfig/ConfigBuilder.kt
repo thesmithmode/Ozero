@@ -769,12 +769,7 @@ private fun shadowsocksOutbound(bean: ShadowsocksBean, tag: String, detour: Stri
     sb.append(""""server_port":${bean.serverPort},""")
     sb.append(""""method":${jsonString(bean.method)},""")
     sb.append(""""password":${jsonString(bean.password)}""")
-    if (bean.plugin.isNotEmpty()) {
-        sb.append(""","plugin":${jsonString(bean.plugin)}""")
-        if (bean.pluginOpts.isNotEmpty()) {
-            sb.append(""","plugin_opts":${jsonString(bean.pluginOpts)}""")
-        }
-    }
+    // Plugin configurations are unsupported. Blank fields accepted by validation are absent.
     if (detour != null) sb.append(""","detour":${jsonString(detour)}""")
     sb.append('}')
     return sb.toString()
