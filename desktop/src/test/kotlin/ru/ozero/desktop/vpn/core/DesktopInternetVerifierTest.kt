@@ -34,7 +34,7 @@ class DesktopInternetVerifierTest {
     @AfterEach
     fun stop() = server.shutdown()
 
-    private fun url(path: String) = server.url(path).toString()
+    private fun url(path: String) = server.url(path).newBuilder().host("localhost").build().toString()
 
     private fun verifier(vararg paths: String, timeoutMillis: Long = 10_000L) =
         DesktopInternetVerifier(client, paths.map(::url), timeoutMillis)
@@ -93,7 +93,7 @@ class DesktopInternetVerifierTest {
             priority = 1,
             enabled = true,
             action = DesktopRoutingAction.DIRECT,
-            domains = listOf(server.hostName),
+            domains = listOf("localhost"),
             matchMode = DesktopRoutingMatchMode.ANY,
         )
         val excluded = listOf(

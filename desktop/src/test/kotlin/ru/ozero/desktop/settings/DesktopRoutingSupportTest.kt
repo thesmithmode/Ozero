@@ -84,14 +84,17 @@ class DesktopRoutingSupportTest {
 
     @Test
     fun `running processes are distinct absolute programs sorted by name`() {
+        val zsh = root.resolve("usr/bin/zsh").toString()
+        val bash = root.resolve("usr/bin/Bash").toString()
+        val otherZsh = root.resolve("opt/a/zsh").toString()
         val listed = DesktopRunningProcesses.from(
-            sequenceOf("/usr/bin/zsh", "relative/bin", "", "/usr/bin/Bash", "/usr/bin/zsh", "/opt/a/zsh", "/"),
+            sequenceOf(zsh, "relative/bin", "", bash, zsh, otherZsh, root.root.toString()),
         )
         assertEquals(
             listOf(
-                DesktopRunningProcess("Bash", "/usr/bin/Bash"),
-                DesktopRunningProcess("zsh", "/opt/a/zsh"),
-                DesktopRunningProcess("zsh", "/usr/bin/zsh"),
+                DesktopRunningProcess("Bash", bash),
+                DesktopRunningProcess("zsh", otherZsh),
+                DesktopRunningProcess("zsh", zsh),
             ),
             listed,
         )

@@ -3,6 +3,8 @@ package ru.ozero.desktop.settings
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -34,8 +36,12 @@ class DesktopGfVpnSettingsStoreTest {
         )
         store.save(settings)
         assertEquals(settings, store.load())
-        if (System.getProperty("os.name").startsWith("Linux")) {
+        if ("posix" in file.fileSystem.supportedFileAttributeViews()) {
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(file)))
+        } else {
+            val entry = Files.getFileAttributeView(file, AclFileAttributeView::class.java).acl.single()
+            assertEquals(AclEntryType.ALLOW, entry.type())
+            assertEquals(Files.getOwner(file), entry.principal())
         }
         Files.list(file.parent).use { assertEquals(1L, it.count()) }
         Files.writeString(file, "{\"version\":1}")

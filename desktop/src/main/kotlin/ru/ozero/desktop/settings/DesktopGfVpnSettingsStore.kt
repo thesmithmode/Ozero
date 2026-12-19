@@ -13,7 +13,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnCachedLink
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 
-/** Stores gfVPN v2 links, sources and the API key in a private (0600) file with atomic replacement. */
+/** Stores gfVPN v2 links, sources and the API key in a private file with atomic replacement. */
 class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
     private val settingsFile = file.toAbsolutePath().normalize()
     private val directory = requireNotNull(settingsFile.parent) { "gfVPN settings file must have a parent directory" }
@@ -43,8 +43,14 @@ class DesktopGfVpnSettingsStore(file: Path = DesktopPaths.current.gfVpn()) {
         val content = encode(settings).toString().toByteArray(Charsets.UTF_8)
         if (content.size > MAX_FILE_BYTES) throw IOException("Настройки gfVPN слишком большие")
         Files.createDirectories(directory)
-        val temporary = Files.createTempFile(directory, ".ozero-gfvpn-", ".tmp", PRIVATE_FILE)
+        val posix = "posix" in directory.fileSystem.supportedFileAttributeViews()
+        val temporary = if (posix) {
+            Files.createTempFile(directory, ".ozero-gfvpn-", ".tmp", PRIVATE_FILE)
+        } else {
+            Files.createTempFile(directory, ".ozero-gfvpn-", ".tmp")
+        }
         try {
+            if (!posix) setOwnerOnlyAcl(temporary)
             Files.write(temporary, content)
             try {
                 Files.move(temporary, settingsFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
