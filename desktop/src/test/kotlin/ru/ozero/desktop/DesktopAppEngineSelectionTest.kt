@@ -4,9 +4,12 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithTag
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertNotNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import java.io.IOException
 
 @OptIn(ExperimentalTestApi::class)
 internal class DesktopAppEngineSelectionTest : MainAppContentFixture() {
@@ -23,8 +26,10 @@ internal class DesktopAppEngineSelectionTest : MainAppContentFixture() {
             blockWrites(ru.ozero.desktop.settings.DesktopPaths.current.preferences()) {
                 click(byeDpi)
                 assertEquals("Auto failure", state.profileError)
-                assertEquals("SINGBOX", store.load().manualEngineId)
+                assertNotNull(state.profileSaveError)
+                assertThrows(IOException::class.java) { store.load() }
             }
+            assertEquals("SINGBOX", store.load().manualEngineId)
             click(byeDpi)
             assertEquals("BYEDPI", store.load().manualEngineId)
             assertNull(state.profileError)
