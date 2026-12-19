@@ -580,7 +580,7 @@ class WindowsAmneziaWarpSessionProvider {
         }
         val root = serviceRuntimeRoot(create = true)
         require(
-            tunnelServiceNames(tunnelName).none {
+            WindowsAmneziaWarpServiceIdentity.names(tunnelName).none {
                 WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(it) != null
             },
         ) {
@@ -662,7 +662,7 @@ class WindowsAmneziaWarpSessionProvider {
             "The Windows WARP runtime escaped its fixed service directory."
         }
         val executable = directory.resolve(EXE_FILE)
-        val serviceNames = tunnelServiceNames(tunnelName).mapNotNull { name ->
+        val serviceNames = WindowsAmneziaWarpServiceIdentity.names(tunnelName).mapNotNull { name ->
             operations.query(name)?.let { name to it }
         }
         val processHandles = mutableListOf<WindowsAmneziaWarpCapturedProcessHandle>()
@@ -703,7 +703,7 @@ class WindowsAmneziaWarpSessionProvider {
                     processExit = "confirmed"
                 }
                 check(
-                    tunnelServiceNames(tunnelName).all {
+                    WindowsAmneziaWarpServiceIdentity.names(tunnelName).all {
                         operations.query(it) == null
                     },
                 ) {
@@ -814,8 +814,6 @@ class WindowsAmneziaWarpSessionProvider {
             "The Windows WARP service path is a reparse point or is unavailable."
         }
     }
-
-    private fun tunnelServiceNames(name: String): List<String> = WindowsAmneziaWarpServiceIdentity.names(name)
 
     internal fun isOwnedServiceBinary(binaryPath: String, expectedExecutable: Path): Boolean {
         val command = binaryPath.trim()
@@ -949,7 +947,7 @@ class WindowsAmneziaWarpSessionProvider {
 
     private fun assertTunnelUnregistered(tunnelName: String) {
         check(
-            tunnelServiceNames(tunnelName).all {
+            WindowsAmneziaWarpServiceIdentity.names(tunnelName).all {
                 WindowsAmneziaWarpServiceProcessInspector.queryWindowsServiceBinaryPath(it) == null
             },
         ) {
