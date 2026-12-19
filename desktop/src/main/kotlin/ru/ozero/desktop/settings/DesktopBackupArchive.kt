@@ -19,8 +19,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.SecureRandom
 import java.util.Arrays
 import java.util.UUID
@@ -134,11 +132,7 @@ internal object DesktopBackupArchive {
             throw IOException("Backup destination is not a regular file")
         }
         val archive = encrypt(data, password)
-        val temporary = if (supportsPosixPermissions()) {
-            Files.createTempFile(parent, ".ozero-backup-", ".tmp", PosixFilePermissions.asFileAttribute(PRIVATE_FILE))
-        } else {
-            Files.createTempFile(parent, ".ozero-backup-", ".tmp")
-        }
+        val temporary = DesktopPrivateFiles.temporary(parent, ".ozero-backup-", ".tmp")
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(archive)
@@ -150,7 +144,7 @@ internal object DesktopBackupArchive {
             } catch (unsupported: AtomicMoveNotSupportedException) {
                 throw IOException("Filesystem does not support atomic backup replacement", unsupported)
             }
-            if (supportsPosixPermissions()) Files.setPosixFilePermissions(target, PRIVATE_FILE)
+            DesktopPrivateFiles.restrictFile(target)
         } finally {
             Arrays.fill(archive, 0)
             Files.deleteIfExists(temporary)
@@ -662,9 +656,6 @@ internal object DesktopBackupArchive {
     private fun isProfileName(value: String): Boolean =
         isSafeDesktopWarpProfileName(value)
 
-    private fun supportsPosixPermissions(): Boolean =
-        java.nio.file.FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     private const val LEGACY_FORMAT_VERSION = 1
     private const val MASQUE_FORMAT_VERSION = 2
     private const val EXTENDED_FORMAT_VERSION = 3
@@ -723,5 +714,4 @@ internal object DesktopBackupArchive {
     private val BOOLEAN_PREFERENCE_FIELDS =
         setOf("autoConnect", "ipv6Enabled", "desktopProxyChainEnabled", "singboxSortByName", "urNetworkTermsAccepted")
     private val PROFILE_FIELDS = setOf("id", "name", "config")
-    private val PRIVATE_FILE = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
 }

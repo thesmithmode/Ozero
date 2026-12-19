@@ -31,14 +31,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
@@ -134,18 +131,9 @@ internal class DesktopByeDpiSettingsStore(
         if (contents.size > DesktopByeDpiSettings.MAX_FILE_BYTES) throw IOException("ByeDPI settings exceed size limit")
         synchronized(LOCK) {
             Files.createDirectories(directory)
-            setPrivate(directory, DIRECTORY_PERMISSIONS)
+            DesktopPrivateFiles.restrictDirectory(directory)
             validatePath()
-            val temporary = if (supportsPosix()) {
-                Files.createTempFile(
-                    directory,
-                    ".ozero-bydpi-",
-                    ".tmp",
-                    PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
-                )
-            } else {
-                Files.createTempFile(directory, ".ozero-bydpi-", ".tmp")
-            }
+            val temporary = DesktopPrivateFiles.temporary(directory, ".ozero-bydpi-", ".tmp")
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                     val buffer = ByteBuffer.wrap(contents)
@@ -162,7 +150,7 @@ internal class DesktopByeDpiSettingsStore(
                 } catch (failure: AtomicMoveNotSupportedException) {
                     throw IOException("Filesystem does not support atomic ByeDPI settings replacement", failure)
                 }
-                setPrivate(settingsFile, FILE_PERMISSIONS)
+                DesktopPrivateFiles.restrictFile(settingsFile)
             } finally {
                 Files.deleteIfExists(temporary)
             }
@@ -177,16 +165,8 @@ internal class DesktopByeDpiSettingsStore(
         }
     }
 
-    private fun setPrivate(path: Path, permissions: Set<PosixFilePermission>) {
-        if (supportsPosix()) Files.setPosixFilePermissions(path, permissions)
-    }
-
-    private fun supportsPosix() = FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     private companion object {
         val LOCK = Any()
-        val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        val DIRECTORY_PERMISSIONS = FILE_PERMISSIONS + PosixFilePermission.OWNER_EXECUTE
     }
 }
 

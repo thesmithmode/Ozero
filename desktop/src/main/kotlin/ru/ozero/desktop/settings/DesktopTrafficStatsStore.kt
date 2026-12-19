@@ -2,13 +2,11 @@ package ru.ozero.desktop.settings
 
 import java.io.IOException
 import java.math.BigDecimal
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.charset.CodingErrorAction
-import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import org.json.JSONArray
 import org.json.JSONObject
@@ -269,7 +267,7 @@ internal class DesktopTrafficStatsStore(
     private fun persist(values: List<DesktopTrafficSession>) {
         val parent = normalizedFile.parent ?: throw IOException("Desktop traffic history has no parent directory")
         Files.createDirectories(parent)
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(parent, DIRECTORY_PERMISSIONS)
+        DesktopPrivateFiles.restrictDirectory(parent)
         validateTarget(normalizedFile)
         val root = JSONObject().put("version", FILE_VERSION).put(
             "sessions",
@@ -291,9 +289,8 @@ internal class DesktopTrafficStatsStore(
         )
         val contents = root.toString().toByteArray(Charsets.UTF_8)
         if (contents.size > MAX_FILE_BYTES) throw IOException("Desktop traffic history exceeds its size limit")
-        val temporary = Files.createTempFile(parent, ".ozero-traffic-", ".tmp")
+        val temporary = DesktopPrivateFiles.temporary(parent, ".ozero-traffic-", ".tmp")
         try {
-            if (supportsPosixPermissions()) Files.setPosixFilePermissions(temporary, FILE_PERMISSIONS)
             Files.write(temporary, contents)
             Files.move(temporary, normalizedFile, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING)
         } finally {
@@ -309,20 +306,11 @@ internal class DesktopTrafficStatsStore(
         }
     }
 
-    private fun supportsPosixPermissions(): Boolean =
-        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     private companion object {
         const val FILE_VERSION = 1
         const val MAX_SESSIONS = 2_000
         const val MAX_FILE_BYTES = 2_097_152L
         val SESSION_ID = Regex("[0-9a-fA-F-]{36}")
         val ENGINE_ID = Regex("[A-Za-z0-9:_-]{1,64}")
-        val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
     }
 }

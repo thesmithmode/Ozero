@@ -1,12 +1,10 @@
 package ru.ozero.desktop.settings
 
 import java.io.IOException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermission
 
 internal object DesktopLogExport {
     /** Re-sanitize cached/legacy log text at the final copy/export boundary. */
@@ -32,11 +30,8 @@ internal object DesktopLogExport {
             throw IOException("Log export path is not a regular file")
         }
 
-        val temporary = Files.createTempFile(parent, ".ozero-log-", ".tmp")
+        val temporary = DesktopPrivateFiles.temporary(parent, ".ozero-log-", ".tmp")
         try {
-            if (supportsPosixPermissions()) {
-                Files.setPosixFilePermissions(temporary, PRIVATE_FILE_PERMISSIONS)
-            }
             Files.writeString(temporary, sanitize(contents), Charsets.UTF_8)
             Files.move(
                 temporary,
@@ -48,12 +43,4 @@ internal object DesktopLogExport {
             Files.deleteIfExists(temporary)
         }
     }
-
-    private fun supportsPosixPermissions(): Boolean =
-        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
-    private val PRIVATE_FILE_PERMISSIONS = setOf(
-        PosixFilePermission.OWNER_READ,
-        PosixFilePermission.OWNER_WRITE,
-    )
 }

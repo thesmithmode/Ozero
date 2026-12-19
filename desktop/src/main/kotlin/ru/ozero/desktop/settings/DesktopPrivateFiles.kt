@@ -12,13 +12,17 @@ internal object DesktopPrivateFiles {
 
     private fun Path.supportsPosix() = "posix" in fileSystem.supportedFileAttributeViews()
 
-    private fun creationAttributes(path: Path) =
-        if (path.supportsPosix()) arrayOf(PosixFilePermissions.asFileAttribute(fileMode)) else emptyArray()
+    private val privateMode = PosixFilePermissions.asFileAttribute(fileMode)
 
     fun temporary(parent: Path, prefix: String, suffix: String): Path =
-        Files.createTempFile(parent, prefix, suffix, *creationAttributes(parent))
+        if (parent.supportsPosix()) {
+            Files.createTempFile(parent, prefix, suffix, privateMode)
+        } else {
+            Files.createTempFile(parent, prefix, suffix)
+        }
 
-    fun create(path: Path): Path = Files.createFile(path, *creationAttributes(path))
+    fun create(path: Path): Path =
+        if (path.supportsPosix()) Files.createFile(path, privateMode) else Files.createFile(path)
 
     fun restrictDirectory(path: Path) = restrict(path, directoryMode)
 
