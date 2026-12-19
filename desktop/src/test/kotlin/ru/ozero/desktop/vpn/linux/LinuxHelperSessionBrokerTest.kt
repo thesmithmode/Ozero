@@ -8,6 +8,7 @@ import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.file.Path
 import java.util.UUID
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
@@ -304,6 +305,26 @@ class LinuxHelperSessionBrokerTest {
             assertEquals(2, process.requestCount.get())
         } finally {
             client.close()
+        }
+    }
+
+    @Test
+    fun `fake broker publishes exit synchronously even when another observer cancels`() {
+        val process = FakeBrokerProcess(shutdownExitCode = 23)
+        try {
+            val cancelled = process.onExit()
+            val observer = process.onExit()
+            assertTrue(cancelled.cancel(false))
+            assertTrue(process.isAlive)
+            assertFalse(observer.isDone)
+
+            process.signalExitBeforeStdoutEof()
+
+            assertEquals(process, observer.getNow(null))
+            assertEquals(23, process.onExit().getNow(null).exitValue())
+            assertTrue(cancelled.isCancelled)
+        } finally {
+            process.destroy()
         }
     }
 
@@ -1202,6 +1223,7 @@ class LinuxHelperSessionBrokerTest {
         private val releaseBlockedPipeReader = CountDownLatch(1)
         private var blockRequestWrites = false
         private val exited = CountDownLatch(1)
+        private val exitFuture = CompletableFuture<Process>()
         private val stopFailuresRemaining = AtomicInteger(stopFailureCount)
         private val stopTimeoutsRemaining = AtomicInteger(stopTimeoutCount)
         private val processedRequests = Semaphore(0)
@@ -1225,7 +1247,7 @@ class LinuxHelperSessionBrokerTest {
             override fun close() {
                 closeStdin()
                 closeStdout()
-                if (!stayAliveOnClose) exited.countDown()
+                if (!stayAliveOnClose) signalExit()
             }
         }
         private var pendingStart: JSONObject? = null
@@ -1362,7 +1384,14 @@ class LinuxHelperSessionBrokerTest {
             if (!serverOutputClosed.get()) serverFrames.offer(frame.toString() + "\n")
         }
 
-        fun signalExitBeforeStdoutEof() = exited.countDown()
+        fun signalExitBeforeStdoutEof() = signalExit()
+
+        private fun signalExit() {
+            exited.countDown()
+            exitFuture.complete(this)
+        }
+
+        override fun onExit(): CompletableFuture<Process> = exitFuture.copy()
 
         fun closeStdout() {
             if (serverOutputClosed.compareAndSet(false, true)) serverFrames.offer(serverOutputEnd)
@@ -1421,7 +1450,7 @@ class LinuxHelperSessionBrokerTest {
             runCatching { blockedPipeOutput.close() }
             closeStdout()
             closeStdin()
-            exited.countDown()
+            signalExit()
         }
 
         override fun destroyForcibly(): Process = apply { destroy() }
