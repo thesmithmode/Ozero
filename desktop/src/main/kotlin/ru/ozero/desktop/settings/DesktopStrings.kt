@@ -17,6 +17,8 @@ internal object DesktopStrings {
     /** Same list and order as Android LocaleApplier.SUPPORTED_TAGS; an empty tag means the system language. */
     val SUPPORTED_TAGS: List<String> = listOf("", "ru", "en", "zh-CN", "es", "ar", "fr", "hi", "pt", "de", "ja")
 
+    private val languageAliases = mapOf("zh" to "zh-CN", "in" to "id", "id" to "id")
+
     private const val RESOURCE_ROOT = "ozero-android-strings"
     private const val DEFAULT_QUALIFIER = "values"
     private val cache = ConcurrentHashMap<String, Map<String, String>>()
@@ -31,11 +33,8 @@ internal object DesktopStrings {
     ): String {
         val requested = preferenceTag?.takeIf { it.isNotBlank() } ?: systemLocale.toLanguageTag()
         val locale = Locale.forLanguageTag(requested)
-        return when (val language = locale.language.lowercase(Locale.ROOT)) {
-            "zh" -> "zh-CN"
-            "in", "id" -> "id"
-            else -> language.takeIf { candidate -> candidate in SUPPORTED_TAGS || candidate == "id" } ?: "ru"
-        }
+        val language = locale.language.lowercase(Locale.ROOT)
+        return languageAliases[language] ?: language.takeIf { it.isNotEmpty() && it in SUPPORTED_TAGS } ?: "ru"
     }
 
     fun get(name: String, languageTag: String, vararg args: Any): String {

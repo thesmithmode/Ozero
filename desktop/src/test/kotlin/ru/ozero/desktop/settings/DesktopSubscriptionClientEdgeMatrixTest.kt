@@ -85,6 +85,31 @@ class DesktopSubscriptionClientEdgeMatrixTest {
         assertEquals(null, updated.lastRefreshErrorCode)
     }
 
+    @Test
+    fun `cyclic download failures terminate and retain the most specific safe category`() {
+        val outer = java.io.IOException("private url")
+        val nested = java.net.SocketTimeoutException("private endpoint")
+        outer.initCause(nested)
+        nested.initCause(outer)
+        val client = DesktopSubscriptionClient(secureClient = fakeClient { throw outer })
+        val failure = assertThrows(DesktopSubscriptionRefreshException::class.java) { client.refresh(group()) }
+        assertEquals("timeout", failure.errorCode)
+        assertEquals("Subscription refresh timed out.", failure.message)
+    }
+
+    @Test
+    fun `profile names remove embedded control characters and use the endpoint for empty labels`() {
+        val prefix = "vless://00000000-0000-4000-8000-000000000000@node.example:443?encryption=none&security=tls#"
+        for ((fragment, expected) in listOf("Node%01%7FA" to "NodeA", "%7F" to "node.example:443")) {
+            val client = DesktopSubscriptionClient(
+                secureClient = fakeClient { request ->
+                    response(request, (prefix + fragment).toResponseBody())
+                },
+            )
+            assertEquals(expected, client.refresh(group()).profiles.single().name)
+        }
+    }
+
     private fun fakeClient(block: (Request) -> Response): OkHttpClient = OkHttpClient.Builder()
         .addInterceptor(Interceptor { chain -> block(chain.request()) })
         .build()
