@@ -582,7 +582,7 @@ class SingboxEngineSettingsViewModelCoverageTest {
         assertNull(harness.prefsFlow.value[SingboxProbeService.SELECTED_PROFILE_KEY])
         assertNull(harness.prefsFlow.value[SingboxProbeService.BEAN_KEY])
         assertEquals(listOf(retained.id), harness.chainDao.lastReplace())
-        assertEquals(listOf(2L), harness.viewModel.state.value.chainProfileIds)
+        assertEquals(listOf(retained.id), harness.viewModel.state.value.chainProfileIds)
     }
 
     @Test
