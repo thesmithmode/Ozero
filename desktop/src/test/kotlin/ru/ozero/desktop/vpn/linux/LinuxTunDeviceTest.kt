@@ -95,6 +95,37 @@ class LinuxTunDeviceTest {
     }
 
     @Test
+    fun `empty native reads never copy a staged packet into a slice`() {
+        for (result in listOf(-1, 0)) {
+            val calls = FakeLinuxTunCalls(readResult = result)
+            LinuxTunDevice("ozero-test", 4, calls).use { device ->
+                val destination = ByteArray(5) { 42 }
+                assertEquals(result, device.readPacket(destination, offset = 1, length = 3))
+                assertArrayEquals(ByteArray(5) { 42 }, destination)
+                assertEquals(listOf(3), calls.readLengths)
+            }
+        }
+    }
+
+    @Test
+    fun `overflowing buffer ranges fail validation before allocating or calling native code`() {
+        val calls = FakeLinuxTunCalls()
+        LinuxTunDevice("ozero-test", 4, calls).use { device ->
+            val packet = byteArrayOf(1, 2)
+            val read = assertThrows(IllegalArgumentException::class.java) {
+                device.readPacket(packet, offset = Int.MAX_VALUE, length = 1)
+            }
+            val write = assertThrows(IllegalArgumentException::class.java) {
+                device.writePacket(packet, offset = Int.MAX_VALUE, length = 1)
+            }
+            assertEquals("Packet buffer range is invalid", read.message)
+            assertEquals(read.message, write.message)
+            assertTrue(calls.readBuffers.isEmpty())
+            assertTrue(calls.writeBuffers.isEmpty())
+        }
+    }
+
+    @Test
     fun `buffer reads copy only the packet into the requested destination range`() {
         val calls = FakeLinuxTunCalls(readResult = 3, readAction = { bytes ->
             bytes[0] = 9

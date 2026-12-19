@@ -11,6 +11,26 @@ import org.junit.jupiter.api.Test
 
 class LinuxTunNativeCallsTest {
     @Test
+    fun `native attach bounds an unterminated interface name to its fixed width field`() {
+        val library = TestNativeLibrary { name, arguments ->
+            assertEquals("ioctl", name)
+            val memory = arguments[2] as TestMemory
+            val response = "0123456789abcdefextra".toByteArray()
+            memory.write(0L, response, 0, response.size)
+            0
+        }
+        val attached = invoke(
+            nativeCalls(library),
+            "attach",
+            Int::class.javaPrimitiveType,
+            ByteArray::class.java,
+            9,
+            ByteArray(40),
+        )
+        assertEquals("0123456789abcdef", attached)
+    }
+
+    @Test
     fun `native adapter forwards open attach read write and close calls`() {
         val library = TestNativeLibrary { name, arguments ->
             when (name) {

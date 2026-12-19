@@ -44,7 +44,7 @@ class LinuxTunDevice internal constructor(
 
     fun readPacket(destination: ByteArray, offset: Int = 0, length: Int = destination.size - offset): Int =
         lifecycleLock.read {
-            require(offset >= 0 && length > 0 && offset + length <= destination.size) {
+            require(offset >= 0 && length > 0 && offset <= destination.size - length) {
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
@@ -54,7 +54,9 @@ class LinuxTunDevice internal constructor(
                 if (bytesRead > length) {
                     throw IOException("TUN read returned an invalid packet length")
                 }
-                if (packet !== destination) System.arraycopy(packet, 0, destination, offset, bytesRead)
+                if (packet !== destination && bytesRead > 0) {
+                    System.arraycopy(packet, 0, destination, offset, bytesRead)
+                }
                 bytesRead
             } catch (failure: NativeCallFailure) {
                 if (failure.errorCode == EAGAIN) 0 else throw ioFailure("read TUN packet", failure)
@@ -63,7 +65,7 @@ class LinuxTunDevice internal constructor(
 
     fun writePacket(source: ByteArray, offset: Int = 0, length: Int = source.size - offset): Int =
         lifecycleLock.read {
-            require(offset >= 0 && length > 0 && offset + length <= source.size) {
+            require(offset >= 0 && length > 0 && offset <= source.size - length) {
                 "Packet buffer range is invalid"
             }
             val fd = requireOpenDescriptor()
