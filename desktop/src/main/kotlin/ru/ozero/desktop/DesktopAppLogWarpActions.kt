@@ -310,21 +310,33 @@ internal suspend fun DesktopAppState.registerAndSaveWarpProfile(
 ): DesktopWarpProfileSlot =
     warpFirstConnect.register(::persistRegisteredWarpProfile, onProgress)
 
+internal fun DesktopAppState.beginWarpRegistration() {
+    warpRegistrationInProgress = true
+    warpRegistrationProgress = null
+    warpRegistrationCurrent = 0
+    warpRegistrationTotal = 0
+    warpProfileError = null
+}
+
+internal fun DesktopAppState.updateWarpRegistration(progress: String) {
+    warpRegistrationProgress = progress
+    warpRegistrationCurrent = progress.substringBefore('/').toIntOrNull() ?: 0
+    warpRegistrationTotal = progress.substringAfter('/', "").substringBefore('/').toIntOrNull() ?: 0
+}
+
+internal fun DesktopAppState.finishWarpRegistration() {
+    warpRegistrationInProgress = false
+    warpRegistrationProgress = null
+    warpRegistrationJob = null
+    warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+}
+
 internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
     if (!warpRegistrationInProgress && warpCooldownRemainingMs == 0L) {
-        warpRegistrationInProgress = true
-        warpRegistrationProgress = null
-        warpRegistrationCurrent = 0
-        warpRegistrationTotal = 0
-        warpProfileError = null
-        warpRegistrationJob = coroutineScope.launch {
+        beginWarpRegistration()
+        val registration = coroutineScope.launch {
             try {
-                registerAndSaveWarpProfile { progress ->
-                    warpRegistrationProgress = progress
-                    val parts = progress.split('/')
-                    warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
-                    warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                }
+                registerAndSaveWarpProfile(::updateWarpRegistration)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
@@ -332,11 +344,13 @@ internal val DesktopAppState.generateWarpProfile: () -> Unit get() = {
                 DesktopApplicationExceptionLogging.recordCaught("Desktop", "Generate WARP profile", failure)
                 warpProfileError = failure.message?.takeIf { it.startsWith("Достигнут лимит") }
                     ?: "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
-            } finally {
-                warpRegistrationInProgress = false
-                warpRegistrationProgress = null
-                warpRegistrationJob = null
-                warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+            }
+        }
+        warpRegistrationJob = registration
+        // Cancellation can happen while launch is still queued, before its body has run.
+        registration.invokeOnCompletion {
+            SwingUtilities.invokeLater {
+                if (warpRegistrationJob === registration) finishWarpRegistration()
             }
         }
     }
