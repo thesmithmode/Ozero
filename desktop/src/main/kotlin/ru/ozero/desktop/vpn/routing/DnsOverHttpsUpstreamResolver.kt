@@ -368,7 +368,7 @@ internal object DnsMessage {
                     )
                 }
             }
-            require(labels.sumOf(String::length) + labels.size <= MAX_HOSTNAME_BYTES) {
+            require(labels.sumOf(String::length) + labels.size - 1 <= MAX_HOSTNAME_BYTES) {
                 "Secure upstream DNS response name is too long"
             }
             return ParsedName(labels.joinToString("."), nextOffset ?: offset)
