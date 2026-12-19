@@ -17,7 +17,12 @@ internal interface LinuxWarpSessionStarting {
     ): LinuxWarpSessionProvider.LinuxWarpSession
 }
 
-internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
+internal class LinuxWarpSessionProvider(
+    private val startLease: (String, JSONObject, Long, (String) -> Unit) -> LinuxHelperSessionLease,
+    private val stopLease: (String, Long) -> Unit,
+) : LinuxWarpSessionStarting {
+    constructor() : this(LinuxHelperSessionBroker::start, LinuxHelperSessionBroker::stop)
+
     private val pendingCleanupLock = Any()
     private val pendingCleanupLeaseIds = linkedSetOf<String>()
 
@@ -46,11 +51,11 @@ internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
         try {
-            lease = LinuxHelperSessionBroker.start(
+            lease = startLease(
                 leaseId,
                 serializeRequest(configIni, routePlan, dnsServers),
                 START_TIMEOUT_SECONDS * 1_000,
-                onCleanupFailed = ::retainPendingCleanup,
+                ::retainPendingCleanup,
             )
             if (lease.ready.ready != READY_LINE) {
                 throw IOException("Linux WARP helper returned invalid readiness metadata.")
@@ -96,15 +101,11 @@ internal class LinuxWarpSessionProvider : LinuxWarpSessionStarting {
         synchronized(pendingCleanupLock) { pendingCleanupLeaseIds += leaseId }
     }
 
-    private fun stopLease(leaseId: String) {
-        LinuxHelperSessionBroker.stop(leaseId, CANCEL_TIMEOUT_MILLIS)
-    }
-
     private fun retryPendingCleanup(leaseIds: List<String>) {
         var firstFailure: Exception? = null
         leaseIds.forEach { leaseId ->
             try {
-                stopLease(leaseId)
+                stopLease(leaseId, CANCEL_TIMEOUT_MILLIS)
                 synchronized(pendingCleanupLock) { pendingCleanupLeaseIds.remove(leaseId) }
             } catch (failure: Exception) {
                 if (failure.cause is InterruptedException) Thread.currentThread().interrupt()

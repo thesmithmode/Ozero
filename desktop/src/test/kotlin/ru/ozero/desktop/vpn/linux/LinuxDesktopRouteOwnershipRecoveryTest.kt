@@ -30,6 +30,70 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class LinuxDesktopRouteOwnershipRecoveryTest {
     @Test
+    fun `cancellation cannot conceal a failed route or engine rollback after activation`() {
+        for (retainRoute in listOf(true, false)) {
+            val session = Session()
+            val startup = IllegalStateException("activation failed")
+            val engineError = IllegalStateException("engine still busy")
+            session.runtime.use { runtime ->
+                session.afterControllerConnect = {
+                    session.failRouteCleanup = retainRoute
+                    if (!retainRoute) session.engineFailure = engineError
+                    assertTrue(runtime.cancelConnect())
+                    throw startup
+                }
+                val failure = assertThrows(IllegalStateException::class.java) { runtime.connect("fptn", "{}") }
+                assertSame(startup, failure)
+                assertFalse(Thread.currentThread().isInterrupted)
+                assertEquals(State.FAILED, runtime.state)
+                assertSame(startup, runtime.failure)
+                assertFalse(runtime.startupCleanupComplete)
+                assertEquals("fptn", runtime.selectedEngineId)
+                assertEquals(1, session.tunnelStops)
+                if (retainRoute) {
+                    assertEquals(0, session.engineStops)
+                } else {
+                    assertSame(engineError, startup.suppressed.single())
+                    assertEquals(1, session.engineStops)
+                }
+                session.failRouteCleanup = false
+                session.engineFailure = null
+                assertEquals(State.STOPPED, runtime.stop())
+                assertEquals(if (retainRoute) 1 else 2, session.engineStops)
+                assertEquals(1, session.tunnelStops)
+                assertTrue(runtime.startupCleanupComplete)
+                assertNull(runtime.selectedEngineId)
+                assertNull(runtime.failure)
+            }
+        }
+    }
+
+    @Test
+    fun `cancelling the engine factory preserves unrelated startup errors and permits retry`() {
+        assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
+        val failure = IllegalArgumentException("invalid profile")
+        var attempts = 0
+        lateinit var runtime: LinuxDesktopVpnRuntime
+        runtime = LinuxDesktopVpnRuntime(engineFactory = {
+            attempts++
+            assertTrue(runtime.cancelConnect())
+            if (attempts == 1) throw failure
+            throw InterruptedException()
+        })
+        runtime.use {
+            assertSame(failure, assertThrows(IllegalArgumentException::class.java) { runtime.connect("fptn", "{}") })
+            assertFalse(Thread.currentThread().isInterrupted)
+            assertSame(failure, runtime.failure)
+            assertEquals(State.FAILED, runtime.state)
+            assertTrue(runtime.startupCleanupComplete)
+            assertEquals(State.STOPPED, runtime.connect("fptn", "{}"))
+            assertNull(runtime.failure)
+            assertFalse(Thread.currentThread().isInterrupted)
+            assertEquals(2, attempts)
+        }
+    }
+
+    @Test
     fun `a failed route removal blocks replacement until releases complete in ownership order`() {
         val session = Session()
         session.runtime.use { runtime ->

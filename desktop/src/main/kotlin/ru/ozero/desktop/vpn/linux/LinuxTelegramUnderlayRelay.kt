@@ -25,7 +25,14 @@ private fun InputStream.readExact(size: Int): ByteArray {
     return result
 }
 
-class LinuxTelegramUnderlayRelay {
+class LinuxTelegramUnderlayRelay internal constructor(
+    private val ownerUid: () -> Long,
+    private val startLease: (String, JSONObject, Long) -> LinuxHelperSessionLease,
+) {
+    constructor() : this({ currentLinuxUid() }, { leaseId, request, timeout ->
+        LinuxHelperSessionBroker.start(leaseId, request, timeout)
+    })
+
     fun cancelPendingStart(): Boolean = runCatching {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(
             setOf("tgwss-underlay", "tgwss-warp-egress"), CANCEL_TIMEOUT_MILLIS,
@@ -50,13 +57,13 @@ class LinuxTelegramUnderlayRelay {
         var lease: LinuxHelperSessionLease? = null
         try {
             val request = buildStartRequest(
-                ownerUid = currentLinuxUid(),
+                ownerUid = ownerUid(),
                 mode = mode,
                 socketMark = socketMark,
                 parentLeaseId = parentLeaseId,
                 interfaceName = interfaceName,
             )
-            lease = LinuxHelperSessionBroker.start(leaseId, request, READY_TIMEOUT_SECONDS * 1_000)
+            lease = startLease(leaseId, request, READY_TIMEOUT_SECONDS * 1_000)
             if (lease.ready.ready != READY_LINE) {
                 throw IOException("Linux TGWSS helper returned an invalid readiness status")
             }
