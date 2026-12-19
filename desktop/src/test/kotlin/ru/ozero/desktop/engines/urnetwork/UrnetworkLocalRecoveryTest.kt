@@ -69,6 +69,7 @@ class UrnetworkLocalRecoveryTest {
             assertEquals(2L, space)
             assertEquals("client-jwt", clientJwt)
             assertEquals("instance-1", instanceId)
+            if (reject == "silent-device") return 0
             if (reject == "device") {
                 error.value = deviceError
                 return 0
@@ -132,6 +133,54 @@ class UrnetworkLocalRecoveryTest {
     }
 
     private fun start() = UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", true)
+
+    @Test
+    fun `terms denial precedes all SDK access`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopSdkSession.start(tunnel, route, storage, "1.0", false)
+        }
+        assertTrue(auth.released.isEmpty())
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `device and controller startup errors retain suppressed tunnel cleanup failures`() = withSdk {
+        tunnelBusy = true
+        for (stage in listOf("silent-device", "connect")) {
+            reject = stage
+            events.clear()
+            val failure = assertThrows(Exception::class.java) { start() }
+            if (stage == "silent-device") {
+                assertEquals("URnetwork device could not be created", failure.message)
+                assertEquals("busy tunnel", failure.suppressed.single().message)
+            } else {
+                assertTrue(failure is InterruptedException)
+                assertEquals("busy tunnel", failure.suppressed.single().cause?.message)
+            }
+            assertEquals(listOf("tunnel"), events)
+        }
+    }
+
+    @Test
+    fun `connection exposes prepared connected failed and stopped egress states`() = withHost { host ->
+        val connection = UrnetworkDesktopConnection(host)
+        val target = connection.prepareEgressTarget(true)
+        try {
+            assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
+            target.start(target.metadata.bypassRoutes)
+            assertEquals(UrnetworkDesktopConnection.State.CONNECTED, connection.snapshot().state)
+            assertTrue(connection.markVerified())
+            assertEquals(UrnetworkDesktopConnection.State.VERIFIED, connection.snapshot().state)
+            connected = { 0 }
+            assertTrue(target.exitSignal().get(3, TimeUnit.SECONDS) is IOException)
+            assertEquals(UrnetworkDesktopConnection.State.FAILED, connection.snapshot().state)
+        } finally {
+            connection.disconnect()
+        }
+        assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+        assertFalse(connection.snapshot().cleanupPending)
+        assertEquals(listOf("tunnel"), events)
+    }
 
     @Test
     fun `native batches cross the bridge in both directions and malformed data ends the session`() = withSdk {

@@ -28,6 +28,52 @@ class UrnetworkAuthRecoveryMatrixTest {
     @TempDir
     lateinit var storage: Path
 
+    @Test
+    fun `invalid stored identity lengths stop before any credential request`() {
+        val key = storage.resolve("device-keypair.bin")
+        for (length in listOf(-1, 0, 4097, 2)) {
+            val invalid = ByteBuffer.allocate(6).putInt(length).putShort(0).array()
+            Files.write(key, invalid)
+            val native = FakeNative(loginResult = LOGIN)
+            val failure = assertThrows(IllegalArgumentException::class.java) { start(native.api) }
+            assertEquals("Stored URnetwork identity is invalid", failure.message)
+            assertTrue(native.challenges.isEmpty())
+            assertTrue(Files.readAllBytes(key).contentEquals(invalid))
+            assertReleased(native)
+        }
+    }
+
+    @Test
+    fun `blank and rejected wallet replies fall back without retaining partial credentials`() {
+        for (reply in listOf("", "   ", """{"error":{"message":"denied"}}""", """{"network":{}}""")) {
+            val native = FakeNative(loginResult = reply)
+            val result = start(native.api)
+            assertEquals("client-jwt", result.config.clientJwtForRuntime())
+            assertEquals(listOf("guest-jwt"), native.byJwts)
+            assertTrue(native.createArgs.single().getBoolean("guest_mode"))
+        }
+    }
+
+    @Test
+    fun `blank device identifier is released and rejected before publishing the session`() {
+        val native = FakeNative(loginResult = LOGIN)
+        com.sun.jna.Memory(4).use { id ->
+            id.setString(0, " ")
+            var freed = false
+            val api = object : UrnetworkNativeApi by native.api {
+                override fun urnet_new_id(): Pointer = id
+
+                override fun urnet_free_string(value: Pointer?) {
+                    if (value == id) freed = true
+                }
+            }
+            val failure = assertThrows(IllegalStateException::class.java) { start(api) }
+            assertEquals("URnetwork could not allocate a device instance ID", failure.message)
+            assertTrue(freed)
+            assertReleased(native)
+        }
+    }
+
     private fun start(api: UrnetworkNativeApi, version: String = "1.0") =
         UrnetworkDesktopAuthBootstrapper(api, storage, version) { "new-device" }.bootstrap(true)
 
