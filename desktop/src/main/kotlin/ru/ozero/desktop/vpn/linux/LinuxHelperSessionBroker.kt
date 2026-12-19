@@ -90,12 +90,18 @@ internal fun linuxHelperFailureDetails(failure: Throwable?): LinuxHelperFailureD
     return null
 }
 
-internal enum class LinuxHelperDependency(val response: String, val installHint: String) {
+internal enum class LinuxHelperDependency(
+    private val packageName: String,
+    val response: String,
+    val installHint: String,
+) {
     NETWORK_MANAGER(
+        "network-manager",
         "nmcli is unavailable",
         "Для передачи управления VPN нужен NetworkManager. Установите пакет: sudo apt install network-manager.",
     ),
     DNS_RESOLVER(
+        "systemd-resolved",
         "resolvectl is unavailable",
         "Для безопасной маршрутизации DNS VPN нужен systemd-resolved и /usr/bin/resolvectl. " +
             "В Debian/Ubuntu установите пакет sudo apt install systemd-resolved, затем включите службу " +
@@ -104,11 +110,13 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             "(dnsmasq или собственный resolv.conf), Ozero направит DNS в туннель правилом nftables.",
     ),
     NFTABLES(
+        "nftables",
         "nft is unavailable",
         "Без systemd-resolved Ozero направляет DNS в туннель правилом nftables и не меняет /etc/resolv.conf. " +
             "Установите пакет: sudo apt install nftables, затем повторите подключение.",
     ),
     IPROUTE2(
+        "iproute2",
         "iproute2 is unavailable",
         "Для настройки сетевых маршрутов нужна утилита ip из пакета iproute2. Установите пакет: sudo apt install iproute2.",
     );
@@ -120,13 +128,8 @@ internal enum class LinuxHelperDependency(val response: String, val installHint:
             if (code != "DEPENDENCY_MISSING" || params.keys().asSequence().toSet() != setOf("dependency")) {
                 return null
             }
-            return when (params.optString("dependency")) {
-                "network-manager" -> NETWORK_MANAGER
-                "systemd-resolved" -> DNS_RESOLVER
-                "nftables" -> NFTABLES
-                "iproute2" -> IPROUTE2
-                else -> null
-            }
+            val dependency = params.opt("dependency")
+            return entries.firstOrNull { it.packageName == dependency }
         }
     }
 }
@@ -414,17 +417,17 @@ private fun parseLinuxHelperEngineLogFrame(line: String): LinuxHelperEngineLog? 
     }
     val frame = JSONObject(line)
     if (frame.keys().asSequence().toSet() != ENGINE_LOG_FIELDS ||
-        frame.optString("event") != "engine_log" ||
-        frame.optInt("version") != 1
+        frame.opt("event") != "engine_log" ||
+        frame.opt("version") != 1
     ) {
         return null
     }
-    val level = when (frame.optString("level")) {
+    val level = when (frame.opt("level")) {
         "WARN" -> DesktopLogStore.Level.WARN
         "ERROR" -> DesktopLogStore.Level.ERROR
         else -> return null
     }
-    val component = frame.optString("component")
+    val component = frame.opt("component") as? String ?: return null
     if (!ENGINE_LOG_COMPONENT.matches(component)) return null
     val rawMessage = frame.opt("message") as? String ?: return null
     if (rawMessage.length !in 1..MAX_DIAGNOSTIC_MESSAGE_LENGTH) return null
@@ -449,7 +452,7 @@ internal fun drainLinuxHelperDiagnostics(
                 continue
             }
             val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
-            recordFailure("Linux helper reported a failed operation", remoteFailure)
+            runCatching { recordFailure("Linux helper reported a failed operation", remoteFailure) }
         }
     } catch (readFailure: IOException) {
         runCatching {
@@ -512,12 +515,11 @@ private fun hasSafeErrorParams(code: String, params: JSONObject): Boolean = when
                     "handoverManager" !in keys ||
                         manager in setOf("network-manager", "systemd-openvpn", "systemd-wg-quick")
                     ) &&
-                keys.all { it in setOf("interface", "owner", "handoverManager") }
+                keys.all { it in setOf("interface", "owner", "handoverManager") && params.opt(it) is String }
         }
     "PORT_IN_USE" -> params.keys().asSequence().toSet() == setOf("engine") &&
         params.optString("engine") == "byedpi"
-    "DEPENDENCY_MISSING" -> params.keys().asSequence().toSet() == setOf("dependency") &&
-        params.optString("dependency") in setOf("network-manager", "systemd-resolved", "nftables", "iproute2")
+    "DEPENDENCY_MISSING" -> LinuxHelperDependency.fromCode(code, params) != null
     "TOOL_UNSUPPORTED" -> params.keys().asSequence().toSet() == setOf("tool") &&
         params.optString("tool") == "iproute2"
     "ENGINE_START_FAILED" -> params.keys().asSequence().toSet() == setOf("engine") &&
@@ -1184,16 +1186,9 @@ internal class LinuxHelperSessionBrokerClient(
                     dependency?.installHint ?: linuxHelperFailureText(code, params),
                     missingDependency = dependency,
                     errorCode = code,
-                    conflictInterface = params.optString("interface").takeIf {
-                        "interface" in
-                            params.keys().asSequence().toSet()
-                    },
-                    conflictOwner = params.optString("owner").takeIf {
-                        "owner" in params.keys().asSequence().toSet()
-                    },
-                    handoverManager = params.optString("handoverManager").takeIf {
-                        "handoverManager" in params.keys().asSequence().toSet()
-                    },
+                    conflictInterface = params.opt("interface") as? String,
+                    conflictOwner = params.opt("owner") as? String,
+                    handoverManager = params.opt("handoverManager") as? String,
                 ),
             )
             return

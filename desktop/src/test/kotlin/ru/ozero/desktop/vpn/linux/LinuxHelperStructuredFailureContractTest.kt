@@ -101,6 +101,10 @@ class LinuxHelperStructuredFailureContractTest {
     fun `wrong shape and unsupported values invalidate the broker without sending a cleanup frame`() {
         val invalid = listOf(
             "ROUTE_CONFLICT" to JSONObject().put("owner", "vpn"),
+            "ROUTE_CONFLICT" to JSONObject().put("interface", 7),
+            "ROUTE_CONFLICT" to JSONObject().put("interface", false),
+            "ROUTE_CONFLICT" to JSONObject().put("interface", "tun0").put("owner", 1234),
+            "ROUTE_CONFLICT" to JSONObject().put("interface", "tun0").put("owner", true),
             "ROUTE_CONFLICT" to JSONObject().put("interface", "i".repeat(16)),
             "ROUTE_CONFLICT" to JSONObject().put("interface", "tun0").put("owner", "o".repeat(129)),
             "ROUTE_CONFLICT" to JSONObject().put("interface", "tun0").put("handoverManager", "unsupported"),

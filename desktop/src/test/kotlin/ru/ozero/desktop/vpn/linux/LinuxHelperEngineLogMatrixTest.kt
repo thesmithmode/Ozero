@@ -70,6 +70,21 @@ class LinuxHelperEngineLogMatrixTest {
     }
 
     @Test
+    fun `log frames require integer version and text component before accepting later logs`() {
+        val frames = listOf(
+            frame("WARN", "HEV", "string version").put("version", "1"),
+            frame("WARN", "HEV", "fractional version").put("version", 1.5),
+            frame("WARN", "HEV", "overflow version").put("version", 4_294_967_297L),
+            frame("ERROR", "HEV", "boolean component").put("component", true),
+            frame("ERROR", "HEV", "numeric component").put("component", 1),
+            frame("WARN", "HEV", "recovered"),
+        )
+        val logs = mutableListOf<String>()
+        drain(frames, onLog = { _, component, message -> logs += "$component $message" })
+        assertEquals(listOf("HEV recovered"), logs)
+    }
+
+    @Test
     fun `bounded Unicode messages are accepted and sensitive content is sanitized`() {
         val accepted = mutableListOf<String>()
         val valid = frame(
