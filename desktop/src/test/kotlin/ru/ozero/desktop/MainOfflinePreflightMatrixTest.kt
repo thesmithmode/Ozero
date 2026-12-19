@@ -20,7 +20,6 @@ import ru.ozero.desktop.engines.urnetwork.ManagedUrnetworkTunnel
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -84,7 +83,6 @@ internal class MainOfflinePreflightMatrixTest : MainOrchestrationFixture() {
         val (selected, wrapper) = group.profiles
         DesktopSubscriptionStore().save(listOf(group))
         val preferences = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "SINGBOX",
             lastEngineId = "singbox",
             selectedServerId = "sb-${selected.id}",

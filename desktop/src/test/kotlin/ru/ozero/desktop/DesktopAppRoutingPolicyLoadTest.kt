@@ -15,7 +15,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -44,7 +43,7 @@ class DesktopAppRoutingPolicyLoadTest {
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
     fun `corrupt routing policy is explained without rewriting it`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val policyFile = home.resolve(".config/ozero/desktop/routing-policy.json")
         Files.createDirectories(policyFile.parent)
         val originalBytes = "{invalid routing policy".toByteArray()

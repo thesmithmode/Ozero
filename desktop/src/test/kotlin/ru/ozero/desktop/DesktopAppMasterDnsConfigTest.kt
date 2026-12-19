@@ -24,7 +24,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -54,7 +53,7 @@ class DesktopAppMasterDnsConfigTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `MasterDNS config rejects invalid resolver and persists a valid retry`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val configStore = DesktopMasterDnsConfigStore()
         val initial = DesktopMasterDnsConfig("server = true", listOf("1.1.1.1"))
         configStore.save(initial)

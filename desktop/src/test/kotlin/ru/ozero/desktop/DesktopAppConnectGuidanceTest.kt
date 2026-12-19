@@ -24,7 +24,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -55,7 +54,6 @@ class DesktopAppConnectGuidanceTest {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 autoConnect = true,
                 engineAutoPriority = listOf("OPERA"),
             ),
@@ -85,7 +83,6 @@ class DesktopAppConnectGuidanceTest {
     fun `manual connection attempt explains missing engine setup without starting a session`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = "OPERA",
             ),
         )

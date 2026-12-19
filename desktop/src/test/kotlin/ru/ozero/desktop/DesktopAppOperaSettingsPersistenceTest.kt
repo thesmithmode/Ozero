@@ -23,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DESKTOP_OPERA_SCROLL_CONTAINER_TAG
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -55,7 +54,6 @@ class DesktopAppOperaSettingsPersistenceTest {
     fun `Opera settings retain a failed draft then save and reload region selection and endpoint`() {
         val preferencesStore = DesktopPreferencesStore()
         val initial = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             operaServerAddress = "old.example,192.0.2.7:443",
         )
         preferencesStore.save(initial)

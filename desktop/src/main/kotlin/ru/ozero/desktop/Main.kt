@@ -493,7 +493,7 @@ private fun DesktopAppState.DesktopSession() {
         recordDesktopEvent(
             DesktopLogStore.Level.INFO,
             "Ozero",
-            "Desktop запущен: ${System.getProperty("os.name")}, режим ${appMode.name}",
+            "Desktop запущен: ${System.getProperty("os.name")}",
         )
     }
 

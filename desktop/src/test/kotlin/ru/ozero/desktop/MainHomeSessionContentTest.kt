@@ -17,7 +17,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -147,9 +146,8 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     @Test
     fun `manual switching requires a different available engine and a successful preference write`() {
         content(configure = {
-            appMode = DesktopAppMode.EXPERT
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
-            userPreferences = userPreferences.copy(manualEngineId = "WARP", appMode = appMode)
+            userPreferences = userPreferences.copy(manualEngineId = "WARP")
             preferencesStore.save(userPreferences)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = State.VERIFIED)
         }) { state ->

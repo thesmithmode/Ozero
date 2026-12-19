@@ -11,7 +11,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueTransport
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
@@ -54,7 +53,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val dns = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1"))
         val filter = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("test.example"))
         val preferences = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "SINGBOX",
             lastEngineId = "singbox",
             selectedServerId = "sb-${group.profiles.first().id}",
@@ -104,7 +102,7 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
     fun `failure in the final store rolls earlier writes back and a retry installs the entire archive`() {
         val originalSlot = localWarpSlot("Original")
         val originalGroup = cachedSource("Before")
-        val preferences = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "FPTN")
+        val preferences = DesktopUserPreferences(manualEngineId = "FPTN")
         val dns = DesktopMasterDnsConfig("[old]", listOf("192.0.2.8"))
         DesktopPreferencesStore().save(preferences)
         DesktopWarpProfileStore().save(listOf(originalSlot))

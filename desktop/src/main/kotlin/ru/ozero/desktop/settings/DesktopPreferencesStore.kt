@@ -37,14 +37,6 @@ private fun isFptnServerId(value: String): Boolean = FPTN_SERVER_ID.matches(valu
 private fun isLanguageTag(value: String): Boolean =
     value.length <= MAX_LANGUAGE_TAG_LENGTH && LANGUAGE_TAG.matches(value)
 
-enum class DesktopAppMode(
-    val title: String,
-    val hint: String,
-) {
-    SIMPLE("Простой", "Одна кнопка и страна. Ozero выберет протокол сам."),
-    EXPERT("Экспертный", "Ручной выбор движка, статистика трафика, расширенные настройки."),
-}
-
 /**
  * The complete allowlist of non-secret preferences persisted by the desktop client.
  * Persisted values are bounded nonsecret preferences; this type does not accept profiles or JSON.
@@ -70,7 +62,6 @@ data class DesktopUserPreferences(
     val singboxSortByName: Boolean = false,
     val urNetworkTermsAccepted: Boolean = false,
     val colorMode: DesktopColorMode = DesktopColorMode.DARK,
-    val appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
 ) {
     init {
         require(DnsPresets.ALL.any { it.id == dnsPresetId }) { "dnsPresetId must match a supported DNS preset" }
@@ -142,33 +133,20 @@ class DesktopPreferencesStore(
         return preferencesFrom(readSettingsProperties())
     }
 
-    /**
-     * Moves the old java.util.prefs app mode into the allowlisted settings file once.
-     * Existing settings-file values always win over the legacy value.
-     */
     @Throws(IOException::class)
-    fun loadMigratingLegacyAppMode(): DesktopUserPreferences {
+    fun loadMigratingLegacySetup(): DesktopUserPreferences {
         val properties = readSettingsProperties()
         val preferences = preferencesFrom(properties)
         if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
-        if (properties?.containsKey(KEY_APP_MODE) == true) {
-            clearLegacyAppMode()
-            return preferences
+        val legacyExists = hasLegacySetupMarker()
+        if (properties?.containsKey(KEY_APP_MODE) == true || (properties == null && legacyExists)) {
+            save(preferences, onboardingPending = properties?.getProperty(KEY_ONBOARDING_PENDING) == "true")
         }
-
-        val legacyMode = runCatching {
-            Preferences.userRoot()
-                .node(LEGACY_PREFERENCES_NODE)
-                .get(LEGACY_APP_MODE_KEY, null)
-                ?.let { DesktopAppMode.valueOf(it) }
-        }.getOrNull()
-        val migrated = preferences.copy(appMode = legacyMode ?: DesktopAppMode.SIMPLE)
-        save(migrated)
-        clearLegacyAppMode()
-        return migrated
+        if (legacyExists) clearLegacySetupMarker()
+        return preferences
     }
 
-    private fun clearLegacyAppMode() {
+    private fun clearLegacySetupMarker() {
         runCatching {
             Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).apply {
                 remove(LEGACY_APP_MODE_KEY)
@@ -256,9 +234,6 @@ class DesktopPreferencesStore(
             colorMode = properties.getProperty(KEY_COLOR_MODE)
                 ?.let { runCatching { DesktopColorMode.valueOf(it) }.getOrNull() }
                 ?: DesktopColorMode.DARK,
-            appMode = properties.getProperty(KEY_APP_MODE)
-                ?.let { runCatching { DesktopAppMode.valueOf(it) }.getOrNull() }
-                ?: DesktopAppMode.SIMPLE,
         )
     }
 
@@ -295,7 +270,6 @@ class DesktopPreferencesStore(
             setProperty(KEY_SINGBOX_SORT_BY_NAME, preferences.singboxSortByName.toString())
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
-            setProperty(KEY_APP_MODE, preferences.appMode.name)
             if (onboardingPending) setProperty(KEY_ONBOARDING_PENDING, "true")
         }
         val contents = ByteArrayOutputStream().also {
@@ -351,7 +325,6 @@ class DesktopPreferencesStore(
             }
             setProperty(KEY_URNETWORK_TERMS_ACCEPTED, preferences.urNetworkTermsAccepted.toString())
             setProperty(KEY_COLOR_MODE, preferences.colorMode.name)
-            setProperty(KEY_APP_MODE, preferences.appMode.name)
         }
         val contents = ByteArrayOutputStream().also {
             properties.store(it, "Ozero desktop preferences backup; non-secret values only")
@@ -428,10 +401,11 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences backup contains unsupported fields")
         }
         val backupVersion = properties.getProperty(KEY_BACKUP_SCHEMA_VERSION)
-        if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS ||
-            (backupVersion == BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE))
-        ) {
+        if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS) {
             throw IOException("Desktop preferences backup version is unsupported")
+        }
+        if (properties.containsKey(KEY_APP_MODE) && properties.getProperty(KEY_APP_MODE) !in setOf("SIMPLE", "EXPERT")) {
+            throw IOException("Desktop preferences backup has an invalid app mode")
         }
         val autoConnect = when (properties.getProperty(KEY_AUTO_CONNECT)) {
             "true" -> true
@@ -483,13 +457,6 @@ class DesktopPreferencesStore(
                 singboxChainProfileIds = chainIds,
                 urNetworkTermsAccepted = urNetworkTermsAccepted,
                 colorMode = colorMode,
-                appMode = properties.getProperty(KEY_APP_MODE)
-                    ?.let { runCatching { DesktopAppMode.valueOf(it) }.getOrNull() }
-                    ?: if (properties.containsKey(KEY_APP_MODE)) {
-                        throw IOException("Desktop preferences backup has an invalid app mode")
-                    } else {
-                        DesktopAppMode.SIMPLE
-                    },
             )
         } catch (invalid: IllegalArgumentException) {
             throw IOException("Desktop preferences backup contains invalid values", invalid)
@@ -499,7 +466,7 @@ class DesktopPreferencesStore(
     }
 
     companion object {
-        internal fun hasLegacyAppMode(): Boolean =
+        internal fun hasLegacySetupMarker(): Boolean =
             Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).get(LEGACY_APP_MODE_KEY, null) != null
 
         private const val KEY_ONBOARDING_PENDING = "onboardingPending"

@@ -54,15 +54,17 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
-    fun appModeDefaultsToSimpleAndPersistsInTheSettingsFile() {
-        val settingsFile = temporaryDirectory.resolve("app-mode.properties")
-        val store = DesktopPreferencesStore(settingsFile)
-
-        assertEquals(DesktopAppMode.SIMPLE, store.load().appMode)
-        store.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
-
-        assertEquals(DesktopAppMode.EXPERT, store.load().appMode)
-        assertEquals("EXPERT", readProperties(settingsFile).getProperty("appMode"))
+    fun legacyFileModesAreRemovedWithoutLosingPreferencesOrPendingOnboarding() {
+        for (mode in listOf("SIMPLE", "EXPERT", "UNKNOWN")) {
+            val file = temporaryDirectory.resolve("mode-$mode.properties")
+            Files.writeString(file, "appMode=$mode\nlanguageTag=en\nautoConnect=true\nurNetworkTermsAccepted=true\nonboardingPending=true\n")
+            val store = DesktopPreferencesStore(file)
+            val loaded = store.loadMigratingLegacySetup()
+            assertEquals(DesktopUserPreferences(languageTag = "en", autoConnect = true, urNetworkTermsAccepted = true), loaded)
+            assertFalse(readProperties(file).containsKey("appMode"))
+            assertTrue(store.onboardingPending())
+            assertEquals(loaded, store.load())
+        }
     }
 
     @Test
@@ -99,7 +101,7 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain", "fptnServerId",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
             ),
             properties.stringPropertyNames(),
         )
@@ -290,51 +292,36 @@ class DesktopPreferencesStoreTest {
         val settingsFile = temporaryDirectory.resolve("malformed-preferences.properties")
         val malformedContents = "languageTag=\\uZZZZ\n"
         Files.writeString(settingsFile, malformedContents)
-
-        val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
-
-        assertEquals(DesktopUserPreferences(), loaded)
+        assertEquals(DesktopUserPreferences(), DesktopPreferencesStore(settingsFile).loadMigratingLegacySetup())
         assertEquals(malformedContents, Files.readString(settingsFile))
     }
 
     @Test
-    fun migratesLegacyModeAndClearsLegacyKey() {
-        val settingsFile = temporaryDirectory.resolve("migrated-preferences.properties")
+    fun legacyJavaMarkersCompleteSetupAndAreCleared() {
         val legacy = Preferences.userRoot().node("ru/ozero/desktop")
         val previous = legacy.get("app_mode", null)
         try {
-            legacy.put("app_mode", DesktopAppMode.EXPERT.name)
-            assertTrue(DesktopPreferencesStore.hasLegacyAppMode())
-            val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
-
-            assertEquals(DesktopAppMode.EXPERT, loaded.appMode)
-            assertEquals(loaded, DesktopPreferencesStore(settingsFile).load())
-            assertEquals(null, legacy.get("app_mode", null))
-            assertFalse(DesktopPreferencesStore.hasLegacyAppMode())
+            for (mode in listOf("SIMPLE", "EXPERT", "UNKNOWN")) {
+                val file = temporaryDirectory.resolve("legacy-$mode.properties")
+                legacy.put("app_mode", mode)
+                assertTrue(DesktopPreferencesStore.hasLegacySetupMarker())
+                val store = DesktopPreferencesStore(file)
+                assertEquals(DesktopUserPreferences(), store.loadMigratingLegacySetup())
+                assertTrue(Files.exists(file))
+                assertFalse(store.onboardingPending())
+                assertFalse(readProperties(file).containsKey("appMode"))
+                assertFalse(DesktopPreferencesStore.hasLegacySetupMarker())
+            }
+            val file = temporaryDirectory.resolve("existing-mode.properties")
+            val store = DesktopPreferencesStore(file)
+            val expected = DesktopUserPreferences(languageTag = "en", ipv6Enabled = true)
+            store.save(expected, onboardingPending = true)
+            legacy.put("app_mode", "EXPERT")
+            assertEquals(expected, store.loadMigratingLegacySetup())
+            assertTrue(store.onboardingPending())
+            assertFalse(DesktopPreferencesStore.hasLegacySetupMarker())
         } finally {
             if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
-            // The migration assertions above exercise the in-process value. A failure to flush
-            // the platform's shared user preference store while cleaning up is environmental.
-            runCatching { legacy.flush() }
-        }
-    }
-
-    @Test
-    fun existingFileModeWinsOverLegacyValueAndClearsIt() {
-        val settingsFile = temporaryDirectory.resolve("existing-mode.properties")
-        val legacy = Preferences.userRoot().node("ru/ozero/desktop")
-        val previous = legacy.get("app_mode", null)
-        try {
-            DesktopPreferencesStore(settingsFile).save(DesktopUserPreferences(appMode = DesktopAppMode.SIMPLE))
-            legacy.put("app_mode", DesktopAppMode.EXPERT.name)
-
-            val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
-
-            assertEquals(DesktopAppMode.SIMPLE, loaded.appMode)
-            assertEquals(null, legacy.get("app_mode", null))
-        } finally {
-            if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
-            // Keep the test independent from CI's shared java.util.prefs backing-store health.
             runCatching { legacy.flush() }
         }
     }
@@ -411,7 +398,7 @@ class DesktopPreferencesStoreTest {
                 "desktopProxyChainEnabled",
                 "singboxChainProfileIds", "operaRegion", "operaSelection", "operaServerAddress",
                 "fptnSniDomain",
-                "singboxSortByName", "urNetworkTermsAccepted", "colorMode", "appMode",
+                "singboxSortByName", "urNetworkTermsAccepted", "colorMode",
             ),
             readProperties(settingsFile).stringPropertyNames(),
         )
@@ -459,7 +446,6 @@ class DesktopPreferencesStoreTest {
             manualEngineId = DesktopEngineOption.BYEDPI.name,
             urNetworkTermsAccepted = true,
             colorMode = DesktopColorMode.DARK,
-            appMode = DesktopAppMode.EXPERT,
         )
 
         store.exportBackup(backupFile, preferences)
@@ -468,7 +454,7 @@ class DesktopPreferencesStoreTest {
             setOf(
                 "schemaVersion", "languageTag", "lastTabId", "lastEngineId", "selectedServerId",
                 "autoConnect", "ipv6Enabled", "dnsPresetId", "singboxChainProfileIds", "urNetworkTermsAccepted",
-                "colorMode", "appMode",
+                "colorMode",
             ),
             readProperties(backupFile).stringPropertyNames(),
         )
@@ -490,7 +476,6 @@ class DesktopPreferencesStoreTest {
                 singboxChainProfileIds = listOf("profile-one", "profile-two"),
                 urNetworkTermsAccepted = true,
                 colorMode = DesktopColorMode.DARK,
-                appMode = DesktopAppMode.EXPERT,
             ),
             imported,
         )
@@ -602,7 +587,7 @@ class DesktopPreferencesStoreTest {
         store.save(DesktopUserPreferences(autoConnect = true), onboardingPending = true)
         val before = Files.readString(path)
         val cases = listOf(
-            "schemaVersion=2" to "version is unsupported",
+            "schemaVersion=2" to "invalid auto-connect value",
             "schemaVersion=1\nipv6Enabled=yes" to "invalid IPv6 value",
             "schemaVersion=1\nurNetworkTermsAccepted=1" to "invalid urNetwork terms value",
             "schemaVersion=1\ncolorMode=AUTO_INVALID" to "invalid color mode",

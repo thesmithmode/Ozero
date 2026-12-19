@@ -17,7 +17,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -58,7 +57,6 @@ class DesktopAppMissingEngineConfigurationMatrixTest {
             System.setProperty("user.home", isolatedHome.toString())
             DesktopPreferencesStore().save(
                 DesktopUserPreferences(
-                    appMode = DesktopAppMode.EXPERT,
                     manualEngineId = engineId,
                 ),
             )

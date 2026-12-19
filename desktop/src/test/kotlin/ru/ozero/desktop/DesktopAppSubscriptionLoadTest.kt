@@ -21,7 +21,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -50,7 +49,7 @@ class DesktopAppSubscriptionLoadTest {
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
     fun `malformed subscription store is reported in sing-box settings`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val subscriptionFile = DesktopSubscriptionStore.defaultDesktopSubscriptionFile()
         Files.createDirectories(subscriptionFile.parent)
         Files.writeString(subscriptionFile, "{malformed subscription data")
