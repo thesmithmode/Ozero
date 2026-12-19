@@ -355,16 +355,7 @@ internal class DesktopAppState(
                 stop = { runInterruptible(Dispatchers.IO) { byeDpiRuntime.stop() } },
             ),
             "URNETWORK" to DesktopEngineSwitch.Session(
-                readState = {
-                    when (urNetworkConnection.snapshot().state) {
-                        UrnetworkDesktopConnection.State.STOPPED -> DesktopVpnController.State.STOPPED
-                        UrnetworkDesktopConnection.State.STARTING -> DesktopVpnController.State.STARTING
-                        UrnetworkDesktopConnection.State.CONNECTED -> DesktopVpnController.State.ACTIVE_UNVERIFIED
-                        UrnetworkDesktopConnection.State.VERIFIED -> DesktopVpnController.State.VERIFIED
-                        UrnetworkDesktopConnection.State.STOPPING -> DesktopVpnController.State.STOPPING
-                        UrnetworkDesktopConnection.State.FAILED -> DesktopVpnController.State.FAILED
-                    }
-                },
+                readState = { urNetworkConnection.snapshot().state.toVpnControllerState() },
                 cancelStart = { urNetworkConnection.cancelConnect() },
                 stop = { runInterruptible(Dispatchers.IO) { urNetworkConnection.disconnect() } },
             ),
