@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reuse an exact FPTN runtime from a successful native job of a trusted desktop.yml PC push."""
 
+import hashlib
 import json
 import os
 from datetime import datetime
@@ -25,7 +26,7 @@ def verify(root, manifest):
 
 
 def api(path):
-    return json.loads(subprocess.check_output(["gh", "api", path], text=True, timeout=60))
+    return json.loads(subprocess.check_output(["gh", "api", path], timeout=30))
 
 
 def eligible_run(run, repository):
@@ -34,8 +35,10 @@ def eligible_run(run, repository):
         and run.get("head_repository", {}).get("full_name") == repository
         and run.get("event") == "push"
         and run.get("head_branch") == "PC"
-        and run.get("status") == "completed"
-        and run.get("conclusion") in ("success", "failure", "cancelled")
+        and (
+            (run.get("status") == "completed" and run.get("conclusion") in ("success", "failure", "cancelled"))
+            or (run.get("status") == "in_progress" and run.get("conclusion") is None)
+        )
         and (run.get("path") == WORKFLOW or run.get("path", "").startswith(WORKFLOW + "@"))
     )
 
@@ -73,11 +76,14 @@ def eligible_artifact(artifact, run, jobs, key):
     return False
 
 
-def download_artifact(repository, artifact_id, destination):
+def download_artifact(repository, artifact_id, destination, digest):
     archive_path = destination / "artifact.zip"
     with archive_path.open("wb") as output:
         subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"],
-                       stdout=output, check=True, timeout=120)
+                       stdout=output, check=True, timeout=60)
+    with archive_path.open("rb") as stream:
+        if digest != "sha256:" + hashlib.file_digest(stream, "sha256").hexdigest():
+            raise ValueError("Artifact digest mismatch.")
     with zipfile.ZipFile(archive_path) as archive:
         if sorted(archive.namelist()) != ["key", "manifest", "native.tar"]:
             raise ValueError("Invalid artifact contents.")
@@ -109,7 +115,15 @@ def unpack(archive_path, destination):
         archive.extractall(destination, members=members, filter="data")
 
 
+RESTORE_ERRORS = (OSError, ValueError, KeyError, tarfile.TarError, subprocess.SubprocessError, zipfile.BadZipFile)
+
+
 def restore(stage, manifest, key):
+    if os.environ.get("FPTN_PRIMARY_HIT") == "true":
+        if verify(ROOT, manifest):
+            print("FPTN runtime verified in Actions cache.")
+            return
+        print("FPTN cache integrity check failed. Looking for a verified artifact.")
     repository = os.environ["GITHUB_REPOSITORY"]
     artifact_name = "fptn-" + key
     artifacts = api(f"repos/{repository}/actions/artifacts"
@@ -121,37 +135,56 @@ def restore(stage, manifest, key):
         run_id = str((artifact.get("workflow_run") or {}).get("id", ""))
         if not run_id.isdigit():
             continue
-        run = api(f"repos/{repository}/actions/runs/{run_id}")
-        if not eligible_run(run, repository):
-            continue
-        attempt = run.get("run_attempt")
-        if not isinstance(attempt, int) or attempt < 1:
-            continue
-        jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
-        if not eligible_artifact(artifact, run, jobs.get("jobs", []), key):
-            continue
-        stage.parent.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
-            downloaded = Path(temp)
-            download_artifact(repository, artifact["id"], downloaded)
-            if (downloaded / "key").read_text(encoding="utf-8") != key:
+        try:
+            run = api(f"repos/{repository}/actions/runs/{run_id}")
+            if not eligible_run(run, repository):
                 continue
-            unpack(downloaded / "native.tar", downloaded)
-            if not verify(downloaded / "native", downloaded / "manifest"):
+            attempt = run.get("run_attempt")
+            if not isinstance(attempt, int) or attempt < 1:
                 continue
-            if ROOT.exists():
-                shutil.rmtree(ROOT)
-            ROOT.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copytree(downloaded / "native", ROOT)
-            manifest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copy2(downloaded / "manifest", manifest)
-            with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-                output.write("restored=true\n")
-            return
+            jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+            if not eligible_artifact(artifact, run, jobs.get("jobs", []), key):
+                continue
+            stage.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
+                downloaded = Path(temp)
+                download_artifact(repository, artifact["id"], downloaded, artifact.get("digest"))
+                if (downloaded / "key").read_text(encoding="utf-8") != key:
+                    continue
+                unpack(downloaded / "native.tar", downloaded)
+                if not verify(downloaded / "native", downloaded / "manifest"):
+                    continue
+                if ROOT.exists():
+                    shutil.rmtree(ROOT)
+                ROOT.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copytree(downloaded / "native", ROOT)
+                manifest.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(downloaded / "manifest", manifest)
+                with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+                    output.write(f"restored=true\nrun_id={run_id}\n")
+                print(f"Restored verified FPTN runtime from run {run_id}, attempt {attempt}.")
+                return
+        except RESTORE_ERRORS as error:
+            print(f"Skipping unusable FPTN artifact from run {run_id}: {type(error).__name__}")
     print("No matching successful PC native job artifact found.")
 
 
+def summarize():
+    primary = os.environ.get("FPTN_PRIMARY_HIT") == "true"
+    restored = os.environ.get("FPTN_ARTIFACT_RUN_ID", "")
+    valid = os.environ.get("FPTN_VALID") == "true"
+    conan = os.environ.get("FPTN_CONAN_HIT", "")
+    source = (f"verified artifact (run {restored})" if valid and restored.isdigit()
+              else "exact cache" if valid and primary else "rebuild")
+    conan_status = "hit" if conan == "true" else "miss" if conan == "false" else "skipped"
+    with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
+        summary.write(f"FPTN runtime: {source}; Conan cache: {conan_status}.\n")
+
+
 def main():
+    if sys.argv[1] == "summary":
+        summarize()
+        return
     key = os.environ["FPTN_CACHE_KEY"]
     if not key:
         raise RuntimeError("Missing exact FPTN cache key.")
@@ -162,8 +195,7 @@ def main():
     elif sys.argv[1] == "restore":
         try:
             restore(stage, manifest, key)
-        except (OSError, ValueError, KeyError, tarfile.TarError,
-                subprocess.SubprocessError, zipfile.BadZipFile) as error:
+        except RESTORE_ERRORS as error:
             print(f"FPTN artifact restore failed; rebuilding: {type(error).__name__}")
     else:
         raise ValueError("Expected prepare or restore.")
