@@ -168,8 +168,13 @@ internal class UrnetworkDesktopHostAdapter(
         fun createRoutePlan(
             interfaceName: String,
             linux: Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", true),
+        ): RoutePlan = createRoutePlan(interfaceName, linux, UpstreamBypassResolver())
+
+        internal fun createRoutePlan(
+            interfaceName: String,
+            linux: Boolean,
+            resolver: UpstreamBypassResolver,
         ): RoutePlan {
-            val resolver = UpstreamBypassResolver()
             val bypassRoutes = resolver.resolve(REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS)
             return RoutePlan(
                 interfaceName = interfaceName,
@@ -227,12 +232,18 @@ internal class UrnetworkDesktopHostAdapter(
             }
         }
 
-        private fun openWindowsTunnel(): ManagedUrnetworkTunnel {
+        internal fun openWindowsTunnel(
+            copyRuntime: (String, Path) -> Unit = ::copyResource,
+            openTunnel: (Path, TunnelOptions) -> PacketTunnelDevice = { path, options ->
+                WintunTunnelProvider(path, WindowsUrnetworkInterfaceConfigurator()).open(options)
+            },
+        ): ManagedUrnetworkTunnel {
             val directory = createPrivateDirectory()
             val wintun = directory.resolve("wintun.dll")
             try {
-                copyResource("/native/warp/windows-x86_64/wintun.dll", wintun)
-                val tunnel = WintunTunnelProvider(wintun, WindowsUrnetworkInterfaceConfigurator()).open(
+                copyRuntime("/native/warp/windows-x86_64/wintun.dll", wintun)
+                val tunnel = openTunnel(
+                    wintun,
                     TunnelOptions(name = WINDOWS_INTERFACE_NAME, mtu = MTU, addresses = TUN_ADDRESSES),
                 )
                 return ManagedUrnetworkTunnel(
@@ -317,9 +328,16 @@ private class CompositeRouteLease(
     }
 }
 
-internal class WindowsUrnetworkInterfaceConfigurator(
-    private val commandRunner: ((String, Map<String, String>) -> String)? = null,
+internal class WindowsUrnetworkInterfaceConfigurator private constructor(
+    private val commandRunner: ((String, Map<String, String>) -> String)?,
+    private val systemRoot: String?,
+    private val launch: (ProcessBuilder) -> Process,
 ) : WindowsTunnelConfigurator {
+    constructor(commandRunner: ((String, Map<String, String>) -> String)? = null) :
+        this(commandRunner, System.getenv("SystemRoot"), ProcessBuilder::start)
+
+    constructor(systemRoot: String?, launch: (ProcessBuilder) -> Process) : this(null, systemRoot, launch)
+
     private val ownedAddresses = linkedSetOf<String>()
     private var originalMtu: Map<String, Int> = emptyMap()
 
@@ -417,7 +435,7 @@ internal class WindowsUrnetworkInterfaceConfigurator(
         commandRunner?.invoke(script, environment) ?: runPowerShell(script, environment)
 
     private fun runPowerShell(script: String, environment: Map<String, String>): String {
-        val root = System.getenv("SystemRoot") ?: throw IOException("Windows system directory is unavailable")
+        val root = systemRoot ?: throw IOException("Windows system directory is unavailable")
         val executable = Path.of(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe")
         val encoded = java.util.Base64.getEncoder().encodeToString(
             ("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script)
@@ -445,7 +463,7 @@ internal class WindowsUrnetworkInterfaceConfigurator(
                 )
                 putAll(environment)
             }
-        }.start()
+        }.let(launch)
         val outputFuture = java.util.concurrent.CompletableFuture.supplyAsync {
             process.inputStream.bufferedReader().use { it.readText().take(4096) }
         }

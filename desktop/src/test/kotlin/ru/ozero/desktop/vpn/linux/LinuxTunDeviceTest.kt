@@ -2,6 +2,8 @@ package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
 import java.lang.reflect.Constructor
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +16,55 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.TunnelOptions
 
 class LinuxTunDeviceTest {
+    @Test
+    fun `attachment sends native ifreq and uses the returned name and descriptor until close`() = withOsName("Linux") {
+        val calls = FakeLinuxTunCalls()
+        val opener = object : LinuxTunOpener, LinuxTunCalls by calls {
+            override fun open(path: String, flags: Int): Int {
+                assertEquals("/dev/net/tun", path)
+                assertEquals(0x80802, flags)
+                return 45
+            }
+
+            override fun attach(descriptor: Int, request: ByteArray): String {
+                assertEquals(45, descriptor)
+                val expected = ByteBuffer.allocate(40).order(ByteOrder.nativeOrder())
+                expected.put("ozero-123456789".toByteArray())
+                expected.putShort(16, 0x1001)
+                assertArrayEquals(expected.array(), request)
+                return "tun42"
+            }
+        }
+        LinuxTunDevice.open("ozero-123456789") { opener }.use { device ->
+            assertEquals("tun42", device.name)
+            val buffer = ByteArray(6) { 9 }
+            assertEquals(4, device.readPacket(buffer, length = 4))
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4, 9, 9), buffer)
+            assertEquals(4, device.writePacket(buffer, length = 4))
+            assertArrayEquals(byteArrayOf(1, 2, 3, 4), calls.writeBuffers.single())
+            assertEquals(5, device.writePacket(buffer, offset = 1))
+            assertArrayEquals(byteArrayOf(2, 3, 4, 9, 9), calls.writeBuffers.last())
+            assertTrue(calls.closedDescriptors.isEmpty())
+        }
+        assertEquals(listOf(45), calls.closedDescriptors)
+    }
+
+    @Test
+    fun `attachment failure releases only acquired descriptors and preserves original error`() = withOsName("Linux") {
+        for (stage in listOf("open", "attach", "close")) {
+            val calls = FakeLinuxTunCalls(closeFailure = if (stage == "close") nativeFailure(9) else null)
+            val failure = nativeFailure(if (stage == "open") 2 else 13)
+            val opener = object : LinuxTunOpener, LinuxTunCalls by calls {
+                override fun open(path: String, flags: Int): Int = if (stage == "open") throw failure else 45
+                override fun attach(descriptor: Int, request: ByteArray): String = throw failure
+            }
+            val error = assertThrows(IOException::class.java) { LinuxTunDevice.open("tun0") { opener } }
+            assertSame(failure, error.cause)
+            assertTrue(error.message.orEmpty().startsWith(if (stage == "open") "open /dev/net/tun" else "attach Linux"))
+            assertEquals(if (stage == "open") emptyList() else listOf(45), calls.closedDescriptors)
+        }
+    }
+
     @Test
     fun `packet reads reuse the staging buffer and return stable packet arrays`() {
         val calls = FakeLinuxTunCalls()

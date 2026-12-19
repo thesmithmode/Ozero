@@ -1,6 +1,8 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import com.sun.jna.Memory
+import com.sun.jna.ptr.PointerByReference
+import java.nio.file.attribute.PosixFilePermissions
 import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.lang.reflect.Proxy
@@ -18,6 +20,107 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 
 class UrnetworkNativeLibraryTest {
+    @Test
+    fun `isolated SDK initialization stages its resource and owns the returned version string`(@TempDir temp: Path) {
+        for (version in listOf(null, "2.1")) {
+            val storage = temp.resolve("storage")
+            val frees = AtomicInteger()
+            Memory(16).use { memory ->
+                if (version != null) memory.setString(0, version)
+                val sdk = api { method, args ->
+                    when (method) {
+                        "urnet_abi_version" -> 2
+                        "urnet_set_log_dir" -> {
+                            assertEquals(storage.toString(), args!![0])
+                            assertTrue(Files.isDirectory(storage))
+                            if (Files.getFileStore(storage).supportsFileAttributeView("posix")) {
+                                val permissions = Files.getPosixFilePermissions(storage)
+                                assertEquals("rwx------", PosixFilePermissions.toString(permissions))
+                            }
+                            1.toByte()
+                        }
+                        "urnet_version" -> if (version != null) memory else null
+                        "urnet_free_string" -> {
+                            assertEquals(memory, args!![0])
+                            frees.incrementAndGet()
+                            null
+                        }
+                        else -> error(method)
+                    }
+                }
+                lateinit var staged: Path
+                val loaded = UrnetworkNativeLibrary.loadOnce(
+                    storage.toString(),
+                    target = UrnetworkNativeLibrary.target("Windows", "amd64"),
+                    openResource = { path ->
+                        assertEquals("/native/urnetwork-sdk/windows-x86_64/URnetworkSdk.dll", path)
+                        "fixture".byteInputStream()
+                    },
+                    bind = {
+                        staged = it
+                        sdk
+                    },
+                )
+                try {
+                    assertEquals("URnetworkSdk.dll", staged.fileName.toString())
+                    assertEquals("fixture", Files.readString(staged))
+                    assertEquals(version.orEmpty(), loaded.version)
+                    assertEquals(if (version == null) 0 else 1, frees.get())
+                } finally {
+                    Files.deleteIfExists(staged)
+                    Files.deleteIfExists(staged.parent)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `ABI and log failures delete the extracted library and free only returned diagnostics`(@TempDir temp: Path) {
+        for (mode in listOf("abi", "log", "detail")) {
+            val storage = temp.resolve(mode)
+            val frees = AtomicInteger()
+            lateinit var staged: Path
+            Memory(16).use { memory ->
+                memory.setString(0, "denied")
+                val sdk = api { method, args ->
+                    when (method) {
+                        "urnet_abi_version" -> if (mode == "abi") 3 else 2
+                        "urnet_set_log_dir" -> {
+                            if (mode == "detail") (args!![1] as PointerByReference).value = memory
+                            0.toByte()
+                        }
+                        "urnet_free_string" -> {
+                            assertEquals(memory, args!![0])
+                            frees.incrementAndGet()
+                            null
+                        }
+                        else -> error(method)
+                    }
+                }
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    UrnetworkNativeLibrary.loadOnce(
+                        storage.toString(),
+                        target = UrnetworkNativeLibrary.target("Linux", "amd64"),
+                        openResource = { "fixture".byteInputStream() },
+                        bind = {
+                            staged = it
+                            sdk
+                        },
+                    )
+                }
+                val reason = when (mode) {
+                    "abi" -> "ABI is incompatible"
+                    "log" -> "log initialization failed"
+                    else -> "log initialization failed: denied"
+                }
+                assertEquals("URnetwork SDK $reason", failure.message)
+                assertEquals(mode != "abi", Files.exists(storage))
+                assertEquals(if (mode == "detail") 1 else 0, frees.get())
+                assertFalse(Files.exists(staged.parent))
+            }
+        }
+    }
+
     @Test
     fun `native target selection matrix accepts supported x64 aliases and rejects other platforms`() {
         val supported = listOf("amd64", "AMD64", "x86_64", "X86_64", "x64", "X64")
