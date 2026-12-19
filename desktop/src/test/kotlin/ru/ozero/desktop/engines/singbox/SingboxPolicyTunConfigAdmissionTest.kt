@@ -11,6 +11,7 @@ import org.junit.jupiter.api.parallel.ResourceLock
 import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.shared.routingui.RoutingPresets
 
 class SingboxPolicyTunConfigAdmissionTest {
@@ -254,6 +255,34 @@ class SingboxPolicyTunConfigAdmissionTest {
                     assertPolicyCase(target, action, expectedFinal, ipv6)
                 }
             }
+        } finally {
+            if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows rejects direct rules only when enabled and retains active block rules`() {
+        val previous = System.setProperty("os.name", "Windows 11")
+        try {
+            val direct = DesktopRoutingRule(
+                "direct", 1, false, domains = listOf("direct.example"), action = DesktopRoutingAction.DIRECT,
+            )
+            val block = direct.copy(
+                id = "block", priority = 2, enabled = true, domains = listOf("block.example"),
+                action = DesktopRoutingAction.BLOCK,
+            )
+            val target = socks("singbox")
+            fun config(rule: DesktopRoutingRule) = SingboxPolicyTunConfig.build(
+                policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(block, rule)),
+                activeTarget = target,
+            )
+
+            val rules = JSONObject(config(direct)).getJSONObject("route").getJSONArray("rules").toString()
+            assertTrue("block.example" in rules)
+            assertTrue("direct.example" !in rules)
+            val failure = assertThrows(IllegalArgumentException::class.java) { config(direct.copy(enabled = true)) }
+            assertTrue(failure.message.orEmpty().contains("Direct routing is unavailable on Windows"))
         } finally {
             if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
         }
