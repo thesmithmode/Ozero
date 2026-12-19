@@ -14,6 +14,53 @@ class GfVpnShareLinksTest {
     private val wgPub = "bmXOC+F1FxEMF9dyiK2H5/1SUtzH0JuVo51h2wPfgyo="
 
     @Test
+    fun vmessUriAndJsonSupportAlternateFieldNamesAndDefaults() {
+        val uri = "vmess://$uuid@host.example:65535"
+        val defaults = GfVpnShareLinks.parse(uri)
+        assertEquals("auto", defaults.encryption)
+        assertEquals(65535, defaults.port)
+        val node = GfVpnShareLinks.parse(
+            "$uri?type=grpc&servicename=rpc&security=&peer=alt.example&insecure=yes&encryption=aes-128-gcm",
+        )
+        assertEquals("none", node.security)
+        assertEquals("rpc", node.serviceName)
+        assertEquals("alt.example", node.sni)
+        assertEquals("aes-128-gcm", node.encryption)
+        assertTrue(node.insecure)
+        val json = JSONObject().put("add", "host.example").put("id", uuid).put("port", 65535)
+        fun encoded() = "vmess://" + Base64.getEncoder().encodeToString(json.toString().toByteArray())
+        val minimal = GfVpnShareLinks.parse(encoded())
+        assertEquals("auto", minimal.encryption)
+        assertEquals("tcp", minimal.network)
+        assertEquals(0, minimal.alterId)
+        for (port in listOf(0, 65536)) {
+            json.put("port", port)
+            assertThrows(IllegalArgumentException::class.java) { GfVpnShareLinks.parse(encoded()) }
+        }
+    }
+
+    @Test
+    fun subscriptionSkipsIncompleteCredentialsAndPreservesLegacyOptions() {
+        val body = listOf(
+            "vmess://invalid@host.example:1",
+            "vless://$uuid@host.example:443?security=reality&pbk=",
+            "hysteria2://pass@host.example:443?obfs=salamander&obfs-password=",
+            "trojan://pass@host.example:0",
+            "",
+            "\t// omitted",
+            "hy2://pass@host.example:443?pinSHA256=first&pinsha256=second",
+            "trojan://pass@host.example:1?allowInsecure=true&sni=first&peer=second",
+        ).joinToString("\r\n")
+        fun encode(value: String) = Base64.getEncoder().encodeToString(value.toByteArray())
+        val nodes = GfVpnShareLinks.parseAll(encode(body))
+        assertEquals(listOf(GfVpnProtocol.HYSTERIA2, GfVpnProtocol.TROJAN), nodes.map { it.protocol })
+        assertEquals("first", nodes.first().pinSha256)
+        assertEquals("first", nodes.last().sni)
+        assertTrue(nodes.last().insecure)
+        assertTrue(GfVpnShareLinks.parseAll(encode("[Interface]\nPrivateKey = missing")).isEmpty())
+    }
+
+    @Test
     fun vlessRealityLinkKeepsAllRealityParameters() {
         val node = GfVpnShareLinks.parse(
             "vless://$uuid@example.com:443?encryption=none&flow=xtls-rprx-vision&security=reality" +

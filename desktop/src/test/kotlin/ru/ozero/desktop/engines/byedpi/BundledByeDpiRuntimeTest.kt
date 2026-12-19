@@ -13,8 +13,64 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 
 class BundledByeDpiRuntimeTest {
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `unsupported platforms fail before reading any bundled data`() {
+        val loader = object : ClassLoader(null) {
+            override fun getResourceAsStream(name: String): InputStream = error("Unexpected read of $name")
+        }
+        for ((key, value) in listOf("os.name" to "Mac OS X", "os.arch" to "arm64")) {
+            val original = System.setProperty(key, value)
+            try {
+                assertThrows(IllegalArgumentException::class.java) { BundledByeDpiRuntime(classLoader = loader) }
+                assertFalse(BundledByeDpiRuntime.currentAvailability().runtimePlatformSupported)
+            } finally {
+                System.setProperty(key, original)
+            }
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows resources extract but full tunnel admission fails before process launch`() {
+        val originalHost = System.setProperty("os.name", "Windows 11")
+        val originalArch = System.setProperty("os.arch", "x86_64")
+        try {
+            val platform = TestPlatform(false, "windows-x86_64", "ciadpi.exe")
+            val runtime = BundledByeDpiRuntime(classLoader = loader(platform, byteArrayOf(1), byteArrayOf(2)))
+            runtime.use {
+                assertEquals("ciadpi.exe", it.executable.fileName.toString())
+                assertEquals(ByeDpiDesktopEngine.State.Stopped, it.state())
+                val availability = it.availability()
+                assertEquals(BundledByeDpiRuntime.currentAvailability(), availability)
+                assertFalse(availability.availableForFullTunnel)
+                val failure = assertThrows(IllegalStateException::class.java) { it.start("{}") }
+                assertEquals(availability.reason, failure.message)
+                assertEquals(ByeDpiDesktopEngine.State.Failed(availability.reason), it.state())
+            }
+            assertFalse(Files.exists(runtime.executable.parent))
+        } finally {
+            System.setProperty("os.name", originalHost)
+            System.setProperty("os.arch", originalArch)
+        }
+    }
+
+    @Test
+    fun `invalid engine timeouts roll back a fully extracted runtime`() {
+        val platform = currentPlatform()
+        val before = runtimeWorkspaces()
+        val resources = loader(platform, byteArrayOf(1), byteArrayOf(2))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            BundledByeDpiRuntime(startupTimeoutMillis = 0, classLoader = resources)
+        }
+        assertEquals("Invalid ByeDPI startup timeout", failure.message)
+        assertEquals(before, runtimeWorkspaces())
+    }
+
     @Test
     fun `extracts runtime resources with private permissions and deletes them on close`() {
         val platform = currentPlatform()
