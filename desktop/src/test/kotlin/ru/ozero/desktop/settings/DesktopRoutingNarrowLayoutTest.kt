@@ -4,13 +4,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.SemanticsMatcher
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
-import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -61,9 +59,11 @@ class DesktopRoutingNarrowLayoutTest {
         val firstGroup = hasTestTag(DesktopRoutingScreenTags.GROUP + groups.first().id)
         val editFirst = onNode(hasText("Изменить") and hasAnyAncestor(firstGroup))
         editFirst.performScrollTo().performClick()
-        waitForEditor(hasText(groups.first().name))
+        mainClock.advanceTimeBy(2_000)
+        onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
         editFirst.performScrollTo().performClick()
-        waitForEditor(hasText(groups.first().name))
+        mainClock.advanceTimeBy(2_000)
+        onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
     }
 
     @Test
@@ -82,15 +82,7 @@ class DesktopRoutingNarrowLayoutTest {
             }
         }
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
-        waitForEditor(hasText("Название"))
-    }
-
-    private fun androidx.compose.ui.test.ComposeUiTest.waitForEditor(text: SemanticsMatcher) {
-        val field = hasSetTextAction() and text
-        waitUntil(timeoutMillis = 5_000) {
-            mainClock.advanceTimeBy(100)
-            onAllNodes(field).fetchSemanticsNodes().size == 1 && onNode(field).isDisplayed()
-        }
-        onNode(field).assertIsDisplayed()
+        mainClock.advanceTimeBy(2_000)
+        onNode(hasSetTextAction() and hasText("Название")).assertIsDisplayed()
     }
 }
