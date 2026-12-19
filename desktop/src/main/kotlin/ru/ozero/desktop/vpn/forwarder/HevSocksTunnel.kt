@@ -27,8 +27,10 @@ data class HevSocksTunnelConfig(
             "Tunnel interface name must use the reserved Ozero prefix and contain at most 14 safe characters"
         }
         require(mtu in 576..9000) { "Tunnel MTU must be between 576 and 9000" }
-        require(isIpv4Literal(ipv4Address)) { "HEV tunnel IPv4 address must be a numeric IPv4 address" }
-        require(ipv6Address == null || isIpv6Literal(ipv6Address)) {
+        require(parseHevIpv4(ipv4Address) != null) {
+            "HEV tunnel IPv4 address must be a numeric IPv4 address"
+        }
+        require(ipv6Address == null || parseHevIpv6(ipv6Address) != null) {
             "HEV tunnel IPv6 address must be a numeric IPv6 address"
         }
         require(
@@ -41,7 +43,7 @@ data class HevSocksTunnelConfig(
 
 data class SocksEndpoint internal constructor(val host: String, val port: Int) {
     init {
-        require(host == "::1" || (isIpv4Literal(host) && host.substringBefore('.') == "127")) {
+        require(isHevLoopback(host)) {
             "SOCKS endpoint must be a local loopback address"
         }
         require(port in 1..65_535)
@@ -192,13 +194,11 @@ class HevSocksTunnel private constructor(
         }
 
         private fun normalizeLoopbackEndpoint(session: ProxyEngineSession): SocksEndpoint {
+            val source = session.host
             val host = when {
-                session.host.equals("localhost", ignoreCase = true) -> "127.0.0.1"
-                isIpv4Literal(session.host) && session.host.substringBefore('.') == "127" -> session.host
-                isIpv6Literal(session.host) &&
-                    runCatching {
-                        (InetAddress.getByName(session.host) as Inet6Address).isLoopbackAddress
-                    }.getOrDefault(false) -> "::1"
+                source.equals("localhost", ignoreCase = true) -> "127.0.0.1"
+                isHevLoopback(source) -> source
+                parseHevIpv6(source)?.isLoopbackAddress == true -> "::1"
                 else -> throw IllegalArgumentException("HEV requires a local SOCKS endpoint on 127.0.0.0/8 or ::1")
             }
             return SocksEndpoint(host, session.port)
@@ -206,15 +206,21 @@ class HevSocksTunnel private constructor(
     }
 }
 
-private fun isIpv4Literal(value: String): Boolean {
+internal fun isHevLoopback(host: String): Boolean =
+    host == "::1" || parseHevIpv4(host)?.first() == 127
+
+private val IPV4_OCTET = Regex("0|[1-9][0-9]{0,2}")
+
+internal fun parseHevIpv4(value: String): List<Int>? {
     val octets = value.split('.')
-    return octets.size == 4 &&
-        octets.all { octet ->
-            octet.matches(Regex("0|[1-9][0-9]{0,2}")) && octet.toIntOrNull()?.let { it in 0..255 } == true
-        }
+    if (octets.size != 4) return null
+    return octets.map { octet ->
+        if (!IPV4_OCTET.matches(octet)) return null
+        octet.toInt().takeIf { it <= 255 } ?: return null
+    }
 }
 
-private fun isIpv6Literal(value: String): Boolean {
-    if (':' !in value || !value.all { it in "0123456789abcdefABCDEF:." }) return false
-    return runCatching { InetAddress.getByName(value) is Inet6Address }.getOrDefault(false)
+internal fun parseHevIpv6(value: String): Inet6Address? {
+    if (value.length > 45 || ':' !in value || !value.all { it in "0123456789abcdefABCDEF:." }) return null
+    return runCatching { InetAddress.getByName(value) as? Inet6Address }.getOrNull()
 }

@@ -6,9 +6,10 @@ import ru.ozero.desktop.vpn.forwarder.HevPrivilegedStartRequest
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevRuntimePlatform
 import ru.ozero.desktop.vpn.forwarder.HevRuntimeResolver
+import ru.ozero.desktop.vpn.forwarder.isHevLoopback
+import ru.ozero.desktop.vpn.forwarder.parseHevIpv4
+import ru.ozero.desktop.vpn.forwarder.parseHevIpv6
 import java.io.IOException
-import java.net.Inet6Address
-import java.net.InetAddress
 import java.util.UUID
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
@@ -62,7 +63,7 @@ class LinuxHevPrivilegedProvider internal constructor(
         require(request.runtime == HevRuntimeResolver.current())
         require(request.runtime.wintunDllSha256 == null)
         require(request.proxyEndpoint.port in MIN_SOCKS_PORT..65_535)
-        require(request.proxyEndpoint.host == "::1" || isLoopbackIpv4(request.proxyEndpoint.host)) {
+        require(isHevLoopback(request.proxyEndpoint.host)) {
             "Proxy endpoint must be a numeric loopback address"
         }
         require(isValidTunnelIpv4(request.tunnel.ipv4Address))
@@ -93,44 +94,14 @@ class LinuxHevPrivilegedProvider internal constructor(
             }
             .toString()
 
-    private fun isLoopbackIpv4(value: String): Boolean {
-        val octets = parseIpv4(value) ?: return false
-        return octets[0] == 127
-    }
-
     private fun isValidTunnelIpv4(value: String): Boolean {
-        val octets = parseIpv4(value) ?: return false
+        val octets = parseHevIpv4(value) ?: return false
         return octets.any { it != 0 } && octets[0] != 127 && octets[0] !in 224..239
     }
 
-    private fun parseIpv4(value: String): List<Int>? {
-        val octets = value.split('.')
-        if (octets.size != 4) return null
-        val parsed = ArrayList<Int>(4)
-        for (octet in octets) {
-            if (!octet.matches(Regex("0|[1-9][0-9]{0,2}"))) return null
-            val number = octet.toIntOrNull() ?: return null
-            if (number !in 0..255) return null
-            parsed.add(number)
-        }
-        return parsed
-    }
-
     private fun isValidTunnelIpv6(value: String): Boolean {
-        if (value.length > 45 ||
-            '%' in value ||
-            ':' !in value ||
-            !value.all { it in "0123456789abcdefABCDEF:." }
-        ) {
-            return false
-        }
-        return runCatching {
-            val address = InetAddress.getByName(value)
-            address is Inet6Address &&
-                !address.isAnyLocalAddress &&
-                !address.isMulticastAddress &&
-                !address.isLoopbackAddress
-        }.getOrDefault(false)
+        val address = parseHevIpv6(value) ?: return false
+        return !address.isAnyLocalAddress && !address.isMulticastAddress && !address.isLoopbackAddress
     }
 
     private class LinuxHevProcessHandle(

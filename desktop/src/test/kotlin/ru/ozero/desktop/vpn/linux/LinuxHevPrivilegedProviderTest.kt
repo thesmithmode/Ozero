@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.SocksCredentials
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.forwarder.HevPrivilegedStartRequest
@@ -20,6 +22,22 @@ import ru.ozero.desktop.vpn.forwarder.HevSocksUdpMode
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class LinuxHevPrivilegedProviderTest {
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `a prepared Linux request cannot be used on another platform`() {
+        assumeLinuxX64()
+        val request = validRequest()
+        val os = System.getProperty("os.name")
+        val provider = LinuxHevPrivilegedProvider { _, _, _ -> error("Unexpected helper launch") }
+        try {
+            System.setProperty("os.name", "Windows 11")
+            val error = assertThrows(IllegalStateException::class.java) { provider.start(request) }
+            assertEquals("Linux HEV privileged provider can only run on Linux", error.message)
+        } finally {
+            System.setProperty("os.name", os)
+        }
+    }
+
     @Test
     fun `foreign runtime is rejected before any helper operation`() {
         assumeLinuxX64()
