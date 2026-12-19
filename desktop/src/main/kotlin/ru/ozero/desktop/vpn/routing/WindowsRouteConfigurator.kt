@@ -695,8 +695,17 @@ class WindowsRouteConfigurator internal constructor(
                     )
                 }
                 try {
-                    val bufferSize = SYSTEM_DIRECTORY_BUFFER_CHARS
-                    val buffer = Memory(bufferSize.toLong() * 2L)
+                    return readSystemDirectory(kernel32)
+                } catch (failure: RouteConfigurationException) {
+                    throw failure
+                } catch (failure: Throwable) {
+                    throw RouteConfigurationException("Cannot resolve Windows system directory", failure)
+                }
+            }
+
+            private fun readSystemDirectory(kernel32: WindowsLibraryCalls): Path {
+                val bufferSize = SYSTEM_DIRECTORY_BUFFER_CHARS
+                return Memory(bufferSize.toLong() * 2L).use { buffer ->
                     buffer.clear()
                     val length = kernel32.int("GetSystemDirectoryW", buffer, bufferSize)
                     if (length <= 0 || length >= bufferSize) {
@@ -706,11 +715,7 @@ class WindowsRouteConfigurator internal constructor(
                     if (!directory.isAbsolute || !Files.isDirectory(directory)) {
                         throw RouteConfigurationException("GetSystemDirectoryW returned an invalid system directory")
                     }
-                    return directory
-                } catch (failure: RouteConfigurationException) {
-                    throw failure
-                } catch (failure: Throwable) {
-                    throw RouteConfigurationException("Cannot resolve Windows system directory", failure)
+                    directory
                 }
             }
 

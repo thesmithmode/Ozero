@@ -84,11 +84,7 @@ class UrnetworkPlatformBoundaryTest {
                         if (mode == "copy") throw failure
                     },
                 ) { _, _ ->
-                    if (mode == "open") throw failure
-                    throw WintunStartupCleanupException(failure) {
-                        attempts++
-                        if (mode == "retry" && attempts == 1) throw IOException("busy")
-                    }
+                    failTunnelOpen(mode, failure) { ++attempts }
                 }
             }
             if (mode == "retry") {
@@ -103,6 +99,13 @@ class UrnetworkPlatformBoundaryTest {
                 assertEquals(if (mode == "cleanup") 1 else 0, attempts)
             }
             assertFalse(Files.exists(staged.parent))
+        }
+    }
+
+    private fun failTunnelOpen(mode: String, failure: IOException, attempt: () -> Int): Nothing {
+        if (mode == "open") throw failure
+        throw WintunStartupCleanupException(failure) {
+            if (attempt() == 1 && mode == "retry") throw IOException("busy")
         }
     }
 
