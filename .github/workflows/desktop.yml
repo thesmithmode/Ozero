@@ -1298,11 +1298,16 @@ jobs:
           grep -Fqx 'OZERO_LINUX_PACKAGE_SMOKE_OK' "$smoke_log"
           printf 'OZERO_INSTALLED_LAUNCHER=%s\n' "$launcher" >> "$GITHUB_ENV"
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
-            "$1" &
+            SKIKO_RENDER_API=SOFTWARE "$1" &
             app_pid=$!
             trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
-            while kill -0 "$app_pid" 2>/dev/null; do
-              if xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"; then
+            for attempt in $(seq 1 40); do
+              if ! kill -0 "$app_pid" 2>/dev/null; then
+                echo "::error::Ozero exited before opening its main window"
+                exit 1
+              fi
+              window_id="$(xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$" 2>/dev/null | head -n 1 || true)"
+              if [[ -n "$window_id" ]]; then
                 exit 0
               fi
               sleep 1
