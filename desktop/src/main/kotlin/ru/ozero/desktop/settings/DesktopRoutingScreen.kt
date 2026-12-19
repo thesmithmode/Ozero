@@ -153,6 +153,7 @@ internal fun DesktopRoutingScreen(
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
+    var importError by remember { mutableStateOf<String?>(null) }
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
     LaunchedEffect(editorOpenRequest) {
@@ -171,7 +172,8 @@ internal fun DesktopRoutingScreen(
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
         )
-        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        state.error?.takeUnless { it == editingError || it == importError }
+            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DefaultRouteCard(state, availableEngineIds)
         SectionCard("Группы") {
             Text(
@@ -259,7 +261,7 @@ internal fun DesktopRoutingScreen(
         }
         CheckCard(state.config, checker)
         RuleSetsCard(state.config, ruleSets, zone)
-        ImportExportCard(state, onExport)
+        ImportExportCard(state, onExport, importError) { importError = it }
         Text(
             "Сохранённые изменения правил применятся при следующем подключении.",
             style = MaterialTheme.typography.bodySmall,
@@ -302,14 +304,19 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
 }
 
 @Composable
-private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String) -> Unit) {
+private fun ImportExportCard(
+    state: DesktopRoutingEditorState,
+    onExport: (String) -> Unit,
+    importError: String?,
+    onImportError: (String?) -> Unit,
+) {
     var expanded by remember { mutableStateOf(false) }
     var json by remember { mutableStateOf("") }
-    var importError by remember { mutableStateOf<String?>(null) }
     SectionCard("Импорт и экспорт") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
                 expanded = !expanded
+                if (!expanded) onImportError(null)
             }, modifier = Modifier.testTag(RoutingPolicyEditorTags.IMPORT)) {
                 Text("Импортировать")
             }
@@ -324,7 +331,7 @@ private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String
                 value = json,
                 onValueChange = {
                     json = it
-                    importError = null
+                    onImportError(null)
                 },
                 isError = importError != null,
                 supportingText = { importError?.let { Text(it) } },
@@ -336,10 +343,10 @@ private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String
                 enabled = json.isNotBlank(),
                 onClick = {
                     if (state.importJson(json)) {
-                        importError = null
+                        onImportError(null)
                         expanded = false
                     } else {
-                        importError = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
+                        onImportError(state.error ?: DesktopRoutingEditorState.INVALID_CHANGE)
                         state.showMessage(null)
                     }
                 },
