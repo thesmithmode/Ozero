@@ -33,7 +33,7 @@ class DesktopWarpConnection internal constructor(
     private val linuxWarpSessionProviderFactory: () -> LinuxWarpSessionStarting =
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
-        ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
+    ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
 ) : AutoCloseable {
     constructor() : this(
         startupOutcomeProvider = null,
@@ -487,9 +487,11 @@ class DesktopWarpConnection internal constructor(
                     routePlan = resolved.routePlan.copy(consentHandover = consentHandover),
                     dnsServers = resolved.config.dnsServers,
                 )
-                HostPlatform.WINDOWS -> (windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
-                    WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, stage)
-                })(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
+                HostPlatform.WINDOWS -> (
+                    windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
+                        WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, stage)
+                    }
+                    )(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
                     "The AmneziaWG desktop runtime supports Linux and Windows x64 only.",
                 )
@@ -754,7 +756,9 @@ class DesktopWarpConnection internal constructor(
                     val sample = trafficSampler.sample(interfaceName)
                     if (sample != null) {
                         synchronized(lock) {
-                            if (generation == samplingGeneration && state.isActive() && operation == null &&
+                            if (generation == samplingGeneration &&
+                                state.isActive() &&
+                                operation == null &&
                                 sample != trafficSample
                             ) {
                                 trafficSample = sample

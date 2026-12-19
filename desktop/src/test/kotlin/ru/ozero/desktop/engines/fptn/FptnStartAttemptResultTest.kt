@@ -63,6 +63,7 @@ class FptnStartAttemptResultTest {
             connection.stopAndClose()
         }
     }
+
     @Test
     fun `startup failure with full cleanup is safe to retry`() {
         assertEquals(

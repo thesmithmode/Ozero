@@ -93,7 +93,8 @@ class ByeDpiDesktopEngineLifecycleTest {
 
     @Test
     fun `output drain failure terminates launched process and allows restart`() = withExecutable { executable ->
-        val first = FakeManagedProcess(terminateResults = listOf(true), drainFailure = IllegalStateException("drain failed"))
+        val first =
+            FakeManagedProcess(terminateResults = listOf(true), drainFailure = IllegalStateException("drain failed"))
         val second = FakeManagedProcess(terminateResults = listOf(true))
         val launched = ArrayDeque(listOf(first, second))
         val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> launched.removeFirst() })

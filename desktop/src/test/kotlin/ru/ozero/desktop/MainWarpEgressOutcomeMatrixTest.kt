@@ -33,8 +33,11 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 @OptIn(ExperimentalTestApi::class)
 internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     private val events = CopyOnWriteArrayList<String>()
-    private var egressOutcome: (DesktopWarpProfile, Boolean) -> DesktopWarpConnection.StartupOutcome = { _, _ -> started() }
-    private val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent -> egressOutcome(profile, consent) })
+    private var egressOutcome: (DesktopWarpProfile, Boolean) -> DesktopWarpConnection.StartupOutcome = { _, _ ->
+        started()
+    }
+    private val connection =
+        DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent -> egressOutcome(profile, consent) })
     private val policy by lazy { DesktopRoutingPolicyStore() }
     private val runtime by lazy {
         DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
