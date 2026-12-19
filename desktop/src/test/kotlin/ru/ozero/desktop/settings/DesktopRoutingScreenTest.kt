@@ -240,7 +240,7 @@ class DesktopRoutingScreenTest {
         field("Домены (точное совпадение)").performScrollTo().performTextInput("bad domain")
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Неверный домен: bad domain").assertExists()
+        onNodeWithText("Проверьте поле «домен».").assertExists()
         onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertExists()
         onNodeWithText("Отмена").performScrollTo().performClick()
         waitForIdle()
@@ -292,7 +292,7 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performScrollTo().performTextInput("{")
         onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Routing policy JSON is invalid").assertExists()
+        onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.").assertExists()
         onNodeWithTag(
             RoutingPolicyEditorTags.IMPORT_JSON,
         ).performScrollTo().performTextReplacement(DesktopRoutingConfigJson.toJson(RoutingPresets.fullTunnel()))

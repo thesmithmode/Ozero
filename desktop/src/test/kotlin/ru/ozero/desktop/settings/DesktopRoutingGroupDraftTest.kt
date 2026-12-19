@@ -94,23 +94,23 @@ class DesktopRoutingGroupDraftTest {
     }
 
     @Test
-    fun `invalid input names the offending value`() {
+    fun `invalid input identifies the field without exposing values`() {
         val draft = DesktopRoutingGroupDraft(empty)
         fun message(change: DesktopRoutingGroupDraft) = assertThrows(IllegalArgumentException::class.java) {
             change.toGroup()
         }.message
-        assertEquals("Введите название группы", message(draft.copy(name = " ")))
+        assertEquals("Введите название группы.", message(draft.copy(name = " ")))
         assertEquals(
-            "Выберите движок",
+            "Выберите движок.",
             message(draft.copy(actionKind = RoutingGroupActionKind.ENGINE, engineId = null)),
         )
-        assertEquals("Неверный домен: bad domain", message(draft.copy(domains = "bad domain")))
-        assertEquals("Неверный суффикс домена: -", message(draft.copy(domainSuffixes = "-")))
-        assertEquals("Неверный IP-адрес или подсеть: 300.1.1.1", message(draft.copy(ipCidrs = "300.1.1.1")))
-        assertEquals("Неверный порт: 70000", message(draft.copy(ports = "70000")))
-        assertEquals("Неверный порт: 0", message(draft.copy(ports = "0")))
-        assertEquals("Неверный порт: http", message(draft.copy(ports = "http")))
-        assertEquals("Неверный UID: -1", message(draft.copy(userIds = "-1")))
+        assertEquals("Проверьте поле «домен».", message(draft.copy(domains = "bad domain")))
+        assertEquals("Проверьте поле «суффикс домена».", message(draft.copy(domainSuffixes = "-")))
+        assertEquals("Проверьте поле «IP-адрес или подсеть».", message(draft.copy(ipCidrs = "300.1.1.1")))
+        assertEquals("Проверьте порт. Допустимы значения от 1 до 65535.", message(draft.copy(ports = "70000")))
+        assertEquals("Проверьте порт. Допустимы значения от 1 до 65535.", message(draft.copy(ports = "0")))
+        assertEquals("Проверьте порт. Допустимы значения от 1 до 65535.", message(draft.copy(ports = "http")))
+        assertEquals("Проверьте UID пользователя.", message(draft.copy(userIds = "-1")))
         assertEquals("Domain regex is invalid", message(draft.copy(domainRegexes = "(")))
         assertEquals("Process paths must be absolute", message(draft.copy(processPaths = "bin/ssh")))
     }

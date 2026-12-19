@@ -148,6 +148,7 @@ internal fun DesktopRoutingScreen(
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
+    var editingError by remember { mutableStateOf<String?>(null) }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
             scrollState,
@@ -228,12 +229,33 @@ internal fun DesktopRoutingScreen(
                 availableEngineIds = availableEngineIds,
                 directAllowed = state.directAllowed,
                 runningProcesses = runningProcesses,
-                onDraftChange = { editing = it },
-                onCancel = { editing = null },
+                onDraftChange = {
+                    editing = it
+                    editingError = null
+                },
+                error = editingError,
+                onCancel = {
+                    editing = null
+                    editingError = null
+                },
                 onSave = {
                     runCatching { draft.toGroup() }
-                        .onSuccess { group -> if (state.update(group)) editing = null }
-                        .onFailure { state.showMessage(it.message ?: DesktopRoutingEditorState.SAVE_FAILED) }
+                        .onSuccess { group ->
+                            if (state.update(group)) {
+                                editing = null
+                                editingError = null
+                            } else {
+                                editingError = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
+                                state.showMessage(null)
+                            }
+                        }
+                        .onFailure {
+                            editingError = if (it is RoutingDraftFailure) {
+                                it.message
+                            } else {
+                                routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE)
+                            }
+                        }
                 },
             )
         }
@@ -252,6 +274,7 @@ internal fun DesktopRoutingScreen(
 private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     var json by remember { mutableStateOf("") }
+    var importError by remember { mutableStateOf<String?>(null) }
     SectionCard("Импорт и экспорт") {
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = {
@@ -268,14 +291,27 @@ private fun ImportExportCard(state: DesktopRoutingEditorState, onExport: (String
         if (expanded) {
             OutlinedTextField(
                 value = json,
-                onValueChange = { json = it },
+                onValueChange = {
+                    json = it
+                    importError = null
+                },
+                isError = importError != null,
+                supportingText = { importError?.let { Text(it) } },
                 label = { Text("Вставьте JSON правил маршрутизации") },
                 modifier = Modifier.fillMaxWidth().testTag(RoutingPolicyEditorTags.IMPORT_JSON),
                 minLines = 3,
             )
             Button(
                 enabled = json.isNotBlank(),
-                onClick = { if (state.importJson(json)) expanded = false },
+                onClick = {
+                    if (state.importJson(json)) {
+                        importError = null
+                        expanded = false
+                    } else {
+                        importError = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
+                        state.showMessage(null)
+                    }
+                },
                 modifier = Modifier.testTag(RoutingPolicyEditorTags.APPLY_IMPORT),
             ) { Text("Применить импорт") }
         }
@@ -366,6 +402,7 @@ private fun GroupEditor(
     directAllowed: Boolean,
     runningProcesses: () -> List<DesktopRunningProcess>,
     onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
+    error: String?,
     onCancel: () -> Unit,
     onSave: () -> Unit,
 ) {
@@ -472,6 +509,7 @@ private fun GroupEditor(
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onSave) { Text("Сохранить") }
                 TextButton(onClick = onCancel) { Text("Отмена") }
