@@ -5,7 +5,6 @@ import java.io.DataInputStream
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
-import java.net.IDN
 import java.net.Inet4Address
 import java.net.Inet6Address
 import java.net.InetAddress
@@ -468,77 +467,39 @@ internal class WarpRoutedSocksServer(
     }
 
     private fun readAddress(input: DataInputStream, type: Int): Pair<String, ByteArray>? {
-        return try {
-            when (type) {
-                SOCKS_IPV4 -> {
-                    val bytes = ByteArray(4).also(input::readFully)
-                    InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV4.toByte()) + bytes)
-                }
-                SOCKS_IPV6 -> {
-                    val bytes = ByteArray(16).also(input::readFully)
-                    InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(SOCKS_IPV6.toByte()) + bytes)
-                }
-                SOCKS_DOMAIN -> {
-                    val size = input.readUnsignedByte()
-                    if (size !in 1..MAX_DOMAIN_BYTES) return null
-                    val raw = ByteArray(size).also(input::readFully).toString(Charsets.US_ASCII)
-                    val host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
-                    if (!isValidHost(host)) return null
-                    host to (byteArrayOf(SOCKS_DOMAIN.toByte(), size.toByte()) + raw.toByteArray(Charsets.US_ASCII))
-                }
-                else -> null
+        return when (type) {
+            SOCKS_IPV4, SOCKS_IPV6 -> {
+                val bytes = ByteArray(if (type == SOCKS_IPV4) 4 else 16).also(input::readFully)
+                InetAddress.getByAddress(bytes).hostAddress to (byteArrayOf(type.toByte()) + bytes)
             }
-        } catch (_: IllegalArgumentException) {
-            null
+            SOCKS_DOMAIN -> {
+                val size = input.readUnsignedByte()
+                if (size !in 1..MAX_DOMAIN_BYTES) return null
+                val bytes = ByteArray(size).also(input::readFully)
+                val host = bytes.toString(Charsets.US_ASCII)
+                if (!isValidHost(host)) return null
+                host.lowercase() to (byteArrayOf(type.toByte(), size.toByte()) + bytes)
+            }
+            else -> null
         }
     }
 
     private fun decodeUdpRequest(frame: ByteArray): UdpRequest? {
+        // A one-byte domain needs only eight header bytes, less than an IPv4 destination.
+        if (frame.size < UDP_HEADER_MIN_BYTES ||
+            frame[0] != 0.toByte() ||
+            frame[1] != 0.toByte() ||
+            frame[2] != 0.toByte()
+        ) {
+            return null
+        }
+        val input = DataInputStream(frame.inputStream(3, frame.size - 3))
         return try {
-            if (frame.size < UDP_HEADER_MIN_BYTES ||
-                frame[0] != 0.toByte() ||
-                frame[1] != 0.toByte() ||
-                frame[2] != 0.toByte()
-            ) {
-                return null
-            }
-            val type = frame[3].toInt() and 0xff
-            var offset = 4
-            val host: String
-            val encodedAddress: ByteArray
-            when (type) {
-                SOCKS_IPV4 -> {
-                    if (frame.size < offset + 6) return null
-                    val address = frame.copyOfRange(offset, offset + 4)
-                    host = InetAddress.getByAddress(address).hostAddress
-                    encodedAddress = byteArrayOf(SOCKS_IPV4.toByte()) + address
-                    offset += 4
-                }
-                SOCKS_IPV6 -> {
-                    if (frame.size < offset + 18) return null
-                    val address = frame.copyOfRange(offset, offset + 16)
-                    host = InetAddress.getByAddress(address).hostAddress
-                    encodedAddress = byteArrayOf(SOCKS_IPV6.toByte()) + address
-                    offset += 16
-                }
-                SOCKS_DOMAIN -> {
-                    if (frame.size < offset + 1) return null
-                    val length = frame[offset].toInt() and 0xff
-                    offset++
-                    if (length !in 1..MAX_DOMAIN_BYTES || frame.size < offset + length + 2) return null
-                    val nameBytes = frame.copyOfRange(offset, offset + length)
-                    val raw = nameBytes.toString(Charsets.US_ASCII)
-                    host = IDN.toASCII(raw, IDN.USE_STD3_ASCII_RULES).lowercase()
-                    if (!isValidHost(host)) return null
-                    encodedAddress = byteArrayOf(SOCKS_DOMAIN.toByte(), length.toByte()) + nameBytes
-                    offset += length
-                }
-                else -> return null
-            }
-            val port = ((frame[offset].toInt() and 0xff) shl 8) or (frame[offset + 1].toInt() and 0xff)
+            val (host, encodedAddress) = readAddress(input, input.readUnsignedByte()) ?: return null
+            val port = input.readUnsignedShort()
             if (port == 0) return null
-            UdpRequest(host, port, encodedAddress, frame.copyOfRange(offset + 2, frame.size))
-        } catch (_: IllegalArgumentException) {
+            UdpRequest(host, port, encodedAddress, frame.copyOfRange(frame.size - input.available(), frame.size))
+        } catch (_: java.io.EOFException) {
             null
         }
     }
@@ -657,7 +618,7 @@ internal class WarpRoutedSocksServer(
 
     private fun isIpLiteral(value: String): Boolean = value.all { it.isDigit() || it == '.' } || ':' in value
 
-    private fun isValidHost(value: String): Boolean = value.length in 1..253 &&
+    private fun isValidHost(value: String): Boolean =
         value.split('.').all { label ->
             label.length in 1..63 &&
                 label.first().isLetterOrDigit() &&
@@ -689,7 +650,7 @@ internal class WarpRoutedSocksServer(
         private const val MAX_UDP_DESTINATIONS = 256
         private const val MAX_DOMAIN_BYTES = 253
         private const val MAX_UDP_PACKET_BYTES = 65_507
-        private const val UDP_HEADER_MIN_BYTES = 10
+        private const val UDP_HEADER_MIN_BYTES = 8
         private const val COPY_BUFFER_SIZE = 16 * 1024
         private const val HANDSHAKE_TIMEOUT_MS = 10_000
         private const val CONNECT_TIMEOUT_MS = 10_000
