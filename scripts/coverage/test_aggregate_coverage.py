@@ -115,20 +115,39 @@ class AggregateTest(unittest.TestCase):
         self.assertFalse(any("Windows Desktop" in item for item in missing))
         for group in coverage.FPTN_ROOTS:
             self.assertTrue(any(group in item for item in missing))
-        (windows / "desktop-app/completed.txt").unlink()
-        (windows / "home-error-card/completed.txt").write_text("desktop-app")
-        (windows / "remaining-tests-1/test.exec").write_bytes(b"")
-        _, missing = coverage.collect_reports(self.root)
-        for incomplete in ("desktop-app", "remaining-tests-1", "home-error-card"):
-            self.assertTrue(any(f"Windows Desktop {incomplete}:" in item for item in missing))
+        for shard in coverage.WINDOWS_SHARDS:
+            with self.subTest(shard=shard):
+                marker = windows / shard / "completed.txt"
+                execution = windows / shard / "test.exec"
+                marker.write_text("wrong-shard")
+                _, missing = coverage.collect_reports(self.root)
+                self.assertTrue(any(f"Windows Desktop {shard}:" in item for item in missing))
+                marker.unlink()
+                _, missing = coverage.collect_reports(self.root)
+                self.assertTrue(any(f"Windows Desktop {shard}:" in item for item in missing))
+                marker.write_text(shard)
+                execution.write_bytes(b"")
+                _, missing = coverage.collect_reports(self.root)
+                self.assertTrue(any(f"Windows Desktop {shard}:" in item for item in missing))
+                execution.write_bytes(b"data")
 
     def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
-        workflow = Path(".github/workflows/coverage-only.yml").read_text()
-        job = workflow.split("  windows-tests:", 1)[1].split("  linux-tests:", 1)[0]
-        shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
-        self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+        for workflow, next_job in (("coverage-only", "linux-tests"), ("desktop", "windows-service-package-contract")):
+            content = Path(f".github/workflows/{workflow}.yml").read_text()
+            job = content.split("  windows-tests:", 1)[1].split(f"  {next_job}:", 1)[0]
+            shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+            self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+            self.assertEqual(len(shards), len(set(shards)))
+            if workflow == "coverage-only":
+                self.assertIn("max-parallel: 10", job)
         groups = coverage.WINDOWS_SHARDS
-        self.assertEqual([name for name, pattern in groups.items() if not pattern], ["remaining-tests-1", "remaining-tests-2", "remaining-tests-3"])
+        self.assertEqual([name for name, pattern in groups.items() if not pattern], [f"remaining-tests-{i}" for i in range(1, 7)])
+        self.assertEqual({name: pattern for name, pattern in groups.items() if pattern}, {
+            "desktop-app": "ru.ozero.desktop.DesktopApp*",
+            "warp-profile-settings": "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
+            "home-error-card": "ru.ozero.desktop.DesktopHomeErrorCardTest",
+            "singbox-profile-settings": "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
+        })
         patterns = {name: pattern for name, pattern in groups.items() if pattern}
         samples = {
             "ru.ozero.desktop.DesktopAppMasqueTransportPersistenceTest": "desktop-app",
