@@ -90,12 +90,14 @@ internal class DesktopTrafficStatsStore(
         val current = ensureLoaded()
         val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
         if (index < 0) return
-        val before = current.toList()
         val session = current[index]
-        current[index] = session.copy(
+        val updated = session.copy(
             rxBytes = maxOf(session.rxBytes ?: 0L, rxBytes),
             txBytes = maxOf(session.txBytes ?: 0L, txBytes),
         )
+        if (updated == session) return
+        val before = current.toList()
+        current[index] = updated
         persistOrRestore(current, before)
     }
 

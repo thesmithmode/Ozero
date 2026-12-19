@@ -55,6 +55,23 @@ class DesktopTrafficStatsStoreTest {
     }
 
     @Test
+    fun `unchanged traffic counters do not persist history again`() {
+        val file = directory.resolve("history.json")
+        val store = DesktopTrafficStatsStore(file)
+        val id = store.startSession("WARP", startedAt = 1_000L)
+        store.updateTraffic(id, rxBytes = 500L, txBytes = 200L)
+        val contents = Files.readString(file)
+        val modifiedAt = Files.getLastModifiedTime(file)
+
+        store.updateTraffic(id, rxBytes = 400L, txBytes = 100L)
+
+        assertEquals(contents, Files.readString(file))
+        assertEquals(modifiedAt, Files.getLastModifiedTime(file))
+        assertEquals(500L, store.load().single().rxBytes)
+        assertEquals(200L, store.load().single().txBytes)
+    }
+
+    @Test
     fun `history file and directory use owner-only permissions where supported`() {
         assumeTrue(FileSystems.getDefault().supportedFileAttributeViews().contains("posix"))
         val file = directory.resolve("history.json")
