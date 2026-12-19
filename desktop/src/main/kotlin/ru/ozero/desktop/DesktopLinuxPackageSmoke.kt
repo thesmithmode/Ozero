@@ -66,37 +66,17 @@ internal object DesktopLinuxPackageSmoke {
                     targetFactories = listOf(PolicyTunTargetFactory("package-smoke") { throw failure }),
                     activeEngineId = "package-smoke",
                 ).get(5, TimeUnit.SECONDS)
-                check(outcome is DesktopProxyConnection.StartOutcome.Failed)
-                val startupFailure = requireNotNull(outcome.failure)
-                check(startupFailure === failure)
+                val failed = LinuxStartupDiagnostics.verifyOutcome(outcome, failure)
                 withContext(Dispatchers.Main) {
-                    val snapshot = runtime.snapshot()
-                    check(snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED) {
-                        "Failed startup did not return to STOPPED"
-                    }
-                    check(!snapshot.operationPending) {
-                        "Connect remained pending after a failed startup"
-                    }
-                    check(!snapshot.errorMessage.isNullOrBlank()) {
-                        "Failed startup did not retain an error for the UI"
-                    }
-                    check(!snapshot.errorMessage.orEmpty().contains("package-smoke-secret")) {
-                        "Failed startup exposed a secret in the UI error"
-                    }
+                    LinuxStartupDiagnostics.verifySnapshot(runtime.snapshot())
                 }
 
                 DesktopApplicationExceptionLogging.record(
                     store,
-                    "Unhandled desktop runtime failure: ${outcome.message}",
-                    startupFailure,
+                    "Unhandled desktop runtime failure: ${failed.message}",
+                    failure,
                 )
-                val entries = store.readRecent()
-                check(entries.any { it.contains("Unhandled desktop runtime failure:") }) {
-                    "Central diagnostics did not retain the runtime failure reason"
-                }
-                check(entries.any { it.contains("failure: java.lang.IllegalStateException") })
-                check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
-                check(entries.none { it.contains("package-smoke-secret") })
+                LinuxStartupDiagnostics.verifyJournal(store.readRecent())
 
                 if (installedPackageSmoke) {
                     System.out.println("OZERO_LINUX_PACKAGE_SMOKE_PHASE=installed-helper-started")
@@ -770,5 +750,41 @@ internal object WarpReadinessDiagnostics {
             cleanupFailures.drop(1).forEach(cleanupFailure::addSuppressed)
             throw cleanupFailure
         }
+    }
+}
+
+internal object LinuxStartupDiagnostics {
+    fun verifyOutcome(
+        outcome: DesktopProxyConnection.StartOutcome,
+        expected: Throwable,
+    ): DesktopProxyConnection.StartOutcome.Failed {
+        check(outcome is DesktopProxyConnection.StartOutcome.Failed)
+        check(outcome.cleanupComplete) { "Failed startup left an active cleanup lease" }
+        check(outcome.failure === expected) { "Failed startup lost the original diagnostic failure" }
+        return outcome
+    }
+
+    fun verifySnapshot(snapshot: DesktopProxyConnection.Snapshot) {
+        check(snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.STOPPED) {
+            "Failed startup did not return to STOPPED"
+        }
+        check(!snapshot.operationPending) {
+            "Connect remained pending after a failed startup"
+        }
+        check(!snapshot.errorMessage.isNullOrBlank()) {
+            "Failed startup did not retain an error for the UI"
+        }
+        check(!snapshot.errorMessage.orEmpty().contains("package-smoke-secret")) {
+            "Failed startup exposed a secret in the UI error"
+        }
+    }
+
+    fun verifyJournal(entries: List<String>) {
+        check(entries.any { it.contains("Unhandled desktop runtime failure:") }) {
+            "Central diagnostics did not retain the runtime failure reason"
+        }
+        check(entries.any { it.contains("failure: java.lang.IllegalStateException") })
+        check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
+        check(entries.none { it.contains("package-smoke-secret") })
     }
 }
