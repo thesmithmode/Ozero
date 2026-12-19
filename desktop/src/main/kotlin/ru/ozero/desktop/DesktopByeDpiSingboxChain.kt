@@ -49,34 +49,7 @@ internal fun startByeDpiSingboxChainWithOutcome(
             consentHandover = consentHandover,
             ipv6Enabled = ipv6Enabled,
             dnsServerAddress = dnsServerAddress,
-        ).thenApply { result ->
-            when (result) {
-                DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
-                DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
-                DesktopProxyConnection.StartOutcome.Rejected -> {
-                    val closed = runCatching {
-                        engineChain.close()
-                        true
-                    }.getOrDefault(false)
-                    if (closed) {
-                        DesktopEngineStartOutcome.Rejected
-                    } else {
-                        DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
-                    }
-                }
-                is DesktopProxyConnection.StartOutcome.Failed -> {
-                    val details = linuxHelperFailureDetails(result.failure)
-                    DesktopEngineStartOutcome.Failed(
-                        result.cleanupComplete,
-                        result.message,
-                        details?.errorCode,
-                        details?.conflictInterface,
-                        details?.conflictOwner,
-                        details?.handoverManager,
-                    )
-                }
-            }
-        }
+        ).thenApply { result -> result.toChainOutcome(engineChain) }
     } catch (failure: Throwable) {
         val cleaned = runCatching {
             if (chain != null) {
@@ -92,6 +65,35 @@ internal fun startByeDpiSingboxChainWithOutcome(
                 cleanupComplete = cleaned,
                 message = failure.message ?: "Не удалось подготовить цепочку ByeDPI → Sing-box.",
             ),
+        )
+    }
+}
+
+internal fun DesktopProxyConnection.StartOutcome.toChainOutcome(
+    engineChain: AutoCloseable,
+): DesktopEngineStartOutcome = when (this) {
+    DesktopProxyConnection.StartOutcome.Started -> DesktopEngineStartOutcome.Started
+    DesktopProxyConnection.StartOutcome.Cancelled -> DesktopEngineStartOutcome.Cancelled
+    DesktopProxyConnection.StartOutcome.Rejected -> {
+        val closed = runCatching {
+            engineChain.close()
+            true
+        }.getOrDefault(false)
+        if (closed) {
+            DesktopEngineStartOutcome.Rejected
+        } else {
+            DesktopEngineStartOutcome.Failed(false, "Не удалось закрыть неиспользованную цепочку движков.")
+        }
+    }
+    is DesktopProxyConnection.StartOutcome.Failed -> {
+        val details = linuxHelperFailureDetails(failure)
+        DesktopEngineStartOutcome.Failed(
+            cleanupComplete,
+            message,
+            details?.errorCode,
+            details?.conflictInterface,
+            details?.conflictOwner,
+            details?.handoverManager,
         )
     }
 }
