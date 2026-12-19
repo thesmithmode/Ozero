@@ -544,13 +544,6 @@ internal class SingboxPolicyTunConfig private constructor(
             )
         }
 
-        private fun compiledOutboundTags(rules: JSONArray): Set<String> = buildSet {
-            for (index in 0 until rules.length()) {
-                val tag = rules.getJSONObject(index).optString("outbound")
-                if (tag.isNotBlank()) add(tag)
-            }
-        }
-
         private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
             if (ipv6Enabled) RoutePlan.SINGBOX_TUN_ADDRESSES else listOf(RoutePlan.SINGBOX_TUN_ADDRESSES.first())
 
@@ -704,5 +697,12 @@ internal class DesktopPolicyTunProxyTarget(
 
     private companion object {
         val IPV6_PROXY_ENGINES = setOf("singbox", "masque", "byedpi-singbox")
+    }
+}
+
+private fun compiledOutboundTags(rules: JSONArray): Set<String> = buildSet {
+    for (index in 0 until rules.length()) {
+        val tag = rules.getJSONObject(index).optString("outbound")
+        if (tag.isNotBlank()) add(tag)
     }
 }
