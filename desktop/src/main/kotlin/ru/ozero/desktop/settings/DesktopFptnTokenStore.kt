@@ -6,14 +6,11 @@ import java.nio.charset.CodingErrorAction
 import java.nio.charset.StandardCharsets
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
@@ -84,9 +81,9 @@ class DesktopFptnTokenStore(
         if (bytes.size > MAX_FILE_BYTES) throw IOException("FPTN token file exceeds the size limit")
 
         Files.createDirectories(directory)
-        setPrivateDirectoryPermissions(directory)
+        DesktopPrivateFiles.restrictDirectory(directory)
         validateRegularFile()
-        val temporary = createPrivateTempFile()
+        val temporary = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(bytes)
@@ -98,7 +95,7 @@ class DesktopFptnTokenStore(
             } catch (unsupported: AtomicMoveNotSupportedException) {
                 throw IOException("Filesystem does not support atomic FPTN token replacement", unsupported)
             }
-            setPrivateFilePermissions(tokenFile)
+            DesktopPrivateFiles.restrictFile(tokenFile)
         } finally {
             Files.deleteIfExists(temporary)
             java.util.Arrays.fill(bytes, 0.toByte())
@@ -132,28 +129,6 @@ class DesktopFptnTokenStore(
         }
     }
 
-    private fun createPrivateTempFile(): Path = if (supportsPosixPermissions()) {
-        Files.createTempFile(
-            directory,
-            TEMP_FILE_PREFIX,
-            TEMP_FILE_SUFFIX,
-            PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
-        )
-    } else {
-        Files.createTempFile(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
-    }
-
-    private fun setPrivateFilePermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
-    }
-
-    private fun supportsPosixPermissions(): Boolean =
-        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     companion object {
         private const val FORMAT_VERSION = 1
         private const val MAX_TOKEN_BYTES = 2 * 1024 * 1024
@@ -162,11 +137,5 @@ class DesktopFptnTokenStore(
         private const val TEMP_FILE_SUFFIX = ".tmp"
         private const val WINDOWS_CONFIG = "AppData/Roaming"
         private val ROOT_FIELDS = setOf("version", "token")
-        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        private val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
     }
 }

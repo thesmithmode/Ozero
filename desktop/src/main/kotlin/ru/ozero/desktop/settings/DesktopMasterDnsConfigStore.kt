@@ -4,14 +4,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -88,9 +85,9 @@ class DesktopMasterDnsConfigStore(
             .toByteArray(Charsets.UTF_8)
         if (content.size > MAX_FILE_BYTES) throw IOException("MasterDNS config file exceeds the size limit")
         Files.createDirectories(directory)
-        setPrivateDirectoryPermissions(directory)
+        DesktopPrivateFiles.restrictDirectory(directory)
         validateRegularFile()
-        val temporary = createPrivateTempFile()
+        val temporary = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
         try {
             FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(content)
@@ -107,7 +104,7 @@ class DesktopMasterDnsConfigStore(
             } catch (unsupported: AtomicMoveNotSupportedException) {
                 throw IOException("Filesystem does not support atomic MasterDNS config replacement", unsupported)
             }
-            setPrivateFilePermissions(configFile)
+            DesktopPrivateFiles.restrictFile(configFile)
         } finally {
             Files.deleteIfExists(temporary)
         }
@@ -121,28 +118,6 @@ class DesktopMasterDnsConfigStore(
         }
     }
 
-    private fun createPrivateTempFile(): Path = if (supportsPosixPermissions()) {
-        Files.createTempFile(
-            directory,
-            TEMP_FILE_PREFIX,
-            TEMP_FILE_SUFFIX,
-            PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
-        )
-    } else {
-        Files.createTempFile(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
-    }
-
-    private fun setPrivateFilePermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
-    }
-
-    private fun supportsPosixPermissions(): Boolean =
-        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
-
     companion object {
         private const val FORMAT_VERSION = 1
         private const val MAX_FILE_BYTES = 140_000
@@ -152,12 +127,6 @@ class DesktopMasterDnsConfigStore(
         private const val TEMP_FILE_SUFFIX = ".tmp"
         private const val WINDOWS_CONFIG = "AppData/Roaming"
         private val ROOT_FIELDS = setOf("version", "configToml", "resolvers")
-        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        private val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
     }
 }
 
