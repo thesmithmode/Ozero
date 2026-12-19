@@ -1,8 +1,10 @@
 import pathlib
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
+from unittest.mock import patch
 
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
@@ -18,6 +20,10 @@ def policy_for(uid):
         ["bash", "-c", script[start:end] + '\nsmoke_sudo_policy "$1"', "policy", uid],
         text=True,
     )
+
+
+def find_visudo():
+    return shutil.which("visudo.ws") or shutil.which("visudo")
 
 
 class LinuxDebSmokeSudoPolicyTest(unittest.TestCase):
@@ -95,13 +101,23 @@ class LinuxDebSmokeSudoPolicyTest(unittest.TestCase):
         self.assertIn("check_sudo_command /usr/bin/install", setup)
         self.assertIn("if check_sudo_command /usr/bin/env", setup)
 
-    def test_visudo_accepts_policy_when_available(self):
-        import shutil
+    def test_visudo_prefers_classic_sudo_for_regex_policy(self):
+        with patch("shutil.which", side_effect=lambda name: {
+            "visudo.ws": "/usr/sbin/visudo.ws",
+            "visudo": "/usr/sbin/visudo",
+        }.get(name)):
+            self.assertEqual(find_visudo(), "/usr/sbin/visudo.ws")
+        with patch("shutil.which", side_effect=lambda name: {
+            "visudo": "/usr/sbin/visudo",
+        }.get(name)):
+            self.assertEqual(find_visudo(), "/usr/sbin/visudo")
 
-        visudo = shutil.which("visudo")
+    def test_visudo_accepts_policy_when_available(self):
+        visudo = find_visudo()
         if not visudo:
             self.skipTest("visudo is unavailable")
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8") as policy_file:
             policy_file.write(self.policy)
             policy_file.flush()
-            subprocess.run([visudo, "-cf", policy_file.name], check=True, capture_output=True)
+            result = subprocess.run([visudo, "-cf", policy_file.name], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, f"{visudo}: {result.stdout}\n{result.stderr}")
