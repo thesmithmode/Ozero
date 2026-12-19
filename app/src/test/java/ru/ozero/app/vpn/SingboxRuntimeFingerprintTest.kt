@@ -13,6 +13,7 @@ import ru.ozero.singboxroom.entity.ProxyChainStep
 import ru.ozero.singboxroom.entity.ProxyProfile
 import kotlin.test.assertEquals
 import kotlin.test.assertNotEquals
+import kotlin.test.assertNull
 
 class SingboxRuntimeFingerprintTest {
 
@@ -152,6 +153,81 @@ class SingboxRuntimeFingerprintTest {
             singboxRuntimeFingerprint(prefs, listOf(profile(10, first)), emptyList()),
             singboxRuntimeFingerprint(prefs, listOf(profile(10, second)), emptyList()),
         )
+    }
+
+    @Test
+    fun `legacy bean keeps chain order and resolves each missing row once`() = runTest {
+        val known = profile(10, byteArrayOf(1))
+        val missing = profile(20, byteArrayOf(2))
+        val lookups = mutableListOf<Long>()
+        val bean = byteArrayOf(8, 9)
+
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = prefs(bean = bean),
+            profiles = listOf(known),
+            chainSteps = listOf(chainStep(20, 0), chainStep(10, 1), chainStep(20, 2)),
+            resolveProfileById = { id ->
+                lookups.add(id)
+                missing
+            },
+        )
+
+        assertEquals(listOf(20L), lookups)
+        assertEquals(RuntimeProfilePayload(null, null, bean.toList()), fingerprint?.selectedProfile)
+        assertEquals(
+            listOf(
+                RuntimeChainPayload(20, missing.toPayload()),
+                RuntimeChainPayload(10, known.toPayload()),
+                RuntimeChainPayload(20, missing.toPayload()),
+            ),
+            fingerprint?.chainProfiles,
+        )
+    }
+
+    @Test
+    fun `missing selection cannot fall back to legacy bean or resolve itself again as a chain step`() = runTest {
+        val lookups = mutableListOf<Long>()
+
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = prefs(selected = 10, bean = byteArrayOf(8)),
+            profiles = emptyList(),
+            chainSteps = listOf(chainStep(10, 0)),
+            resolveProfileById = { id ->
+                lookups.add(id)
+                null
+            },
+        )
+
+        assertNull(fingerprint)
+        assertEquals(listOf(10L), lookups)
+    }
+
+    @Test
+    fun `unresolved chain prevents publishing a partial fingerprint even without a selection`() = runTest {
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = prefs(),
+            profiles = emptyList(),
+            chainSteps = listOf(chainStep(10, 0)),
+            resolveProfileById = { null },
+        )
+
+        assertNull(fingerprint)
+    }
+
+    @Test
+    fun `auto selection ignores manual chain and excludes corrupt candidates from separate window`() = runTest {
+        val candidate = profile(20, validBlob(20))
+
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = prefs(selected = SingboxEngine.SELECTED_AUTO),
+            profiles = listOf(profile(10, validBlob(10))),
+            chainSteps = listOf(chainStep(30, 0)),
+            autoProfiles = listOf(profile(40, byteArrayOf(1)), candidate),
+            resolveProfileById = { error("unexpected profile lookup") },
+        )
+
+        assertEquals(listOf(candidate.toPayload()), fingerprint?.autoSelectProfiles)
+        assertEquals(emptyList(), fingerprint?.chainProfiles)
     }
 
     private fun prefs(

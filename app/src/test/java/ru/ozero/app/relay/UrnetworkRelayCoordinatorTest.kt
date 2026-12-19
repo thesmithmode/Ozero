@@ -461,6 +461,42 @@ class UrnetworkRelayCoordinatorTest {
     }
 
     @Test
+    fun `restarting observation keeps one subscription and relinquishes watchdog on engine takeover`() = relayTest {
+        coordinator.start()
+        setByClientJwt("test-jwt")
+        tunnelStateFlow.value = TunnelState.Connected(EngineId.WARP, 0)
+        assertEquals(1, bridge.startCalls)
+
+        tunnelStateFlow.value = TunnelState.Connected(EngineId.URNETWORK, 0)
+        bridge.diagnosticsResult = "device=null"
+        advanceTimeBy(60_000L)
+        runCurrent()
+
+        assertEquals(0, bridge.stopCalls)
+    }
+
+    @Test
+    fun `failed provider controls still leave the watchdog responsible for dummy pipe cleanup`() {
+        val pipe = RecordingPipe()
+        relayTest(pipeFactory = FakePipeFactory(pipe)) {
+            bridge.failControls = true
+            bridge.failDiagnostics = true
+            setByClientJwt("test-jwt")
+            tunnelStateFlow.value = TunnelState.Connected(EngineId.WARP, 0)
+
+            assertEquals(false, bridge.lastProvidePaused)
+            assertEquals(UrnetworkProvideControlMode.ALWAYS, bridge.lastControlMode)
+            assertEquals(UrnetworkProvideNetworkMode.WIFI, bridge.lastNetworkMode)
+            assertEquals(0, pipe.closeCalls)
+            advanceTimeBy(60_000L)
+            runCurrent()
+
+            assertEquals(1, bridge.stopCalls)
+            assertEquals(1, pipe.closeCalls)
+        }
+    }
+
+    @Test
     fun `watchdog diagnostics exception releases each resource despite independent cleanup failures`() {
         val monitor = mockk<RelayNetworkMonitor>(relaxed = true)
         val locks = mockk<RelayLockManager>(relaxed = true)
@@ -548,6 +584,7 @@ class UrnetworkRelayCoordinatorTest {
         var failAttach = false
         var failStop = false
         var failDiagnostics = false
+        var failControls = false
         var startCalls = 0
         var stopCalls = 0
         var setProvidePausedCalls = 0
@@ -596,12 +633,15 @@ class UrnetworkRelayCoordinatorTest {
         override fun setProvidePaused(paused: Boolean) {
             setProvidePausedCalls++
             lastProvidePaused = paused
+            check(!failControls)
         }
         override fun setProvideControlMode(mode: UrnetworkProvideControlMode) {
             lastControlMode = mode
+            check(!failControls)
         }
         override fun setProvideNetworkMode(mode: UrnetworkProvideNetworkMode) {
             lastNetworkMode = mode
+            check(!failControls)
         }
         override fun isProvidePaused() = false
         override fun peerCount() = 0

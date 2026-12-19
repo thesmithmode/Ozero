@@ -59,6 +59,15 @@ class LogEntryAndTailReaderTest {
     }
 
     @Test
+    fun `readTail respects a zero byte limit and tolerates a directory in place of a log`() {
+        val current = file("current.log", "content")
+
+        assertEquals("", LogTailReader.readTail(current, null, maxBytes = 0))
+        assertEquals("", LogTailReader.readTail(tempDir, null, maxBytes = Long.MAX_VALUE))
+        assertEquals("", LogTailReader.readTail(tempDir, null, maxBytes = 1))
+    }
+
+    @Test
     fun `readTail returns current tail when current file exceeds limit`() {
         val current = file("current.log", "0123456789")
 

@@ -107,6 +107,31 @@ class RuntimeConfigRestartCoordinatorTest {
     }
 
     @Test
+    fun `immediate failure while stopping releases switching and a later restart can pass through idle`() = runTest {
+        val actions = mutableListOf<String?>()
+        val tunnel = TunnelController()
+        val connected = TunnelState.Connected(EngineId.WARP, 51820)
+        tunnel.setState(connected)
+        val context = recordingContext(actions) {
+            if (actions.size == 1) {
+                tunnel.setState(TunnelState.Failed(EngineId.WARP, "stop failed"))
+            } else {
+                tunnel.setState(TunnelState.Idle)
+                launch { tunnel.setState(connected) }
+            }
+        }
+        val coordinator = coordinator(context, tunnel)
+
+        assertFalse(coordinator.restartVpnIfRunning("first"))
+        assertTrue(tunnel.switching.value == null)
+        assertFalse(coordinator.restartInProgress())
+        tunnel.setState(connected)
+        assertTrue(coordinator.restartVpnIfRunning("retry"))
+        assertEquals(2, actions.size)
+        assertTrue(tunnel.switching.value == null)
+    }
+
+    @Test
     fun `restart works from connecting state and preserves pending switch target`() = runTest {
         val startServiceActions = mutableListOf<String?>()
         val tunnelController = TunnelController()
