@@ -77,8 +77,7 @@ internal data class WarpInfoLinkEnvironment(
 
 internal val LocalWarpInfoLinkEnvironment = staticCompositionLocalOf {
     WarpInfoLinkEnvironment(
-        canOpenLinks = Desktop.isDesktopSupported() &&
-            runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false),
+        canOpenLinks = desktopCanBrowse(),
         openLink = { Desktop.getDesktop().browse(it) },
     )
 }
