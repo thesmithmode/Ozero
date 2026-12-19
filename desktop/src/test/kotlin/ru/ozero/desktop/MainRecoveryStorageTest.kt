@@ -93,6 +93,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             blockWrites(log.location()) {
                 click("Обновить")
                 awaitMessage(readError)
+                val successfulStartup = outcome
                 outcome = {
                     DesktopWarpConnection.StartupOutcome.Failed(IOException("Unavailable local interface"))
                 }
@@ -103,6 +104,7 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
                 awaitMessage(writeError)
                 click("Обновить")
                 awaitMessage(readError)
+                outcome = successfulStartup
                 connect()
                 awaitMessage(writeError)
             }
