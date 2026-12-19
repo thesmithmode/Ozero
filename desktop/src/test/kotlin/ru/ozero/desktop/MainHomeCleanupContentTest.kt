@@ -70,6 +70,20 @@ internal class MainHomeCleanupContentTest : MainAppContentFixture() {
     }
 
     @Test
+    fun `disconnecting standalone ByeDPI waits for cleanup and releases the home button`() {
+        content(configure = { byeDpiState = State.VERIFIED }) { state ->
+            val generation = state.desktopIpMetadataRequestGeneration.get()
+            click(onNodeWithContentDescription("Остановить ByeDPI"))
+            awaitState { !state.byeDpiOperationPending && state.byeDpiState == State.STOPPED }
+            settle()
+            assertNull(state.activeEngineId)
+            assertNull(state.byeDpiFailure)
+            assertTrue(state.desktopIpMetadataRequestGeneration.get() > generation)
+            onNodeWithContentDescription("Подключить VPN").assertExists()
+        }
+    }
+
+    @Test
     fun `disconnecting a standalone FPTN snapshot refreshes ownership and releases metadata`() {
         content(configure = { fptnSnapshot = fptnSnapshot.copy(state = State.VERIFIED) }) { state ->
             val generation = state.desktopIpMetadataRequestGeneration.get()

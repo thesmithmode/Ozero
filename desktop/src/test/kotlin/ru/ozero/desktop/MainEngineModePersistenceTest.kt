@@ -70,6 +70,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
                 assertEquals(initial, store.load())
                 click(toggle)
                 toggle.assertIsOn()
+                onNodeWithText(case.error).assertDoesNotExist()
                 assertEquals(initial.copy(engineAutoPriority = initial.engineAutoPriority + case.id), store.load())
                 click(toggle)
                 toggle.assertIsOff()
@@ -118,6 +119,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             }
             assertEquals(initial, store.load())
             click(warp)
+            onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertDoesNotExist()
             click(simple)
             assertEquals(initial.copy(appMode = DesktopAppMode.SIMPLE, manualEngineId = "WARP"), store.load())
             click(onNodeWithContentDescription("Назад"))
@@ -141,9 +143,11 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             blockWrites(DesktopPaths.current.preferences()) {
                 click(toggle)
                 toggle.assertIsOff()
+                onNodeWithText("Не удалось сохранить настройку цепочки.").assertExists()
             }
             assertFalse(store.load().desktopProxyChainEnabled)
             click(toggle)
+            onNodeWithText("Не удалось сохранить настройку цепочки.").assertDoesNotExist()
             assertTrue(store.load().desktopProxyChainEnabled)
             click(onNodeWithContentDescription("Назад"))
             click(onNode(hasText("Параметры") and isSelectable()))

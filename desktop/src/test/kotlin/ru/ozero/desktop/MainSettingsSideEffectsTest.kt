@@ -113,6 +113,11 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
             preferencesStore.save(userPreferences)
         }) { state ->
             val down = onNode(hasContentDescription("Ниже") and isEnabled())
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(down)
+                onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertExists()
+                assertEquals(listOf("FPTN", "OPERA"), state.userPreferences.engineAutoPriority)
+            }
             val queued = checkNotNull(down.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             val moved = listOf("OPERA", "FPTN")
             val replacement = state.userPreferences.copy(engineAutoPriority = listOf("OPERA"))
@@ -129,6 +134,7 @@ internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
                 queued()
             }
             settle()
+            onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertDoesNotExist()
             assertEquals(replacement, state.userPreferences)
             assertEquals(replacement, state.preferencesStore.load())
         }

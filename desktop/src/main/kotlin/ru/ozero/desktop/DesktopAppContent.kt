@@ -38,6 +38,7 @@ import ru.ozero.desktop.settings.DesktopRunningProcesses
 import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpTransport
 import ru.ozero.desktop.settings.DesktopWarpTransportToggle
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
@@ -120,41 +121,8 @@ private fun DesktopAppState.disconnectHomeOther() {
     }
 }
 
-private fun DesktopAppState.homeOtherSession() = DesktopHomeOtherSession(
-    active = autoConnectPending ||
-        urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
-        fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-        fptnSnapshot.operationPending ||
-        byeDpiState != DesktopVpnController.State.STOPPED ||
-        byeDpiOperationPending ||
-        warpSessionBusy ||
-        proxyConnectionSnapshot.operationPending ||
-        proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
-    label = homeOtherSessionLabel(),
-    state = if (autoConnectPending) {
-        DesktopVpnController.State.STARTING
-    } else if (urNetworkSnapshot.state !=
-        UrnetworkDesktopConnection.State.STOPPED
-    ) {
-        urNetworkSnapshot.state.toVpnControllerState()
-    } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-        fptnSnapshot.operationPending
-    ) {
-        fptnSnapshot.state
-    } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
-        byeDpiOperationPending
-    ) {
-        byeDpiState
-    } else if (proxyConnectionSnapshot.operationPending ||
-        proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
-    ) {
-        proxyConnectionSnapshot.state
-    } else if (warpSessionBusy) {
-        warpConnectionSnapshot.state.toVpnControllerState()
-    } else {
-        DesktopVpnController.State.STOPPED
-    },
-    operationPending = fptnSnapshot.operationPending ||
+private fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
+    val pending = fptnSnapshot.operationPending ||
         byeDpiOperationPending ||
         warpConnectionSnapshot.operationPending ||
         proxyConnectionSnapshot.operationPending ||
@@ -162,31 +130,43 @@ private fun DesktopAppState.homeOtherSession() = DesktopHomeOtherSession(
         urNetworkSnapshot.state in setOf(
             UrnetworkDesktopConnection.State.STARTING,
             UrnetworkDesktopConnection.State.STOPPING,
-        ),
+        )
+    fun session(label: String, state: DesktopVpnController.State) =
+        DesktopHomeOtherSession(active = true, label = label, state = state, operationPending = pending)
+
+    return when {
+        autoConnectPending -> session(desktopEngineLogLabel(userPreferences.manualEngineId), DesktopVpnController.State.STARTING)
+        urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ->
+            session("URnetwork", urNetworkSnapshot.state.toVpnControllerState())
+        fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending ->
+            session("FPTN", fptnSnapshot.state)
+        byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending ->
+            session("ByeDPI", byeDpiState)
+        proxyConnectionSnapshot.operationPending || proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ->
+            session(if (warpSessionBusy) "WARP" else proxyConnectionSnapshot.engineId ?: "Proxy", proxyConnectionSnapshot.state)
+        warpSessionBusy -> session("WARP", warpConnectionSnapshot.state.toVpnControllerState())
+        else -> DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, pending)
+    }
+}
+
+private fun DesktopAppState.savePreferenceChange(updated: DesktopUserPreferences, error: String): Boolean =
+    runCatching { preferencesStore.save(updated) }
+        .onSuccess {
+            userPreferences = updated
+            profileSaveError = null
+        }
+        .onFailure { profileSaveError = error }
+        .isSuccess
+
+private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreferenceChange(
+    userPreferences.copy(manualEngineId = engineId),
+    "Не удалось сохранить выбранный движок в настройках ПК.",
 )
 
-private fun DesktopAppState.homeOtherSessionLabel(): String? = if (autoConnectPending) {
-    desktopEngineLogLabel(userPreferences.manualEngineId)
-} else if (urNetworkSnapshot.state !=
-    UrnetworkDesktopConnection.State.STOPPED
-) {
-    "URnetwork"
-} else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-    fptnSnapshot.operationPending
-) {
-    "FPTN"
-} else if (byeDpiState != DesktopVpnController.State.STOPPED ||
-    byeDpiOperationPending
-) {
-    "ByeDPI"
-} else if (warpSessionBusy) {
-    "WARP"
-} else if (proxyConnectionSnapshot.operationPending ||
-    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
-) {
-    proxyConnectionSnapshot.engineId ?: "Proxy"
-} else {
-    null
+private fun DesktopAppState.selectWarpTransport(transport: DesktopWarpTransport) {
+    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
+    val engineId = desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
+    if (engineId != userPreferences.manualEngineId) saveManualEngine(engineId)
 }
 
 private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = DesktopHomePageActions(
@@ -196,18 +176,13 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
             "Автоподключение не выполнено: настройте выбранный движок и его профиль."
     },
     onManualEngineSelect = { engineId ->
-        val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
-        runCatching { preferencesStore.save(updatedPreferences) }
-            .onSuccess {
-                warpConnection.clearRecoverableFailure()
-                profileError = null
-                warpProfileError = null
-                userPreferences = updatedPreferences
-            }
-            .onFailure {
-                profileSaveError =
-                    "Не удалось сохранить выбранный движок в настройках ПК."
-            }.isSuccess
+        val saved = saveManualEngine(engineId)
+        if (saved) {
+            warpConnection.clearRecoverableFailure()
+            profileError = null
+            warpProfileError = null
+        }
+        saved
     },
     onCancelConnect = { cancelHomeConnect(access) },
     onConnect = connectDesktopEngine,
@@ -424,13 +399,7 @@ private fun DesktopAppState.AppSettings(modifier: Modifier) {
             currentTag = userPreferences.languageTag,
             saveError = profileSaveError,
             onSelect = { tag ->
-                val updated = userPreferences.copy(languageTag = tag)
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess {
-                        userPreferences = updated
-                        profileSaveError = null
-                    }
-                    .onFailure { profileSaveError = "Не удалось сохранить язык интерфейса." }
+                savePreferenceChange(userPreferences.copy(languageTag = tag), "Не удалось сохранить язык интерфейса.")
             },
         )
     } else {
@@ -450,28 +419,12 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             appMode = appMode,
             onAppModeSelected = { selectedMode ->
                 val updated = userPreferences.copy(appMode = selectedMode)
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess {
-                        userPreferences = updated
-                        appMode = selectedMode
-                        profileSaveError = null
-                    }
-                    .onFailure {
-                        profileSaveError = "Не удалось сохранить режим интерфейса."
-                    }
+                if (savePreferenceChange(updated, "Не удалось сохранить режим интерфейса.")) appMode = selectedMode
             },
             languageTag = userPreferences.languageTag,
         ),
         manualEngineId = userPreferences.manualEngineId,
-        onManualEngineSelect = { engineId ->
-            val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
-            runCatching { preferencesStore.save(updatedPreferences) }
-                .onSuccess { userPreferences = updatedPreferences }
-                .onFailure {
-                    profileSaveError =
-                        "Не удалось сохранить выбранный движок в настройках ПК."
-                }
-        },
+        onManualEngineSelect = { saveManualEngine(it) },
         autoStartEnabled = userPreferences.autoConnect,
         autoStartUnavailableReason = autoStartManager.availabilityError(),
         autoStartError = autoStartError,
@@ -499,13 +452,7 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
                 enabled = userPreferences.ipv6Enabled,
                 available = desktopIpv6Available(userPreferences.manualEngineId),
                 onToggle = { enabled ->
-                    val updated = userPreferences.copy(ipv6Enabled = enabled)
-                    runCatching { preferencesStore.save(updated) }
-                        .onSuccess {
-                            userPreferences = updated
-                            profileSaveError = null
-                        }
-                        .onFailure { profileSaveError = "Не удалось сохранить настройку IPv6." }
+                    savePreferenceChange(userPreferences.copy(ipv6Enabled = enabled), "Не удалось сохранить настройку IPv6.")
                 },
             ),
         ),
@@ -558,13 +505,7 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
                 } else {
                     userPreferences.singboxChainProfileIds.filterNot { it == profileId }
                 }
-                val updated = userPreferences.copy(singboxChainProfileIds = ids)
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess {
-                        userPreferences = updated
-                        profileSaveError = null
-                    }
-                    .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
+                savePreferenceChange(userPreferences.copy(singboxChainProfileIds = ids), "Не удалось сохранить цепочку sing-box.")
             },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
@@ -643,20 +584,7 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
     DesktopWarpTransportToggle(
         selected = DesktopWarpTransport.WIREGUARD,
-        onSelect = { transport ->
-            settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
-            val engineId =
-                desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
-            if (engineId != userPreferences.manualEngineId) {
-                val updated = userPreferences.copy(manualEngineId = engineId)
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess { userPreferences = updated }
-                    .onFailure {
-                        profileSaveError =
-                            "Не удалось сохранить выбранный движок в настройках ПК."
-                    }
-            }
-        },
+        onSelect = ::selectWarpTransport,
     )
     WarpProfileSettingsScreen(
         runtimeSupport = warpRuntimeSupport,
@@ -735,12 +663,11 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
         } else {
             null
         },
+        saveError = profileSaveError,
         proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
         onProxyChainEnabledChange = { enabled ->
             val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
-            runCatching { preferencesStore.save(updated) }
-                .onSuccess { userPreferences = updated }
-                .onFailure { profileSaveError = "Не удалось сохранить настройку цепочки." }
+            savePreferenceChange(updated, "Не удалось сохранить настройку цепочки.")
         },
         onMove = { engineId, delta ->
             val current = userPreferences.engineAutoPriority
@@ -750,12 +677,8 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
                 val reordered = current.toMutableList().apply {
                     add(target, removeAt(index))
                 }
-                val updatedPreferences = userPreferences.copy(engineAutoPriority = reordered)
-                runCatching { preferencesStore.save(updatedPreferences) }
-                    .onSuccess { userPreferences = updatedPreferences }
-                    .onFailure {
-                        profileSaveError = "Не удалось сохранить порядок Auto-режима."
-                    }
+                val updated = userPreferences.copy(engineAutoPriority = reordered)
+                savePreferenceChange(updated, "Не удалось сохранить порядок Auto-режима.")
             }
         },
     )
@@ -781,10 +704,8 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
                     .filterNot { it == DesktopEngineOption.OPERA.name }
                     .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
             }
-            val updatedPreferences = userPreferences.copy(engineAutoPriority = priority)
-            runCatching { preferencesStore.save(updatedPreferences) }
-                .onSuccess { userPreferences = updatedPreferences }
-                .onFailure { profileSaveError = "Не удалось сохранить Auto-приоритет Opera." }
+            val updated = userPreferences.copy(engineAutoPriority = priority)
+            savePreferenceChange(updated, "Не удалось сохранить Auto-приоритет Opera.")
         },
         onSave = { region, selection, address ->
             val updatedPreferences = userPreferences.copy(
@@ -792,15 +713,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
                 operaSelection = selection,
                 operaServerAddress = address,
             )
-            val save = runCatching { preferencesStore.save(updatedPreferences) }
-            if (save.isSuccess) {
-                userPreferences = updatedPreferences
-                profileSaveError = null
-                true
-            } else {
-                profileSaveError = "Не удалось сохранить настройки Opera Proxy."
-                false
-            }
+            savePreferenceChange(updatedPreferences, "Не удалось сохранить настройки Opera Proxy.")
         },
     )
 }
@@ -809,20 +722,7 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 private fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
     DesktopWarpTransportToggle(
         selected = DesktopWarpTransport.MASQUE,
-        onSelect = { transport ->
-            settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
-            val engineId =
-                desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
-            if (engineId != userPreferences.manualEngineId) {
-                val updated = userPreferences.copy(manualEngineId = engineId)
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess { userPreferences = updated }
-                    .onFailure {
-                        profileSaveError =
-                            "Не удалось сохранить выбранный движок в настройках ПК."
-                    }
-            }
-        },
+        onSelect = ::selectWarpTransport,
     )
     DesktopMasqueSettingsScreen(
         modifier = modifier,
@@ -1002,10 +902,13 @@ private fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
 @Composable
 private fun DesktopAppState.HandoverPromptDialog() {
     handoverPrompt?.let { prompt ->
+        // A second click can be queued before Compose disables the buttons.
+        fun canRespond() = handoverPrompt == prompt && !handoverRetryInProgress
+        fun dismiss() {
+            if (canRespond()) handoverPrompt = null
+        }
         AlertDialog(
-            onDismissRequest = {
-                if (!handoverRetryInProgress) handoverPrompt = null
-            },
+            onDismissRequest = ::dismiss,
             title = {
                 Text(desktopRouteConflictTitle(prompt))
             },
@@ -1021,10 +924,12 @@ private fun DesktopAppState.HandoverPromptDialog() {
                 Button(
                     enabled = !handoverRetryInProgress,
                     onClick = {
+                        if (!canRespond()) return@Button
                         handoverRetryInProgress = true
                         handoverRetryError = null
                         startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
                             SwingUtilities.invokeLater {
+                                if (handoverPrompt != prompt) return@invokeLater
                                 handoverRetryInProgress = false
                                 if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
                                 handoverRetryError = engineStartError(
@@ -1044,7 +949,7 @@ private fun DesktopAppState.HandoverPromptDialog() {
             dismissButton = {
                 TextButton(
                     enabled = !handoverRetryInProgress,
-                    onClick = { handoverPrompt = null },
+                    onClick = ::dismiss,
                 ) { Text("Оставить как есть") }
             },
         )

@@ -70,7 +70,7 @@ internal class MainExportActionsTest : MainAppContentFixture() {
         var copied: String? = null
         content(configure = {
             navigationState.openTab(DesktopTab.SplitTunnel)
-            ui = ui.copy(copyText = { copied = it })
+            ui = ui.copy(copyText = { throw HeadlessException() })
             preferencesStore.save(userPreferences)
         }) { state ->
             val prefix = SplitTunnelContentTags.MODE_SEGMENT_PREFIX
@@ -90,6 +90,11 @@ internal class MainExportActionsTest : MainAppContentFixture() {
             assertNull(state.splitTunnelError)
             assertEquals(DesktopSplitTunnelMode.BYPASS_LAN, state.preferencesStore.load().splitTunnelMode)
             click("Экспортировать")
+            onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertExists()
+            assertEquals(policy, state.routingEditor.config)
+            runOnIdle { state.ui = state.ui.copy(copyText = { copied = it }) }
+            click("Экспортировать")
+            onNodeWithText("Не удалось экспортировать правила маршрутизации.").assertDoesNotExist()
             onNodeWithText("JSON правил скопирован в буфер обмена.").assertExists()
             assertEquals(policy, DesktopRoutingConfigJson.fromJson(checkNotNull(copied)))
             click(all)
