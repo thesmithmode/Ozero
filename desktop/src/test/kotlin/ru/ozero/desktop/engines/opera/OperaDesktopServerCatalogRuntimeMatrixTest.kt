@@ -30,6 +30,8 @@ class OperaDesktopServerCatalogRuntimeMatrixTest {
             AS,Asia,a.example,192.0.2.1,0
             AS,Asia,a.example,192.0.2.1,65536
             AS,Asia,a.example,192.0.2.1,port
+            AS,Asia,a.example,192.0.2.1,"443"
+            AS,Asia,-bad.example,192.0.2.1,443
             AS,Asia,a.example,192.0.2.1,1
             AS,"Asia, ""East"" region",b.example,192.0.2.2,65535
         """.trimIndent()
@@ -39,6 +41,7 @@ class OperaDesktopServerCatalogRuntimeMatrixTest {
         }
         assertEquals(
             listOf(
+                OperaDesktopServer("AS", "Asia", "a.example", "192.0.2.1", 443),
                 OperaDesktopServer("AS", "Asia", "a.example", "192.0.2.1", 1),
                 OperaDesktopServer("AS", "Asia, \"East\" region", "b.example", "192.0.2.2", 65535),
             ),
