@@ -81,12 +81,14 @@ class DesktopAppRoutingPolicySaveFailureTest {
                     Files.delete(policyDirectory)
                     Files.move(displacedDirectory, policyDirectory)
                     assertEquals(initialConfig, routingPolicyStore.loadConfig())
-                    val directOption = onNodeWithText("Напрямую")
+                    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+                    val recoveredAction = if (windows) RoutingGroupAction.Auto else RoutingGroupAction.Direct
+                    val directOption = onNodeWithText(if (windows) "Текущий движок" else "Напрямую")
                     scrollToTarget(splitTunnelScroll, DESKTOP_SPLIT_TUNNEL_SCROLL_TAG, directOption)
                     directOption.performClick()
                     settle()
                     assertEquals(
-                        initialConfig.copy(finalAction = RoutingGroupAction.Direct),
+                        initialConfig.copy(finalAction = recoveredAction),
                         routingPolicyStore.loadConfig(),
                     )
                     saveError.assertDoesNotExist()
@@ -104,7 +106,12 @@ class DesktopAppRoutingPolicySaveFailureTest {
             }
         }
 
-        assertEquals(initialConfig.copy(finalAction = RoutingGroupAction.Direct), routingPolicyStore.loadConfig())
+        val recoveredAction = if (System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            RoutingGroupAction.Auto
+        } else {
+            RoutingGroupAction.Direct
+        }
+        assertEquals(initialConfig.copy(finalAction = recoveredAction), routingPolicyStore.loadConfig())
     }
 
     private fun ComposeUiTest.settle() {

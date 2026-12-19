@@ -777,7 +777,7 @@ jobs:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Windows native — fptn
     runs-on: windows-2022
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
@@ -875,7 +875,7 @@ jobs:
           key: ozero-fptn-conan-v1-${{ runner.os }}-${{ runner.arch }}-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles('desktop/scripts/native/fptn/stage.py', 'desktop/scripts/native/fptn/pins.json') }}
       - name: Build FPTN Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true'
-        timeout-minutes: 45
+        timeout-minutes: 70
         run: python desktop/scripts/native/fptn/stage.py --target windows-x86_64 --output desktop/src/main/resources/native/fptn/windows-x86_64 --conan-cache .gradle/fptn-conan-dependency-cache/conan-cache.tgz ${{ github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.fptn-conan-cache.outputs.cache-hit != 'true' && '--save-conan-cache' || '' }}
       - name: Save FPTN Conan dependency cache
         if: >-

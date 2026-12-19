@@ -166,11 +166,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 self.assertIn(f"--target {target}", job)
                 self.assertIn(f"name: {artifact}", job)
                 self.assertIn("record-desktop-validation-sha", job)
-                self.assertIn("timeout-minutes: 60", job)
-                self.assertIn("timeout-minutes: 45", job)
                 self.assertIn("Restore FPTN Conan dependency cache", job)
                 self.assertIn("continue-on-error: true", job)
                 self.assertIn("cache-hit != 'true'", job)
+
+        self.assertIn("timeout-minutes: 60", linux_fptn)
+        self.assertIn("timeout-minutes: 45", linux_fptn)
+        self.assertIn("timeout-minutes: 90", windows_fptn)
+        self.assertIn("- name: Build FPTN Windows runtime\n        if: steps.native-cache-validation.outputs.valid != 'true'\n        timeout-minutes: 70", windows_fptn)
 
         for job, native_id in (
             (linux_package, "native-linux"),

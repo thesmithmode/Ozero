@@ -22,6 +22,7 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.DnsMessage
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.shared.routingui.RoutingPresets
 
 /** Only for the private two-namespace Debian package lab. Never runs as part of normal connection startup. */
 internal object InstalledLinuxPolicyTunSmoke {
@@ -95,7 +96,7 @@ internal object InstalledLinuxPolicyTunSmoke {
 
     fun exercise(dependencies: RunDependencies) {
         BundledSingboxRuntime.extract().use { bundle ->
-            val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
+            val store = createLabPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
             DesktopPolicyRuntime(store).use { runtime ->
                 exercise(
                     connect = { profile ->
@@ -115,6 +116,9 @@ internal object InstalledLinuxPolicyTunSmoke {
             }
         }
     }
+
+    internal fun createLabPolicyStore(path: Path): DesktopRoutingPolicyStore =
+        DesktopRoutingPolicyStore(path).apply { saveConfig(RoutingPresets.fullTunnel()) }
 
     internal fun exercise(
         connect: (SingboxDesktopProfile) -> DesktopProxyConnection.StartOutcome,

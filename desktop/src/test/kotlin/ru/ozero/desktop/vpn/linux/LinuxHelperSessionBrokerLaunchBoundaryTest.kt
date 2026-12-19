@@ -2,7 +2,9 @@ package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
 import java.nio.file.Files
+import java.nio.file.LinkOption
 import java.nio.file.Path
+import java.nio.file.attribute.PosixFilePermission
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -130,7 +132,7 @@ class LinuxHelperSessionBrokerLaunchBoundaryTest {
     @Test
     @EnabledOnOs(OS.LINUX)
     fun `factory accepts only trusted executables and launches the fixed session command`() {
-        val executable = Path.of("/usr/bin/true")
+        val executable = Path.of("/usr/bin/true").toRealPath()
         val commands = mutableListOf<List<String>>()
         val uid = currentLinuxUid()
         fun identity(event: String) = JSONObject().put("event", event).put("version", 1).put("uid", uid)
@@ -143,7 +145,13 @@ class LinuxHelperSessionBrokerLaunchBoundaryTest {
             },
             diagnosticLogger = { _, _ -> },
         ).use { client ->
-            if (!Files.isRegularFile(executable) || Files.getAttribute(executable, "unix:uid") != 0) {
+            val permissions = Files.getPosixFilePermissions(executable, LinkOption.NOFOLLOW_LINKS)
+            val trusted = Files.isRegularFile(executable, LinkOption.NOFOLLOW_LINKS) &&
+                !Files.isSymbolicLink(executable) &&
+                (Files.getAttribute(executable, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Number).toInt() == 0 &&
+                PosixFilePermission.GROUP_WRITE !in permissions &&
+                PosixFilePermission.OTHERS_WRITE !in permissions && Files.isExecutable(executable)
+            if (!trusted) {
                 val failure = assertThrows(LinuxHelperBrokerException::class.java) {
                     client.start(uuid(), JSONObject().put("mode", "hev"))
                 }
