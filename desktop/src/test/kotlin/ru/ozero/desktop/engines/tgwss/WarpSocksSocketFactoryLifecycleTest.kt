@@ -258,28 +258,34 @@ class WarpSocksSocketFactoryLifecycleTest {
     @Test
     fun `a delayed CONNECT reply cannot replace the winning delegate`() {
         val replyAllowed = CompletableFuture<Unit>()
-        val destination = InetSocketAddress.createUnresolved("first.example", 443)
         SocksProxy(USERNAME_PASSWORD, replyAllowed = replyAllowed).use { slow ->
             val socket = WarpSocksSocketFactory(slow.port, USERNAME, PASSWORD).createSocket()
-            socket.use {
-                val pending = CompletableFuture.supplyAsync { runCatching { socket.connect(destination, 2_000) } }
-                try {
-                    assertEquals("first.example", slow.request.get(2, TimeUnit.SECONDS).domain)
-                    SocksProxy(USERNAME_PASSWORD, server = slow.server).use { winner ->
-                        socket.connect(InetSocketAddress.createUnresolved("winner.example", 443), 2_000)
-                        assertEquals("winner.example", winner.request.get(2, TimeUnit.SECONDS).domain)
-                        replyAllowed.complete(Unit)
-                        val failure = pending.get(2, TimeUnit.SECONDS).exceptionOrNull()
-                        assertEquals("WARP SOCKS socket closed during connect", failure?.message)
-                        socket.soTimeout = 2_000
-                        val payload = byteArrayOf(4, 3, 2, 1)
-                        socket.getOutputStream().write(payload)
-                        assertArrayEquals(payload, socket.getInputStream().readNBytes(4))
-                    }
-                } finally {
-                    replyAllowed.complete(Unit)
-                }
+            socket.use { assertWinningConnection(slow, socket, replyAllowed) }
+        }
+    }
+
+    private fun assertWinningConnection(
+        slow: SocksProxy,
+        socket: java.net.Socket,
+        replyAllowed: CompletableFuture<Unit>,
+    ) {
+        val destination = InetSocketAddress.createUnresolved("first.example", 443)
+        val pending = CompletableFuture.supplyAsync { runCatching { socket.connect(destination, 2_000) } }
+        try {
+            assertEquals("first.example", slow.request.get(2, TimeUnit.SECONDS).domain)
+            SocksProxy(USERNAME_PASSWORD, server = slow.server).use { winner ->
+                socket.connect(InetSocketAddress.createUnresolved("winner.example", 443), 2_000)
+                assertEquals("winner.example", winner.request.get(2, TimeUnit.SECONDS).domain)
+                replyAllowed.complete(Unit)
+                val failure = pending.get(2, TimeUnit.SECONDS).exceptionOrNull()
+                assertEquals("WARP SOCKS socket closed during connect", failure?.message)
+                socket.soTimeout = 2_000
+                val payload = byteArrayOf(4, 3, 2, 1)
+                socket.getOutputStream().write(payload)
+                assertArrayEquals(payload, socket.getInputStream().readNBytes(4))
             }
+        } finally {
+            replyAllowed.complete(Unit)
         }
     }
 
