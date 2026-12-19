@@ -37,6 +37,23 @@ class LinuxHelperDiagnosticStreamContractTest {
     }
 
     @Test
+    fun `a failed diagnostic sink does not hide later failures or create a stream error`() {
+        val first = frame().put("message", "first")
+        val second = frame().put("message", "second")
+        val attempts = mutableListOf<String>()
+        drainLinuxHelperDiagnostics("$first\n$second".byteInputStream(), { title, failure ->
+            attempts += "$title: ${failure.message}"
+            if (attempts.size == 1) throw IOException("temporary log failure")
+        })
+        assertEquals(
+            listOf("first", "second").map {
+                "Linux helper reported a failed operation: Remote helper start failed: HelperError: $it"
+            },
+            attempts,
+        )
+    }
+
+    @Test
     fun `both byte budget and exact JSON field types apply to remote failures`() {
         val invalid = listOf(
             frame().put("event", true),
