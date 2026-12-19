@@ -83,10 +83,15 @@ class ByeDpiDesktopEngine private constructor(
     override val id: String = "byedpi"
 
     private val executable = executable.toAbsolutePath().normalize()
-    private val processLauncher by lazy { processLauncherOverride ?: defaultProcessLauncher() }
-    private val availabilityProvider by lazy { availabilityProviderOverride ?: ByeDpiDesktopSupport::currentCapabilities }
+    private val processLauncher by lazy {
+        processLauncherOverride ?: defaultProcessLauncher()
+    }
+    private val availabilityProvider by lazy {
+        availabilityProviderOverride ?: ByeDpiDesktopSupport::currentCapabilities
+    }
     private val portAllocator by lazy { portAllocatorOverride ?: ::reserveEphemeralPort }
     private val readinessProbe by lazy { readinessProbeOverride ?: ::probeSocks }
+
     @Volatile
     private var currentState: State = State.Stopped
 
@@ -390,8 +395,6 @@ class ByeDpiDesktopEngine private constructor(
                 ?: throw IllegalArgumentException("Unsupported ByeDPI hostsMode")
         }
     }
-
-
 }
 
 /** Runtime and routing support advertised for the desktop full-tunnel integration. */

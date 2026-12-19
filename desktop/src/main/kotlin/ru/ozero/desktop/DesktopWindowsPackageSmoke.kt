@@ -222,39 +222,40 @@ internal object DesktopWindowsPackageSmoke {
         val connection = DesktopWarpConnection(
             windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
             startupOutcomeDecorator = { _, _, outcome ->
-            when (outcome) {
-                is DesktopWarpConnection.StartupOutcome.Failed -> {
-                    runCatching { reportStage("package:warp-rollback-production-start-failed") }
-                    outcome
-                }
-                is DesktopWarpConnection.StartupOutcome.Started -> {
-                    val tunnelName = outcome.interfaceName
-                    val verificationFailure = runCatching {
-                        check(tunnelName != null) {
-                            "Installed WARP service did not return its tunnel identity"
+                when (outcome) {
+                    is DesktopWarpConnection.StartupOutcome.Failed -> {
+                        runCatching { reportStage("package:warp-rollback-production-start-failed") }
+                        outcome
+                    }
+                    is DesktopWarpConnection.StartupOutcome.Started -> {
+                        val tunnelName = outcome.interfaceName
+                        val verificationFailure = runCatching {
+                            check(tunnelName != null) {
+                                "Installed WARP service did not return its tunnel identity"
+                            }
+                            check(warpTunnelServiceExists(tunnelName)) {
+                                "Installed WARP tunnel service was not registered before the injected failure"
+                            }
+                        }.exceptionOrNull()
+                        if (verificationFailure != null) {
+                            runCatching { reportStage("package:warp-rollback-service-verification-failed") }
+                            DesktopWarpConnection.StartupOutcome.Failed(
+                                failure = verificationFailure,
+                                pendingCleanup = outcome.session,
+                            )
+                        } else {
+                            runCatching { reportStage("package:warp-rollback-failure-injected") }
+                            installedTunnelName = requireNotNull(tunnelName)
+                            failureInjectedAfterLease = true
+                            DesktopWarpConnection.StartupOutcome.Failed(
+                                failure = injectedFailure,
+                                pendingCleanup = outcome.session,
+                            )
                         }
-                        check(warpTunnelServiceExists(tunnelName)) {
-                            "Installed WARP tunnel service was not registered before the injected failure"
-                        }
-                    }.exceptionOrNull()
-                    if (verificationFailure != null) {
-                        runCatching { reportStage("package:warp-rollback-service-verification-failed") }
-                        DesktopWarpConnection.StartupOutcome.Failed(
-                            failure = verificationFailure,
-                            pendingCleanup = outcome.session,
-                        )
-                    } else {
-                        runCatching { reportStage("package:warp-rollback-failure-injected") }
-                        installedTunnelName = requireNotNull(tunnelName)
-                        failureInjectedAfterLease = true
-                        DesktopWarpConnection.StartupOutcome.Failed(
-                            failure = injectedFailure,
-                            pendingCleanup = outcome.session,
-                        )
                     }
                 }
-            }
-        })
+            },
+        )
         try {
             reportPhase(InstalledWarpRollbackPhase.START_AND_INJECT_FAILURE)
             val result = connection.connect(profile, "Synthetic installed WARP rollback smoke")
