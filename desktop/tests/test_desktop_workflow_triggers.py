@@ -49,9 +49,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                 block = job_block(".github/workflows/desktop.yml", job)
                 self.assertIn("refs/tags/deb-build/reuse-", block)
                 self.assertNotIn("refs/tags/deb-build/')", block)
-        package = job_block(".github/workflows/desktop.yml", "linux-deb")
+        package = job_block(".github/workflows/desktop.yml", "linux-deb-build")
         self.assertNotIn("refs/tags/deb-build/", package)
-        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb"))
+        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb-build"))
         reuse_gate = job_block(".github/workflows/desktop.yml", "native-artifact-reuse")
         self.assertIn("startsWith(github.ref, 'refs/tags/deb-build/reuse-')", reuse_gate)
         self.assertIn("verify-native-artifact-reuse.py", reuse_gate)
@@ -163,7 +163,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         linux_fptn = job_block(workflow, "native-linux-fptn")
         windows = job_block(workflow, "native-windows")
         windows_fptn = job_block(workflow, "native-windows-fptn")
-        linux_package = job_block(workflow, "linux-deb")
+        linux_package = job_block(workflow, "linux-deb-build")
         windows_package = job_block(workflow, "windows-package")
         windows_tests = job_block(workflow, "windows-tests")
 
@@ -261,7 +261,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         linux_routing = job_block(workflow, "linux-routing-smokes")
         linux_functional = job_block(workflow, "linux-functional-smokes")
         linux_helpers = job_block(workflow, "desktop-linux-helper-tests")
-        linux_package = job_block(workflow, "linux-deb")
+        linux_package = job_block(workflow, "linux-deb-build")
         windows_routing = job_block(workflow, "windows-routing-smokes")
         windows_functional = job_block(workflow, "windows-functional-smokes")
         windows_package = job_block(workflow, "windows-package")
@@ -341,6 +341,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("smoke_tgwss_warp_routes.py", linux_routing)
         self.assertNotIn("Verify Telegram WARP target route isolation and cleanup", linux_helpers)
 
+        linux_package = job_block(workflow, "linux-deb")
         self.assertIn("Install Debian package and verify its launcher opens", linux_package)
         self.assertIn("smoke_tgwss_underlay.py", linux_package)
         self.assertIn("Exercise installed Windows network service lifecycle", windows_package)
@@ -377,6 +378,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "native-windows-fptn",
             "linux-routing-smokes",
             "linux-functional-smokes",
+            "linux-deb-build",
             "linux-deb",
             "windows-routing-smokes",
             "windows-functional-smokes",
@@ -481,7 +483,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("remainderIndex", shard_script)
 
         self.assertIn("needs: [native-windows, native-windows-fptn]", package)
-        linux_package = job_block(workflow, "linux-deb")
+        linux_package = job_block(workflow, "linux-deb-build")
         self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", linux_package)
         self.assertIn("pattern: native-linux-*", linux_package)
         self.assertIn("if: needs.native-artifact-reuse.result == 'success'", linux_package)
@@ -503,6 +505,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         kotlin = job_block(".github/workflows/desktop.yml", "desktop-kotlin-coverage")
         linux = job_block(".github/workflows/desktop.yml", "desktop-kotlin-tests")
 
+        package = job_block(".github/workflows/desktop.yml", "linux-deb-build")
         self.assertIn("./gradlew -p desktop packageDistributionForCurrentOS", package)
         self.assertNotIn("desktop-kotlin-coverage", package)
         self.assertNotIn(":shared-routing-ui:jvmTest", package)

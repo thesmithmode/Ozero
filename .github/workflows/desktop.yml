@@ -1269,8 +1269,8 @@ jobs:
           SOURCE_TAG: ${{ github.ref_name }}
         run: python3 desktop/scripts/verify-native-artifact-reuse.py >> "$GITHUB_OUTPUT"
 
-  linux-deb:
-    name: linux-deb
+  linux-deb-build:
+    name: linux-deb-build
     runs-on: ubuntu-22.04
     permissions:
       actions: read
@@ -1364,19 +1364,61 @@ jobs:
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
         run: bash desktop/scripts/package/repack-linux-deb.sh
+      - name: Stage and checksum the repacked Debian candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(desktop/build/compose/binaries/main/deb/*.deb)
+          test "${#packages[@]}" -eq 1
+          dir="$RUNNER_TEMP/ozero-linux-deb-candidate"
+          mkdir -p "$dir"
+          cp "${packages[0]}" "$dir/"
+          cp desktop/src/main/resources/THIRD-PARTY-SOURCE.txt "$dir/"
+          (cd "$dir" && sha256sum -- *.deb THIRD-PARTY-SOURCE.txt > SHA256SUMS)
       - name: Upload Linux Debian replay candidate
         id: upload-linux-deb-candidate
-        if: >-
-          (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
-          (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
-          (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
           name: ozero-linux-deb-candidate
-          path: desktop/build/compose/binaries/main/deb/*.deb
+          path: ${{ runner.temp }}/ozero-linux-deb-candidate
           if-no-files-found: error
           retention-days: 7
+
+  linux-deb:
+    name: linux-deb
+    runs-on: ubuntu-22.04
+    needs: [linux-deb-build]
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+          persist-credentials: false
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - name: Download verified Debian candidate
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/ozero-linux-deb-candidate
+      - name: Verify and restore Debian candidate
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/ozero-linux-deb-candidate"
+          sha256sum -c SHA256SUMS
+          mkdir -p "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb"
+          cp -- *.deb THIRD-PARTY-SOURCE.txt "$GITHUB_WORKSPACE/desktop/build/compose/binaries/main/deb/"
       - name: Install Debian package and verify its launcher opens
         timeout-minutes: 10
         shell: bash
@@ -1690,11 +1732,11 @@ jobs:
   linux-deb-replay:
     name: Installed Linux Debian replay
     runs-on: ubuntu-22.04
-    needs: [linux-deb]
+    needs: [linux-deb-build]
     if: >-
       always() &&
       !cancelled() &&
-      needs.linux-deb.outputs.candidate_artifact_id != '' &&
+      needs.linux-deb-build.outputs.candidate_artifact_id != '' &&
       (
         (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
         (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
@@ -1717,18 +1759,22 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          name: ozero-linux-deb-candidate
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/ozero-linux-deb-candidate
+      - name: Verify candidate SHA256
+        id: checksum
+        run: cd "${{ runner.temp }}/ozero-linux-deb-candidate" && sha256sum -c SHA256SUMS
       - name: Install and replay the candidate package
         id: replay
-        if: always() && !cancelled() && steps.checkout.outcome == 'success'
+        if: always() && !cancelled() && steps.checkout.outcome == 'success' && steps.checksum.outcome == 'success'
         shell: bash
         env:
           ARTIFACT_DIR: ${{ runner.temp }}/ozero-linux-deb-candidate
           REPLAY_DIR: ${{ runner.temp }}/ozero-linux-deb-replay
           SOURCE_RUN_ID: ${{ github.run_id }}
-          SOURCE_SHA: ${{ github.sha }}
-          SOURCE_ARTIFACT_ID: ${{ needs.linux-deb.outputs.candidate_artifact_id }}
+          SOURCE_SHA: ${{ inputs.desktop-ref || github.sha }}
+          SOURCE_ARTIFACT_ID: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
           PROVENANCE_OUTCOME: success
           DOWNLOAD_OUTCOME: ${{ steps.download.outcome }}
         run: bash .github/scripts/replay-linux-deb.sh
@@ -1744,11 +1790,11 @@ jobs:
 
   linux-deb-distro-matrix:
     name: Linux .deb on ${{ matrix.distro }}
-    needs: [linux-deb]
+    needs: [linux-deb-build]
     if: >-
       always() &&
       !cancelled() &&
-      needs.linux-deb.result == 'success'
+      needs.linux-deb-build.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1777,12 +1823,14 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          name: ozero-linux-deb
+          artifact-ids: ${{ needs.linux-deb-build.outputs.candidate_artifact_id }}
+          merge-multiple: true
           path: ${{ runner.temp }}/ozero-linux-deb
+      - name: Verify candidate SHA256
+        run: cd "${{ runner.temp }}/ozero-linux-deb" && sha256sum -c SHA256SUMS
       - name: Install, launch, exercise real traffic, upgrade, remove, purge and check leftovers
         timeout-minutes: 25
         run: |
-          rm -f "${{ runner.temp }}/ozero-linux-deb/THIRD-PARTY-SOURCE.txt.deb"
           bash .github/scripts/linux-deb-distro-smoke.sh "${{ runner.temp }}/ozero-linux-deb" "${{ matrix.image }}"
 
   windows-routing-smokes:
@@ -2409,6 +2457,7 @@ jobs:
       - linux-routing-smokes
       - linux-functional-smokes
       - linux-engine-contract-ci
+      - linux-deb-build
       - linux-deb
       - linux-deb-replay
       - linux-deb-distro-matrix
@@ -2459,6 +2508,7 @@ jobs:
           LINUX_ROUTING_RESULT: ${{ needs.linux-routing-smokes.result }}
           LINUX_FUNCTIONAL_RESULT: ${{ needs.linux-functional-smokes.result }}
           ENGINE_CONTRACT_RESULT: ${{ needs.linux-engine-contract-ci.result }}
+          DEBIAN_BUILD_RESULT: ${{ needs.linux-deb-build.result }}
           DEBIAN_RESULT: ${{ needs.linux-deb.result }}
           DEBIAN_DISTRO_RESULT: ${{ needs.linux-deb-distro-matrix.result }}
           DEBIAN_REPLAY_RESULT: ${{ needs.linux-deb-replay.result }}
@@ -2486,6 +2536,7 @@ jobs:
             "Windows FPTN runtime:$NATIVE_WINDOWS_FPTN_RESULT" \
             "Linux routing smokes:$LINUX_ROUTING_RESULT" \
             "Linux functional traffic smokes:$LINUX_FUNCTIONAL_RESULT" \
+            "Debian package build:$DEBIAN_BUILD_RESULT" \
             "Debian package install and lifecycle:$DEBIAN_RESULT" \
             "Debian package on Ubuntu 22.04/24.04 and Debian 12:$DEBIAN_DISTRO_RESULT" \
             "Windows routing smokes:$WINDOWS_ROUTING_RESULT" \
