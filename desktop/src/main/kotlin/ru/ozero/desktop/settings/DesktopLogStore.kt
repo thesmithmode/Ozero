@@ -110,6 +110,7 @@ class DesktopLogStore(
         if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) return
         val currentSize = Files.size(logFile)
         if (currentSize + incomingBytes <= MAX_FILE_SIZE_BYTES) return
+        setPrivateFilePermissions(logFile)
         Files.deleteIfExists(backupFile)
         if (currentSize == 0L) {
             Files.deleteIfExists(logFile)
