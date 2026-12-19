@@ -7,6 +7,8 @@ import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingGroupOps
 
+internal class RoutingDraftFailure(message: String) : IllegalArgumentException(message)
+
 /** Editable text form of a routing group; one value per line in every list field. */
 internal data class DesktopRoutingGroupDraft(
     val original: RoutingGroup,
@@ -33,35 +35,47 @@ internal data class DesktopRoutingGroupDraft(
     fun toggleRuleSet(id: String): DesktopRoutingGroupDraft =
         copy(ruleSets = if (id in ruleSets) ruleSets - id else ruleSets + id)
 
-    /** Builds the group; throws [IllegalArgumentException] with a Russian message naming the bad value. */
+    /** Builds the group; throws [IllegalArgumentException] with a Russian message identifying the field. */
     fun toGroup(): RoutingGroup {
         val trimmedName = name.trim()
-        require(trimmedName.isNotEmpty()) { "Введите название группы" }
+        if (trimmedName.isEmpty()) throw RoutingDraftFailure("Введите название группы.")
         val action = when (actionKind) {
-            RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(requireNotNull(engineId) { "Выберите движок" })
+            RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(
+                engineId ?: throw RoutingDraftFailure("Выберите движок."),
+            )
             RoutingGroupActionKind.AUTO -> RoutingGroupAction.Auto
             RoutingGroupActionKind.DIRECT -> RoutingGroupAction.Direct
             RoutingGroupActionKind.BLOCK -> RoutingGroupAction.Block
         }
         val portLines = RoutingGroupOps.lines(ports)
         val singlePorts = portLines.filter { ':' !in it }.map { line ->
-            line.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw IllegalArgumentException("Неверный порт: $line")
+            line.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
         }
         val sources = original.sources.copy(
             ruleSets =
             original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
             domains = canonical(domains, "домен", DesktopRoutingConfigJson::canonicalDomain),
-            domainSuffixes = canonical(domainSuffixes, "суффикс домена", DesktopRoutingConfigJson::canonicalDomain),
+            domainSuffixes = canonical(
+                domainSuffixes,
+                "суффикс домена",
+                DesktopRoutingConfigJson::canonicalDomain,
+            ),
             domainKeywords = RoutingGroupOps.lines(domainKeywords).distinct(),
             domainRegexes = RoutingGroupOps.lines(domainRegexes).distinct(),
-            ipCidrs = canonical(ipCidrs, "IP-адрес или подсеть", DesktopRoutingConfigJson::canonicalCidr),
+            ipCidrs = canonical(
+                ipCidrs,
+                "IP-адрес или подсеть",
+                DesktopRoutingConfigJson::canonicalCidr,
+            ),
             ports = singlePorts.distinct(),
             portRanges = portLines.filter { ':' in it }.distinct(),
             processNames = RoutingGroupOps.lines(processNames).distinct(),
             processPaths = RoutingGroupOps.lines(processPaths).distinct(),
             userIds = RoutingGroupOps.lines(userIds).map { line ->
-                line.toIntOrNull()?.takeIf { it >= 0 } ?: throw IllegalArgumentException("Неверный UID: $line")
+                line.toIntOrNull()?.takeIf { it >= 0 }
+                    ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
             }.distinct(),
         )
         val group = RoutingGroup(
@@ -80,7 +94,7 @@ internal data class DesktopRoutingGroupDraft(
 
     private fun canonical(text: String, what: String, normalize: (String) -> String?): List<String> =
         RoutingGroupOps.lines(text).map {
-            normalize(it) ?: throw IllegalArgumentException("Неверный $what: $it")
+            normalize(it) ?: throw RoutingDraftFailure("Проверьте поле «$what».")
         }.distinct()
 
     private fun appendLine(text: String, value: String): String {

@@ -62,8 +62,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
                 .performSemanticsAction(SemanticsActions.OnClick)
             settle()
 
-            val invalidJsonError = onNodeWithText("Routing policy JSON is invalid")
-            scrollToStart(splitTunnelScroll)
+            val invalidJsonError = onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.")
+            scrollTo(splitTunnelScroll, importField)
             settle()
             invalidJsonError.assertIsDisplayed()
             scrollTo(splitTunnelScroll, importField)
@@ -71,7 +71,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             applyImport.assertIsEnabled()
                 .performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            onNodeWithText("Routing policy JSON is invalid").assertDoesNotExist()
+            onNodeWithText("Некорректный JSON. Проверьте синтаксис и повторите импорт.").assertDoesNotExist()
         }
 
         assertEquals(DesktopRoutingConfigJson.fromJson(validPolicyJson), DesktopRoutingPolicyStore().loadConfig())
@@ -118,7 +118,10 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
 
         withApp {
             clickDock("Туннелирование")
-            onNodeWithText("Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.")
+            onNodeWithText(
+                "Локальные и специальные адреса обходят туннель. " +
+                    "Для остальных действуют правила и маршрут по умолчанию.",
+            )
                 .assertExists()
             onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
             settle()
