@@ -552,7 +552,7 @@ private fun engineColor(engineId: String): Color {
     return engineColors[index % engineColors.size]
 }
 
-private fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {
+internal fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe): List<String> {
     if (buckets.isEmpty()) return emptyList()
     val indices = if (buckets.size <= 5) buckets.indices.toList() else (0..4).map { it * (buckets.lastIndex) / 4 }
     val pattern = when (timeframe) {
@@ -564,7 +564,7 @@ private fun chartLabels(buckets: List<Long>, timeframe: DesktopTrafficTimeframe)
     return indices.map { format.format(Date(buckets[it])) }
 }
 
-private fun niceMaximum(value: Double): Double {
+internal fun niceMaximum(value: Double): Double {
     if (value <= 0.0) return 0.0
     val power = Math.pow(10.0, kotlin.math.floor(kotlin.math.log10(value)))
     val scaled = value / power
@@ -592,15 +592,15 @@ private fun sortLabel(sort: DesktopSessionSort): String = when (sort) {
     DesktopSessionSort.DURATION_DESC -> "По длительности"
 }
 
-private fun formatTrafficBytes(value: Long): String {
+internal fun formatTrafficBytes(value: Long): String {
     if (value < 1024L) return "$value B"
-    val units = listOf("KiB", "MiB", "GiB", "TiB", "PiB")
+    val units = listOf("KiB", "MiB", "GiB", "TiB")
     var amount = value.toDouble()
     for (unit in units) {
         amount /= 1024.0
-        if (amount < 1024.0 || unit == units.last()) return "%.1f %s".format(Locale.ROOT, amount, unit)
+        if (amount < 1024.0) return "%.1f %s".format(Locale.ROOT, amount, unit)
     }
-    return "%.1f PiB".format(Locale.ROOT, amount)
+    return "%.1f PiB".format(Locale.ROOT, amount / 1024.0)
 }
 
 private fun formatDuration(valueMs: Long): String {
@@ -652,7 +652,7 @@ private fun ChartTimeLabels(labels: List<String>, axisWidth: Dp) {
 private fun toggleEngineFilter(current: Set<String>, engine: String): Set<String> =
     current.toMutableSet().apply { if (!add(engine)) remove(engine) }
 
-private fun visibleChartLabels(labels: List<String>, largeText: Boolean): List<String> =
+internal fun visibleChartLabels(labels: List<String>, largeText: Boolean): List<String> =
     if (largeText && labels.size > 3) {
         listOf(labels.first(), labels[labels.lastIndex / 2], labels.last())
     } else {
