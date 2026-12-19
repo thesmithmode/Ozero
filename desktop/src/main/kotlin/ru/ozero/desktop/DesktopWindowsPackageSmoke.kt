@@ -185,7 +185,12 @@ internal object DesktopWindowsPackageSmoke {
         reportStage("package:hev-reconnect-verified")
     }
 
-    private fun verifyInstalledWarpFailureRollback(reportStage: (String) -> Unit) {
+    internal fun verifyInstalledWarpFailureRollback(
+        reportStage: (String) -> Unit,
+        snapshot: (Set<String>) -> List<String> = { routeSnapshot(it, reportStage) },
+        serviceExists: (String) -> Boolean = { warpTunnelServiceExists(it) },
+        startup: ((DesktopWarpProfile, Boolean) -> DesktopWarpConnection.StartupOutcome)? = null,
+    ) {
         fun reportPhase(phase: InstalledWarpRollbackPhase) {
             runCatching { reportStage("package:warp-rollback-phase-${phase.stage}") }
         }
@@ -212,7 +217,7 @@ internal object DesktopWindowsPackageSmoke {
             addAll(routePlan.warpTelegramRoutes.map { it.destinationPrefix })
         }
         reportPhase(InstalledWarpRollbackPhase.INITIAL_ROUTE_SNAPSHOT)
-        val routesBefore = routeSnapshot(prefixes, reportStage)
+        val routesBefore = snapshot(prefixes)
         check(routesBefore.isEmpty()) {
             "The installed WARP smoke route prefixes already exist before startup: ${routesBefore.joinToString()}"
         }
@@ -220,6 +225,7 @@ internal object DesktopWindowsPackageSmoke {
         var failureInjectedAfterLease = false
         var installedTunnelName: String? = null
         val connection = DesktopWarpConnection(
+            startupOutcomeProvider = startup,
             windowsStartupStageReporter = { stage -> reportStage("package:warp-client-$stage") },
             startupOutcomeDecorator = { _, _, outcome ->
                 when (outcome) {
@@ -233,7 +239,7 @@ internal object DesktopWindowsPackageSmoke {
                             check(tunnelName != null) {
                                 "Installed WARP service did not return its tunnel identity"
                             }
-                            check(warpTunnelServiceExists(tunnelName)) {
+                            check(serviceExists(tunnelName)) {
                                 "Installed WARP tunnel service was not registered before the injected failure"
                             }
                         }.exceptionOrNull()
@@ -269,7 +275,7 @@ internal object DesktopWindowsPackageSmoke {
                 "The installed WARP connection did not retain the controlled startup failure"
             }
             reportPhase(InstalledWarpRollbackPhase.ACTIVE_LEASE_ROUTE_SNAPSHOT)
-            val routesDuringLease = routeSnapshot(prefixes, reportStage)
+            val routesDuringLease = snapshot(prefixes)
             check(routesDuringLease.any { it.startsWith("$TUNNEL_ROUTE|") }) {
                 "The installed WARP lease did not install its isolated tunnel route"
             }
@@ -285,12 +291,12 @@ internal object DesktopWindowsPackageSmoke {
                 "The installed WARP connection did not return to STOPPED after rollback"
             }
             reportPhase(InstalledWarpRollbackPhase.RESTORED_ROUTE_SNAPSHOT)
-            check(routeSnapshot(prefixes, reportStage) == routesBefore) {
+            check(snapshot(prefixes) == routesBefore) {
                 "The installed WARP rollback did not restore its affected route snapshot exactly"
             }
             val tunnelName = requireNotNull(installedTunnelName)
             reportPhase(InstalledWarpRollbackPhase.TUNNEL_SERVICE_ABSENCE)
-            check(!warpTunnelServiceExists(tunnelName)) {
+            check(!serviceExists(tunnelName)) {
                 "The installed WARP rollback left its AmneziaWG tunnel service registered"
             }
         } finally {

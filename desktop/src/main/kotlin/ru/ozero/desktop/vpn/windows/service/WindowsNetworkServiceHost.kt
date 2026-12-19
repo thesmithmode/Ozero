@@ -39,7 +39,7 @@ internal interface WindowsNetworkServicePipeIo {
     fun clearActivePipe()
 }
 
-private class JnaWindowsNetworkServiceNativeCalls : WindowsNetworkServiceNativeCalls {
+internal class JnaWindowsNetworkServiceNativeCalls : WindowsNetworkServiceNativeCalls {
     private val kernel by lazy { WindowsSystemLibraries.kernel32 }
     private val advapi by lazy { WindowsSystemLibraries.advapi32 }
     private val wts by lazy { NativeLibrary.getInstance("wtsapi32") }
