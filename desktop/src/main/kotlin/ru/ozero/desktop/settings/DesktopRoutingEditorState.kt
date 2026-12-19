@@ -130,7 +130,8 @@ internal fun routingFailureMessage(failure: Throwable, fallback: String): String
     val detail = failure.message.orEmpty()
     return when {
         detail.isBlank() -> fallback
-        detail == RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+        detail == RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE ->
+            DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
         else -> detail
     }
 }
