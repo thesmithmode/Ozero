@@ -54,86 +54,10 @@ import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 fun main(args: Array<String>) {
     recordWindowsHealthcheckStage("main-entered")
     DesktopApplicationExceptionLogging.installDefaultUncaughtExceptionHandler()
-    when (desktopCliCommand(args)) {
-        DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE -> {
-            runByeDpiPackageUiSmoke()
-            return
-        }
-        DesktopCliCommand.LINUX_PACKAGE_SMOKE -> {
-            DesktopLinuxPackageSmoke.run(installedPackageSmoke = true)
-            System.out.flush()
-            kotlin.system.exitProcess(0)
-        }
-        DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE -> {
-            try {
-                InstalledLinuxVpnLifecycleSmoke.run()
-            } catch (failure: Throwable) {
-                DesktopApplicationExceptionLogging.recordCaught(
-                    "Installed Linux VPN smoke",
-                    "Run installed VPN lifecycle smoke",
-                    failure,
-                )
-                val safeMessage = failure.message
-                    ?.replace(Regex("[\\r\\n\\t]+"), " ")
-                    ?.take(240)
-                    .orEmpty()
-                System.out.println(
-                    "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name} " +
-                        "message=$safeMessage",
-                )
-                System.out.flush()
-                kotlin.system.exitProcess(1)
-            }
-            return
-        }
-        DesktopCliCommand.WINDOWS_PACKAGE_SMOKE -> {
-            try {
-                DesktopWindowsPackageSmoke.run(::recordWindowsHealthcheckStage)
-            } catch (failure: Throwable) {
-                val failureType = failure.javaClass.simpleName
-                    .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
-                    ?: "Unknown"
-                recordWindowsHealthcheckStage("package:failed type=$failureType")
-                runCatching {
-                    DesktopLogStore().appendFailure("Windows installed VPN", "Package smoke failed", failure)
-                }
-                kotlin.system.exitProcess(1)
-            }
-            return
-        }
-        DesktopCliCommand.WINDOWS_NETWORK_SERVICE -> {
-            ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run()
-            return
-        }
-        DesktopCliCommand.WINDOWS_NETWORK_SERVICE_HEALTHCHECK -> {
-            val requestId = java.util.UUID.randomUUID()
-            val clientProcessId = ProcessHandle.current().pid()
-            recordWindowsHealthcheckStage("health-rpc-entered")
-            recordWindowsHealthcheckStage("health-rpc-entered request=$requestId clientPid=$clientProcessId")
-            try {
-                ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(requestId) { stage ->
-                    recordWindowsHealthcheckStage("request=$requestId clientPid=$clientProcessId client:$stage")
-                }
-                recordWindowsHealthcheckStage("health-rpc-returned")
-            } catch (failure: Throwable) {
-                val failureCategory = when (failure) {
-                    is java.io.IOException -> "IO"
-                    is SecurityException -> "SECURITY"
-                    is IllegalArgumentException -> "INVALID_ARGUMENT"
-                    is IllegalStateException -> "INVALID_STATE"
-                    else -> "OTHER"
-                }
-                recordWindowsHealthcheckStage(
-                    "request=$requestId clientPid=$clientProcessId client:health-check-failed category=$failureCategory",
-                )
-                DesktopApplicationExceptionLogging.recordCaught("Windows network service", "Run health check", failure)
-                kotlin.system.exitProcess(1)
-            }
-            recordWindowsHealthcheckStage("health-rpc-returned")
-            recordWindowsHealthcheckStage("health-rpc-returned request=$requestId clientPid=$clientProcessId")
-            return
-        }
-        null -> Unit
+    val command = desktopCliCommand(args)
+    if (command != null) {
+        DesktopCommandRunner().run(command)
+        return
     }
     val isWindows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
     val instanceLock = DesktopSingleInstanceLock.acquire(
@@ -165,6 +89,103 @@ fun main(args: Array<String>) {
         )
     } finally {
         instanceLock.close()
+    }
+}
+
+internal class DesktopCommandRunner(
+    private val stage: (String) -> Unit = ::recordWindowsHealthcheckStage,
+    private val byeDpi: () -> Unit = { runByeDpiPackageUiSmoke() },
+    private val linuxPackage: () -> Unit = { DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) },
+    private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
+    private val windowsPackage: ((String) -> Unit) -> Unit = { DesktopWindowsPackageSmoke.run(it) },
+    private val service: () -> Unit = { ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run() },
+    private val health: (java.util.UUID, (String) -> Unit) -> Unit = { id, report ->
+        ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient.shared.healthCheck(id, report)
+    },
+    private val exit: (Int) -> Nothing = { kotlin.system.exitProcess(it) },
+) {
+    fun run(command: DesktopCliCommand) {
+        when (command) {
+            DesktopCliCommand.LINUX_BYE_DPI_UI_SMOKE -> byeDpi()
+            DesktopCliCommand.LINUX_PACKAGE_SMOKE -> {
+                linuxPackage()
+                System.out.flush()
+                exit(0)
+            }
+            DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE -> runLinuxVpn()
+            DesktopCliCommand.WINDOWS_PACKAGE_SMOKE -> runWindowsPackage()
+            DesktopCliCommand.WINDOWS_NETWORK_SERVICE -> service()
+            DesktopCliCommand.WINDOWS_NETWORK_SERVICE_HEALTHCHECK -> checkHealth()
+        }
+    }
+
+    private fun runLinuxVpn() {
+        try {
+            linuxVpn()
+        } catch (failure: Throwable) {
+            DesktopApplicationExceptionLogging.recordCaught(
+                "Installed Linux VPN smoke",
+                "Run installed VPN lifecycle smoke",
+                failure,
+            )
+            val safeMessage = failure.message
+                ?.replace(Regex("[\\r\\n\\t]+"), " ")
+                ?.take(240)
+                .orEmpty()
+            System.out.println(
+                "OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_FAILED type=${failure.javaClass.name} " +
+                    "message=$safeMessage",
+            )
+            System.out.flush()
+            exit(1)
+        }
+    }
+
+    private fun runWindowsPackage() {
+        try {
+            windowsPackage(stage)
+        } catch (failure: Throwable) {
+            val failureType = failure.javaClass.simpleName
+                .takeIf { it.matches(Regex("[A-Za-z0-9]{1,64}")) }
+                ?: "Unknown"
+            stage("package:failed type=$failureType")
+            runCatching {
+                DesktopLogStore().appendFailure("Windows installed VPN", "Package smoke failed", failure)
+            }
+            exit(1)
+        }
+    }
+
+    private fun checkHealth() {
+        val requestId = java.util.UUID.randomUUID()
+        val clientProcessId = ProcessHandle.current().pid()
+        stage("health-rpc-entered")
+        stage("health-rpc-entered request=$requestId clientPid=$clientProcessId")
+        try {
+            health(requestId) { event ->
+                stage("request=$requestId clientPid=$clientProcessId client:$event")
+            }
+        } catch (failure: Throwable) {
+            val failureCategory = when (failure) {
+                is java.io.IOException -> "IO"
+                is SecurityException -> "SECURITY"
+                is IllegalArgumentException -> "INVALID_ARGUMENT"
+                is IllegalStateException -> "INVALID_STATE"
+                else -> "OTHER"
+            }
+            stage(
+                "request=$requestId clientPid=$clientProcessId client:health-check-failed " +
+                    "category=$failureCategory",
+            )
+            DesktopApplicationExceptionLogging.recordCaught(
+                "Windows network service",
+                "Run health check",
+                failure,
+            )
+            exit(1)
+        }
+        stage("health-rpc-returned")
+        stage("health-rpc-returned request=$requestId clientPid=$clientProcessId")
     }
 }
 
