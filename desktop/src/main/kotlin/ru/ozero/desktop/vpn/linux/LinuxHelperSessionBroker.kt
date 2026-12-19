@@ -566,6 +566,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
     private val recoverOrphanedLease: ((String, Long) -> Unit)? = null,
     private val onLeaseStopped: ((String) -> Unit)? = null,
+    private val requestNanoTime: () -> Long = System::nanoTime,
     private val onBrokerFailure: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
     private class LeaseState(val mode: String) {
@@ -705,17 +706,15 @@ internal class LinuxHelperSessionBrokerClient(
         try {
             request("stop", leaseId, null, timeoutMillis)
             synchronized(stateLock) {
-                leaseState?.let {
-                    it.stopped = true
-                    it.exitSignal.complete(0)
-                    leases.remove(leaseId, it)
-                }
+                leaseState.stopped = true
+                leaseState.exitSignal.complete(0)
+                leases.remove(leaseId, leaseState)
             }
             runCatching { onLeaseStopped?.invoke(leaseId) }
             stopFuture.complete(Unit)
         } catch (stopFailure: Throwable) {
             synchronized(stateLock) {
-                if (leaseState?.stopFuture === stopFuture) leaseState.stopFuture = null
+                if (leaseState.stopFuture === stopFuture) leaseState.stopFuture = null
             }
             if (failure.get() != null) {
                 try {
@@ -843,7 +842,7 @@ internal class LinuxHelperSessionBrokerClient(
         val requestId = UUID.randomUUID().toString()
         val responseFuture = CompletableFuture<Response>()
         check(pending.putIfAbsent(requestId, responseFuture) == null)
-        val requestStartedAtNanos = System.nanoTime()
+        val requestStartedAtNanos = requestNanoTime()
         val request = JSONObject()
             .put("requestId", requestId)
             .put("operation", operation)
@@ -906,7 +905,7 @@ internal class LinuxHelperSessionBrokerClient(
         }
         return try {
             val remainingNanos = TimeUnit.MILLISECONDS.toNanos(timeoutMillis) -
-                (System.nanoTime() - requestStartedAtNanos)
+                (requestNanoTime() - requestStartedAtNanos)
             if (remainingNanos <= 0L) {
                 throw LinuxHelperBrokerException(
                     "Linux helper $operation timed out",
@@ -957,62 +956,51 @@ internal class LinuxHelperSessionBrokerClient(
                 }
             }
         }
-        try {
-            val authorization = if (leaseState == null) {
-                authorizationReady
-            } else {
-                CompletableFuture.anyOf(authorizationReady, leaseState.cancelledBeforeRequest).thenApply { Unit }
-            }
-            await(authorization, authorizationTimeoutMillis, "Linux helper authorization")
-        } catch (authorizationFailure: LinuxHelperBrokerException) {
-            synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-            if (!authorizationReceived) {
-                val noLeaseFailure = if (authorizationFailure.helperDidNotRun) {
-                    authorizationFailure
-                } else {
-                    LinuxHelperBrokerException(
-                        "${authorizationFailure.message ?: "Linux helper authorization failed"}; no lease was created",
-                        authorizationFailure,
-                        helperDidNotRun = true,
-                    )
-                }
-                failBroker(noLeaseFailure)
-                terminateUnreadyBroker()
-                throw noLeaseFailure
-            }
-            throw authorizationFailure
+        awaitStartupStage(leaseState, authorizationReady, authorizationTimeoutMillis, "Linux helper authorization") {
+            authorizationReceived
         }
-        synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-
-        try {
-            // The readiness future also reports a transport failure between authorized and ready.
-            val readiness = if (leaseState == null) {
-                ready
-            } else {
-                CompletableFuture.anyOf(ready, leaseState.cancelledBeforeRequest).thenApply { Unit }
-            }
-            await(readiness, startupTimeoutMillis, "Linux helper session broker readiness")
-        } catch (startupFailure: LinuxHelperBrokerException) {
-            synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
-            if (!readyReceived) {
-                val noLeaseFailure = if (startupFailure.helperDidNotRun) {
-                    startupFailure
-                } else {
-                    LinuxHelperBrokerException(
-                        "${startupFailure.message ?: "Linux helper session broker failed before readiness"}; " +
-                            "no lease was created",
-                        startupFailure,
-                        helperDidNotRun = true,
-                    )
-                }
-                failBroker(noLeaseFailure)
-                terminateUnreadyBroker()
-                throw noLeaseFailure
-            }
-            throw startupFailure
+        // The readiness future also reports a transport failure between authorized and ready.
+        awaitStartupStage(leaseState, ready, startupTimeoutMillis, "Linux helper session broker readiness") {
+            readyReceived
         }
-        synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
         checkAvailable()
+    }
+
+    private fun awaitStartupStage(
+        leaseState: LeaseState?,
+        signal: CompletableFuture<Unit>,
+        timeoutMillis: Long,
+        action: String,
+        received: () -> Boolean,
+    ) {
+        try {
+            val completion = if (leaseState == null) {
+                signal
+            } else {
+                CompletableFuture.anyOf(signal, leaseState.cancelledBeforeRequest).thenApply { Unit }
+            }
+            await(completion, timeoutMillis, action)
+        } catch (stageFailure: LinuxHelperBrokerException) {
+            checkStartupCancellation(leaseState)
+            if (received()) throw stageFailure
+            val noLeaseFailure = if (stageFailure.helperDidNotRun) {
+                stageFailure
+            } else {
+                LinuxHelperBrokerException(
+                    "${stageFailure.message ?: "$action failed"}; no lease was created",
+                    stageFailure,
+                    helperDidNotRun = true,
+                )
+            }
+            failBroker(noLeaseFailure)
+            terminateUnreadyBroker()
+            throw noLeaseFailure
+        }
+        checkStartupCancellation(leaseState)
+    }
+
+    private fun checkStartupCancellation(leaseState: LeaseState?) {
+        synchronized(stateLock) { leaseState?.cancellationFailure }?.let { throw it }
     }
 
     private fun terminateUnreadyBroker() {
@@ -1393,18 +1381,8 @@ internal class LinuxHelperSessionBrokerClient(
         drainLinuxHelperDiagnostics(input, ::recordFailure, engineLogLogger)
     }
 
-    private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T {
-        return try {
-            future.get(timeoutMillis, TimeUnit.MILLISECONDS)
-        } catch (timeout: TimeoutException) {
-            throw LinuxHelperBrokerException("$action timed out", timeout)
-        } catch (interrupted: InterruptedException) {
-            Thread.currentThread().interrupt()
-            throw LinuxHelperBrokerException("$action was interrupted", interrupted)
-        } catch (failed: ExecutionException) {
-            throw executionFailure(action, failed)
-        }
-    }
+    private fun <T> await(future: CompletableFuture<T>, timeoutMillis: Long, action: String): T =
+        awaitNanos(future, TimeUnit.MILLISECONDS.toNanos(timeoutMillis), action)
 
     private fun <T> awaitNanos(future: CompletableFuture<T>, timeoutNanos: Long, action: String): T {
         return try {
