@@ -458,6 +458,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Stage sing-box Windows runtime for Desktop coverage tests
         run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
       - name: Run Windows desktop test shard
@@ -529,6 +531,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Stage sing-box Linux runtime for Desktop coverage tests
         run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
       - name: Run Linux Desktop and shared routing UI tests
@@ -571,6 +575,8 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Restore Linux execution data, tested classes and test reports
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
