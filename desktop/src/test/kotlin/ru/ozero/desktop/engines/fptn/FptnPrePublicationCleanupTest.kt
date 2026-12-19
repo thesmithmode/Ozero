@@ -233,32 +233,36 @@ class FptnPrePublicationCleanupTest {
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
         client.use {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
-                lateinit var connection: FptnDesktopConnection
-                connection = FptnDesktopConnection(
-                    resolveServerIpv4 = { "192.0.2.1" },
-                    launchRunnerProcessForTesting = { directory ->
-                        workspace = directory
-                        assertTrue(connection.cancelConnect())
-                        throw IOException("host launch failed")
-                    },
-                )
-                try {
-                    val result = attempt(connection, null)
-                    assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
-                    assertEquals(listOf("start", "stop"), operations())
-                    assertEquals("host launch failed", connection.snapshot().diagnosticFailure?.cause?.message)
-                    assertTrue(Files.isDirectory(workspace))
-                    assertFalse(connection.stopAndClose())
-                    assertTrue(Files.isDirectory(workspace))
-                    assertTrue(connection.stopAndClose())
-                    assertFalse(Files.exists(workspace))
-                    assertTrue(connection.stopAndClose())
-                    assertEquals(listOf("start", "stop", "stop", "stop"), operations())
-                } finally {
-                    connection.close()
-                    if (::workspace.isInitialized) Files.deleteIfExists(workspace)
-                }
+                verifyFailedLaunchCleanup()
             }
+        }
+    }
+
+    private fun verifyFailedLaunchCleanup() {
+        lateinit var connection: FptnDesktopConnection
+        connection = FptnDesktopConnection(
+            resolveServerIpv4 = { "192.0.2.1" },
+            launchRunnerProcessForTesting = { directory ->
+                workspace = directory
+                assertTrue(connection.cancelConnect())
+                throw IOException("host launch failed")
+            },
+        )
+        try {
+            val result = attempt(connection, null)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
+            assertEquals(listOf("start", "stop"), operations())
+            assertEquals("host launch failed", connection.snapshot().diagnosticFailure?.cause?.message)
+            assertTrue(Files.isDirectory(workspace))
+            assertFalse(connection.stopAndClose())
+            assertTrue(Files.isDirectory(workspace))
+            assertTrue(connection.stopAndClose())
+            assertFalse(Files.exists(workspace))
+            assertTrue(connection.stopAndClose())
+            assertEquals(listOf("start", "stop", "stop", "stop"), operations())
+        } finally {
+            connection.close()
+            if (::workspace.isInitialized) Files.deleteIfExists(workspace)
         }
     }
 

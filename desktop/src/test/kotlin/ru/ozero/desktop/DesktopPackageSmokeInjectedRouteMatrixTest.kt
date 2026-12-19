@@ -54,9 +54,10 @@ class DesktopPackageSmokeInjectedRouteMatrixTest {
     fun `definitive stop rejection triggers a single retry after egress verification`() {
         val stages = mutableListOf<String>()
         var attempts = 0
-        verifyRuntime(stages, started {
+        val lease = started {
             if (++attempts == 1) throw IllegalStateException(DefinitiveWindowsBrokerStopRejection())
-        })
+        }
+        verifyRuntime(stages, lease)
         assertEquals(2, attempts)
         assertTrue("package:warp-installed-egress-verified" in stages)
         assertTrue("package:warp-installed-cleanup-attempt-1-failed" in stages)

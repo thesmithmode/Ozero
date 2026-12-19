@@ -60,39 +60,47 @@ class DesktopAutoConnectCancellationBoundaryTest {
         )
         DesktopAutoConnectCoordinator().use { coordinator ->
             for ((outcome, expected) in outcomes) {
-                val started = CompletableFuture<String>()
-                val pending = CompletableFuture<DesktopEngineStartOutcome>()
-                val starts = mutableListOf<String>()
-                val cancellations = mutableListOf<String>()
-                fun connect() = coordinator.connect(
-                    listOf("WARP", "OPERA"),
-                    eligible = { true },
-                    allowFallback = true,
-                    start = {
-                        starts += it
-                        started.complete(it)
-                        pending
-                    },
-                    cancelEngine = {
-                        cancellations += it
-                        true
-                    },
-                )
-                val attempt = connect()
-                try {
-                    assertEquals("WARP", started.get(5, TimeUnit.SECONDS))
-                    assertEquals(Result.AlreadyRunning, connect().get(5, TimeUnit.SECONDS))
-                    assertTrue(coordinator.cancel())
-                    assertFalse(coordinator.cancel())
-                } finally {
-                    if (outcome == null) pending.completeExceptionally(IllegalStateException("private"))
-                    else pending.complete(outcome)
-                }
-                assertEquals(expected, attempt.get(5, TimeUnit.SECONDS))
-                assertEquals(listOf("WARP"), starts)
-                assertEquals(starts, cancellations)
+                verifyCancellation(coordinator, outcome, expected)
             }
         }
+    }
+
+    private fun verifyCancellation(
+        coordinator: DesktopAutoConnectCoordinator,
+        outcome: DesktopEngineStartOutcome?,
+        expected: Result,
+    ) {
+        val started = CompletableFuture<String>()
+        val pending = CompletableFuture<DesktopEngineStartOutcome>()
+        val starts = mutableListOf<String>()
+        val cancellations = mutableListOf<String>()
+        fun connect() = coordinator.connect(
+            listOf("WARP", "OPERA"),
+            eligible = { true },
+            allowFallback = true,
+            start = {
+                starts += it
+                started.complete(it)
+                pending
+            },
+            cancelEngine = {
+                cancellations += it
+                true
+            },
+        )
+        val attempt = connect()
+        try {
+            assertEquals("WARP", started.get(5, TimeUnit.SECONDS))
+            assertEquals(Result.AlreadyRunning, connect().get(5, TimeUnit.SECONDS))
+            assertTrue(coordinator.cancel())
+            assertFalse(coordinator.cancel())
+        } finally {
+            if (outcome == null) pending.completeExceptionally(IllegalStateException("private"))
+            else pending.complete(outcome)
+        }
+        assertEquals(expected, attempt.get(5, TimeUnit.SECONDS))
+        assertEquals(listOf("WARP"), starts)
+        assertEquals(starts, cancellations)
     }
 
     @Test
