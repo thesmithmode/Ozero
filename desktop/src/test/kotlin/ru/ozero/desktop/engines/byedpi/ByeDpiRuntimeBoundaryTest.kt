@@ -59,28 +59,32 @@ class ByeDpiRuntimeBoundaryTest {
         for (cleaned in listOf(true, false)) {
             for (runtime in listOf(null, IOException(), IOException("launch"))) {
                 for (detail in listOf(null, IOException(), IOException("diagnostic"))) {
-                    val result = startStandaloneByeDpi(
-                        available,
-                        DesktopByeDpiSettings(),
-                        false,
-                        connectRuntime = { _, _, _, _ ->
-                            if (runtime != null) throw runtime
-                            DesktopVpnController.State.FAILED
-                        },
-                        startupCleanupComplete = { cleaned },
-                        failure = { detail },
-                    ).get(5, TimeUnit.SECONDS)
-                    val reason = when {
-                        runtime == null -> detail?.message
-                        cleaned -> runtime.message
-                        else -> detail?.message ?: runtime.message
-                    }
-                    val message = reason ?: "Не удалось запустить ByeDPI."
-                    val expected = DesktopEngineStartOutcome.Failed(cleaned, message)
-                    assertEquals(expected, result)
+                    assertStartupFailure(cleaned, runtime, detail)
                 }
             }
         }
+    }
+
+    private fun assertStartupFailure(cleaned: Boolean, runtime: IOException?, detail: IOException?) {
+        val result = startStandaloneByeDpi(
+            available,
+            DesktopByeDpiSettings(),
+            false,
+            connectRuntime = { _, _, _, _ ->
+                if (runtime != null) throw runtime
+                DesktopVpnController.State.FAILED
+            },
+            startupCleanupComplete = { cleaned },
+            failure = { detail },
+        ).get(5, TimeUnit.SECONDS)
+        val reason = when {
+            runtime == null -> detail?.message
+            cleaned -> runtime.message
+            else -> detail?.message ?: runtime.message
+        }
+        val message = reason ?: "Не удалось запустить ByeDPI."
+        val expected = DesktopEngineStartOutcome.Failed(cleaned, message)
+        assertEquals(expected, result)
     }
 
     @Test
