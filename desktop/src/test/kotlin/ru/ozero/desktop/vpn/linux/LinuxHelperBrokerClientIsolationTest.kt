@@ -22,6 +22,74 @@ class LinuxHelperBrokerClientIsolationTest {
     lateinit var directory: Path
 
     @Test
+    fun `cancellation during request preparation avoids launch and releases the package scope`() {
+        val cancelledId = nextId()
+        val launches = AtomicInteger()
+        LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                error("Unexpected helper launch")
+            },
+        ).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val payload = object : JSONObject() {
+                    override fun toString(): String {
+                        assertTrue(LinuxHelperSessionBroker.cancelPendingStarts(setOf("hev")))
+                        return super.toString()
+                    }
+                }.put("mode", "hev")
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    LinuxHelperSessionBroker.start(cancelledId, payload, 2_000)
+                }
+                assertTrue(failure.helperDidNotRun)
+                assertTrue(failure.discardBroker)
+                assertTrue(failure.cause is java.util.concurrent.CancellationException)
+                LinuxHelperSessionBroker.stop(cancelledId)
+                assertEquals(0, launches.get())
+            }
+        }
+    }
+
+    @Test
+    fun `preparing a cancelled request keeps the active broker reusable for the same lease id`() {
+        val process = FakeBrokerProcess()
+        val firstId = nextId()
+        val retryId = nextId()
+        LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        ).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val first = LinuxHelperSessionBroker.start(firstId, JSONObject().put("mode", "warp"), 2_000)
+                val payload = object : JSONObject() {
+                    override fun toString(): String {
+                        assertTrue(LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev")))
+                        assertFalse(LinuxHelperSessionBroker.cancelPendingStarts(setOf("hev")))
+                        return super.toString()
+                    }
+                }.put("mode", "hev")
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    LinuxHelperSessionBroker.start(retryId, payload, 2_000)
+                }
+                assertTrue(failure.helperDidNotRun)
+                assertFalse(failure.discardBroker)
+                assertFalse(first.exitSignal.isDone)
+                assertEquals(1, process.requestCount.get())
+
+                val second = LinuxHelperSessionBroker.start(retryId, JSONObject().put("mode", "hev"), 2_000)
+                LinuxHelperSessionBroker.stop(retryId, 2_000)
+                assertEquals(0, second.exitSignal.getNow(-1))
+                assertFalse(first.exitSignal.isDone)
+                LinuxHelperSessionBroker.stop(firstId, 2_000)
+                assertEquals(0, first.exitSignal.getNow(-1))
+                assertEquals(4, process.requestCount.get())
+            }
+        }
+    }
+
+    @Test
     fun `missing executable directory symbolic link and untrusted regular file never reach launcher`() {
         assumeTrue(System.getProperty("os.name").startsWith("Linux", ignoreCase = true))
         val regular = Files.createFile(directory.resolve("regular"))

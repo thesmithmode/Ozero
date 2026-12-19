@@ -1,0 +1,118 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import org.junit.jupiter.api.Assertions.assertArrayEquals
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+@EnabledOnOs(OS.LINUX)
+class LinuxHelperLeasePublicationTest {
+    private val plan = RoutePlan(
+        interfaceName = "ozero-warp",
+        fwmark = 438,
+        tunnelRoutes = emptyList(),
+        bypassRoutes = listOf("192.0.2.1/32"),
+        egressOnly = true,
+    )
+
+    @Test
+    fun `WARP exit after readiness retains the same lease across interrupted and successful cleanup`() {
+        val actions = mutableListOf<String>()
+        val failedStop = IOException("stop rejected")
+        val interruptedStop = LinuxHelperBrokerException("stop interrupted", InterruptedException())
+        var assignedId = ""
+        val provider = LinuxWarpSessionProvider(
+            startLease = { id, request, timeout, _ ->
+                assignedId = id
+                assertEquals("warp", request.getString("mode"))
+                assertEquals(120_000L, timeout)
+                LinuxHelperSessionLease(id, LinuxHelperReady("READY"), CompletableFuture.completedFuture(17)) {
+                    actions += "rollback:$id"
+                    throw failedStop
+                }
+            },
+            stopLease = { id, timeout ->
+                assertEquals(120_000L, timeout)
+                actions += "retry:$id"
+                if (actions.size == 2) throw interruptedStop
+            },
+        )
+
+        val startup = assertThrows(IOException::class.java) { startWarp(provider) }
+        assertEquals("Linux WARP helper exited after startup.", startup.message)
+        assertSame(failedStop, startup.suppressed.single())
+        val pending = requireNotNull(provider.takePendingCleanupSession())
+        try {
+            val failure = assertThrows(IOException::class.java) { pending.close() }
+            assertSame(interruptedStop, failure.cause)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        requireNotNull(provider.takePendingCleanupSession()).close()
+        assertNull(provider.takePendingCleanupSession())
+        assertEquals(listOf("rollback:$assignedId", "retry:$assignedId", "retry:$assignedId"), actions)
+    }
+
+    @Test
+    fun `TGWSS rejects malformed or already exited leases and wipes credentials before rollback`() {
+        for ((size, exited) in listOf(31 to false, 33 to false, 32 to true)) {
+            val token = ByteArray(size) { 42 }
+            val signal = CompletableFuture<Int>()
+            if (exited) signal.complete(9)
+            val rollback = IOException("stop rejected")
+            val timeouts = mutableListOf<Long>()
+            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { id, request, _ ->
+                assertEquals(1000L, request.getLong("ownerUid"))
+                val ready = LinuxHelperReady("READY", port = 12345, token = token)
+                LinuxHelperSessionLease(id, ready, signal) { timeout ->
+                    timeouts += timeout
+                    assertArrayEquals(ByteArray(size), token)
+                    throw rollback
+                }
+            }
+            val failure = assertThrows(IOException::class.java) { relay.start() }
+            assertEquals("Linux TGWSS helper returned invalid readiness metadata", failure.message)
+            assertSame(rollback, failure.suppressed.single())
+            assertEquals(listOf(120_000L), timeouts)
+            assertArrayEquals(ByteArray(size), token)
+        }
+    }
+
+    @Test
+    fun `provider interruptions restore caller status and other failures retain their cause privately`() {
+        val interrupted = InterruptedException("interrupted")
+        val failed = IllegalStateException("private profile data")
+        for (cause in listOf(interrupted, failed)) {
+            val warp = LinuxWarpSessionProvider(
+                startLease = { _, _, _, _ -> throw cause },
+                stopLease = { _, _ -> error("no lease to stop") },
+            )
+            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { _, _, _ -> throw cause }
+            for (start in listOf<() -> Unit>({ startWarp(warp) }, { relay.start() })) {
+                try {
+                    val failure = assertThrows(IOException::class.java) { start() }
+                    assertSame(cause, failure.cause)
+                    assertFalse(failure.message.orEmpty().contains("private profile data"))
+                    assertEquals(cause === interrupted, Thread.currentThread().isInterrupted)
+                } finally {
+                    Thread.interrupted()
+                }
+            }
+            assertNull(warp.takePendingCleanupSession())
+        }
+    }
+
+    private fun startWarp(provider: LinuxWarpSessionProvider) {
+        provider.start("[Interface]", plan, listOf("192.0.2.53"))
+    }
+}
