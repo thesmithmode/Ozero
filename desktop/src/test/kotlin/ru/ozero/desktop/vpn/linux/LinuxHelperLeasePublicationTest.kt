@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 @EnabledOnOs(OS.LINUX)
@@ -23,6 +25,51 @@ class LinuxHelperLeasePublicationTest {
         bypassRoutes = listOf("192.0.2.1/32"),
         egressOnly = true,
     )
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Linux providers refuse stale configuration on another platform before invoking the helper`() {
+        val os = System.getProperty("os.name")
+        val relay = LinuxTelegramUnderlayRelay({ error("unexpected uid lookup") }) { _, _, _ ->
+            error("unexpected relay startup")
+        }
+        val warp = LinuxWarpSessionProvider(
+            startLease = { _, _, _, _ -> error("unexpected WARP startup") },
+            stopLease = { _, _ -> error("unexpected cleanup") },
+        )
+        LinuxDesktopVpnRuntime(engineFactory = { error("unexpected engine startup") }).use { runtime ->
+            try {
+                System.setProperty("os.name", "Windows 11")
+                assertThrows(IllegalArgumentException::class.java) { relay.start() }
+                assertThrows(IllegalArgumentException::class.java) { startWarp(warp) }
+                val failure = assertThrows(IllegalStateException::class.java) { runtime.connect("byedpi", "{}") }
+                assertEquals("Linux desktop VPN runtime can only run on Linux", failure.message)
+                assertFalse(runtime.availableEngines().single().available)
+                assertTrue(runtime.startupCleanupComplete)
+                assertNull(runtime.engineState)
+                assertNull(runtime.failure)
+            } finally {
+                System.setProperty("os.name", os)
+            }
+        }
+    }
+
+    @Test
+    fun `relay validates owner and parent before asking the helper to start`() {
+        val parent = "12345678-1234-4234-8234-123456789abc"
+        var attempts = 0
+        fun relay(uid: Long) = LinuxTelegramUnderlayRelay({ uid }) { id, _, _ ->
+            attempts++
+            val ready = LinuxHelperReady("READY", port = 443, token = ByteArray(32))
+            LinuxHelperSessionLease(id, ready, CompletableFuture()) {}
+        }
+        assertThrows(IOException::class.java) { relay(4_294_967_296L).start().close() }
+        assertThrows(IOException::class.java) { relay(1000L).startWarpEgress(parent.uppercase(), "ozero").close() }
+        assertThrows(IOException::class.java) { relay(1000L).startWarpEgress(parent, "eth0").close() }
+        assertEquals(0, attempts)
+        relay(4_294_967_295L).startWarpEgress(parent, "Ozero-123456789").close()
+        assertEquals(1, attempts)
+    }
 
     @Test
     fun `WARP rejects process and relay metadata before publishing a tunnel`() {

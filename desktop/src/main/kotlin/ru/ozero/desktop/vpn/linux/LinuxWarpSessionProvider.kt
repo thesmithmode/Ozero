@@ -40,6 +40,7 @@ internal class LinuxWarpSessionProvider(
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux WARP runtime can run only on Linux."
         }
+        validateLinuxHelperInterfaceName(routePlan.interfaceName)
         require(routePlan.fwmark == REQUIRED_FWMARK) { "Linux WARP requires the reserved socket mark." }
         require(configIni.isNotBlank() && configIni.length <= MAX_CONFIG_CHARS) {
             "The WARP runtime profile exceeds its size limit."
