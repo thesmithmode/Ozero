@@ -78,20 +78,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 target.engineId to
                     DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
             }
-            val outbounds = JSONArray()
-            var bridgeIndex = 0
-            targets.forEach { target ->
-                val outbound = target.outboundJson().put("tag", tagsByEngineId.getValue(target.engineId))
-                require(outbound.optString("type") == if (target.isBridge) "bridge" else "socks") {
-                    "The selected engine target has an incompatible sing-box outbound type."
-                }
-                if (target.isBridge) {
-                    outbound.put("iproute2_table_index", BRIDGE_TABLE_INDEX_BASE + bridgeIndex)
-                    outbound.put("iproute2_rule_index", BRIDGE_RULE_INDEX_BASE + bridgeIndex * 2)
-                    bridgeIndex++
-                }
-                outbounds.put(outbound)
-            }
+            val outbounds = targetOutbounds(targets, tagsByEngineId)
             val compiled = RoutingConfigSingboxCompiler.compile(
                 config = config,
                 activeEngine = engineOutbounds.getValue(activeTarget.engineId),
@@ -607,6 +594,27 @@ internal class SingboxPolicyTunConfig private constructor(
                     require(tag in tags) { "sing-box selector references an unknown outbound." }
                 }
             }
+        }
+
+        private fun targetOutbounds(
+            targets: List<DesktopPolicyTunOutboundTarget>,
+            tagsByEngineId: Map<String, String>,
+        ): JSONArray {
+            val outbounds = JSONArray()
+            var bridgeIndex = 0
+            targets.forEach { target ->
+                val outbound = target.outboundJson().put("tag", tagsByEngineId.getValue(target.engineId))
+                require(outbound.optString("type") == if (target.isBridge) "bridge" else "socks") {
+                    "The selected engine target has an incompatible sing-box outbound type."
+                }
+                if (target.isBridge) {
+                    outbound.put("iproute2_table_index", BRIDGE_TABLE_INDEX_BASE + bridgeIndex)
+                    outbound.put("iproute2_rule_index", BRIDGE_RULE_INDEX_BASE + bridgeIndex * 2)
+                    bridgeIndex++
+                }
+                outbounds.put(outbound)
+            }
+            return outbounds
         }
 
         private fun normalizeTargets(
