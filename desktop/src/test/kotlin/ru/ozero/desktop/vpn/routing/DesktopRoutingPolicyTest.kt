@@ -8,6 +8,17 @@ import org.json.JSONObject
 
 class DesktopRoutingPolicyTest {
     @Test
+    fun `JSON import rejects fractional and overflowing versions before integer conversion`() {
+        for (version in listOf("2.5", "-2147483649", "2147483648", "1e400")) {
+            val json = """{"version":$version,"defaultAction":"DIRECT","groups":[]}"""
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                DesktopRoutingPolicyJson.fromJson(json)
+            }
+            assertEquals("Routing policy integer field is invalid", failure.message)
+        }
+    }
+
+    @Test
     fun `versioned JSON round trips canonical selectors and ordered rules`() {
         val policy = DesktopRoutingPolicy(
             defaultAction = DesktopRoutingAction.ENGINE,

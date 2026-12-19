@@ -13,6 +13,16 @@ class FptnDesktopSniSettingsTest {
     lateinit var temporaryDirectory: Path
 
     @Test
+    fun `SNI length limit applies after trimming and includes label separators`() {
+        val label = "a".repeat(63)
+        val longest = "$label.$label.$label." + "b".repeat(61)
+
+        assertEquals(longest, DesktopFptnSniSettings.validate(" $longest "))
+        assertNull(DesktopFptnSniSettings.validate(longest + "b"))
+        assertNull(DesktopFptnSniSettings.validate("   "))
+    }
+
+    @Test
     fun `custom SNI survives reload and missing setting uses default`() {
         val settingsFile = temporaryDirectory.resolve("preferences.properties")
         val store = DesktopPreferencesStore(settingsFile)
