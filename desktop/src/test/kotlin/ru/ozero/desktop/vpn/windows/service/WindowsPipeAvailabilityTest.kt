@@ -8,6 +8,27 @@ import java.util.concurrent.TimeUnit
 
 class WindowsPipeAvailabilityTest {
     @Test
+    fun `interruption during default retry delay prevents a second pipe attempt`() {
+        var attempts = 0
+        try {
+            assertThrows(InterruptedException::class.java) {
+                WindowsPipeAvailability.await(
+                    timeoutMillis = 500,
+                    wait = {
+                        attempts++
+                        Thread.currentThread().interrupt()
+                        WindowsPipeWaitResult(false, 2)
+                    },
+                    nowNanos = { 0L },
+                )
+            }
+            assertEquals(1, attempts)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `file not found retries until the service publishes a pipe`() {
         var now = 0L
         var attempts = 0

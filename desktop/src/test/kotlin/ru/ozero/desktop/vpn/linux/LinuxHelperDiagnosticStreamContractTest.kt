@@ -10,6 +10,33 @@ import org.junit.jupiter.api.Test
 
 class LinuxHelperDiagnosticStreamContractTest {
     @Test
+    fun `invalid UTF8 expansion and oversized lines cannot obscure the next valid diagnostic`() {
+        val invalid = ByteArray(3_000) { 0xff.toByte() }
+        val tail = "\n\n${"x".repeat(9_000)}\n${frame()}\r\n".toByteArray()
+        val failures = mutableListOf<Throwable>()
+
+        drainLinuxHelperDiagnostics((invalid + tail).inputStream(), { _, failure -> failures += failure })
+
+        assertTrue(failures.single().message.orEmpty().contains("Remote helper start"))
+    }
+
+    @Test
+    fun `failure to report a broken diagnostic stream stays isolated`() {
+        val cause = IOException("closed")
+        val input = object : java.io.InputStream() {
+            override fun read(): Int = throw cause
+        }
+        val failures = mutableListOf<Throwable>()
+
+        drainLinuxHelperDiagnostics(input, { _, failure ->
+            failures += failure
+            throw IOException("log unavailable")
+        })
+
+        assertEquals(cause, failures.single().cause)
+    }
+
+    @Test
     fun `both byte budget and exact JSON field types apply to remote failures`() {
         val invalid = listOf(
             frame().put("event", true),

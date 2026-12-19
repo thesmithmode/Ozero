@@ -13,6 +13,46 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
     @Test
+    fun `HEV polling continues after a healthy response until the service confirms exit`() {
+        val polls = java.util.concurrent.atomic.AtomicInteger()
+        val pipe = RecordingTransport().apply {
+            health = { if (polls.incrementAndGet() == 1) null else 31 }
+        }
+        val client = WindowsNetworkBrokerClient { stage ->
+            stage("service-identity-verified")
+            pipe
+        }
+
+        client.startHevSession(hevRequest()).use { handle ->
+            assertTrue(handle.awaitExit(5_000))
+            assertEquals(31, handle.exitCodeOrNull())
+            assertEquals(2, polls.get())
+        }
+        assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
+    fun `unavailable diagnostic sink never prevents a health exchange or pipe cleanup`() {
+        val pipe = RecordingTransport()
+        val client = WindowsNetworkBrokerClient { stage ->
+            stage("service-identity-verified")
+            pipe
+        }
+        val requestId = UUID.randomUUID()
+        val stages = mutableListOf<String>()
+
+        client.healthCheck(requestId) {
+            stages += it
+            throw IOException("log unavailable")
+        }
+
+        assertEquals("pipe-open-entered", stages.first())
+        assertEquals("pipe-closed", stages.last())
+        assertEquals(requestId, pipe.requests.single().requestId)
+        assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
     fun `route activation starts and closes one broker lease`() {
         val pipe = RecordingTransport()
         val client = WindowsNetworkBrokerClient { stages ->
