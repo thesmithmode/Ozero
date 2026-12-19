@@ -334,6 +334,12 @@ internal val DesktopAppState.awaitingWarp get() = userPreferences.awaitingWarpSu
 internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadiness(
     warpSupported = warpRuntimeSupport.canConnect,
     byeDpiSupported = byeDpiCapabilities.availableForFullTunnel,
+    byeDpiUnavailableReason = when {
+        byeDpiCapabilities.reason == DesktopUiText.byeDpiLinuxPrerequisite -> DesktopUiText.byeDpiLinuxPrerequisite
+        byeDpiCapabilities.runtimePlatformSupported ->
+            "Полный туннель ByeDPI недоступен на этой платформе. Используйте Linux x86_64 с установленным пакетом Ozero."
+        else -> "ByeDPI поддерживается на Linux и Windows x86_64. Для полного туннеля используйте Linux x86_64."
+    },
     singboxConfigured = profile != null,
     operaConfigured = userPreferences.operaServerAddress != null,
     masqueConfigured = masqueSettings.profile != null,
