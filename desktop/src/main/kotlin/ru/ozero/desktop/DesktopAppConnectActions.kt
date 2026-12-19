@@ -399,18 +399,7 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
             start = startDesktopEngine,
             cancelEngine = { engineId ->
                 val cleanupCancelled = engineSwitch.cancelDuringCleanup()
-                val engineCancelled = when (engineId) {
-                    DesktopEngineOption.WARP.name -> cancelWarpConnect()
-                    DesktopEngineOption.FPTN.name ->
-                        fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
-                    DesktopEngineOption.BYEDPI.name ->
-                        policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
-                    DesktopEngineOption.URNETWORK.name ->
-                        policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
-                    DesktopEngineOption.SINGBOX.name ->
-                        policyRuntime.cancelConnect() || connection.cancelConnect()
-                    else -> policyRuntime.cancelConnect()
-                }
+                val engineCancelled = cancelEngineStart(engineId)
                 cleanupCancelled || engineCancelled
             },
         ).whenComplete { result, failure ->
@@ -464,4 +453,17 @@ internal fun autoConnectFeedback(
     result == DesktopAutoConnectCoordinator.Result.AlreadyRunning ->
         "Auto-подключение уже выполняется."
     else -> "Не удалось подключиться."
+}
+
+internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean = when (engineId) {
+    DesktopEngineOption.WARP.name -> cancelWarpConnect()
+    DesktopEngineOption.FPTN.name ->
+        fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+    DesktopEngineOption.BYEDPI.name ->
+        policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+    DesktopEngineOption.URNETWORK.name ->
+        policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+    DesktopEngineOption.SINGBOX.name ->
+        policyRuntime.cancelConnect() || connection.cancelConnect()
+    else -> policyRuntime.cancelConnect()
 }

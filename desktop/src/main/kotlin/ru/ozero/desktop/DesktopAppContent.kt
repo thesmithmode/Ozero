@@ -68,21 +68,18 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
         proxyConnectionSnapshot.operationPending &&
             !proxyConnectionSnapshot.disconnecting ->
             when (proxyConnectionSnapshot.engineId) {
-                "warp" -> cancelWarpConnect()
-                "fptn" -> fptnConnection.cancelConnect() ||
-                    policyRuntime.cancelConnect()
+                "warp" -> cancelEngineStart(DesktopEngineOption.WARP.name)
+                "fptn" -> cancelEngineStart(DesktopEngineOption.FPTN.name)
                 "byedpi-singbox" -> policyRuntime.cancelConnect()
-                "urnetwork" ->
-                    policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
-                else -> policyRuntime.cancelConnect() || connection.cancelConnect()
+                "urnetwork" -> cancelEngineStart(DesktopEngineOption.URNETWORK.name)
+                else -> cancelEngineStart(DesktopEngineOption.SINGBOX.name)
             }
         warpRegistrationInProgress -> cancelWarpConnect()
         warpConnectionSnapshot.operationPending -> warpConnection.cancelConnect()
         fptnSnapshot.operationPending -> fptnConnection.cancelConnect()
-        byeDpiOperationPending ->
-            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+        byeDpiOperationPending -> cancelEngineStart(DesktopEngineOption.BYEDPI.name)
         urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING ->
-            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+            cancelEngineStart(DesktopEngineOption.URNETWORK.name)
         connectionSnapshot.operationPending -> connection.cancelConnect()
         else -> false
     }
