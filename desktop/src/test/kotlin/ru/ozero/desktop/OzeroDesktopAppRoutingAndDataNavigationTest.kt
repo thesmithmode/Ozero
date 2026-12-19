@@ -118,7 +118,10 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
 
         withApp {
             clickDock("Туннелирование")
-            onNodeWithText("Трафик к локальным и специальным адресам идёт напрямую; публичный трафик — через VPN.")
+            onNodeWithText(
+                "Локальные и специальные адреса обходят туннель. " +
+                    "Для остальных действуют правила и маршрут по умолчанию.",
+            )
                 .assertExists()
             onNodeWithText("Все приложения").performSemanticsAction(SemanticsActions.OnClick)
             settle()
