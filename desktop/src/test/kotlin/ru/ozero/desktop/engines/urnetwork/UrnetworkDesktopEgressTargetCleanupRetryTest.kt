@@ -13,6 +13,42 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkDesktopEgressTargetCleanupRetryTest {
     @Test
+    fun `closing a prepared Windows target releases the tunnel even without a Linux helper lease`() {
+        val events = mutableListOf<String>()
+        val target = UrnetworkDesktopEgressTarget(
+            metadata = metadata(),
+            tunnel = RecordingTunnel(events, closeFailureAttempts = 1),
+            tunLease = null,
+            sessionFactory = { _, _ -> error("Unexpected session") },
+        )
+        assertThrows(IOException::class.java) { target.close() }
+        assertEquals(UrnetworkDesktopEgressTarget.State.FAILED, target.currentState)
+        target.close()
+        target.close()
+        assertEquals(listOf("tunnel.close", "tunnel.close"), events)
+        assertEquals(UrnetworkDesktopEgressTarget.State.STOPPED, target.currentState)
+    }
+
+    @Test
+    fun `prepared cleanup never closes an already released tunnel when retrying the helper lease`() {
+        val events = mutableListOf<String>()
+        var attempts = 0
+        val target = UrnetworkDesktopEgressTarget(
+            metadata = metadata(),
+            tunnel = RecordingTunnel(events),
+            tunLease = AutoCloseable {
+                events += "lease.close"
+                if (++attempts == 1) throw IOException("busy")
+            },
+            sessionFactory = { _, _ -> error("Unexpected session") },
+        )
+        assertThrows(IOException::class.java) { target.close() }
+        target.close()
+        assertEquals(listOf("tunnel.close", "lease.close", "lease.close"), events)
+        assertEquals(UrnetworkDesktopEgressTarget.State.STOPPED, target.currentState)
+    }
+
+    @Test
     fun `startup cleanup retries only the tunnel that failed to close`() {
         val events = mutableListOf<String>()
         val tunnelCloseAttempts = AtomicInteger()
