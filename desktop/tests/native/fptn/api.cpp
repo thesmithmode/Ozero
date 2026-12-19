@@ -16,8 +16,24 @@ void* operator new(std::size_t size) {
   throw std::bad_alloc();
 }
 
-void operator delete(void* ptr) noexcept { std::free(ptr); }
-void operator delete(void* ptr, std::size_t) noexcept { std::free(ptr); }
+namespace {
+thread_local std::string_view copied_username, copied_password;
+thread_local bool observed_credentials = false;
+
+// Inspect only the two observed login buffers, before the allocator reclaims their storage.
+void Release(void* ptr) noexcept {
+  if (!ptr) return;
+  for (auto* credential : {&copied_username, &copied_password}) {
+    if (credential->data() != ptr) continue;
+    for (char byte : *credential) assert(byte == 0);
+    *credential = {};
+  }
+  std::free(ptr);
+}
+}
+
+void operator delete(void* ptr) noexcept { Release(ptr); }
+void operator delete(void* ptr, std::size_t) noexcept { Release(ptr); }
 
 namespace {
 using fixture::scenario;
@@ -167,9 +183,39 @@ void InputAllocationFailures() {
   }
 }
 
+void CredentialCleanup() {
+  const std::string username(128, 'u'), password(128, 'p');
+  auto config = Config();
+  config.username = username.data();
+  config.username_size = username.size();
+  config.password = password.data();
+  config.password_size = password.size();
+  for (auto mode : {"", "throw"}) {
+    scenario = mode;
+    observed_credentials = false;
+    fixture::observe_credentials = [](const std::string& user, const std::string& secret) {
+      assert(user.size() == 128 && secret.size() == 128);
+      observed_credentials = true;
+      copied_username = user;
+      copied_password = secret;
+    };
+    assert(!fptn_host_session_create(&config, &error));
+    fixture::observe_credentials = nullptr;
+    assert(error.code == (scenario.empty() ? FPTN_HOST_ERROR_AUTHENTICATION_FAILED : FPTN_HOST_ERROR_INTERNAL));
+    assert(observed_credentials && copied_username.empty() && copied_password.empty());
+    assert(username == std::string(128, 'u') && password == std::string(128, 'p'));
+    const std::string_view message(error.message);
+    assert(message.find(std::string_view(password).substr(0, 8)) == std::string_view::npos);
+    assert(message.find(std::string_view(username).substr(0, 8)) == std::string_view::npos);
+  }
+  scenario = {};
+}
+
 void AddressFailures() {
   const auto config = Config();
-  for (auto fault : {"reject_endpoint", "reject_address:192.0.2.2", "reject_address:2001:db8::2",
+  for (auto fault : {"copy_address:192.0.2.1", "copy_address:192.0.2.2", "copy_address:2001:db8::2",
+                     "copy_address:192.0.2.53", "copy_address:2001:db8::53",
+                     "reject_endpoint", "reject_address:192.0.2.2", "reject_address:2001:db8::2",
                      "reject_address:192.0.2.53", "reject_address:2001:db8::53"}) {
     scenario = fault;
     assert(!fptn_host_session_create(&config, &error));
@@ -410,6 +456,7 @@ int main() {
   StopBeforeStart();
   InitializationAllocationFailures();
   InputAllocationFailures();
+  CredentialCleanup();
   AddressFailures();
   RouteAllocationFailures();
   MonitorCreationFailure();

@@ -188,6 +188,61 @@ void testHttp() {
   expectResponse(HTTP(Post)(&env, nullptr, 0, &path, &body, 1), 400, "{}", "Object is empty");
 }
 
+void testInputConversionFailures() {
+  Object ipv4{"192.0.2.2"}, ipv6{"2001:db8::2"}, token{"fixture"}, version{"1"}, strategy{"default"};
+  auto socket = [&] {
+    return WS(CreateV2)(&env, &env.receiver, &host, 443, &ipv4, &ipv6, &name, &token,
+                        &fingerprint, &version, &mode, &strategy);
+  };
+  auto client = [&] { return HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode); };
+  auto fails = [](jstring input, auto action) {
+    env.fail_utf_allocation = input;
+    try {
+      action();
+      assert(false && "input conversion failure was lost");
+    } catch (const std::bad_alloc&) {
+      assert(!env.borrowed && !env.locals && !env.weak);
+    }
+    env.fail_utf_allocation = nullptr;
+  };
+  for (auto input : {&host, &ipv4, &ipv6, &name, &token, &fingerprint, &version, &mode, &strategy})
+    fails(input, socket);
+  const auto ws = socket();
+  assert(ws && env.weak == 1);
+  WS(Destroy)(&env, nullptr, ws);
+  for (auto input : {&host, &name, &fingerprint, &mode}) fails(input, client);
+  const auto handle = client();
+  Object path{"/example"}, body{"[]"};
+  auto post = [&] { return HTTP(Post)(&env, nullptr, handle, &path, &body, 5); };
+  fails(&path, [&] { return HTTP(Get)(&env, nullptr, handle, &path, 5); });
+  fails(&path, post);
+  fails(&body, post);
+  api::response = {201, "done", ""};
+  expectResponse(post(), 201, "done", "");
+  HTTP(Destroy)(&env, nullptr, handle);
+}
+
+void testResponseConstructionRecovery() {
+  Object path{"/example"}, body{"[]"};
+  const auto handle = HTTP(Create)(&env, nullptr, &host, 443, &name, &fingerprint, &mode);
+  assert(handle);
+  api::response = {503, "partial", "offline"};
+  for (bool post : {false, true}) {
+    auto request = [&] {
+      return post ? HTTP(Post)(&env, nullptr, handle, &path, &body, 5)
+                  : HTTP(Get)(&env, nullptr, handle, &path, 5);
+    };
+    for (auto stage : {"class", "constructor", "partial", "offline", "object"}) {
+      env.fail = std::string("throw:") + stage;
+      assert(!request());
+      assert(!env.locals && !env.borrowed);
+      env.fail.clear();
+      expectResponse(request(), 503, "partial", "offline");
+    }
+  }
+  HTTP(Destroy)(&env, nullptr, handle);
+}
+
 void testSni() {
   assert(!SNI(CheckSni)(&env, nullptr, 0, &name));
   auto handle = SNI(Create)(&env, nullptr, &host, 8443, &fingerprint, &mode);
@@ -700,6 +755,8 @@ int main() {
   testLoggerRetry();
   testHttpTransportFailures();
   testHttp();
+  testInputConversionFailures();
+  testResponseConstructionRecovery();
   testSni();
   testSniAllocationFailures();
   testHttpAllocationFailures();

@@ -22,6 +22,15 @@ namespace fptn::common::network {
 struct Address {
   std::string value;
   Address() = default;
+  Address(Address&&) = default;
+  Address& operator=(Address&&) = default;
+  Address(const Address& other) { *this = other; }
+  Address& operator=(const Address& other) {
+    if (fixture::scenario.starts_with("copy_address:") &&
+        fixture::scenario.substr(13) == other.value) throw std::runtime_error("copy address");
+    value = other.value;
+    return *this;
+  }
   Address(const char* text) : value(text) {
     if (fixture::scenario.starts_with("reject_address:") &&
         fixture::scenario.substr(15) == value) throw std::invalid_argument("address");

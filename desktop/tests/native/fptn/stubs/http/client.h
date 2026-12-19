@@ -5,6 +5,10 @@
 #include <string_view>
 #include "fptn-protocol-lib/https/connection_config.h"
 
+namespace fixture {
+inline void (*observe_credentials)(const std::string&, const std::string&) = nullptr;
+}
+
 namespace fptn::vpn::http {
 struct Client {
   protocol::https::ConnectionConfig config;
@@ -13,6 +17,7 @@ struct Client {
   }
 
   bool Login(const std::string& username, const std::string& password) {
+    if (fixture::observe_credentials) fixture::observe_credentials(username, password);
     if (fixture::scenario == "throw") throw std::runtime_error(password);
     return username == "u" && password == "p" && !config.common.sni.empty();
   }
