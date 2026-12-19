@@ -123,6 +123,21 @@ class ByeDpiDesktopEngineAdmissionTest {
     }
 
     @Test
+    fun `free explicit SOCKS port reaches the launcher and session unchanged`() {
+        val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
+        var launchedPort = 0
+        engine { _, selected, _ ->
+            launchedPort = selected
+            FakeProcess()
+        }.use { engine ->
+            engine.start(JSONObject().put("socksPort", port).toString()).use {
+                assertEquals(port, it.port)
+                assertEquals(port, launchedPort)
+            }
+        }
+    }
+
+    @Test
     fun `fixed occupied SOCKS port is rejected without launching a child`() {
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { occupied ->
             var launches = 0

@@ -170,6 +170,29 @@ class DesktopLocalProxyRuntimeTest {
         assertEquals(2, closes)
     }
 
+    @Test
+    fun `port boundaries preserve valid endpoints and unwind invalid sessions`() {
+        for (port in listOf(-1, 0, 1, 65_535, 65_536)) {
+            val cleanup = mutableListOf<String>()
+            val exit = java.util.concurrent.CompletableFuture<Int>()
+            val engine = object : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
+                override val id = "fixture"
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port, exit) { cleanup += "session" }
+                override fun close() {
+                    cleanup += "engine"
+                }
+            }
+            if (port == 1 || port == 65_535) {
+                DesktopLocalProxyRuntime.start(engine, "{}").use { assertEquals(port, it.endpoint.port) }
+                assertEquals(listOf("session", "engine"), cleanup)
+            } else {
+                assertThrows(IllegalArgumentException::class.java) { DesktopLocalProxyRuntime.start(engine, "{}") }
+                assertEquals(listOf("engine"), cleanup)
+                assertEquals(0, exit.numberOfDependents)
+            }
+        }
+    }
+
     private class FixtureProxyEngine(
         private val session: ProxyEngineSession,
         private val onClose: () -> Unit,
