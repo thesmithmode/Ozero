@@ -113,19 +113,25 @@ check(request, "cleanup_name_throw", 8, [ready])
 check(request, "terminal_before_wait", 7, [ready, {"event": "TERMINAL"}])
 
 
-def check_json_failures(payload, scenario="", events=()):
+def check_json_failures(payload, scenario="", events=(), *, strings=False):
     data = payload if isinstance(payload, str) else json.dumps(payload)
+    environment = dict(os.environ, FPTN_TEST_CASE=scenario)
+    if strings:
+        environment["FPTN_FAIL_STRINGS"] = "1"
+    if not data:
+        environment["FPTN_FAIL_FALLBACK"] = "1"
     invalid = dict(event="ERROR", code=1, message="FPTN start request is invalid")
     failed = dict(event="ERROR", code=1, message="FPTN host runner failed")
+    wire = data + "\n" if data else ""
     baseline = subprocess.run(
-        [sys.argv[1]], input=data + "\n", capture_output=True, text=True, timeout=5,
-        env=dict(os.environ, FPTN_TEST_CASE=scenario),
+        [sys.argv[1]], input=wire, capture_output=True, text=True, timeout=5,
+        env=environment,
     )
     assert baseline.returncode in (0, 1) and not baseline.stderr
     for position in range(100):
         result = subprocess.run(
-            [sys.argv[1]], input=data + "\n", capture_output=True, text=True, timeout=5,
-            env=dict(os.environ, FPTN_TEST_CASE=scenario, FPTN_FAIL_JSON=str(position)),
+            [sys.argv[1]], input=wire, capture_output=True, text=True, timeout=5,
+            env=dict(environment, FPTN_FAIL_JSON=str(position)),
         )
         output = [json.loads(line) for line in result.stdout.splitlines()]
         context = (scenario, position, result.returncode, result.stderr, output)
@@ -133,6 +139,9 @@ def check_json_failures(payload, scenario="", events=()):
             assert position > 0 and result.returncode == baseline.returncode, context
             assert result.stdout == baseline.stdout, context
             return
+        if result.stderr == "fallback unavailable\n":
+            assert not data and not result.stdout and result.returncode == 1, context
+            continue
         assert not result.stderr and result.returncode == 1, context
         assert output and output[-1] in (failed, invalid), context
         prefix = output[:-1]
@@ -150,3 +159,13 @@ for malformed in ("{", {}, dict(request, extra=True), dict(request, username=Fal
                   dict(request, interfaceName="other"), dict(request, serverPort=0),
                   dict(request, password="invalid")):
     check_json_failures(malformed)
+    check_json_failures(malformed, strings=True)
+
+check_json_failures("")
+check_json_failures("", strings=True)
+check_json_failures(request, "terminal_before_wait", [ready, {"event": "TERMINAL"}], strings=True)
+check_json_failures(request, "stop_fail", [ready], strings=True)
+check_json_failures(request, "start_fail", strings=True)
+check_json_failures(request, "registration_fail_stop_fail", strings=True)
+check_json_failures(json.dumps(request).ljust(8192), events=[ready], strings=True)
+check_json_failures(dict(request, interfaceName="invalid" * 24), strings=True)

@@ -3,7 +3,9 @@
 #include <cassert>
 #include <cstdint>
 #include <functional>
+#include <new>
 #include <semaphore>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,7 @@ struct JNIEnv {
   int opens = 0, socket_fd = -1, clears = 0, messages = 0;
   Batch received;
   int byte_requests = 0;
+  jstring fail_utf_allocation = nullptr;
   std::binary_semaphore failed{0};
   std::function<void()> on_failure;
 
@@ -74,6 +77,7 @@ struct JNIEnv {
   }
   const char* GetStringUTFChars(jstring value, void*) {
     if (!value) return nullptr;
+    if (value == fail_utf_allocation) throw std::bad_alloc();
     ++borrowed;
     return value->text.c_str();
   }
@@ -83,7 +87,11 @@ struct JNIEnv {
       --borrowed;
     }
   }
+  void checkResponseFailure(const std::string& stage) {
+    if (fail == "throw:" + stage) throw std::runtime_error(stage);
+  }
   jclass FindClass(std::string name) {
+    checkResponseFailure("class");
     assert(name == "[B" || name == "ru/ozero/enginefptn/FptnNativeResponse");
     return fail == name ? nullptr : local({name});
   }
@@ -94,6 +102,7 @@ struct JNIEnv {
   jmethodID GetMethodID(jclass cls, const char* id, std::string signature) {
     std::string name(id);
     if (name == "<init>") {
+      checkResponseFailure("constructor");
       assert(cls->text == "ru/ozero/enginefptn/FptnNativeResponse");
       assert(signature == "(ILjava/lang/String;Ljava/lang/String;)V");
     } else {
@@ -104,10 +113,12 @@ struct JNIEnv {
     return fail == name ? nullptr : id;
   }
   jstring NewStringUTF(std::string value) {
+    checkResponseFailure(value);
     return fail == "string:" + value ? nullptr : local({value});
   }
   jobject NewObject(jclass, std::string method, int code, jstring body, jstring error) {
     assert(method == "<init>");
+    checkResponseFailure("object");
     if (!body || !error || fail == "object") return nullptr;
     return local({body->text, {}, {}, code, error->text});
   }

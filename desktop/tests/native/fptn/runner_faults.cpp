@@ -42,7 +42,7 @@ void ProbeAllocator(void*& site) {
 
 extern "C" void* __real__Znwm(std::size_t);
 extern "C" void* __wrap__Znwm(std::size_t size) {
-  // JSON destruction also allocates. Limit failures to construction of JSON values.
+  // JSON destruction also allocates. Restrict each sweep to the selected allocator types.
   auto caller = __builtin_return_address(0);
   if (probe_site) *probe_site = caller;
   if (remaining >= 0) {
@@ -58,11 +58,24 @@ extern "C" int __wrap_main() {
   const char* index = std::getenv("FPTN_FAIL_JSON");
   if (!index) return __real_main();
   using Json = nlohmann::json;
-  ProbeAllocator<Json::string_t>(allocator_sites[0]);
-  ProbeAllocator<Json::array_t>(allocator_sites[1]);
-  ProbeAllocator<Json::object_t>(allocator_sites[2]);
+  if (std::getenv("FPTN_FAIL_STRINGS")) {
+    ProbeAllocator<char>(allocator_sites[0]);
+  } else {
+    ProbeAllocator<Json::string_t>(allocator_sites[0]);
+    ProbeAllocator<Json::array_t>(allocator_sites[1]);
+    ProbeAllocator<Json::object_t>(allocator_sites[2]);
+  }
   remaining = std::atoi(index);
-  const int result = __real_main();
+  int result;
+  try {
+    result = __real_main();
+  } catch (const std::bad_alloc&) {
+    // When the last-resort ERROR itself cannot be constructed, no partial
+    // event or request content may have been written.
+    assert(std::getenv("FPTN_FAIL_FALLBACK") && remaining < 0);
+    std::fputs("fallback unavailable\n", stderr);
+    return 1;
+  }
   if (remaining >= 0) std::fputs("no fault\n", stderr);
   else assert(result == 1);
   return result;
