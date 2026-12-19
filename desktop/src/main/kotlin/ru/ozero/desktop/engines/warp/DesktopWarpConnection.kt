@@ -551,6 +551,7 @@ class DesktopWarpConnection internal constructor(
         operation = Operation.DISCONNECT
         state = State.STOPPING
         errorMessage = null
+        diagnosticFailure = null
         publishSnapshot()
     }
 
