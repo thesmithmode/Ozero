@@ -7,16 +7,23 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.SocketAddress
 import java.nio.charset.StandardCharsets
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.Base64
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 
@@ -137,7 +144,243 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         assertEquals(6, attempts.get())
     }
 
-    private class FakeHelper : Process() {
+    private val endpoint = InetSocketAddress(InetAddress.getByAddress(byteArrayOf(-107, -102, -81, 50)), 443)
+    private val flow = "FLOW 99 12 192.168.10.20 50123 149.154.175.50 443"
+    private val reply = byteArrayOf(5, 2, 1, 0, 5, 0, 0, 1, -64, -88, 10, 20, -61, -53)
+
+    private fun connectSession(
+        socket: ScriptedSocket,
+        release: () -> Unit,
+    ): WindowsTelegramUnderlayRelay.Session {
+        val helper = FakeHelper()
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            Files.createTempDirectory(temp, "runtime"),
+            12,
+            openSocket = { socket },
+        ) { AutoCloseable { release() } }
+        session.initialize()
+        helper.commands.poll(2, TimeUnit.SECONDS)
+        helper.emit(flow)
+        assertEquals("ALLOW 99", helper.commands.poll(2, TimeUnit.SECONDS))
+        return session
+    }
+
+    @Test
+    fun `unresolved and IPv6 destinations fail before opening a helper socket`() {
+        val helper = FakeHelper()
+        val session = WindowsTelegramUnderlayRelay.Session(
+            helper,
+            Files.createDirectory(temp.resolve("runtime")),
+            12,
+            openSocket = { error("No connection expected") },
+        ) { error("No permit expected") }
+        session.use {
+            it.initialize()
+            val unresolved = InetSocketAddress.createUnresolved("example.invalid", 443)
+            val ipv6 = InetSocketAddress(InetAddress.getByAddress(ByteArray(16)), 443)
+            for (target in listOf(unresolved, ipv6)) {
+                assertThrows(IOException::class.java) { it.connectTelegram(target, 1) }
+            }
+        }
+    }
+
+    @Test
+    fun `partial SOCKS response reports EOF and suppresses socket cleanup error`() {
+        val socket = ScriptedSocket(reply.copyOf(1)).apply { failClose = true }
+        val releases = AtomicInteger()
+        connectSession(socket) { releases.incrementAndGet() }.use { session ->
+            val failure = assertThrows(IOException::class.java) { session.connectTelegram(endpoint, 100) }
+            assertTrue(failure.message.orEmpty().contains("closed during SOCKS negotiation"))
+            assertEquals("socket close", failure.suppressed.single().message)
+            assertEquals(0, releases.get())
+        }
+        assertEquals(1, releases.get())
+    }
+
+    @Test
+    fun `socket configuration failure releases the exact permit and retains both cleanup errors`() {
+        val socket = ScriptedSocket(reply).apply {
+            failClose = true
+            onReset = { throw IllegalStateException("reset") }
+        }
+        val releases = AtomicInteger()
+        connectSession(socket) {
+            if (releases.incrementAndGet() == 1) throw IOException("permit close")
+        }.use { session ->
+            val failure = assertThrows(IOException::class.java) { session.connectTelegram(endpoint, 0) }
+            val cause = requireNotNull(failure.cause)
+            assertEquals("reset", cause.message)
+            assertEquals(listOf("socket close", "permit close"), cause.suppressed.map { it.message })
+            assertEquals(1, releases.get())
+        }
+        assertEquals(2, releases.get())
+    }
+
+    @Test
+    fun `leased socket closes only once and keeps permit failure when delegate close also fails`() {
+        for (failDelegate in listOf(false, true)) {
+            val socket = ScriptedSocket(reply).apply { failClose = failDelegate }
+            val releases = AtomicInteger()
+            connectSession(socket) {
+                if (releases.incrementAndGet() == 1) throw IOException("permit close")
+            }.use { session ->
+                val leased = session.connectTelegram(endpoint, 1)
+                assertFalse(leased.isClosed)
+                val failure = assertThrows(IOException::class.java) { leased.close() }
+                assertTrue(leased.isClosed)
+                val cause = requireNotNull(failure.cause)
+                assertEquals(if (failDelegate) "socket close" else "permit close", cause.message)
+                if (failDelegate) assertEquals("permit close", cause.suppressed.single().message)
+                leased.close()
+                assertEquals(1, socket.closeCount)
+                assertEquals(1, releases.get())
+            }
+            assertEquals(2, releases.get())
+        }
+    }
+
+    @Test
+    fun `session shutdown during the handshake closes the delegated socket and releases the permit`() {
+        val socket = ScriptedSocket(reply)
+        val releases = AtomicInteger()
+        val session = connectSession(socket) { releases.incrementAndGet() }
+        socket.onReset = { session.close() }
+        val leased = session.connectTelegram(endpoint, 1)
+        assertTrue(leased.isClosed)
+        assertEquals(1, socket.closeCount)
+        leased.close()
+        assertEquals(1, releases.get())
+    }
+
+    @Test
+    fun `runtime deletion failures preserve earlier shutdown errors`() {
+        for (failClose in listOf(false, true)) {
+            val helper = FakeHelper(failClose)
+            val directory = Files.createTempDirectory(temp, "runtime")
+            val session = WindowsTelegramUnderlayRelay.Session(
+                helper,
+                directory,
+                12,
+                removeRuntime = {
+                    assertEquals(directory, it)
+                    throw IOException("delete")
+                },
+            ) { error("Unexpected permit") }
+            session.initialize()
+            val failure = assertThrows(IOException::class.java) { session.close() }
+            val cause = requireNotNull(failure.cause)
+            assertEquals(if (failClose) "command close" else "delete", cause.message)
+            if (failClose) assertEquals("delete", cause.suppressed.single().message)
+            assertFalse(helper.isAlive)
+        }
+    }
+
+    @Test
+    fun `invalid CLOSED identifiers do not release an existing lease before a valid event`() {
+        val helper = FakeHelper()
+        val released = AtomicInteger()
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        WindowsTelegramUnderlayRelay.Session(helper, directory, 12) {
+            AutoCloseable { released.incrementAndGet() }
+        }.use { session ->
+            session.initialize()
+            helper.commands.poll(2, TimeUnit.SECONDS)
+            helper.emit(flow)
+            assertEquals("ALLOW 99", helper.commands.poll(2, TimeUnit.SECONDS))
+            helper.emit("CLOSED invalid")
+            helper.emit("FLOW 100 12 ::1 50123 149.154.175.50 443")
+            assertEquals("DENY 100", helper.commands.poll(2, TimeUnit.SECONDS))
+            assertEquals(0, released.get())
+            helper.emit("CLOSED 99")
+            helper.emit("FLOW 101 12 0:0:0:0:0:0:0:1 50123 149.154.175.50 443")
+            assertEquals("DENY 101", helper.commands.poll(2, TimeUnit.SECONDS))
+            assertEquals(1, released.get())
+        }
+    }
+
+    @Test
+    fun `failed ALLOW write retries failed permit release when the control stream stops`() {
+        val helper = FakeHelper(failAllow = true)
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val releases = AtomicInteger()
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) {
+            AutoCloseable {
+                if (releases.incrementAndGet() == 1) throw IOException("first release")
+            }
+        }
+        session.initialize()
+        helper.emit(flow)
+        assertTrue(helper.stopped.await(2, TimeUnit.SECONDS))
+        session.close()
+        assertEquals(2, releases.get())
+        assertFalse(Files.exists(directory))
+    }
+
+    @Test
+    fun `permit returned during shutdown is immediately released without sending ALLOW`() {
+        val helper = FakeHelper()
+        val pending = CountDownLatch(1)
+        val releases = AtomicInteger()
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) {
+            pending.countDown()
+            check(helper.stopped.await(2, TimeUnit.SECONDS))
+            AutoCloseable { releases.incrementAndGet() }
+        }
+        session.initialize()
+        helper.commands.poll(2, TimeUnit.SECONDS)
+        helper.emit(flow)
+        assertTrue(pending.await(2, TimeUnit.SECONDS))
+        session.close()
+        assertEquals(1, releases.get())
+        assertTrue(helper.commands.isEmpty())
+    }
+
+    @Test
+    fun `unexpected three field readiness frame never enables a session`() {
+        val helper = FakeHelper(readyKeyword = "OTHER")
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) { error("No permit expected") }
+        val failure = assertThrows(ExecutionException::class.java) { session.initialize() }
+        assertTrue(failure.cause?.message.orEmpty().contains("invalid readiness metadata"))
+        session.close()
+        assertFalse(helper.isAlive)
+        assertFalse(Files.exists(directory))
+    }
+
+    private class ScriptedSocket(reply: ByteArray) : Socket() {
+        private val input = reply.inputStream()
+        private val output = ByteArrayOutputStream()
+        var failClose = false
+        var closeCount = 0
+        var onReset: () -> Unit = {}
+
+        override fun connect(endpoint: SocketAddress?, timeout: Int) {
+            val target = endpoint as InetSocketAddress
+            assertEquals("127.0.0.1", target.address.hostAddress)
+            assertEquals(43210, target.port)
+        }
+
+        override fun getInputStream() = input
+        override fun getOutputStream() = output
+        override fun isClosed() = closeCount > 0
+        override fun setSoTimeout(timeout: Int) {
+            if (timeout == 0) onReset()
+        }
+
+        override fun close() {
+            closeCount++
+            if (failClose) throw IOException("socket close")
+        }
+    }
+
+    private class FakeHelper(
+        private val failClose: Boolean = false,
+        private val failAllow: Boolean = false,
+        private val readyKeyword: String = "READY",
+    ) : Process() {
+        val stopped = CountDownLatch(1)
         private val controlInput = PipedInputStream()
         private val controlOutput = PipedOutputStream(controlInput)
         private val commandBuffer = ByteArrayOutputStream()
@@ -149,10 +392,11 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
                 if (value == '\n'.code) {
                     val line = commandBuffer.toString(StandardCharsets.US_ASCII.name())
                     commandBuffer.reset()
+                    if (failAllow && line.startsWith("ALLOW ")) throw IOException("write failed")
                     commands.offer(line)
                     if (line.startsWith("{")) {
                         val token = Base64.getUrlEncoder().withoutPadding().encodeToString(ByteArray(32) { 7 })
-                        controlOutput.write("READY 43210 $token\n".toByteArray(StandardCharsets.US_ASCII))
+                        controlOutput.write("$readyKeyword 43210 $token\n".toByteArray(StandardCharsets.US_ASCII))
                         controlOutput.flush()
                     }
                 } else {
@@ -161,7 +405,11 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
             }
 
             override fun close() {
-                if (alive.getAndSet(0) == 1) controlOutput.close()
+                if (alive.getAndSet(0) == 1) {
+                    controlOutput.close()
+                    stopped.countDown()
+                    if (failClose) throw IOException("command close")
+                }
             }
         }
 
