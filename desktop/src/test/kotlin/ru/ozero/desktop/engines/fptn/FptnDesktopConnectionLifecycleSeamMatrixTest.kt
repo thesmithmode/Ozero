@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.fptn
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.BufferedReader
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.io.StringReader
@@ -19,6 +20,8 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class FptnDesktopConnectionLifecycleSeamMatrixTest {
@@ -134,6 +137,78 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         }
     }
 
+    @Test
+    fun `egress remains hidden until the process observer is installed and vanishes on interface loss`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        val connection = connection(fixture)
+        val watching = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        fixture.process.onObservation = {
+            watching.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+        }
+        try {
+            val attempt = connection.connectEgressAsync(token, server, "example.org")
+            assertTrue(watching.await(3, TimeUnit.SECONDS))
+            assertTrue(connection.snapshot().operationPending)
+            assertFalse(connection.markVerified())
+            assertNull(connection.activeEgressTarget())
+            resume.countDown()
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, attempt.get(3, TimeUnit.SECONDS))
+            assertTrue(connection.markVerified())
+            assertNotNull(connection.activeEgressTarget())
+            fixture.linkPresent = false
+            assertNull(connection.activeEgressTarget())
+        } finally {
+            resume.countDown()
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `failed exit observation cleans the active runner even if its workspace is gone`() {
+        val fixture = FakeRunnerFixture(includeEgressTarget = true)
+        connection(fixture).use { connection ->
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectEgressAsync(token, server, "example.org").get(3, TimeUnit.SECONDS),
+            )
+            Files.delete(fixture.workspace)
+            fixture.process.onExit().completeExceptionally(IOException("private runner details"))
+            awaitState(connection, DesktopVpnController.State.STOPPED)
+            val message = requireNotNull(connection.snapshot().errorMessage)
+            assertTrue(message.contains("exit status unavailable"))
+            assertFalse(message.contains("private runner details"))
+            assertNull(connection.activeEgressTarget())
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+        }
+    }
+
+    @Test
+    fun `synchronous connect reports the dependency hint and clears it after a cancelled retry`() {
+        val cause = LinuxHelperBrokerException("internal detail", missingDependency = LinuxHelperDependency.IPROUTE2)
+        var attempt = 0
+        lateinit var connection: FptnDesktopConnection
+        connection = FptnDesktopConnection.forTesting { _, _, _, _, _ ->
+            if (++attempt == 1) throw IOException("private server", cause)
+            check(connection.cancelConnect())
+            throw IOException("cancelled")
+        }
+        connection.use {
+            it.connect(token, server, "example.org")
+            awaitState(it, DesktopVpnController.State.FAILED)
+            assertEquals(LinuxHelperDependency.IPROUTE2.installHint, it.snapshot().errorMessage)
+            it.disconnect()
+            awaitState(it, DesktopVpnController.State.STOPPED)
+            it.connect(token, server, "example.org")
+            awaitState(it, DesktopVpnController.State.STOPPED)
+            assertEquals(2, attempt)
+            assertNull(it.snapshot().errorMessage)
+            assertNull(it.snapshot().diagnosticFailure)
+        }
+    }
+
     private fun connection(fixture: FakeRunnerFixture) = FptnDesktopConnection.forTesting(
         tunInterfaceExists = { true },
         runnerStarter = { _, _, _, _, _ -> fixture.session },
@@ -153,6 +228,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         failRouteCloseCount: Int = 0,
         includeEgressTarget: Boolean = false,
     ) {
+        var linkPresent = true
         val process = FakeProcess()
         val controlBytes = ByteArrayOutputStream()
         val workspace: Path = Files.createTempDirectory("ozero-fptn-lifecycle-test")
@@ -182,7 +258,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
                     ),
                     processAlive = process::isAlive,
                     exit = process.onExit().thenApply { it.exitValue() },
-                    interfaceExists = { true },
+                    interfaceExists = { linkPresent },
                     parentHelperLeaseId = null,
                     isWindows = true,
                 )
@@ -226,7 +302,8 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             return this
         }
         override fun isAlive(): Boolean = alive
-        override fun onExit(): CompletableFuture<Process> = completion
+        var onObservation: () -> Unit = {}
+        override fun onExit(): CompletableFuture<Process> = completion.also { onObservation() }
 
         fun exit(exitCode: Int) {
             code = exitCode

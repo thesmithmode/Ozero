@@ -88,6 +88,16 @@ class DesktopFptnEgressTargetTest {
         assertNull(windowsTarget.parentHelperLeaseId)
     }
 
+    @Test
+    fun `egress publication rejects a different adapter or a runner lost before readiness`() {
+        fun create(routes: RoutePlan, exit: CompletableFuture<Int>) = DesktopFptnEgressTarget.create(
+            routes, { true }, exit, { true }, HELPER_LEASE_ID, isWindows = false,
+        )
+        val wrongAdapter = plan().copy(interfaceName = "ozero-other")
+        assertThrows(IllegalArgumentException::class.java) { create(wrongAdapter, CompletableFuture()) }
+        assertThrows(IllegalArgumentException::class.java) { create(plan(), CompletableFuture.completedFuture(1)) }
+    }
+
     private fun target(): DesktopFptnEgressTarget = DesktopFptnEgressTarget.create(
         plan(),
         { true },
