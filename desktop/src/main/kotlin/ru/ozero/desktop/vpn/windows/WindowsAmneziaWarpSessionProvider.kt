@@ -662,7 +662,7 @@ class WindowsAmneziaWarpSessionProvider internal constructor(private val host: W
 
     /** Recovery is idempotent across a crash after SCM removal but before the journal was cleared. */
     internal fun recoverServiceTunnel(tunnelName: String) {
-        check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        check(host.isWindows()) {
             "The official AmneziaWG service provider can run only on Windows."
         }
         require(tunnelName.matches(Regex("(?i)ozero[A-Za-z0-9]{9}"))) {

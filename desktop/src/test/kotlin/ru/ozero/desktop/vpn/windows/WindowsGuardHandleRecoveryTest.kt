@@ -71,6 +71,22 @@ class WindowsGuardHandleRecoveryTest {
     }
 
     @Test
+    fun `an IPv6-only guard rejects IPv4 lookup and a mixed plan selects the first IPv4 adapter`() = withOwner {
+        val guard = WindowsEgressGuard
+        val ipv6 = WindowsEgressGuard.BypassEndpoint("2001:db8::1", 16, true)
+        val ipv4 = WindowsEgressGuard.BypassEndpoint("192.0.2.1", 17, true)
+        acquire(guard.ipv4UnderlayIndex(listOf(ipv6))).use {
+            assertThrows(WindowsEgressGuardException::class.java) { guard.underlayInterfaceIndex() }
+            assertThrows(IllegalArgumentException::class.java) {
+                guard.permitUnderlayFlow(WindowsEgressGuard.UnderlayFlow(7, "", 0, "", 0))
+            }
+        }
+        acquire(guard.ipv4UnderlayIndex(listOf(ipv6, ipv4, ipv4.copy(interfaceIndex = 18)))).use {
+            assertEquals(17, guard.underlayInterfaceIndex())
+        }
+    }
+
+    @Test
     fun `a pending handle cannot permit underlay or Telegram traffic through an earlier reference`() = withOwner {
         val guard = acquire(17)
         closeHandle = { 0 }

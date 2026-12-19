@@ -38,13 +38,14 @@ class WindowsWarpServiceInstallationTest {
     private var failRecovery = false
     private var reregister = false
     private var exitCode = 0
+    private var windows = true
     private var timeout = false
     private var environment = setOf("SystemRoot", "ProgramData")
     private var rootAttributes = 16
     private val native = FakeWindowsLibrary()
     private val provider = WindowsAmneziaWarpSessionProvider(
         WindowsWarpServiceHost(
-            isWindows = { true },
+            isWindows = { windows },
             environment = { if (it in environment) root.toString() else null },
             attributes = {
                 when {
@@ -242,6 +243,23 @@ class WindowsWarpServiceInstallationTest {
             assertTrue(failure.message.orEmpty().contains("already registered"))
             assertFalse(Files.exists(runtime))
         }
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
+    fun `recovery checks platform name and directory before contacting SCM`() {
+        windows = false
+        assertThrows(IllegalStateException::class.java) { provider.recoverServiceTunnel(tunnel) }
+        windows = true
+        assertThrows(IllegalArgumentException::class.java) { provider.recoverServiceTunnel("../$tunnel") }
+
+        environment = emptySet()
+        assertThrows(IOException::class.java) { provider.recoverServiceTunnel(tunnel) }
+        environment = setOf("SystemRoot", "ProgramData")
+        val app = Files.createFile(root.resolve("Ozero"))
+        assertThrows(IllegalArgumentException::class.java) { provider.recoverServiceTunnel(tunnel) }
+        assertTrue(Files.isRegularFile(app))
+        assertTrue(commands.isEmpty())
         assertTrue(events.isEmpty())
     }
 

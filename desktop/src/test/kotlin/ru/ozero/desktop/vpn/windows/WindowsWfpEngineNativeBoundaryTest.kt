@@ -14,6 +14,45 @@ import java.util.UUID
 
 class WindowsWfpEngineNativeBoundaryTest {
     @Test
+    fun `temporary block rejects private and IPv6 destinations and releases its session on close`() {
+        val guard = WindowsEgressGuard
+        for (invalid in listOf("127.0.0.1", "10.0.0.1", "2606:4700:4700::1111")) {
+            assertThrows(IllegalArgumentException::class.java) { guard.differentialBlockSpec(invalid) }
+        }
+        val api = FakeApi()
+        val spec = guard.differentialBlockSpec("149.154.175.50")
+        val engine = WindowsEgressGuard.WfpEngine(dynamicSession = true, api = api)
+        guard.installTemporaryFilter(spec, engine).use {
+            assertEquals(spec.key.toString(), it.filterKey)
+            assertEquals(WindowsEgressGuard.FWP_ACTION_BLOCK, api.addedFilter!!.action.type)
+            assertEquals(3, api.addedFilter!!.numFilterConditions)
+            assertFalse(api.calls.contains("FwpmEngineClose0"))
+        }
+        assertEquals("FwpmEngineClose0", api.calls.last())
+    }
+
+    @Test
+    fun `temporary filter installation preserves the native error when session close fails`() {
+        for (closeStatus in listOf(0, 5)) {
+            val api = FakeApi().apply {
+                failFilterAddAt = 1
+                statuses["FwpmEngineClose0"] = closeStatus
+            }
+            val engine = WindowsEgressGuard.WfpEngine(dynamicSession = true, api = api)
+            val failure = assertThrows(WindowsEgressGuardException::class.java) {
+                WindowsEgressGuard.installTemporaryFilter(filterSpec(), engine)
+            }
+            assertTrue(failure.message.orEmpty().contains("FwpmFilterAdd0"))
+            assertEquals(listOf("FwpmTransactionAbort0", "FwpmEngineClose0"), api.calls.takeLast(2))
+            if (closeStatus == 0) {
+                assertTrue(failure.suppressed.isEmpty())
+            } else {
+                assertTrue(failure.suppressed.single().message.orEmpty().contains("FwpmEngineClose0"))
+            }
+        }
+    }
+
+    @Test
     fun `opens transactions deletes absent filters and closes through fake native api`() {
         val api = FakeApi()
         WindowsEgressGuard.WfpEngine(api = api).use { engine ->

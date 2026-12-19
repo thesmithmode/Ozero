@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows
 
 import com.sun.jna.Pointer
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -81,6 +82,21 @@ class WindowsAmneziaWarpOwnershipBoundaryTest {
         }
     }
 
+    @Test
+    fun `invalid process handles are never closed and a stopped process is released immediately`() {
+        val name = WindowsAmneziaWarpServiceIdentity.names(tunnel).first()
+        val invalid = ServiceCalls(Pointer(1), Pointer(2), "zero")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            inspector.captureOwnedServiceProcess(name, invalid.executable, invalid)
+        }
+        assertTrue(failure.message.orEmpty().contains("Win32 error 5"))
+        assertEquals(listOf(2L, 1L), invalid.closed)
+
+        val stopped = ServiceCalls(Pointer(1), Pointer(2), "stopped")
+        assertNull(inspector.captureOwnedServiceProcess(name, stopped.executable, stopped))
+        assertEquals(listOf(3L, 2L, 1L), stopped.closed)
+    }
+
     private class ServiceCalls(
         private val manager: Pointer,
         private val service: Pointer,
@@ -105,14 +121,14 @@ class WindowsAmneziaWarpOwnershipBoundaryTest {
         override fun queryStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus {
             if (opened && failurePoint == "status") throw IOException("status")
             return WindowsAmneziaWarpServiceStatus().apply {
-                currentState = 4
-                processId = 42
+                currentState = if (opened && failurePoint == "stopped") 1 else 4
+                processId = if (currentState == 1) 0 else 42
             }
         }
         override fun openProcess(processId: Int): Pointer {
             assertEquals(42, processId)
             opened = true
-            return Pointer(3)
+            return if (failurePoint == "zero") Pointer(0) else Pointer(3)
         }
         override fun createProcessHandle(handle: Pointer): WindowsAmneziaWarpCapturedProcessHandle {
             assertEquals("transfer", failurePoint)
