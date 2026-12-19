@@ -354,6 +354,66 @@ class DesktopRoutingScreenTest {
     }
 
     @Test
+    fun `failed group save shows one error and keeps the blocking reason until recovery`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "custom", "Custom", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domainSuffixes = listOf("example.org")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group)))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        waitForIdle()
+        val directory = root.resolve("config")
+        val backup = root.resolve("config-backup")
+        Files.move(directory, backup)
+        try {
+            Files.writeString(directory, "blocked")
+            onNodeWithText("Сохранить").performScrollTo().performClick()
+            waitForIdle()
+            val message = DesktopRoutingEditorState.SAVE_FAILED
+            assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)
+            field("Название").performScrollTo().performTextReplacement("Updated")
+            waitForIdle()
+            assertEquals(message, state.error)
+            assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)
+        } finally {
+            Files.deleteIfExists(directory)
+            Files.move(backup, directory)
+        }
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText(DesktopRoutingEditorState.SAVE_FAILED).assertDoesNotExist()
+        assertEquals("Updated", store().loadConfig().groups.single().name)
+    }
+
+    @Test
+    fun `failed import save shows one error and closing the form preserves the blocking reason`() = runComposeUiTest {
+        store().saveConfig(RoutingPresets.fullTunnel())
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
+        onNodeWithTag(RoutingPolicyEditorTags.IMPORT_JSON).performScrollTo().performTextInput(state.exportJson())
+        val directory = root.resolve("config")
+        val backup = root.resolve("config-backup")
+        Files.move(directory, backup)
+        try {
+            Files.writeString(directory, "blocked")
+            onNodeWithTag(RoutingPolicyEditorTags.APPLY_IMPORT).performScrollTo().performClick()
+            waitForIdle()
+            val message = DesktopRoutingEditorState.SAVE_FAILED
+            assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)
+            onNodeWithTag(RoutingPolicyEditorTags.IMPORT).performScrollTo().performClick()
+            waitForIdle()
+            assertEquals(message, state.error)
+            assertEquals(1, onAllNodesWithText(message).fetchSemanticsNodes().size)
+        } finally {
+            Files.deleteIfExists(directory)
+            Files.move(backup, directory)
+        }
+    }
+
+    @Test
     fun `Windows editor retains a rejected legacy direct route until corrected`() = runComposeUiTest {
         val group = RoutingGroup(
             "legacy", "Legacy", true, RoutingGroupAction.Direct,
