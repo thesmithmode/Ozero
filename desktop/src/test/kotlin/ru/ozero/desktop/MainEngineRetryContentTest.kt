@@ -35,7 +35,8 @@ internal class MainEngineRetryContentTest : MainAppContentFixture() {
             handoverPrompt = prompt
             cancelSwitchDuringCleanup()
         }) { state ->
-            fun queued(text: String) = checkNotNull(onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            fun queued(text: String) =
+                checkNotNull(onNodeWithText(text).fetchSemanticsNode().config[SemanticsActions.OnClick].action)
             val retry = queued("Отключить и продолжить")
             val dismiss = queued("Оставить как есть")
             val generation = state.desktopIpMetadataRequestGeneration.get()

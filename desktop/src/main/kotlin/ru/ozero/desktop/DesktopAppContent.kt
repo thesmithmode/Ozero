@@ -122,10 +122,11 @@ private fun DesktopAppState.disconnectHomeOther() {
 }
 
 private fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
+    val proxy = proxyConnectionSnapshot
     val pending = fptnSnapshot.operationPending ||
         byeDpiOperationPending ||
         warpConnectionSnapshot.operationPending ||
-        proxyConnectionSnapshot.operationPending ||
+        proxy.operationPending ||
         autoConnectPending ||
         urNetworkSnapshot.state in setOf(
             UrnetworkDesktopConnection.State.STARTING,
@@ -135,15 +136,16 @@ private fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
         DesktopHomeOtherSession(active = true, label = label, state = state, operationPending = pending)
 
     return when {
-        autoConnectPending -> session(desktopEngineLogLabel(userPreferences.manualEngineId), DesktopVpnController.State.STARTING)
+        autoConnectPending ->
+            session(desktopEngineLogLabel(userPreferences.manualEngineId), DesktopVpnController.State.STARTING)
         urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ->
             session("URnetwork", urNetworkSnapshot.state.toVpnControllerState())
         fptnSnapshot.state != DesktopVpnController.State.STOPPED || fptnSnapshot.operationPending ->
             session("FPTN", fptnSnapshot.state)
         byeDpiState != DesktopVpnController.State.STOPPED || byeDpiOperationPending ->
             session("ByeDPI", byeDpiState)
-        proxyConnectionSnapshot.operationPending || proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ->
-            session(if (warpSessionBusy) "WARP" else proxyConnectionSnapshot.engineId ?: "Proxy", proxyConnectionSnapshot.state)
+        proxy.operationPending || proxy.state != DesktopVpnController.State.STOPPED ->
+            session(if (warpSessionBusy) "WARP" else proxy.engineId ?: "Proxy", proxy.state)
         warpSessionBusy -> session("WARP", warpConnectionSnapshot.state.toVpnControllerState())
         else -> DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, pending)
     }
@@ -452,7 +454,10 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
                 enabled = userPreferences.ipv6Enabled,
                 available = desktopIpv6Available(userPreferences.manualEngineId),
                 onToggle = { enabled ->
-                    savePreferenceChange(userPreferences.copy(ipv6Enabled = enabled), "Не удалось сохранить настройку IPv6.")
+                    savePreferenceChange(
+                        userPreferences.copy(ipv6Enabled = enabled),
+                        "Не удалось сохранить настройку IPv6.",
+                    )
                 },
             ),
         ),
@@ -505,7 +510,10 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
                 } else {
                     userPreferences.singboxChainProfileIds.filterNot { it == profileId }
                 }
-                savePreferenceChange(userPreferences.copy(singboxChainProfileIds = ids), "Не удалось сохранить цепочку sing-box.")
+                savePreferenceChange(
+                    userPreferences.copy(singboxChainProfileIds = ids),
+                    "Не удалось сохранить цепочку sing-box.",
+                )
             },
             sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
             onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
