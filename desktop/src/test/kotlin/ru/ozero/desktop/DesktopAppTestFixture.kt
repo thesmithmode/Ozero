@@ -84,6 +84,38 @@ internal class DesktopAppTestFixture(
     var singboxProfileFile: File? = null
     var warpProfileFile: File? = null
 
+    fun contentState() = DesktopAppState(
+        connection,
+        warpConnection,
+        byeDpiRuntime,
+        fptnConnection,
+        trafficStatsStore,
+        autoConnectCoordinator,
+        urNetworkConnection,
+        policyRuntime,
+        routingPolicyStore,
+        logStore,
+        navigationState,
+        initialOnboarding = false,
+    ).apply {
+        ui = DesktopAppUiOverrides(
+            chooseWarpProfileFile = { warpProfileFile },
+            chooseSingboxProfileFile = { singboxProfileFile },
+        )
+        warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
+        backupDialogLauncher = this@DesktopAppTestFixture.backupDialogLauncher
+        settingsScrollState = ScrollState(0)
+        singboxSettingsScrollState = ScrollState(0)
+        fptnSettingsScrollState = ScrollState(0)
+        masterDnsSettingsScrollState = ScrollState(0)
+        gfVpnSettingsScrollState = ScrollState(0)
+        warpSettingsScrollState = ScrollState(0)
+        masqueSettingsScrollState = ScrollState(0)
+        splitTunnelScrollState = ScrollState(0)
+        operaSettingsScrollState = ScrollState(0)
+        trafficStatsListState = LazyListState()
+    }
+
     @Composable
     fun Content(
         settingsScrollState: ScrollState? = null,
@@ -98,6 +130,7 @@ internal class DesktopAppTestFixture(
         initialOnboarding: Boolean = false,
         policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
+        useDefaultRoot: Boolean = false,
     ) {
         val ui = DesktopAppUiOverrides(
             settingsScrollState = settingsScrollState,
@@ -118,7 +151,7 @@ internal class DesktopAppTestFixture(
         )
         CompositionLocalProvider(
             LocalDesktopPolicyProbe provides policyProbe,
-            LocalDesktopAppUiOverrides provides ui,
+            LocalDesktopAppUiOverrides provides if (useDefaultRoot) DesktopAppUiOverrides() else ui,
         ) {
             Box(Modifier.size(460.dp, 800.dp)) {
                 OzeroDesktopApp(
