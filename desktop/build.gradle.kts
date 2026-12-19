@@ -149,12 +149,9 @@ tasks.test {
         systemProperty("user.home", testHome.absolutePath)
         environment("HOME", testHome.absolutePath)
         environment("USERPROFILE", testHome.absolutePath)
-        environment("XDG_CONFIG_HOME", testHome.resolve("config").absolutePath)
-        environment("XDG_STATE_HOME", testHome.resolve("state").absolutePath)
-        environment("XDG_DATA_HOME", testHome.resolve("data").absolutePath)
+        val pathOverrides = setOf("XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA")
+        environment.keys.removeAll { it.uppercase() in pathOverrides }
         environment("XDG_CACHE_HOME", testHome.resolve("cache").absolutePath)
-        environment("APPDATA", testHome.resolve("appdata").absolutePath)
-        environment("LOCALAPPDATA", testHome.resolve("localappdata").absolutePath)
     }
 }
 
