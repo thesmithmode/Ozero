@@ -46,7 +46,7 @@ internal class JvmByeDpiProcessLauncher : ByeDpiProcessLauncher {
     }
 }
 
-private class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiManagedProcess {
+internal class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiManagedProcess {
     override val pid: Long = process.pid()
     override val exitSignal: CompletableFuture<Int> = process.onExit().thenApply { it.exitValue() }
 
@@ -59,16 +59,14 @@ private class JvmManagedByeDpiProcess(private val process: Process) : ByeDpiMana
     override fun terminate(timeoutMillis: Long): Boolean {
         if (!process.isAlive) return true
         process.destroy()
-        if (waitFor(timeoutMillis)) return true
-        process.destroyForcibly()
-        return waitFor(timeoutMillis)
-    }
-
-    private fun waitFor(timeoutMillis: Long): Boolean = try {
-        process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
-    } catch (interrupted: InterruptedException) {
-        process.destroyForcibly()
-        Thread.currentThread().interrupt()
-        !process.isAlive
+        try {
+            if (process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) return true
+            process.destroyForcibly()
+            return process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            process.destroyForcibly()
+            return !process.isAlive
+        }
     }
 }
