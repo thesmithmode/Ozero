@@ -223,7 +223,9 @@ internal fun appendWindowsHealthcheckStage(path: java.nio.file.Path, stage: Stri
 private val windowsHealthcheckStageLock = Any()
 
 @OptIn(ExperimentalComposeUiApi::class)
-private fun runDesktopApplication() = application {
+internal fun runDesktopApplication(
+    exitProcessOnExit: Boolean = true,
+) = application(exitProcessOnExit = exitProcessOnExit) {
     val initialOnboarding = remember { shouldShowDesktopOnboarding() }
     val connection = remember { SingboxDesktopConnection() }
     val warpConnection = remember { DesktopWarpConnection() }
