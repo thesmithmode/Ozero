@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasTestTag
@@ -75,12 +76,11 @@ class DesktopAppTrafficStatsActionsTest {
                 scrollToTag("desktop-traffic-session-delete-$deletableId")
                 onNodeWithTag("desktop-traffic-session-delete-$deletableId")
                     .performSemanticsAction(SemanticsActions.OnClick)
-                settle()
+                awaitHistoryHeader("⌃ История сессий (1)")
                 org.junit.jupiter.api.Assertions.assertEquals(
                     listOf(clearableId),
                     store.load().map { it.id },
                 )
-                settle()
                 scrollToNode("1 сессий")
                 onNodeWithText("1 сессий").assertIsDisplayed()
 
@@ -89,33 +89,38 @@ class DesktopAppTrafficStatsActionsTest {
                 settle()
                 onNodeWithText("Очистить историю сессий?").assertIsDisplayed()
                 onAllNodesWithText("Очистить")[1].performSemanticsAction(SemanticsActions.OnClick)
-                settle()
+                awaitHistoryHeader("⌃ История сессий")
                 scrollToNode("Нет сохранённых завершённых сессий")
-                awaitText("Нет сохранённых завершённых сессий")
+                onNodeWithText("Нет сохранённых завершённых сессий", substring = true).assertIsDisplayed()
             }
         }
 
         org.junit.jupiter.api.Assertions.assertTrue(store.load().isEmpty())
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.settle() {
+    private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollToNode(text: String) {
+    private fun ComposeUiTest.scrollToNode(text: String) {
         onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG)
             .performScrollToNode(hasText(text, substring = true))
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.scrollToTag(tag: String) {
+    private fun ComposeUiTest.scrollToTag(tag: String) {
         onNodeWithTag(DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG).performScrollToNode(hasTestTag(tag))
         waitForIdle()
     }
 
-    private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
-        settle()
-        onNodeWithText(text, substring = true).assertIsDisplayed()
+    private fun ComposeUiTest.awaitHistoryHeader(text: String) {
+        // The IO operation can finish before its updated session list reaches the paused UI.
+        scrollToNode("История сессий")
+        waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeByFrame()
+            onAllNodesWithText(text).fetchSemanticsNodes().size == 1
+        }
+        onNodeWithText(text).assertIsDisplayed()
     }
 }
