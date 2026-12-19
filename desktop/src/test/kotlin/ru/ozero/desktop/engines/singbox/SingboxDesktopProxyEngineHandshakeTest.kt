@@ -17,10 +17,28 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 
 class SingboxDesktopProxyEngineHandshakeTest {
     @TempDir
     lateinit var temporaryDirectory: Path
+
+    @Test
+    fun `invalid binding or startup timeout is rejected before launch`() {
+        val executable = temporaryDirectory.resolve("sing-box")
+        for (port in listOf(0, 65536)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopProxyEngine(executable, temporaryDirectory, port)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxDesktopProxyEngine(executable, temporaryDirectory, 1080, socksHost = "0.0.0.0")
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            SingboxDesktopProxyEngine(executable, temporaryDirectory, 1080, startupTimeoutMillis = 0)
+        }
+    }
 
     @Test
     fun `verified SOCKS handshake publishes a live session and closes the child`() {
@@ -46,9 +64,10 @@ class SingboxDesktopProxyEngineHandshakeTest {
         }
     }
 
-    @Test
-    fun `incorrect SOCKS method response never publishes a session`() {
-        EphemeralSocksServer(byteArrayOf(5, 2)).use { server ->
+    @ParameterizedTest
+    @CsvSource("5, 2", "4, 0")
+    fun `incorrect SOCKS version or method never publishes a session`(version: Byte, method: Byte) {
+        EphemeralSocksServer(byteArrayOf(version, method)).use { server ->
             val privateDirectory = Files.createDirectory(temporaryDirectory.resolve("private"))
             val process = ControlledProcess()
             val engine = engine(privateDirectory, server.port, process, startupTimeoutMillis = 100)

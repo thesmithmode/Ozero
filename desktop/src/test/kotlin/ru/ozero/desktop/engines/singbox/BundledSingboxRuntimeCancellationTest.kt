@@ -147,6 +147,44 @@ class BundledSingboxRuntimeCancellationTest {
         }
     }
 
+    @Test
+    fun `cancelling startup retains engine until controller confirms cleanup`() {
+        for (startupFailure in listOf(null, IOException("internal"))) {
+            val engine = StaticSessionEngine()
+            lateinit var connection: SingboxDesktopConnection
+            connection = SingboxDesktopConnection(BlockingController(startupFailure, refuseStopOnce = true)) {
+                check(connection.cancelConnect())
+                engine
+            }
+            connection.use {
+                val result = it.connectWithOutcome(profile())
+                    .get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+                assertFalse(result.cleanupComplete)
+                assertTrue(result.message.contains("Отключить"))
+                assertFalse(engine.closed)
+                if (startupFailure != null) assertSame(startupFailure, it.snapshot().diagnosticFailure)
+                val replacement = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopEngineStartOutcome.Rejected, replacement)
+                assertTrue(it.stopAndClose())
+                assertTrue(engine.closed)
+                assertEquals(DesktopVpnController.State.STOPPED, it.snapshot().state)
+            }
+        }
+    }
+
+    @Test
+    fun `blank helper message retains error code and uses public platform guidance`() {
+        val cause = LinuxHelperBrokerException("  ", errorCode = "ROUTE_CONFLICT")
+        val failure = IOException("private wrapper", cause)
+        SingboxDesktopConnection(BlockingController(failure)) { StaticSessionEngine() }.use {
+            val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+            assertEquals("ROUTE_CONFLICT", result.errorCode)
+            assertTrue(result.message.isNotBlank())
+            assertFalse(result.message.contains("private"))
+            assertTrue(result.cleanupComplete)
+        }
+    }
+
     private fun profile() = SingboxDesktopProfile.parse(
         """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"127.0.0.1","server_port":1080}]}""",
     )
@@ -201,6 +239,7 @@ class BundledSingboxRuntimeCancellationTest {
 
     private class BlockingController(
         private val connectFailure: Throwable? = null,
+        private var refuseStopOnce: Boolean = false,
     ) : DesktopProxyRuntimeController {
         override var currentState = DesktopVpnController.State.STOPPED
             private set
@@ -232,6 +271,11 @@ class BundledSingboxRuntimeCancellationTest {
         }
 
         override fun stop(): DesktopVpnController.State {
+            if (refuseStopOnce) {
+                refuseStopOnce = false
+                currentState = DesktopVpnController.State.FAILED
+                return currentState
+            }
             session?.close()
             session = null
             currentState = DesktopVpnController.State.STOPPED

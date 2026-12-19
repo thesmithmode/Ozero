@@ -389,6 +389,68 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         }
     }
 
+    @Test
+    fun `stop from exit observer cannot restart the runtime during shutdown`() {
+        val directory = Files.createDirectory(temp.resolve("shutdown"))
+        val child = Running()
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if ("check" in builder.command()) Exited(0) else child
+        })
+        runtime.use {
+            assertTrue(it.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+            val observed = checkNotNull(it.exitSignal()).handle { _, _ ->
+                listOf(runtime.stop(), runtime.start("replacement", directory))
+            }
+            assertEquals(DesktopSingboxProcess.State.Stopped, it.stop())
+            assertEquals(List(2) { DesktopSingboxProcess.State.Stopped }, observed.toCompletableFuture().join())
+            assertFalse(child.isAlive)
+            assertTrue(Files.list(directory).use { files -> !files.findAny().isPresent })
+        }
+    }
+
+    @Test
+    fun `a runtime returned after cancellation is terminated and its config removed`() {
+        val child = Running()
+        val directory = Files.createDirectory(temp.resolve("cancel-launch"))
+        lateinit var runtime: DesktopSingboxProcess
+        runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if ("check" in builder.command()) {
+                Exited(0)
+            } else {
+                runtime.stop()
+                child
+            }
+        })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.start("{}", directory))
+        assertFalse(child.isAlive)
+        assertNull(runtime.runningExitSignal())
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `an unsuccessful probe stops polling when child exits or startup is cancelled`() {
+        for (cancel in listOf(false, true)) {
+            val child = Running()
+            val directory = Files.createTempDirectory(temp, "probe")
+            val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+                if ("check" in builder.command()) Exited(0) else child
+            })
+            var calls = 0
+            val result = runtime.start("{}", directory, readinessProbe = {
+                calls++
+                if (cancel) runtime.stop() else child.destroyForcibly()
+                false
+            })
+            if (cancel) {
+                assertEquals(DesktopSingboxProcess.State.Stopped, result)
+            } else {
+                assertTrue((result as DesktopSingboxProcess.State.Failed).message.contains("exit 137"))
+            }
+            assertEquals(1, calls)
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+        }
+    }
+
     private fun executable(): Path = Files.writeString(temp.resolve("sing-box-${System.nanoTime()}"), "binary")
         .also { it.toFile().setExecutable(true) }
 

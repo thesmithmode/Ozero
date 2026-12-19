@@ -47,6 +47,8 @@ class SingboxDesktopConfigInspectorHostnameBoundaryMatrixTest {
             "a".repeat(64) + ".example",
             overlongTotal,
             "invalid/name.example",
+            "2001:db8::10000",
+            List(25) { "bücher" }.joinToString("."),
         )
 
         invalidHosts.forEach { host ->

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -8,12 +9,45 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class DesktopPolicyRuntimeTargetPreparationTest {
+    @Test
+    fun `preparation rollback blocks proxy startup until retained target closes`(@TempDir directory: Path) {
+        val store = DesktopRoutingPolicyStore(directory.resolve("policy.json"))
+        var attempts = 0
+        val target = object : PolicyTunTarget by DesktopPolicyRuntimeTestTarget("masque", 24001, mutableListOf()) {
+            override fun close() {
+                if (++attempts < 3) error("still busy")
+            }
+        }
+        val replacement = object : DesktopProxyEngine {
+            override val id = "singbox"
+            override fun start(configJson: String): Nothing = error("Unexpected proxy startup")
+        }
+        DesktopPolicyRuntime(store) { error("Unexpected runner creation") }.use { runtime ->
+            val outcome = runtime.startTargets(
+                listOf(target),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("opera") { error("unavailable") }),
+            ).get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertFalse(outcome.cleanupComplete)
+            assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertTrue(runtime.snapshot().errorMessage.orEmpty().contains("журнале"))
+            val attempt = runtime.connectWithOutcome(replacement, "{}", listOf("192.0.2.1"), false)
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, attempt.get(5, TimeUnit.SECONDS))
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(3, attempts)
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+        }
+    }
+
     @Test
     fun `multiple live target IDs are reported and closed once in reverse ownership order`() {
         val directory = Files.createTempDirectory("ozero-policy-runtime-test-")

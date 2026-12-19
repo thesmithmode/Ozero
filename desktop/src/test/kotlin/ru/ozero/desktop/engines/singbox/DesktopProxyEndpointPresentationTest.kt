@@ -19,6 +19,11 @@ class DesktopProxyEndpointPresentationTest {
             localProxyEndpointFor(Target(host = "0:0:0:0:0:0:0:1", port = 23456)),
         )
 
+        assertNull(localProxyEndpointFor(null))
+        assertNull(localProxyEndpointFor(Target(host = "127.0.0.1", port = null)))
+        for (host in listOf("2001:db8::1", "::ffff:127.0.0.1", ":::")) {
+            assertNull(localProxyEndpointFor(Target(host, 23456)), host)
+        }
         assertNull(localProxyEndpointFor(Target(host = "203.0.113.8", port = 23456)))
         assertNull(localProxyEndpointFor(Target(host = null, port = 23456)))
         assertNull(localProxyEndpointFor(Target(host = "127.0.0.1", port = 0)))

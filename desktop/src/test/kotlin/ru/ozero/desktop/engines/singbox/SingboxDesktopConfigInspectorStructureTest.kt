@@ -23,7 +23,9 @@ class SingboxDesktopConfigInspectorStructureTest {
                 .put("inbounds", JSONArray().put(JSONObject().put("type", "http")))
                 .put("outbounds", validOutbounds())
                 .toString(),
+            JSONObject().put("inbounds", JSONArray().put(socks())).toString(),
             validConfig(inbounds = JSONArray().put(JSONObject().put("type", "socks")), outbounds = "not-an-array"),
+            validConfig(outbounds = "not-an-array"),
             validConfig(outbounds = JSONArray().put("not-an-object")),
         ).forEach { invalid ->
             assertThrows(IllegalArgumentException::class.java) {
