@@ -82,28 +82,7 @@ object RoutingConfigSingboxCompiler {
         }
 
         val compiledGroups = config.enabledGroups.mapNotNull { group ->
-            val tags = mutableListOf<String>()
-            group.sources.ruleSets.forEach { id ->
-                val entry = checkNotNull(RuleSetCatalog.find(id))
-                val path = files.catalogPath(entry)
-                if (path == null) {
-                    missing += id
-                } else {
-                    ruleSetDefinitions[entry.tag] = path
-                    ruleSetKinds[entry.tag] = entry.kind
-                    tags += entry.tag
-                }
-            }
-            group.sources.remoteRuleSets.forEach { remote ->
-                val path = files.remotePath(remote)
-                if (path == null) {
-                    missing += remote.url
-                } else {
-                    ruleSetDefinitions[remote.tag] = path
-                    ruleSetKinds[remote.tag] = remote.kind
-                    tags += remote.tag
-                }
-            }
+            val tags = resolveRuleSetTags(group, files, missing, ruleSetDefinitions, ruleSetKinds)
             val requiresRuleSet =
                 group.sources.ruleSets.isNotEmpty() || group.sources.remoteRuleSets.isNotEmpty()
             val unavailableMatchAllRuleSets = group.matchAll && requiresRuleSet && tags.isEmpty()
@@ -182,6 +161,38 @@ object RoutingConfigSingboxCompiler {
             skippedGroups = skipped,
             missingRuleSets = missing.toList(),
         )
+    }
+
+    private fun resolveRuleSetTags(
+        group: RoutingGroup,
+        files: RoutingRuleSetFiles,
+        missing: MutableSet<String>,
+        ruleSetDefinitions: MutableMap<String, String>,
+        ruleSetKinds: MutableMap<String, RuleSetKind>,
+    ): List<String> {
+        val tags = mutableListOf<String>()
+        group.sources.ruleSets.forEach { id ->
+            val entry = checkNotNull(RuleSetCatalog.find(id))
+            val path = files.catalogPath(entry)
+            if (path == null) {
+                missing += id
+            } else {
+                ruleSetDefinitions[entry.tag] = path
+                ruleSetKinds[entry.tag] = entry.kind
+                tags += entry.tag
+            }
+        }
+        group.sources.remoteRuleSets.forEach { remote ->
+            val path = files.remotePath(remote)
+            if (path == null) {
+                missing += remote.url
+            } else {
+                ruleSetDefinitions[remote.tag] = path
+                ruleSetKinds[remote.tag] = remote.kind
+                tags += remote.tag
+            }
+        }
+        return tags
     }
 
     const val DIRECT_UNAVAILABLE =

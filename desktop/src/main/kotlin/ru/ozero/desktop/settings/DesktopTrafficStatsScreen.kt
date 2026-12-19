@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -51,6 +52,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.text.SimpleDateFormat
@@ -145,23 +147,7 @@ internal fun DesktopTrafficStatsScreen(
             }
         }
         item { SummaryRow(stats) }
-        if (stats.measuredSessionCount == 0) {
-            item {
-                TrafficInfoCard(
-                    if (stats.sessionCount == 0) {
-                        "Нет сохранённых завершённых сессий за этот период. Статистика появится после первой поддерживаемой desktop-сессии."
-                    } else {
-                        "История содержит ${stats.sessionCount} сессий, но runtime не предоставил счётчики трафика. Объём данных не подменяется нулями."
-                    },
-                )
-            }
-        } else if (stats.measuredSessionCount < stats.sessionCount) {
-            item {
-                TrafficInfoCard(
-                    "Счётчики трафика доступны для ${stats.measuredSessionCount} из ${stats.sessionCount} сессий. Для остальных runtime не предоставил данные, поэтому они не включены в объёмы.",
-                )
-            }
-        }
+        trafficCoverageNotes(stats)
         if (stats.chartBuckets.size >= 2) {
             item {
                 TrafficLineChart(
@@ -372,14 +358,7 @@ private fun TrafficLineChart(
                     }
                 }
             }
-            if (labels.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                ) {
-                    labels.forEach { label -> Text(label, fontSize = 8.sp, color = OzeroDesktopPalette.Text3) }
-                }
-            }
+            ChartTimeLabels(labels, axisWidth)
         }
     }
 }
@@ -639,5 +618,37 @@ private fun formatDuration(valueMs: Long): String {
         "%02d:%02d:%02d".format(hours, minutes, remainder)
     } else {
         "%02d:%02d".format(minutes, remainder)
+    }
+}
+
+private fun LazyListScope.trafficCoverageNotes(stats: DesktopTrafficStats) {
+    if (stats.measuredSessionCount == 0) {
+        item {
+            TrafficInfoCard(
+                if (stats.sessionCount == 0) {
+                    "Нет сохранённых завершённых сессий за этот период. Статистика появится после первой поддерживаемой desktop-сессии."
+                } else {
+                    "История содержит ${stats.sessionCount} сессий, но runtime не предоставил счётчики трафика. Объём данных не подменяется нулями."
+                },
+            )
+        }
+    } else if (stats.measuredSessionCount < stats.sessionCount) {
+        item {
+            TrafficInfoCard(
+                "Счётчики трафика доступны для ${stats.measuredSessionCount} из ${stats.sessionCount} сессий. Для остальных runtime не предоставил данные, поэтому они не включены в объёмы.",
+            )
+        }
+    }
+}
+
+@Composable
+private fun ChartTimeLabels(labels: List<String>, axisWidth: Dp) {
+    if (labels.isNotEmpty()) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = axisWidth + 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+        ) {
+            labels.forEach { label -> Text(label, fontSize = 8.sp, color = OzeroDesktopPalette.Text3) }
+        }
     }
 }
