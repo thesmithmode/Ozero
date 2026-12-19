@@ -352,7 +352,7 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
     private fun resultFailureCases(): List<FailureCase> = listOf(
         FailureCase(
             name = "missing user temp directory",
-            configure = { userTempPath = null },
+            configure = { localAppData = null },
             expectedStages = stagesThroughHev,
             expectedSteps = listOf("warp", "health", "rollback", "hev"),
             message = "The Windows package smoke user directory is not configured",
@@ -366,7 +366,28 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
         ),
         FailureCase(
             name = "result outside user temp directory",
-            configure = { resultPathValue = temporaryDirectory.resolve("outside.result") },
+            configure = { resultPathValue = temporaryDirectory.resolve("outside.result").toString() },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke result must stay in the user temp directory",
+        ),
+        FailureCase(
+            name = "blank temp location",
+            configure = { localAppData = " " },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke user directory is not configured",
+        ),
+        FailureCase(
+            name = "blank marker location",
+            configure = { resultPathValue = " " },
+            expectedStages = stagesThroughHev,
+            expectedSteps = listOf("warp", "health", "rollback", "hev"),
+            message = "The Windows package smoke result path is not configured",
+        ),
+        FailureCase(
+            name = "marker path traverses out of user temp",
+            configure = { resultPathValue = outputPath.parent.resolve("../outside.result").toString() },
             expectedStages = stagesThroughHev,
             expectedSteps = listOf("warp", "health", "rollback", "hev"),
             message = "The Windows package smoke result must stay in the user temp directory",
@@ -400,14 +421,14 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
     }
 
     private class FakeDependencies(root: Path) : DesktopWindowsPackageSmoke.Dependencies {
-        private val tempDirectory = Files.createDirectory(root.resolve("user-temp-${UUID.randomUUID()}"))
+        private val tempDirectory = Files.createDirectory(Files.createTempDirectory(root, "user-").resolve("Temp"))
         val outputPath = tempDirectory.resolve("windows-smoke.result")
         val completedSteps = mutableListOf<String>()
         var windows = true
         var elevation = WindowsElevationStatus.UNELEVATED
         var failAt: FailurePoint? = null
-        var userTempPath: Path? = tempDirectory
-        var resultPathValue: Path? = outputPath
+        var localAppData: String? = tempDirectory.parent.toString()
+        var resultPathValue: String? = outputPath.toString()
 
         override fun isWindows(): Boolean = windows
 
@@ -438,19 +459,15 @@ class DesktopWindowsPackageSmokeOrchestrationMatrixTest {
             reportStage("hev-verified")
         }
 
-        override fun userTempDirectory(): Path? = userTempPath
-
-        override fun resultPath(): Path? = resultPathValue
+        override fun environment(name: String): String? = when (name) {
+            "LOCALAPPDATA" -> localAppData
+            "OZERO_WINDOWS_PACKAGE_SMOKE_RESULT" -> resultPathValue
+            else -> error("Unexpected environment lookup: $name")
+        }
 
         override fun writeSuccess(resultPath: Path) {
             completedSteps += "write"
-            Files.writeString(
-                resultPath,
-                "OZERO_WINDOWS_PACKAGE_SMOKE_OK",
-                Charsets.US_ASCII,
-                java.nio.file.StandardOpenOption.CREATE_NEW,
-                java.nio.file.StandardOpenOption.WRITE,
-            )
+            super.writeSuccess(resultPath)
         }
 
         private fun failIf(point: FailurePoint, message: String) {

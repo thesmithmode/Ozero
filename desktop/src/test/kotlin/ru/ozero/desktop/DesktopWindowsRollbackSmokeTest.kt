@@ -12,6 +12,7 @@ class DesktopWindowsRollbackSmokeTest {
         var queries = 0
         var starts = 0
         var closes = 0
+        var failFirstClose = false
         var tunnel: String? = "ozero123456789"
         var initial = emptyList<String>()
         var active = listOf("192.0.2.77/32|ozero")
@@ -41,7 +42,13 @@ class DesktopWindowsRollbackSmokeTest {
                 if (startupFailure) {
                     StartupOutcome.Failed(IllegalStateException("broker unavailable"))
                 } else {
-                    StartupOutcome.Started(AutoCloseable { closes++ }, tunnel)
+                    StartupOutcome.Started(
+                        AutoCloseable {
+                            closes++
+                            if (failFirstClose && closes == 1) error("temporary stop failure")
+                        },
+                        tunnel,
+                    )
                 }
             },
         )
@@ -94,5 +101,17 @@ class DesktopWindowsRollbackSmokeTest {
             assertTrue(failure.message.orEmpty().contains(reason), failure.message)
             assertEquals(1, probe.closes)
         }
+    }
+
+    @Test
+    fun `final cleanup retries a failed stop without reporting a successful rollback`() {
+        val probe = Probe().apply { failFirstClose = true }
+        val failure = assertThrows(IllegalStateException::class.java) { probe.run() }
+        assertEquals("The installed WARP connection could not roll back its failed-start lease", failure.message)
+        assertEquals(2, probe.closes)
+        assertEquals(2, probe.queries)
+        assertTrue("package:warp-rollback-phase-stop-failed-start-lease" in probe.stages)
+        assertTrue("package:warp-rollback-phase-stopped-state-check" !in probe.stages)
+        assertTrue("package:warp-rollback-phase-final-cleanup-failed" !in probe.stages)
     }
 }

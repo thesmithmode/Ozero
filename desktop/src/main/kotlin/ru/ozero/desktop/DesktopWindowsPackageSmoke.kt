@@ -13,6 +13,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
+import ru.ozero.desktop.vpn.routing.RouteInputs
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
 import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
@@ -56,9 +57,11 @@ internal object DesktopWindowsPackageSmoke {
         reportStage("package:warp-rollback-verified")
         reportStage("package:hev-started")
         dependencies.verifyHevTraffic(reportStage)
-        val userTemp = dependencies.userTempDirectory()
+        val userTemp = dependencies.environment("LOCALAPPDATA")?.takeIf(String::isNotBlank)
+            ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
             ?: error("The Windows package smoke user directory is not configured")
-        val resultPath = dependencies.resultPath()
+        val resultPath = dependencies.environment("OZERO_WINDOWS_PACKAGE_SMOKE_RESULT")?.takeIf(String::isNotBlank)
+            ?.let { Path.of(it).toAbsolutePath().normalize() }
             ?: error("The Windows package smoke result path is not configured")
         check(resultPath.parent == userTemp) { "The Windows package smoke result must stay in the user temp directory" }
         dependencies.writeSuccess(resultPath)
@@ -77,11 +80,11 @@ internal object DesktopWindowsPackageSmoke {
 
         fun verifyHevTraffic(reportStage: (String) -> Unit)
 
-        fun userTempDirectory(): Path?
+        fun environment(name: String): String?
 
-        fun resultPath(): Path?
-
-        fun writeSuccess(resultPath: Path)
+        fun writeSuccess(resultPath: Path) {
+            Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
+        }
     }
 
     private object InstalledDependencies : Dependencies {
@@ -105,15 +108,7 @@ internal object DesktopWindowsPackageSmoke {
             verifyInstalledHevTraffic(reportStage)
         }
 
-        override fun userTempDirectory(): Path? = System.getenv("LOCALAPPDATA")
-            ?.let { Path.of(it, "Temp").toAbsolutePath().normalize() }
-
-        override fun resultPath(): Path? = System.getenv("OZERO_WINDOWS_PACKAGE_SMOKE_RESULT")
-            ?.let { Path.of(it).toAbsolutePath().normalize() }
-
-        override fun writeSuccess(resultPath: Path) {
-            Files.writeString(resultPath, "OZERO_WINDOWS_PACKAGE_SMOKE_OK", Charsets.US_ASCII, CREATE_NEW, WRITE)
-        }
+        override fun environment(name: String): String? = System.getenv(name)
     }
 
     internal fun verifyInstalledHevTraffic(
@@ -407,7 +402,13 @@ internal object DesktopWindowsPackageSmoke {
         require(
             values.isNotEmpty() &&
                 values.size <= MAX_OBSERVER_VALUES &&
-                values.all { value -> value.matches(OBSERVER_VALUE) },
+                values.all { value ->
+                    if (operationName == "ROUTES") {
+                        value.matches(OBSERVER_CIDR) && runCatching { RouteInputs.addressPrefix(value) }.isSuccess
+                    } else {
+                        WindowsAmneziaWarpServiceIdentity.supports(value)
+                    }
+                },
         ) {
             "The Windows route observer input is invalid"
         }
@@ -449,9 +450,7 @@ internal object DesktopWindowsPackageSmoke {
         return rows.sorted()
     }
 
-    private val OBSERVER_VALUE = Regex(
-        "(?:[0-9]{1,3}(?:\\.[0-9]{1,3}){3}/[0-9]{1,2}|[0-9A-Fa-f:]+/[0-9]{1,3}|(?:AmneziaWGTunnel|WireGuardTunnel)\\${'$'}ozero[A-Za-z0-9]{9})",
-    )
+    private val OBSERVER_CIDR = Regex("[.0-9A-Fa-f:]{1,45}/[0-9]{1,3}")
     private val OBSERVER_FIELD = Regex("[A-Za-z0-9_-]+")
     private const val ROUTE_FIELD_COUNT = 6
     private const val MAX_OBSERVER_VALUES = 64
