@@ -44,10 +44,9 @@ class WindowsWarpNativeServiceTest {
                     val memory = args[1] as Memory
                     assertEquals(65536L, memory.size())
                     assertEquals(65536, args[2])
-                    WindowsAmneziaWarpServiceConfig(memory).apply {
-                        binaryPath = if (case == "missing") null else path
-                        write()
-                    }
+                    val config = WindowsAmneziaWarpServiceConfig(memory)
+                    config.binaryPath = if (case == "missing") null else path
+                    config.write()
                     if (case == "failure") 0 else 1
                 }
             }

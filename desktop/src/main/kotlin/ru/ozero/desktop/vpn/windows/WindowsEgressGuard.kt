@@ -991,10 +991,12 @@ internal object WindowsEgressGuard {
         val wait = kernel32.int("WaitForSingleObject", handle, 0)
         if (wait != WAIT_OBJECT_0) {
             kernel32.int("CloseHandle", handle)
-            if (wait == WAIT_TIMEOUT) {
-                throw WindowsEgressGuardException("Another process already owns the Windows full-tunnel guard")
+            val reason = if (wait == WAIT_TIMEOUT) {
+                "Another process already owns the Windows full-tunnel guard"
+            } else {
+                "WaitForSingleObject failed for the Windows guard semaphore: $wait"
             }
-            throw WindowsEgressGuardException("WaitForSingleObject failed for the Windows guard semaphore: $wait")
+            throw WindowsEgressGuardException(reason)
         }
         return SemaphoreLease(
             releaseSemaphore = { kernel32.int("ReleaseSemaphore", handle, 1, null) },
