@@ -1,9 +1,15 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -277,6 +283,125 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
             }
         }
         assertTrue(released.get())
+    }
+
+    @Test
+    fun `a failed upstream timeout setting releases the scoped connection before client EOF`() {
+        val upstream = object : Socket() {
+            override fun setSoTimeout(timeout: Int) = throw IOException("upstream closed during setup")
+        }
+        val released = AtomicBoolean()
+        val server = scopedServer(upstream, released)
+        server.use {
+            openConnect(it.start()).use { client ->
+                assertEquals(-1, client.getInputStream().read())
+                assertTrue(upstream.isClosed)
+                assertTrue(released.get())
+                assertFalse(server.isClosed())
+            }
+        }
+    }
+
+    @Test
+    fun `a downstream read that completes after route revocation never reaches the client`() {
+        val revoked = ThreadLocal.withInitial { false }
+        val read = AtomicBoolean()
+        val upstream = object : Socket() {
+            override fun getOutputStream() = ByteArrayOutputStream()
+
+            override fun getInputStream() = object : ByteArrayInputStream(byteArrayOf(42)) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val count = super.read(buffer, offset, length)
+                    read.set(true)
+                    revoked.set(true)
+                    return count
+                }
+            }
+        }
+        val released = AtomicBoolean()
+        scopedServer(upstream, released) { !revoked.get() }.use { server ->
+            openConnect(server.start()).use { client ->
+                val input = client.getInputStream()
+                assertEquals(listOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10).map { it.toInt() })
+                assertEquals(-1, input.read())
+                assertTrue(read.get())
+            }
+        }
+        assertTrue(released.get())
+    }
+
+    @Test
+    fun `shutdown reports a blocked downstream read until the relay thread exits`() {
+        val reading = CountDownLatch(1)
+        val unblock = CompletableFuture<Unit>()
+        val upstream = object : Socket() {
+            override fun getOutputStream() = ByteArrayOutputStream()
+
+            override fun getInputStream() = object : ByteArrayInputStream(byteArrayOf()) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    reading.countDown()
+                    unblock.join()
+                    return -1
+                }
+            }
+        }
+        val released = AtomicBoolean()
+        val server = scopedServer(upstream, released)
+        try {
+            openConnect(server.start()).use { client ->
+                assertEquals(10, client.getInputStream().readNBytes(10).size)
+                assertTrue(reading.await(3, TimeUnit.SECONDS))
+                val failure = assertThrows(IOException::class.java) { server.close(1_000) }
+                assertEquals("WARP SOCKS relay thread did not stop", failure.message)
+                assertTrue(server.isClosed())
+            }
+        } finally {
+            unblock.complete(Unit)
+            server.close()
+        }
+        assertTrue(released.get())
+    }
+
+    private fun scopedServer(
+        upstream: Socket,
+        released: AtomicBoolean,
+        routeActive: () -> Boolean = { true },
+    ) = WarpRoutedSocksServer(
+        routeActive = routeActive,
+        warpTargetSocketConnector = WarpTargetSocketConnector { target, _ ->
+            WarpTargetSocketConnection(target, upstream) { released.set(true) }
+        },
+        destinationAllowed = { it.isLoopbackAddress },
+    )
+
+    @Test
+    fun `refused direct loopback connection reports host unreachable and closes the client`() {
+        val server = WarpRoutedSocksServer(routeActive = { true }, destinationAllowed = { it.isLoopbackAddress })
+        server.use {
+            val endpoint = it.start()
+            Socket().use { reserved ->
+                reserved.bind(InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0))
+                openConnect(endpoint, reserved.localPort).use { client ->
+                    val input = client.getInputStream()
+                    assertEquals(listOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10).map { it.toInt() })
+                    assertEquals(-1, input.read())
+                }
+            }
+        }
+    }
+
+    private fun openConnect(endpoint: WarpRoutedSocksEndpoint, port: Int = 80): Socket {
+        val socket = Socket(endpoint.host, endpoint.port)
+        try {
+            socket.soTimeout = 2_000
+            val output = socket.getOutputStream()
+            authenticate(DataInputStream(socket.getInputStream()), output, endpoint)
+            output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, (port shr 8).toByte(), port.toByte()))
+            return socket
+        } catch (failure: Throwable) {
+            socket.close()
+            throw failure
+        }
     }
 
     private fun authenticate(

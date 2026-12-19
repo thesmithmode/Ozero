@@ -4,6 +4,7 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.ScheduledThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -88,6 +89,8 @@ class DesktopWarpTrafficLifecycleTest {
             assertEquals(State.ACTIVE_UNVERIFIED, committing.state)
             assertFalse(connection.markVerified())
             assertFalse(connection.cancelConnect())
+            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            assertEquals(StartupAttemptResult.NotStarted, connection.connect(profile, "Duplicate").get())
             assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
             command.run()
             assertEquals(committing, connection.snapshot())
@@ -130,6 +133,64 @@ class DesktopWarpTrafficLifecycleTest {
         }
         assertEquals(2, cleanups)
         assertEquals(StartupAttemptResult.NotStarted, connection.connect(profile, "Closed").get(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `sampling startup rejection retains egress ownership until rollback finishes`() {
+        val rejected = RejectedExecutionException("scheduler unavailable")
+        val scheduler = ManualScheduler { throw rejected }
+        lateinit var connection: DesktopWarpConnection
+        var observedRollback = false
+        val session = AutoCloseable {
+            val rollingBack = connection.snapshot()
+            assertTrue(rollingBack.operationPending)
+            assertTrue(rollingBack.sessionPresent)
+            assertTrue(checkNotNull(connection.egressTarget()).ready)
+            assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
+            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            observedRollback = true
+        }
+        connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                StartupOutcome.Started(session, "ozero123456789", upstreamHosts = listOf("198.51.100.1"))
+            },
+            trafficExecutor = scheduler,
+        )
+        connection.use {
+            val outcome = it.connectEgressOnly(profile, "Egress").get(3, TimeUnit.SECONDS)
+            assertEquals(StartupAttemptResult.FailedCleanupComplete, outcome)
+            assertTrue(observedRollback)
+            val stopped = it.snapshot()
+            assertEquals(State.STOPPED, stopped.state)
+            assertEquals(rejected, stopped.diagnosticFailure)
+            assertFalse(stopped.sessionPresent)
+            assertFalse(stopped.operationPending)
+            assertNull(it.egressTarget())
+            assertTrue(scheduler.tasks.isEmpty())
+        }
+    }
+
+    @Test
+    fun `final shutdown rejects reentrant egress cleanup without closing the session twice`() {
+        lateinit var connection: DesktopWarpConnection
+        var closes = 0
+        val session = AutoCloseable {
+            closes++
+            assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
+        }
+        connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                StartupOutcome.Started(session, "ozero123456789", upstreamHosts = listOf("198.51.100.1"))
+            },
+            trafficExecutor = ManualScheduler(),
+        )
+        connection.use {
+            assertEquals(StartupAttemptResult.Active, it.connectEgressOnly(profile, "Egress").get(3, TimeUnit.SECONDS))
+            assertTrue(it.stopAndClose())
+            assertEquals(1, closes)
+            assertNull(it.egressTarget())
+            assertFalse(it.snapshot().sessionPresent)
+        }
     }
 
     private fun writeCounters(received: Long, sent: Long) {
