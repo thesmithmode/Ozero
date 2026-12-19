@@ -76,7 +76,9 @@ def validate_route_state(value, lease_id):
     if value["phase"] == "active" and applied != expected:
         raise HelperError("The route lease state is invalid")
     dns_backend = value.get("dnsBackend")
-    if dns_backend not in (None, "resolved", "nftables") or (any(op["kind"] == "dns" for op in applied) and dns_backend is None):
+    has_dns_backend = "dnsBackend" in value
+    has_applied_dns = any(op["kind"] == "dns" for op in applied)
+    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
         raise HelperError("The route lease state is invalid")
     result = {
         "version": STATE_VERSION,
@@ -87,8 +89,9 @@ def validate_route_state(value, lease_id):
         "phase": value["phase"],
         "plan": plan,
         "applied": applied,
-        "dnsBackend": dns_backend,
     }
+    if has_dns_backend or not has_applied_dns:
+        result["dnsBackend"] = dns_backend
     if "handoffConnections" in value:
         result["handoffConnections"] = validate_handoff_connections(value["handoffConnections"])
     else:
@@ -304,7 +307,9 @@ def validate_warp_state(value, lease_id):
     if len(set(dns_servers)) != len(dns_servers) or type(value["dnsApplied"]) is not bool:
         raise HelperError("The WARP lease state is invalid")
     dns_backend = value.get("dnsBackend")
-    if dns_backend not in (None, "resolved", "nftables") or (value["dnsApplied"] and dns_backend is None):
+    has_dns_backend = "dnsBackend" in value
+    has_applied_dns = value["dnsApplied"]
+    if dns_backend not in (None, "resolved", "nftables") or (has_applied_dns and has_dns_backend and dns_backend is None):
         raise HelperError("The WARP lease state is invalid")
     pid = value["pid"]
     start_ticks = value["startTicks"]
@@ -335,9 +340,10 @@ def validate_warp_state(value, lease_id):
         "plan": plan,
         "dnsServers": dns_servers,
         "dnsApplied": value["dnsApplied"],
-        "dnsBackend": dns_backend,
         "applied": applied,
     }
+    if has_dns_backend or not has_applied_dns:
+        result["dnsBackend"] = dns_backend
     result["handoffConnections"] = validate_handoff_connections(value.get("handoffConnections", []))
     return result
 
