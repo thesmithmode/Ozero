@@ -323,13 +323,7 @@ class FptnDesktopConnection private constructor(
         val builder = ProcessBuilder(ru.ozero.desktop.settings.parentBoundCommand(listOf(runnerPath.toString())))
             .directory(workspace.toFile())
             .redirectErrorStream(false)
-        if (isWindows()) {
-            val path = builder.environment()["PATH"].orEmpty()
-            builder.environment()["PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + path
-        } else {
-            val libraryPath = builder.environment()["LD_LIBRARY_PATH"].orEmpty()
-            builder.environment()["LD_LIBRARY_PATH"] = workspace.toString() + FILE_PATH_SEPARATOR + libraryPath
-        }
+        prependFptnRuntimePath(builder.environment(), workspace, isWindows())
         return ru.ozero.desktop.settings.startParentBoundProcess(builder)
     }
 
@@ -717,7 +711,6 @@ class FptnDesktopConnection private constructor(
             "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
                 "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
         )
-        private val FILE_PATH_SEPARATOR = System.getProperty("path.separator")
     }
 }
 
@@ -812,4 +805,12 @@ internal fun <T> awaitFptnEvent(timeout: Long, unit: TimeUnit, read: () -> T): T
     } finally {
         executor.shutdownNow()
     }
+}
+
+internal fun prependFptnRuntimePath(environment: MutableMap<String, String>, workspace: Path, windows: Boolean) {
+    val key = if (windows) "PATH" else "LD_LIBRARY_PATH"
+    val inherited = environment[key].orEmpty()
+    // An empty LD_LIBRARY_PATH component would also search the current working directory.
+    val separator = if (windows) ";" else ":"
+    environment[key] = if (inherited.isEmpty()) workspace.toString() else "$workspace$separator$inherited"
 }
