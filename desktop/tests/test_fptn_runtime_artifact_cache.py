@@ -12,7 +12,7 @@ SPEC.loader.exec_module(cache)
 
 
 class RuntimeArtifactCacheTests(unittest.TestCase):
-    def test_only_completed_same_repository_pc_push_is_trusted(self):
+    def test_only_same_repository_pc_push_is_trusted(self):
         run = {
             "repository": {"full_name": "owner/repo"},
             "head_repository": {"full_name": "owner/repo"},
@@ -20,6 +20,9 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
             "conclusion": "success", "path": cache.WORKFLOW,
         }
         self.assertTrue(cache.eligible_run(run, "owner/repo"))
+        active = {**run, "status": "in_progress", "conclusion": None}
+        self.assertTrue(cache.eligible_run(active, "owner/repo"))
+        self.assertFalse(cache.eligible_run({**active, "event": "pull_request"}, "owner/repo"))
         for field, value in [
             ("head_repository", {"full_name": "fork/repo"}),
             ("repository", {"full_name": "other/repo"}),
@@ -61,6 +64,46 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
         self.assertFalse(cache.eligible_artifact(artifact, run, [], key))
         self.assertFalse(cache.eligible_artifact(artifact, run, [job], "unknown"))
 
+    def test_api_reads_utf8_job_names_on_windows(self):
+        response = '{"name":"Windows native — fptn"}'.encode()
+        def gh(*args, **kwargs):
+            return response.decode("cp1252") if kwargs.get("text") else response
+        with patch.object(cache.subprocess, "check_output", side_effect=gh):
+            self.assertEqual(cache.api("jobs")["name"], "Windows native — fptn")
+
+    def test_verified_primary_cache_does_not_query_artifacts(self):
+        with patch.dict(cache.os.environ, {"FPTN_PRIMARY_HIT": "true"}), \
+                patch.object(cache, "verify", return_value=True), patch.object(cache, "api") as api:
+            cache.restore(Path("stage"), Path("manifest"), "exact-key")
+            api.assert_not_called()
+
+    def test_wrong_github_digest_is_rejected_before_extraction(self):
+        with tempfile.TemporaryDirectory() as temp:
+            def gh(*args, stdout, **kwargs):
+                stdout.write(b"modified")
+            with patch.object(cache.subprocess, "run", side_effect=gh):
+                with self.assertRaisesRegex(ValueError, "digest"):
+                    cache.download_artifact("owner/repo", 1, Path(temp), "sha256:" + "0" * 64)
+
+    def test_valid_github_digest_extracts_only_expected_members(self):
+        import hashlib
+        import io
+        import zipfile
+        buffer = io.BytesIO()
+        with zipfile.ZipFile(buffer, "w") as archive:
+            for name in ("key", "manifest", "native.tar"):
+                archive.writestr(name, name.encode())
+        payload = buffer.getvalue()
+        digest = "sha256:" + hashlib.sha256(payload).hexdigest()
+        def gh(*args, stdout, **kwargs):
+            stdout.write(payload)
+        with tempfile.TemporaryDirectory() as temp, patch.object(cache.subprocess, "run", side_effect=gh):
+            destination = Path(temp)
+            cache.download_artifact("owner/repo", 1, destination, digest)
+            self.assertEqual((destination / "key").read_bytes(), b"key")
+            with self.assertRaisesRegex(ValueError, "digest"):
+                cache.download_artifact("owner/repo", 1, destination, "sha256:" + "0" * 64)
+
     def test_restore_requires_exact_key_and_integrity(self):
         import os
         key = "ozero-native-Linux-X64-fptn-test"
@@ -85,15 +128,17 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
             stage = root / "stage"
             with patch.object(cache, "ROOT", source), patch.object(cache, "verify", return_value=True):
                 cache.prepare(stage, manifest, key)
-            def download(repository, artifact_id, destination):
+            def download(repository, artifact_id, destination, digest):
                 import shutil
+                if artifact_id == 4:
+                    raise cache.zipfile.BadZipFile("broken newer artifact")
                 shutil.copytree(stage, destination, dirs_exist_ok=True)
             def api(path):
                 if "/attempts/2/jobs" in path:
                     return {"jobs": [job]}
                 if "/runs/12" in path:
                     return run
-                return {"artifacts": [artifact]}
+                return {"artifacts": [{**artifact, "id": 4}, artifact]}
             output = root / "output"
             target = root / "target"
             with patch.dict(os.environ, {"GITHUB_REPOSITORY": "owner/repo", "GITHUB_OUTPUT": str(output)}), \
@@ -107,10 +152,49 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
                     cache.restore(stage, root / "restored-manifest", key)
                 self.assertFalse(target.exists())
                 (stage / "key").write_text(key, encoding="utf-8")
-                with patch.object(cache, "verify", return_value=True):
+                with patch.dict(os.environ, {"FPTN_PRIMARY_HIT": "true"}), \
+                        patch.object(cache, "verify", side_effect=[False, True]) as verify:
                     cache.restore(stage, root / "restored-manifest", key)
+                    self.assertEqual(verify.call_count, 2)
                 self.assertEqual((target / "binary").read_bytes(), b"runtime")
-                self.assertEqual(output.read_text(encoding="utf-8"), "restored=true\n")
+                self.assertEqual(output.read_text(encoding="utf-8"), "restored=true\nrun_id=12\n")
+
+    def test_in_progress_run_requires_completed_successful_native_job(self):
+        key = "ozero-native-Windows-X64-fptn-test"
+        run = {"id": 12, "head_sha": "abc", "run_attempt": 2,
+               "repository": {"full_name": "owner/repo"},
+               "head_repository": {"full_name": "owner/repo"},
+               "event": "push", "head_branch": "PC", "status": "in_progress",
+               "conclusion": None, "path": cache.WORKFLOW}
+        artifact = {"id": 3, "name": "fptn-" + key, "size_in_bytes": 10,
+                    "workflow_run": {"id": 12, "head_sha": "abc"},
+                    "created_at": "2026-01-01T10:01:00Z"}
+        job = {"name": "Windows native — fptn", "conclusion": "success", "status": "completed",
+               "run_id": 12, "run_attempt": 2, "head_sha": "abc",
+               "started_at": "2026-01-01T10:00:00Z", "completed_at": "2026-01-01T10:02:00Z"}
+        self.assertTrue(cache.eligible_run(run, "owner/repo"))
+        self.assertTrue(cache.eligible_artifact(artifact, run, [job], key))
+        for change in ({"status": "in_progress"}, {"conclusion": "failure"}, {"run_attempt": 1}):
+            with self.subTest(change=change):
+                self.assertFalse(cache.eligible_artifact(artifact, run, [{**job, **change}], key))
+
+    def test_summary_reports_source_and_conan(self):
+        with tempfile.TemporaryDirectory() as temp:
+            summary = Path(temp) / "summary"
+            cases = [
+                ({"FPTN_PRIMARY_HIT": "true", "FPTN_VALID": "true"}, "exact cache", "skipped"),
+                ({"FPTN_PRIMARY_HIT": "true", "FPTN_VALID": "true",
+                  "FPTN_ARTIFACT_RUN_ID": "123"}, "verified artifact (run 123)", "skipped"),
+                ({"FPTN_PRIMARY_HIT": "true", "FPTN_VALID": "false",
+                  "FPTN_CONAN_HIT": "true"}, "rebuild", "hit"),
+                ({"FPTN_CONAN_HIT": "false"}, "rebuild", "miss"),
+            ]
+            for env, source, conan in cases:
+                with self.subTest(env=env), patch.dict(cache.os.environ,
+                        {**env, "GITHUB_STEP_SUMMARY": str(summary)}, clear=True):
+                    cache.summarize()
+                    self.assertEqual(summary.read_text().splitlines()[-1],
+                                     f"FPTN runtime: {source}; Conan cache: {conan}.")
 
     def test_prepare_requires_verified_runtime_and_records_exact_key(self):
         with tempfile.TemporaryDirectory() as temp:

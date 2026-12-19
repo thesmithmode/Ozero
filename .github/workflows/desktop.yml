@@ -640,13 +640,13 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ozero-native-${{ runner.os }}-${{ runner.arch }}-fptn-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', 'fptn'), format('desktop/scripts/native/stage-{0}.py', 'fptn'), 'desktop/scripts/native/cache-integrity.py', 'desktop/scripts/native/cache-integrity.py') }}
-      - name: Restore exact FPTN runtime from successful PC run
+      - name: Restore exact FPTN runtime from successful PC native job
         id: artifact-cache
         continue-on-error: true
         timeout-minutes: 3
-        if: steps.native-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
           FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
           FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
           FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
@@ -700,6 +700,14 @@ jobs:
       - name: Create Linux FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
+      - name: Summarize FPTN runtime source
+        if: success()
+        env:
+          FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
+          FPTN_ARTIFACT_RUN_ID: ${{ steps.artifact-cache.outputs.run_id }}
+          FPTN_VALID: ${{ steps.native-cache-validation.outputs.valid }}
+          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit }}
+        run: python .github/scripts/fptn-runtime-cache.py summary
       - name: Save Linux FPTN runtime cache
         if: steps.native-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v6
@@ -993,13 +1001,13 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ozero-native-${{ runner.os }}-${{ runner.arch }}-fptn-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', 'fptn'), format('desktop/scripts/native/stage-{0}.py', 'fptn'), 'desktop/scripts/native/cache-integrity.py', 'desktop/scripts/native/cache-integrity.py') }}
-      - name: Restore exact FPTN runtime from successful PC run
+      - name: Restore exact FPTN runtime from successful PC native job
         id: artifact-cache
         continue-on-error: true
         timeout-minutes: 3
-        if: steps.native-cache.outputs.cache-hit != 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
           FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
           FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
           FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
@@ -1057,6 +1065,14 @@ jobs:
       - name: Create Windows FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
+      - name: Summarize FPTN runtime source
+        if: success()
+        env:
+          FPTN_PRIMARY_HIT: ${{ steps.native-cache.outputs.cache-hit }}
+          FPTN_ARTIFACT_RUN_ID: ${{ steps.artifact-cache.outputs.run_id }}
+          FPTN_VALID: ${{ steps.native-cache-validation.outputs.valid }}
+          FPTN_CONAN_HIT: ${{ steps.fptn-conan-cache.outputs.cache-hit }}
+        run: python .github/scripts/fptn-runtime-cache.py summary
       - name: Save Windows FPTN runtime cache
         if: steps.native-cache.outputs.cache-hit != 'true' && github.event_name != 'pull_request'
         uses: actions/cache/save@v6
