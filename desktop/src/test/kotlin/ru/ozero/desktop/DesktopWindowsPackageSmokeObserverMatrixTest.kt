@@ -169,6 +169,43 @@ class DesktopWindowsPackageSmokeObserverMatrixTest {
     }
 
     @Test
+    fun `observer rejects mixed operations and invalid numeric prefixes before publishing any request`() {
+        val directory = observerDirectory()
+        val route = "192.0.2.1/32"
+        val service = "WireGuardTunnel\$ozeroABC123456"
+        val invalid = listOf(
+            "ROUTES" to listOf(route, service),
+            "SERVICES" to listOf(service, route),
+            "SERVICES" to listOf("WireGuardTunnel\$ozeroABC1234567"),
+            "ROUTES" to listOf("198.51.100.300/32"),
+            "ROUTES" to listOf("192.0.2.1/33"),
+            "ROUTES" to listOf("2001:db8::1/129"),
+            "ROUTES" to listOf("2001::db8::1/64"),
+            "ROUTES" to listOf("192.0.2.1/+2"),
+        )
+        for ((operation, values) in invalid) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                DesktopWindowsPackageSmoke.requestObserverSnapshotAt(directory, operation, values)
+            }
+            assertEquals("The Windows route observer input is invalid", failure.message)
+        }
+        assertEquals(0L, Files.list(directory.resolve("requests")).use { it.count() })
+    }
+
+    @Test
+    fun `observer cannot publish to an incomplete exchange directory`() {
+        val directory = tempDirectory.resolve("not-configured")
+        repeat(2) { attempt ->
+            if (attempt == 1) Files.createDirectories(directory.resolve("requests"))
+            val failure = assertThrows(IllegalStateException::class.java) {
+                DesktopWindowsPackageSmoke.requestObserverSnapshotAt(directory, "ROUTES", listOf("192.0.2.1/32"))
+            }
+            assertEquals("The Windows route observer is unavailable", failure.message)
+        }
+        assertEquals(0L, Files.list(directory.resolve("requests")).use { it.count() })
+    }
+
+    @Test
     fun `observer accepts IPv6 prefixes and the maximum request value count`() {
         val directory = observerDirectory()
         val prefixes = (0 until 64).map { "2001:db8::$it/128" }

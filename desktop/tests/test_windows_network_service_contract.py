@@ -819,8 +819,13 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         alias = "ozero0123abcde"
         prefixes = re.findall(r'"([A-Za-z]+)\\\$\$tunnelName"', provider)
         self.assertEqual(len(prefixes), 2)
-        client_pattern = re.search(r"\(\?:[^()]+\)\\\\\$\{'\$'\}ozero\[A-Za-z0-9\]\{9\}", smoke).group()
-        client = re.compile(client_pattern.replace(r"\\${'$'}", r"\$"))
+        self.assertIn("WindowsAmneziaWarpServiceIdentity.supports(value)", smoke)
+        validator = provider.split("fun supports(name: String): Boolean", 1)[1].split("\n    }", 1)[0]
+        accepted = re.search(r"in setOf\(([^)]+)\)", validator).group(1)
+        client_prefixes = re.findall(r'"([A-Za-z]+)"', accepted)
+        self.assertCountEqual(prefixes, client_prefixes)
+        suffix = re.search(r'matches\(Regex\("(ozero[^"]+)"', validator).group(1)
+        client = re.compile(r"(?:" + "|".join(client_prefixes) + r")\$" + suffix)
         server = re.compile(re.search(r"-notmatch '(\^\([A-Za-z|]+\)\\\$ozero[^']+)'", observer).group(1), re.I)
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         cleanup = re.compile(re.search(r"\.Name -match '(\^\([A-Za-z|]+\)\\\$ozero[^']+)'", workflow).group(1), re.I)
