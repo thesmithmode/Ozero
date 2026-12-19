@@ -77,6 +77,41 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
         }
     }
 
+    @Test
+    fun `orphan retry on an existing replacement still sends stop before retiring the lease`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val first = uuid()
+        val second = uuid()
+        registry.track(first)
+        registry.track(second)
+        registry.brokerFailed(helperMayHaveOwnedLeases = true)
+        val process = FakeBrokerProcess(stopFailureCount = 1)
+        var launches = 0
+        LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches++
+                process
+            },
+            expectedUid = { 1000L },
+        ).use { replacement ->
+            registry.stop(uuid(), 2_000, null) { error("Unknown leases must not launch a broker") }
+            assertThrows(LinuxHelperBrokerException::class.java) {
+                registry.stop(second, 2_000, null) { replacement }
+            }
+            assertEquals(listOf(second, first), registry.orphanedInCleanupOrder())
+            registry.stop(second, 2_000, replacement) { error("Broker already running") }
+            assertEquals(listOf(first), registry.orphanedInCleanupOrder())
+            registry.stop(first, 2_000, replacement) { error("Broker already running") }
+            registry.stop(second, 2_000, replacement) { error("Lease already stopped") }
+            registry.stop(first, 2_000, null) { error("Lease already stopped") }
+            assertEquals(emptyList<String>(), registry.orphanedInCleanupOrder())
+            val requests = process.requests()
+            assertEquals(listOf(second, second, first), requests.map { it.getString("leaseId") })
+            assertTrue(requests.all { it.getString("operation") == "stop" })
+            assertEquals(1, launches)
+        }
+    }
+
     private fun uuid(): String = UUID.randomUUID().toString()
 
     private fun FakeBrokerProcess.requests(): List<JSONObject> = requestBytes.toByteArray()
