@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -80,6 +81,7 @@ class DesktopAutoModeSettingsScreenTest {
 
     @Test
     fun `accepted terms allow choosing Auto without a second consent dialog`() = runComposeUiTest {
+        val accepted = mutableStateOf(false)
         var selections = 0
         setContent {
             OzeroDesktopTheme {
@@ -89,7 +91,7 @@ class DesktopAutoModeSettingsScreenTest {
                     onMove = { _, _ -> error("Priority must stay unchanged") },
                     proxyChainEnabled = false,
                     onProxyChainEnabledChange = {},
-                    urNetworkTermsAccepted = true,
+                    urNetworkTermsAccepted = accepted.value,
                     onEnableUrNetworkAuto = {
                         selections++
                         true
@@ -97,6 +99,11 @@ class DesktopAutoModeSettingsScreenTest {
                 )
             }
         }
+        onNodeWithText("Условия URnetwork и выбор Авто").performClick()
+        onNodeWithText("Условия URnetwork").assertIsDisplayed()
+        runOnIdle { accepted.value = true }
+        onNodeWithText("Условия URnetwork").assertDoesNotExist()
+        runOnIdle { assertEquals(0, selections) }
         onNodeWithText("Выбрать Авто").performClick()
         onNodeWithText("Условия URnetwork").assertDoesNotExist()
         runOnIdle { assertEquals(1, selections) }

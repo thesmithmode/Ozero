@@ -204,6 +204,51 @@ class DesktopGfVpnSettingsScreenTest {
         onNode(isToggleable()).assertIsNotEnabled()
     }
 
+    @Test
+    fun backendAndKeyOnlyEditsRequireSavingAndPendingOperationsLockRefresh() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        var settings by mutableStateOf(GfVpnV2Settings(manualLinks = links.first()))
+        var pending by mutableStateOf(false)
+        setContent {
+            Screen(
+                settings,
+                nodes.take(1),
+                operationPending = pending,
+                onSave = {
+                    settings = it
+                    events += "save"
+                },
+                onRefresh = { events += "refresh" },
+                onConnect = { events += "connect" },
+            )
+        }
+        onNodeWithText("Обновить подписки").assertIsNotEnabled()
+        val spec = "https://api.example/get_config;front.example;"
+        setText("Источник get_config: url;front;pubkey (необязательно)", spec)
+        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Сохранить").performScrollTo().assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(spec, settings.backendSpec)
+        onNodeWithText("Обновить подписки").performScrollTo().assertIsEnabled().performClick()
+
+        setText("Ключ доступа к get_config (необязательно)", " demo-key ")
+        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Обновить подписки").assertIsNotEnabled()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals("demo-key", settings.backendApiKey)
+        pending = true
+        waitForIdle()
+        onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
+        onNodeWithText("Обновить подписки").assertIsNotEnabled()
+        onNode(isToggleable()).assertIsNotEnabled()
+        pending = false
+        waitForIdle()
+        onNodeWithText("Подключить gfVPN").performScrollTo().assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf("save", "refresh", "save", "connect"), events)
+    }
+
     private fun androidx.compose.ui.test.ComposeUiTest.setText(label: String, value: String) {
         onNode(hasSetTextAction() and hasText(label)).performScrollTo()
             .performSemanticsAction(SemanticsActions.SetText) { it(AnnotatedString(value)) }
@@ -219,6 +264,7 @@ class DesktopGfVpnSettingsScreenTest {
         message: String? = null,
         error: String? = null,
         busy: Boolean = false,
+        operationPending: Boolean = false,
         state: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         onSave: (GfVpnV2Settings) -> Unit = {},
         onRefresh: () -> Unit = {},
@@ -239,7 +285,7 @@ class DesktopGfVpnSettingsScreenTest {
                     error = error,
                     busy = busy,
                     state = state,
-                    operationPending = false,
+                    operationPending = operationPending,
                     actions = DesktopGfVpnActions(
                         onSave = onSave,
                         onRefresh = onRefresh,

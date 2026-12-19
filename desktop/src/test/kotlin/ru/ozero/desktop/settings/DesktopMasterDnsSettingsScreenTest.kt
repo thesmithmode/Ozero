@@ -97,6 +97,19 @@ class DesktopMasterDnsSettingsScreenTest {
         onNodeWithText("Сохраните изменения перед подключением.")
             .assertDoesNotExist()
         onNodeWithText("Подключить MasterDNS").assertIsEnabled()
+
+        onNode(hasSetTextAction() and hasText("server = true")).performSemanticsAction(SemanticsActions.SetText) {
+            it(AnnotatedString("server = false"))
+        }
+        onNodeWithText("Подключить MasterDNS").assertIsNotEnabled()
+        onNodeWithText("Сохранить конфигурацию").performScrollTo().assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals("server = false" to listOf("8.8.8.8", "9.9.9.9"), savedDraft.value)
+        onNodeWithText("Подключить MasterDNS").assertIsEnabled()
+
+        runOnIdle { resolvers = emptyList() }
+        onNodeWithText("Подключить MasterDNS").assertIsNotEnabled()
+        onNodeWithText("Сохранить конфигурацию").assertIsNotEnabled()
     }
 
     @Test
