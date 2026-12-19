@@ -115,14 +115,16 @@ class LinuxTunDevice internal constructor(
         private const val EAGAIN = 11
         private const val MAX_IP_PACKET_SIZE = 65_575
 
-        fun open(interfaceName: String): LinuxTunDevice {
+        fun open(interfaceName: String): LinuxTunDevice = open(interfaceName) { NativeCalls.load() }
+
+        internal fun open(interfaceName: String, load: () -> LinuxTunOpener): LinuxTunDevice {
             check(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
                 "Linux TUN is unavailable on this operating system"
             }
             require(interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}"))) {
                 "Linux TUN interface name must be 1 to 15 ASCII characters"
             }
-            val calls = NativeCalls.load()
+            val calls = load()
             val descriptor = try {
                 calls.open("/dev/net/tun", O_RDWR or O_NONBLOCK or O_CLOEXEC)
             } catch (failure: NativeCallFailure) {
@@ -190,6 +192,11 @@ internal interface LinuxTunCalls {
     fun close(descriptor: Int): Int
 }
 
+internal interface LinuxTunOpener : LinuxTunCalls {
+    fun open(path: String, flags: Int): Int
+    fun attach(descriptor: Int, request: ByteArray): String
+}
+
 private class NativeCalls private constructor(
     private val library: Any,
     private val getFunction: java.lang.reflect.Method,
@@ -197,10 +204,10 @@ private class NativeCalls private constructor(
     private val memoryConstructor: java.lang.reflect.Constructor<*>,
     private val memoryWrite: java.lang.reflect.Method,
     private val lastErrorEnabled: Int,
-) : LinuxTunCalls {
-    fun open(path: String, flags: Int): Int = call("open", path, flags)
+) : LinuxTunOpener {
+    override fun open(path: String, flags: Int): Int = call("open", path, flags)
 
-    fun attach(descriptor: Int, request: ByteArray): String {
+    override fun attach(descriptor: Int, request: ByteArray): String {
         val memory = memoryConstructor.newInstance(request.size.toLong())
         memoryWrite.invoke(memory, 0L, request, 0, request.size)
         call("ioctl", descriptor, TUNSETIFF, memory)

@@ -6,6 +6,8 @@ import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
 import java.io.IOException
+import java.io.InputStream
+import java.nio.file.Path
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
 import java.util.EnumSet
@@ -82,15 +84,21 @@ internal object UrnetworkNativeLibrary {
         loaded ?: loadOnce(storagePath).also { loaded = it }
     }
 
-    private fun loadOnce(storagePath: String): Loaded {
-        val target = target()
+    internal fun loadOnce(
+        storagePath: String,
+        target: Target = target(),
+        openResource: (String) -> InputStream? = UrnetworkNativeLibrary::class.java::getResourceAsStream,
+        bind: (Path) -> UrnetworkNativeApi = {
+            Native.load(it.toAbsolutePath().toString(), UrnetworkNativeApi::class.java)
+        },
+    ): Loaded {
         val workspace = createPrivateDirectory()
         val libraryPath = workspace.resolve(target.fileName)
         try {
-            copyResource(target.resource, libraryPath)
+            copyResource(target.resource, libraryPath, openResource = openResource)
             libraryPath.toFile().deleteOnExit()
             workspace.toFile().deleteOnExit()
-            val api = Native.load(libraryPath.toAbsolutePath().toString(), UrnetworkNativeApi::class.java)
+            val api = bind(libraryPath)
             check(api.urnet_abi_version() == ABI_VERSION) { "URnetwork SDK ABI is incompatible" }
             Files.createDirectories(java.nio.file.Path.of(storagePath))
             setPrivateDirectoryPermissions(java.nio.file.Path.of(storagePath))

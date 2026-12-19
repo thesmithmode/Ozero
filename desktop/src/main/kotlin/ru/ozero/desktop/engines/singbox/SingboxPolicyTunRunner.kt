@@ -450,35 +450,12 @@ internal class SingboxPolicyTunRunner(
                     val wintunPath = runtime.runtimeDirectory.resolve("wintun.dll")
                     copyWintun(wintunPath)
                     PolicyTunDeviceLeaseFactory { config ->
-                        val adapter = WintunAdapterLease.openOrCreate(
-                            wintunPath,
-                            config.interfaceName,
-                            WINTUN_TUNNEL_TYPE,
-                        )
-                        val configurator = WindowsUrnetworkInterfaceConfigurator()
                         val options = TunnelOptions(
                             name = config.interfaceName,
                             mtu = config.mtu,
                             addresses = config.addresses,
                         )
-                        val deviceLease = RetryableWindowsDeviceLease(adapter) { configurator.cleanup(options) }
-                        try {
-                            configurator.requireExpectedWintunAdapter(options, WINTUN_TUNNEL_TYPE)
-                            configurator.configure(options)
-                        } catch (failure: Throwable) {
-                            try {
-                                deviceLease.close()
-                            } catch (cleanupFailure: Throwable) {
-                                failure.addSuppressed(cleanupFailure)
-                                throw RouteConfigurationException(
-                                    "Windows TUN setup failed and interface cleanup remains pending.",
-                                    failure,
-                                    pendingCleanup = deviceLease,
-                                )
-                            }
-                            throw failure
-                        }
-                        deviceLease
+                        openWindowsDevice(wintunPath, options)
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
@@ -497,6 +474,33 @@ internal class SingboxPolicyTunRunner(
                 runCatching { runtime.close() }.onFailure(failure::addSuppressed)
                 throw failure
             }
+        }
+
+        internal fun openWindowsDevice(
+            wintunPath: Path,
+            options: TunnelOptions,
+            configurator: WindowsUrnetworkInterfaceConfigurator = WindowsUrnetworkInterfaceConfigurator(),
+            openAdapter: (Path, String, String) -> AutoCloseable = WintunAdapterLease.Companion::openOrCreate,
+        ): AutoCloseable {
+            val adapter = openAdapter(wintunPath, options.name, WINTUN_TUNNEL_TYPE)
+            val deviceLease = RetryableWindowsDeviceLease(adapter) { configurator.cleanup(options) }
+            try {
+                configurator.requireExpectedWintunAdapter(options, WINTUN_TUNNEL_TYPE)
+                configurator.configure(options)
+            } catch (failure: Throwable) {
+                try {
+                    deviceLease.close()
+                } catch (cleanupFailure: Throwable) {
+                    failure.addSuppressed(cleanupFailure)
+                    throw RouteConfigurationException(
+                        "Windows TUN setup failed and interface cleanup remains pending.",
+                        failure,
+                        pendingCleanup = deviceLease,
+                    )
+                }
+                throw failure
+            }
+            return deviceLease
         }
 
         internal fun copyWintunRuntime(
@@ -622,7 +626,7 @@ internal fun interface PolicyTunInterfaceProbe {
     fun isConfigured(interfaceName: String): Boolean = isReady(interfaceName)
 }
 
-private object PlatformPolicyTunInterfaceProbe : PolicyTunInterfaceProbe {
+internal object PlatformPolicyTunInterfaceProbe : PolicyTunInterfaceProbe {
     private val linuxSysfs = LinuxSysfsInterfaceState(Path.of("/sys/class/net"))
 
     override fun isReady(interfaceName: String): Boolean = runCatching {
