@@ -288,7 +288,9 @@ val stageGfVpnRuntimes by tasks.registering {
         ZipFile(verified.getValue("Xray-linux-64.zip")).use { zip ->
             mapOf("xray" to "xray", "LICENSE" to "XRAY-LICENSE").forEach { (entryName, outName) ->
                 val entry = checkNotNull(zip.getEntry(entryName)) { "Xray archive has no " + entryName }
-                zip.getInputStream(entry).use { input -> output.resolve(outName).outputStream().use { input.copyTo(it) } }
+                zip.getInputStream(entry).use { input ->
+                    output.resolve(outName).outputStream().use { outputStream -> input.copyTo(outputStream) }
+                }
             }
         }
         verified.getValue("hysteria-linux-amd64").copyTo(output.resolve("hysteria"), overwrite = true)
@@ -415,7 +417,11 @@ val desktopRunPackageVersion = providers.environmentVariable("GITHUB_RUN_NUMBER"
 val desktopGitVersions: Map<String, String> = runCatching {
     val python = if (System.getProperty("os.name").startsWith("Windows")) "python" else "python3"
     providers.exec {
-        commandLine(python, layout.projectDirectory.file("scripts/package/desktop-version.py").asFile.path, rootDir.path)
+        commandLine(
+            python,
+            layout.projectDirectory.file("scripts/package/desktop-version.py").asFile.path,
+            rootDir.path,
+        )
         isIgnoreExitValue = true
     }.standardOutput.asText.get().lines().mapNotNull { line ->
         line.split("=", limit = 2).takeIf { it.size == 2 && it[0] in setOf("package", "deb") }?.let { it[0] to it[1] }

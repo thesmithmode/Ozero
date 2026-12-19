@@ -63,15 +63,6 @@ class FptnDesktopConnection private constructor(
 
     private val lock = Any()
     data class VersionedSnapshot(val version: Long, val snapshot: Snapshot)
-    private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
-    val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
-
-    private fun publishSnapshot() {
-        synchronized(lock) {
-            val next = snapshot()
-            _observedState.update { previous -> VersionedSnapshot(previous.version + 1, next) }
-        }
-    }
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-fptn").apply { isDaemon = true }
     }
@@ -105,6 +96,16 @@ class FptnDesktopConnection private constructor(
 
     @Volatile
     private var closed = false
+
+    private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
+    val observedState: StateFlow<VersionedSnapshot> = _observedState.asStateFlow()
+
+    private fun publishSnapshot() {
+        synchronized(lock) {
+            val next = snapshot()
+            _observedState.update { previous -> VersionedSnapshot(previous.version + 1, next) }
+        }
+    }
 
     fun snapshot(): Snapshot = Snapshot(
         state = state,
