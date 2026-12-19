@@ -91,9 +91,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 directAllowed = !isWindowsHost(),
             )
             val routeRules = compiled.routeRules
-            val usedTags = (0 until routeRules.length())
-                .mapNotNull { routeRules.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
-                .toSet()
+            val usedTags = compiledOutboundTags(routeRules)
             val usedBridge = targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
@@ -217,9 +215,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 engineOutbounds = engineOutbounds,
                 resolveServerTag = if (targets.any(DesktopPolicyTunOutboundTarget::isBridge)) RESOLVE_DNS_TAG else null,
             )
-            val usedTags = (0 until routeRules.length())
-                .mapNotNull { routeRules.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
-                .toSet()
+            val usedTags = compiledOutboundTags(routeRules)
             val usedBridge = targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
@@ -446,6 +442,7 @@ internal class SingboxPolicyTunConfig private constructor(
             val finalOutbound = route.opt("final") as? String
                 ?: throw IllegalArgumentException("sing-box policy TUN must have an explicit final outbound.")
             require(finalOutbound in tags) { "sing-box final route references an unknown outbound." }
+            val usedTags = mutableSetOf(finalOutbound)
             route.optJSONArray("rules")?.let { rules ->
                 for (index in 0 until rules.length()) {
                     val rule = rules.optJSONObject(index)
@@ -454,14 +451,10 @@ internal class SingboxPolicyTunConfig private constructor(
                         val outbound = rule.opt("outbound") as? String
                             ?: throw IllegalArgumentException("sing-box route rule outbound must be a string.")
                         require(outbound in tags) { "sing-box route rule references an unknown outbound." }
+                        usedTags.add(outbound)
                     }
                 }
             }
-            val routeRules = route.optJSONArray("rules")
-            val usedTags = (0 until (routeRules?.length() ?: 0))
-                .mapNotNull { routeRules?.optJSONObject(it)?.optString("outbound")?.takeIf(String::isNotBlank) }
-                .plus(finalOutbound)
-                .toSet()
             val usedBridge = expectedTargets.any { (tag, engineTarget) -> engineTarget.isBridge && tag in usedTags }
             val effectiveTags = if (usedBridge) usedTags + "engine" else usedTags
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, expectedTargets)
@@ -549,6 +542,13 @@ internal class SingboxPolicyTunConfig private constructor(
                 dnsServerAddress = dnsServerAddress,
                 sourceJson = sourceJson,
             )
+        }
+
+        private fun compiledOutboundTags(rules: JSONArray): Set<String> = buildSet {
+            for (index in 0 until rules.length()) {
+                val tag = rules.getJSONObject(index).optString("outbound")
+                if (tag.isNotBlank()) add(tag)
+            }
         }
 
         private fun tunAddresses(ipv6Enabled: Boolean): List<String> =
