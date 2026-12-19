@@ -128,10 +128,14 @@ class DesktopSettingsArchiveFlowTest {
             onNodeWithText("HTTP/3").assertIsSelected()
             showBackup = true
             onNodeWithText(restore).performScrollTo().performClick()
+            onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+            onNodeWithText("Продолжить импорт").performClick()
             onNodeWithText("Не удалось открыть копию").performScrollTo().assertIsDisplayed()
             assertEquals(MasqueTransport.H3, store.load().transport)
             attempt = password
             onNodeWithText(restore).performScrollTo().performClick()
+            onNodeWithText("Заменить текущие настройки?").assertIsDisplayed()
+            onNodeWithText("Продолжить импорт").performClick()
             onNodeWithText("Настройки восстановлены").performScrollTo().assertIsDisplayed()
             showBackup = false
             onNodeWithText("HTTP/2").performScrollTo().assertIsSelected()
