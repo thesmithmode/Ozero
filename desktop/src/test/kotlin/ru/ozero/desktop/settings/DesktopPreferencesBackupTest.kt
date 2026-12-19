@@ -212,7 +212,9 @@ class DesktopPreferencesBackupTest {
         store.save(DesktopUserPreferences())
         assertEquals(preferences, store.importBackup(backup))
         assertEquals(preferences, store.load())
-    }    private fun readProperties(path: Path): Properties = Properties().also { properties ->
+    }
+
+    private fun readProperties(path: Path): Properties = Properties().also { properties ->
         Files.newInputStream(path).use { input -> properties.load(input) }
     }
 
