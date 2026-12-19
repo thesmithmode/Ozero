@@ -29,8 +29,7 @@ class DesktopIpv6PreferenceUiTest {
         setContent {
             SettingsPage(
                 scrollState = rememberScrollState(),
-                appearance = DesktopSettingsAppearance(
-                ),
+                appearance = DesktopSettingsAppearance(),
                 manualEngineId = "OPERA",
                 onManualEngineSelect = {},
                 autoStartEnabled = false,
