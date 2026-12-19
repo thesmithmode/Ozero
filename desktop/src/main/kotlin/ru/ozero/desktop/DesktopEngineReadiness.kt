@@ -6,6 +6,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 internal data class DesktopEngineReadiness(
     val warpSupported: Boolean = false,
     val byeDpiSupported: Boolean = false,
+    val byeDpiUnavailableReason: String? = null,
     val singboxConfigured: Boolean = false,
     val operaConfigured: Boolean = false,
     val masqueConfigured: Boolean = false,
@@ -42,6 +43,8 @@ internal data class DesktopEngineReadiness(
         return engineIds.firstNotNullOfOrNull { engineId ->
             if (engineId == DesktopEngineOption.WARP.name && !warpSupported) {
                 warpUnavailableReason.takeIf { it.isNotBlank() }
+            } else if (engineId == DesktopEngineOption.BYEDPI.name && !byeDpiSupported) {
+                byeDpiUnavailableReason?.takeIf { it.isNotBlank() }
             } else {
                 setupMessage(engineId)
             }
