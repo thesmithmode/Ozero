@@ -24,8 +24,8 @@ class DesktopWarpConnectionExitHandlingTest {
             )
         }
         DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
-                outcome()
-            }).use { connection ->
+            outcome()
+        }).use { connection ->
 
             val attempt = connection.connect(profile(), "Primary").get(5, TimeUnit.SECONDS)
             val snapshot = connection.snapshot()
@@ -59,12 +59,12 @@ class DesktopWarpConnectionExitHandlingTest {
         val exit = CompletableFuture<Int>()
         val session = RecordingSession()
         val connection = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = session,
-                    peerHandshakeConfirmed = true,
-                    onExit = exit,
-                )
-            })
+            DesktopWarpConnection.StartupOutcome.Started(
+                session = session,
+                peerHandshakeConfirmed = true,
+                onExit = exit,
+            )
+        })
 
         try {
             assertEquals(

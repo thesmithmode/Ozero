@@ -194,7 +194,9 @@ class DesktopAutoConnectCoordinatorTest {
         )
         assertEquals(
             "WARP сейчас недоступен: Установите пакет Ozero.",
-            DesktopAutoConnectCoordinator.noEligibleEngineMessage(listOf("WARP"), null, false, "Установите пакет Ozero."),
+            DesktopAutoConnectCoordinator.noEligibleEngineMessage(
+                listOf("WARP"), null, false, "Установите пакет Ozero."
+            ),
         )
         assertEquals(
             DesktopAutoConnectCoordinator.NO_CONFIGURED_ENGINE,

@@ -120,19 +120,19 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
             tunInterfaceExists = { true },
             resolveServerIpv4 = { "192.0.2.3" },
             runnerStarter = { _, _, _, _, mode ->
-            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-            val process = OfflineProcess()
-            FptnRunnerSession(
-                process, "".reader().buffered(), process.outputStream,
-                AutoCloseable { events += "egress:routes" },
-                AutoCloseable { events += "egress:tun" },
-                Files.createTempDirectory(home, "bridge"),
-                DesktopFptnEgressTarget(
-                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                    CompletableFuture(), process::isAlive, { true },
-                ),
-            )
+                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+                val process = OfflineProcess()
+                FptnRunnerSession(
+                    process, "".reader().buffered(), process.outputStream,
+                    AutoCloseable { events += "egress:routes" },
+                    AutoCloseable { events += "egress:tun" },
+                    Files.createTempDirectory(home, "bridge"),
+                    DesktopFptnEgressTarget(
+                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                        CompletableFuture(), process::isAlive, { true },
+                    ),
+                )
             },
         )
         return fptn

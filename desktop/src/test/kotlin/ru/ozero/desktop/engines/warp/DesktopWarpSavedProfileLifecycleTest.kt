@@ -77,13 +77,13 @@ class DesktopWarpSavedProfileLifecycleTest {
         val exitFailure = IOException("Provider lost before publication")
         val closed = mutableListOf<String>()
         DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
-                val name = if (consent && profile.config.mtu == 1360) "Second" else "Initial"
-                StartupOutcome.Started(
-                    session = AutoCloseable { closed += name },
-                    interfaceName = "ozero-test",
-                    upstreamHosts = listOf("192.0.2.1"),
-                    onExit = if (consent) CompletableFuture() else CompletableFuture.failedFuture(exitFailure),
-                )
+            val name = if (consent && profile.config.mtu == 1360) "Second" else "Initial"
+            StartupOutcome.Started(
+                session = AutoCloseable { closed += name },
+                interfaceName = "ozero-test",
+                upstreamHosts = listOf("192.0.2.1"),
+                onExit = if (consent) CompletableFuture() else CompletableFuture.failedFuture(exitFailure),
+            )
         }).use { connection ->
             val attempt = connection.connectEgressOnly(original.profile, original.name).get(3, TimeUnit.SECONDS)
             assertEquals(StartupAttemptResult.FailedCleanupLeasePending, attempt)
@@ -125,13 +125,13 @@ class DesktopWarpSavedProfileLifecycleTest {
         val release = CountDownLatch(1)
         var closes = 0
         DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
-                entered.countDown()
-                check(release.await(5, TimeUnit.SECONDS))
-                StartupOutcome.Started(
-                    session = AutoCloseable { closes++ },
-                    interfaceName = "ozero-test",
-                    upstreamHosts = listOf("192.0.2.1"),
-                )
+            entered.countDown()
+            check(release.await(5, TimeUnit.SECONDS))
+            StartupOutcome.Started(
+                session = AutoCloseable { closes++ },
+                interfaceName = "ozero-test",
+                upstreamHosts = listOf("192.0.2.1"),
+            )
         }).use { connection ->
             val attempt = connection.connectEgressOnly(slot.profile, slot.name)
             try {

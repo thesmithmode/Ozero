@@ -78,10 +78,10 @@ class FptnDesktopConnectionAdmissionAndCleanupMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val connection = FptnDesktopConnection.forTesting(runnerStarter = { _, _, _, _, _ ->
-                entered.countDown()
-                check(release.await(3, TimeUnit.SECONDS))
-                throw IllegalStateException("startup interrupted")
-            })
+            entered.countDown()
+            check(release.await(3, TimeUnit.SECONDS))
+            throw IllegalStateException("startup interrupted")
+        })
         try {
             val attempt = connection.connectAsync(token, server, "example.org")
             assertTrue(entered.await(2, TimeUnit.SECONDS))

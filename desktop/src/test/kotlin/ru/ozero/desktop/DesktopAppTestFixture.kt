@@ -20,6 +20,7 @@ import java.util.Locale
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -30,6 +31,7 @@ import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 @OptIn(ExperimentalTestApi::class)
@@ -69,7 +71,7 @@ internal class DesktopAppTestFixture(
     private val urNetworkConnection: UrnetworkDesktopConnection = UrnetworkDesktopConnection(
         UrnetworkDesktopHostAdapter(home.resolve(".config/Ozero/urnetwork"), "desktop-test"),
     ),
-    singboxEngineFactory: ((ru.ozero.desktop.engines.singbox.SingboxDesktopProfile) -> ru.ozero.desktop.vpn.core.DesktopProxyEngine)? = null,
+    singboxEngineFactory: ((SingboxDesktopProfile) -> DesktopProxyEngine)? = null,
 ) : AutoCloseable {
     // The root follows the system UI language like Android; the suite asserts the Russian default resources.
     private val previousDisplayLocale = Locale.getDefault(Locale.Category.DISPLAY).also {
