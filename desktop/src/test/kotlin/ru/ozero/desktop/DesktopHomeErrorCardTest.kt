@@ -59,6 +59,39 @@ class DesktopHomeErrorCardTest {
     }
 
     @Test
+    fun `retry shows the same error without an intermediate recomposition`() = runComposeUiTest {
+        val error = mutableStateOf<String?>("WARP failed")
+        val unrelated = mutableStateOf(false)
+        var attempts = 0
+        setContent {
+            HomeErrorPage(
+                HomeErrorPageFixture(
+                    profileError = error.value,
+                    manualEngineId = if (unrelated.value) "WARP" else null,
+                ),
+                onConnect = {
+                    attempts++
+                    error.value = null
+                    error.value = "WARP failed"
+                },
+            )
+        }
+
+        onNodeWithText("Скрыть").performClick()
+        runOnIdle { unrelated.value = true }
+        onNodeWithText("WARP failed").assertDoesNotExist()
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        waitForIdle()
+        assertEquals(1, attempts)
+        onNodeWithText("WARP failed").assertExists()
+        onNodeWithText("Скрыть").performClick()
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        waitForIdle()
+        assertEquals(2, attempts)
+        onNodeWithText("WARP failed").assertExists()
+    }
+
+    @Test
     fun `home explains why no engine can connect instead of a silent power button`() = runComposeUiTest {
         val reason = "Не найден сетевой помощник Ozero"
         setContent { HomeErrorPage(HomeErrorPageFixture(unavailableReason = reason)) }
@@ -195,6 +228,7 @@ private fun HomeErrorPage(
     fixture: HomeErrorPageFixture,
     homeScrollState: ScrollState = ScrollState(0),
     errorDetailsListState: LazyListState = LazyListState(),
+    onConnect: () -> Unit = {},
 ) {
     Box(Modifier.size(fixture.width, fixture.height)) {
         OzeroDesktopTheme {
@@ -249,7 +283,7 @@ private fun HomeErrorPage(
                     onAutoConnectUnavailable = {},
                     onManualEngineSelect = { true },
                     onCancelConnect = {},
-                    onConnect = {},
+                    onConnect = onConnect,
                     onDisconnect = {},
                     onDisconnectOther = {},
                     onOpenManualEngineSettings = {},
