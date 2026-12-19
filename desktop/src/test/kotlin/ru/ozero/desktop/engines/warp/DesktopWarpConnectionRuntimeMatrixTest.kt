@@ -16,13 +16,13 @@ class DesktopWarpConnectionRuntimeMatrixTest {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)
         val session = RecordingSession()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 entered.countDown()
                 check(release.await(3, TimeUnit.SECONDS))
                 DesktopWarpConnection.StartupOutcome.Started(session)
-            }
-        }
+            },
+        )
 
         try {
             assertFalse(connection.markVerified())
@@ -46,9 +46,9 @@ class DesktopWarpConnectionRuntimeMatrixTest {
     @Test
     fun `egress startup without interface identity rolls back published session`() {
         val session = RecordingSession()
-        val connection = DesktopWarpConnection().apply {
-            egressStartupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) }
-        }
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        )
 
         try {
             assertEquals(
@@ -82,9 +82,9 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 closeCompleted.countDown()
             }
         }
-        val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) }
-        }
+        val connection = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        )
         var caller: Thread? = null
 
         try {

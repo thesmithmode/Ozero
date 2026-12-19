@@ -45,11 +45,11 @@ class DesktopWarpPlatformStartupMatrixTest {
             cases.forEach { case ->
                 System.setProperty("os.name", case.osName)
                 System.setProperty("os.arch", case.architecture)
-                val connection = DesktopWarpConnection().apply {
+                val connection = DesktopWarpConnection(
                     startupOutcomeProvider = { _, _ ->
                         DesktopWarpConnection.StartupOutcome.Failed(IOException("synthetic runtime failure"))
-                    }
-                }
+                    },
+                )
 
                 try {
                     assertEquals(
@@ -95,7 +95,7 @@ class DesktopWarpPlatformStartupMatrixTest {
         val exitSignal = CompletableFuture<Int>()
         val session = linuxSession(exitSignal)
         val started = mutableListOf<StartedLinuxRequest>()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             linuxWarpSessionProviderFactory = {
                 object : LinuxWarpSessionStarting {
                     override fun takePendingCleanupSession(): AutoCloseable? = null
@@ -103,7 +103,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                     override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
                         session.also { started += StartedLinuxRequest(configIni, routePlan, dnsServers) }
                 }
-            }
+            },
             linuxTelegramConnectorFactory = { leaseId, interfaceName ->
                 assertEquals("12345678-1234-4234-8234-123456789abc", leaseId, row.name)
                 assertTrue(interfaceName.startsWith("ozero"), row.name)
@@ -115,8 +115,8 @@ class DesktopWarpPlatformStartupMatrixTest {
 
                     override fun close() = Unit
                 }
-            }
-        }
+            },
+        )
 
         try {
             val result = if (row.egressOnly) {
@@ -189,18 +189,18 @@ class DesktopWarpPlatformStartupMatrixTest {
         val brokerStages = mutableListOf<String>()
         val session = RecordingSession()
         var request: WindowsStartRequest? = null
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             windowsWarpSessionStarter = { configIni, bypassLan, egressOnly, onStage ->
                 request = WindowsStartRequest(configIni, bypassLan, egressOnly)
                 onStage("fake-broker-ready")
                 WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", session)
-            }
+            },
             windowsStartupStageReporter = { stage ->
                 stages += stage
                 if (stage == "fake-broker-ready") brokerStages += stage
                 if (stage == "route-plan-built") throw IOException("observer failure is isolated")
-            }
-        }
+            },
+        )
 
         try {
             val result = if (row.egressOnly) {
@@ -245,7 +245,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                 System.setProperty("os.name", osName)
                 System.setProperty("os.arch", "amd64")
                 var runtimeCalls = 0
-                val connection = DesktopWarpConnection().apply {
+                val connection = DesktopWarpConnection(
                     linuxWarpSessionProviderFactory = {
                         runtimeCalls++
                         object : LinuxWarpSessionStarting {
@@ -253,12 +253,12 @@ class DesktopWarpPlatformStartupMatrixTest {
                             override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
                                 error("A route without configured prefixes must not start a runtime")
                         }
-                    }
+                    },
                     windowsWarpSessionStarter = { _, _, _, _ ->
                         runtimeCalls++
                         error("A route without configured prefixes must not start a runtime")
-                    }
-                }
+                    },
+                )
 
                 try {
                     assertEquals(
@@ -278,15 +278,15 @@ class DesktopWarpPlatformStartupMatrixTest {
 
             System.setProperty("os.name", "Linux")
             val pendingCleanup = RecordingSession()
-            val failedLinuxStart = DesktopWarpConnection().apply {
+            val failedLinuxStart = DesktopWarpConnection(
                 linuxWarpSessionProviderFactory = {
                     object : LinuxWarpSessionStarting {
                         override fun takePendingCleanupSession(): AutoCloseable = pendingCleanup
                         override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>):
                             LinuxWarpSessionProvider.LinuxWarpSession = throw IOException("synthetic helper failure")
                     }
-                }
-            }
+                },
+            )
             try {
                 assertEquals(
                     DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
@@ -304,9 +304,9 @@ class DesktopWarpPlatformStartupMatrixTest {
             }
 
             System.setProperty("os.name", "Windows 11")
-            val failedWindowsStart = DesktopWarpConnection().apply {
-                windowsWarpSessionStarter = { _, _, _, _ -> throw IOException("synthetic service failure") }
-            }
+            val failedWindowsStart = DesktopWarpConnection(
+                windowsWarpSessionStarter = { _, _, _, _ -> throw IOException("synthetic service failure") },
+            )
             try {
                 assertEquals(
                     DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,

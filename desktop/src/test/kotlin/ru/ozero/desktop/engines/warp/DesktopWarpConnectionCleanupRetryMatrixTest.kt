@@ -12,15 +12,15 @@ class DesktopWarpConnectionCleanupRetryMatrixTest {
     @Test
     fun `egress cleanup retains a failed lease and retry closes it exactly once`() {
         val session = FlakySession(failuresBeforeClose = 1)
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             egressStartupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = session,
                     interfaceName = "ozeroWarp1",
                     upstreamHosts = listOf("198.51.100.1"),
                 )
-            }
-        }
+            },
+        )
 
         try {
             assertEquals(
@@ -76,11 +76,11 @@ class DesktopWarpConnectionCleanupRetryMatrixTest {
 
     @Test
     fun `recoverable failure reset is ignored for active and permanently closed connections`() {
-        val active = DesktopWarpConnection().apply {
+        val active = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(FlakySession(failuresBeforeClose = 0))
-            }
-        }
+            },
+        )
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,

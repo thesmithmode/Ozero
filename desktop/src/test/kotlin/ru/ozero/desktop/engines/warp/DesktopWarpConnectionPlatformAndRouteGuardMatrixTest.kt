@@ -49,9 +49,9 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
         }
 
         val session = RecordingSession()
-        val activeWithoutRoute = DesktopWarpConnection().apply {
-            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) }
-        }
+        val activeWithoutRoute = DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        )
         try {
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
@@ -71,15 +71,15 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     fun `Linux egress WSS requires a live helper-owned Linux session`() {
         val originalOsName = System.getProperty("os.name")
         val session = RecordingSession()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             egressStartupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = session,
                     interfaceName = "ozeroWarp1",
                     upstreamHosts = listOf("198.51.100.12"),
                 )
-            }
-        }
+            },
+        )
 
         try {
             System.setProperty("os.name", "Linux")
@@ -104,15 +104,15 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     fun `Windows egress WSS config is stable while lease lives and recreates a closed local server`() {
         val originalOsName = System.getProperty("os.name")
         val session = RecordingSession()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             egressStartupOutcomeProvider = { _, _ ->
                 DesktopWarpConnection.StartupOutcome.Started(
                     session = session,
                     interfaceName = "ozeroWarp1",
                     upstreamHosts = listOf("198.51.100.12"),
                 )
-            }
-        }
+            },
+        )
 
         try {
             System.setProperty("os.name", "Windows 11")
