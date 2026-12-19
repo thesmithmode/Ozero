@@ -188,8 +188,10 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                     }
                                 }
                             } finally {
-                                desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)
-                                desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                // A reconnect may already have a new lookup for the same engine.
+                                if (desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)) {
+                                    desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                }
                             }
                         }
                         desktopIpMetadataLookupEngineId.set(engineId)

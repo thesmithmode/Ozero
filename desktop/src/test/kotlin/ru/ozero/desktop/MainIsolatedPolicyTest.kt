@@ -16,11 +16,13 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
 import okhttp3.OkHttpClient
 import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.params.ParameterizedTest
@@ -42,7 +44,7 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["retrieved", "unavailable", "cancelled"])
+    @ValueSource(strings = ["retrieved", "unavailable", "cancelled", "superseded"])
     fun metadataAvailabilityDoesNotChangeVerifiedPolicyOwnership(expected: String) {
         saveLocalFptnToken()
         val traffic = DesktopTrafficStatsStore()
@@ -55,7 +57,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
         val cancelled = CompletableFuture<Boolean>()
         val client = OkHttpClient.Builder().addInterceptor { chain ->
             calls.incrementAndGet()
-            if (expected == "cancelled") {
+            if (expected == "cancelled" || expected == "superseded") {
                 check(release.await(15, TimeUnit.SECONDS))
                 cancelled.complete(chain.call().isCanceled())
             }
@@ -85,17 +87,32 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                     check(field.get(provider) === client)
                 }
                 click("Подключить FPTN")
+                val replacement = Job()
                 try {
                     awaitState { calls.get() > 0 }
-                    if (expected != "cancelled") {
+                    if (expected == "superseded") {
+                        // The previous lookup is still returning when the same engine claims a new generation.
+                        val state = runOnIdle { data.rememberedAppState() }
+                        val old = runOnIdle {
+                            state.desktopIpMetadataRequestGeneration.incrementAndGet()
+                            checkNotNull(state.desktopIpMetadataLookupJob.getAndSet(replacement))
+                        }
+                        release.countDown()
+                        awaitState { old.isCompleted }
+                        assertSame(replacement, state.desktopIpMetadataLookupJob.get())
+                        assertEquals("FPTN", state.desktopIpMetadataLookupEngineId.get())
+                        assertNull(state.desktopConnectionIpMetadata)
+                    } else if (expected != "cancelled") {
                         awaitState { fixture.logStore.readRecent().any { "Connection IP metadata $expected" in it } }
                     }
                     assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
                     assertEquals("fptn", runtime.snapshot().engineId)
                     awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.RUNNING }
                     click("Отключить FPTN")
+                    if (expected == "superseded") assertTrue(replacement.isCancelled)
                 } finally {
                     release.countDown()
+                    replacement.cancel()
                 }
                 if (expected == "cancelled") {
                     assertTrue(cancelled.get(5, TimeUnit.SECONDS))
