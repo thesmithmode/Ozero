@@ -158,12 +158,7 @@ internal fun DesktopRoutingScreen(
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
     LaunchedEffect(editorOpenRequest) {
-        if (editing != null) {
-            // The editor is inserted during composition and needs a layout pass first.
-            withFrameNanos { }
-            withFrameNanos { }
-            editorNameField.bringIntoView()
-        }
+        if (editing != null) editorNameField.revealAfterLayout()
     }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
@@ -274,6 +269,13 @@ internal fun DesktopRoutingScreen(
             color = OzeroDesktopPalette.Text2,
         )
     }
+}
+
+private suspend fun BringIntoViewRequester.revealAfterLayout() {
+    // The editor is inserted during composition and needs a layout pass first.
+    withFrameNanos { }
+    withFrameNanos { }
+    bringIntoView()
 }
 
 @OptIn(ExperimentalLayoutApi::class)
