@@ -128,6 +128,69 @@ class DesktopRuleSetStoreTest {
     }
 
     @Test
+    fun `remote URL change hides old cache until the new URL downloads successfully`() {
+        var fail = false
+        var content = "SRS-old"
+        val store = store({ _, _ ->
+            if (fail) throw IOException("offline")
+            content.toByteArray()
+        })
+        val oldRemote = remote
+        val newRemote = remote.copy(url = "https://example.com/new.srs")
+        fun configFor(item: RemoteRuleSet) = RoutingConfig(
+            groups = listOf(
+                RoutingGroup("g", "G", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(item))),
+            ),
+        )
+
+        store.update(configFor(oldRemote))
+        val oldPath = store.remotePath(oldRemote)
+        assertEquals(store.cacheDirectory.resolve("remote-mine.srs").toString(), oldPath)
+        assertEquals(
+            RuleSetStatus.Source.CACHE,
+            store.status(configFor(oldRemote)).single { it.fileName == "remote-mine.srs" }.source,
+        )
+
+        fail = true
+        val failed = store.update(configFor(newRemote))
+        assertTrue(failed.failed.containsKey("remote-mine.srs"))
+        assertNull(store.remotePath(newRemote))
+        assertEquals(
+            RuleSetStatus.Source.MISSING,
+            store.status(configFor(newRemote)).single { it.fileName == "remote-mine.srs" }.source,
+        )
+        assertEquals(oldPath, store.remotePath(oldRemote))
+
+        fail = false
+        content = "SRS-new"
+        store.update(configFor(newRemote))
+        assertNull(store.remotePath(oldRemote))
+        assertEquals(oldPath, store.remotePath(newRemote))
+        val updatedStatus = store.status(configFor(newRemote)).single { it.fileName == "remote-mine.srs" }
+        assertEquals(RuleSetStatus.Source.CACHE, updatedStatus.source)
+        assertEquals("https://example.com/new.srs", updatedStatus.title)
+        assertEquals("SRS-new", Files.readString(Path.of(checkNotNull(oldPath))))
+    }
+
+    @Test
+    fun `malformed state timestamps are ignored`() {
+        val store = store({ _, _ -> "SRSdata".toByteArray() })
+        store.update(config)
+        val stateFile = store.cacheDirectory.resolve("state.json")
+        val state = org.json.JSONObject(Files.readString(stateFile))
+        state.put("lastUpdate", "not-a-timestamp")
+        state.getJSONObject("files").getJSONObject("remote-mine.srs").put("updatedAt", "also-invalid")
+        Files.writeString(stateFile, state.toString())
+
+        assertNull(store.lastUpdate())
+        assertTrue(store.isUpdateDue())
+        val remoteStatus = store.status(config).single { it.fileName == "remote-mine.srs" }
+        assertEquals(RuleSetStatus.Source.CACHE, remoteStatus.source)
+        assertNull(remoteStatus.updatedAt)
+    }
+
+    @Test
     fun `unchanged downloads do not rewrite files and corrupt files are ignored`() {
         val store = store({ _, _ -> "SRSsame".toByteArray() })
         store.update(config)
