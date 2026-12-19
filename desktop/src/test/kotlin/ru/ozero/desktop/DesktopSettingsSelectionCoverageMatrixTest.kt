@@ -19,24 +19,18 @@ import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsSelectionCoverageMatrixTest {
     @Test
-    fun `app mode options update selection and expert-only auto mode visibility`() = runComposeUiTest {
-        val selectedModes = mutableStateListOf<DesktopAppMode>()
-        var selectedMode by mutableStateOf(DesktopAppMode.SIMPLE)
-
+    fun `settings expose auto mode without interface mode selection`() = runComposeUiTest {
+        val destinations = mutableStateListOf<SettingsDestination>()
         setContent {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = rememberScrollState(),
-                    appearance = appearance(appMode = selectedMode) {
-                        selectedModes += it
-                        selectedMode = it
-                    },
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = null,
                     onManualEngineSelect = {},
                     autoStartEnabled = false,
@@ -47,17 +41,16 @@ class DesktopSettingsSelectionCoverageMatrixTest {
                     preferencesError = null,
                     onOpenServers = {},
                     onOpenSplitTunnel = {},
-                    onNavigate = {},
+                    onNavigate = { destinations += it },
                 )
             }
         }
 
-        onNodeWithText("Auto-режим").assertDoesNotExist()
-        onNodeWithText(DesktopAppMode.EXPERT.title).performScrollTo().performClick()
-        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
-        onNodeWithText(DesktopAppMode.SIMPLE.title).performScrollTo().performClick()
-        onNodeWithText("Auto-режим").assertDoesNotExist()
-        assertEquals(listOf(DesktopAppMode.EXPERT, DesktopAppMode.SIMPLE), selectedModes)
+        onNodeWithText("Режим интерфейса").assertDoesNotExist()
+        onNodeWithText("Простой").assertDoesNotExist()
+        onNodeWithText("Экспертный").assertDoesNotExist()
+        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed().performClick()
+        assertEquals(listOf(SettingsDestination.AutoMode), destinations)
     }
 
     @Test
@@ -70,7 +63,7 @@ class DesktopSettingsSelectionCoverageMatrixTest {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = settingsScrollState,
-                    appearance = appearance(),
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = selectedEngine,
                     onManualEngineSelect = { engine ->
                         selections += engine
@@ -113,14 +106,6 @@ class DesktopSettingsSelectionCoverageMatrixTest {
         assertEquals(listOf(null) + rows, selections)
         assertEquals(rows.last(), selectedEngine)
     }
-
-    private fun appearance(
-        appMode: DesktopAppMode = DesktopAppMode.EXPERT,
-        onModeSelected: (DesktopAppMode) -> Unit = {},
-    ) = DesktopSettingsAppearance(
-        appMode = appMode,
-        onAppModeSelected = onModeSelected,
-    )
 
     private fun networkSettings() = DesktopNetworkSettings(
         ipv6 = DesktopIpv6Settings(enabled = false, available = true, onToggle = {}),

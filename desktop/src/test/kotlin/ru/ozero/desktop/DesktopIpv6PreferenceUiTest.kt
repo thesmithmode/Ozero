@@ -15,7 +15,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopAppMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopIpv6PreferenceUiTest {
@@ -31,8 +30,6 @@ class DesktopIpv6PreferenceUiTest {
             SettingsPage(
                 scrollState = rememberScrollState(),
                 appearance = DesktopSettingsAppearance(
-                    appMode = DesktopAppMode.EXPERT,
-                    onAppModeSelected = {},
                 ),
                 manualEngineId = "OPERA",
                 onManualEngineSelect = {},
