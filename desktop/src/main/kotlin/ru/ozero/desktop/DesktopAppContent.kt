@@ -94,10 +94,11 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
 
 private fun DesktopAppState.disconnectHomeOther() {
     cancelDesktopIpMetadataLookup()
-    if (proxyConnectionSnapshot.engineId in setOf("urnetwork", "warp")) {
-        policyRuntime.disconnect()
-    } else if (proxyConnectionSnapshot.engineId == "fptn") {
+    val owner = policyRuntime.snapshot().engineId ?: proxyConnectionSnapshot.engineId
+    if (owner == "fptn") {
         disconnectFptn()
+    } else if (owner != null) {
+        policyRuntime.disconnectIfOwnedBy(owner)
     } else if (urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED) {
         coroutineScope.launch {
             runCatching {
@@ -696,11 +697,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
             },
             onDisconnect = {
                 cancelDesktopIpMetadataLookup()
-                if (proxyConnectionSnapshot.engineId == "warp") {
-                    policyRuntime.disconnect()
-                } else {
-                    warpConnection.disconnect()
-                }
+                if (policyRuntime.disconnectIfOwnedBy("warp") == null) warpConnection.disconnect()
             },
             onCreateCopy = createWarpProfileCopy,
             onSelect = saveWarpProfileSelection,

@@ -90,8 +90,9 @@ internal val DesktopAppState.updateFptnSniDraft: (String) -> Unit get() = { draf
 
 internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
-    if (proxyConnectionSnapshot.engineId == "fptn") {
-        policyRuntime.disconnect().whenComplete { _, _ ->
+    val disconnect = policyRuntime.disconnectIfOwnedBy("fptn")
+    if (disconnect != null) {
+        disconnect.whenComplete { _, _ ->
             SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
         }
     } else {
@@ -102,8 +103,9 @@ internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
 
 internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
-    if (proxyConnectionSnapshot.engineId == "byedpi-singbox") {
-        policyRuntime.disconnect().whenComplete { _, _ ->
+    val disconnect = policyRuntime.disconnectIfOwnedBy("byedpi-singbox")
+    if (disconnect != null) {
+        disconnect.whenComplete { _, _ ->
             SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
         }
     } else if (!byeDpiOperationPending) {

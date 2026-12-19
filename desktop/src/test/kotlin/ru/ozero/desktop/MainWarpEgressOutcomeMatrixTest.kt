@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
@@ -23,6 +24,7 @@ import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
@@ -192,5 +194,76 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         }
         assertEquals(1, events.count { it == "warp:close" })
         assertEquals(1, events.count { it == "routes:close" })
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `disconnect immediately after verification removes policy routes before the WARP bridge`(fromHome: Boolean) {
+        val slot = localWarpSlot("Offline")
+        DesktopWarpProfileStore().save(listOf(slot))
+        DesktopAppTestFixture(home, policy, warpConnection = connection, policyRuntime = runtime).use { fixture ->
+            fixture.navigationState.openHomeDestination(SettingsDestination.Warp)
+            // Render before the next connection monitor tick publishes the policy owner.
+            val state = fixture.contentState().apply {
+                warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+                userPreferences = userPreferences.copy(splitTunnelMode = DesktopSplitTunnelMode.BYPASS_LAN)
+                policyProbe = DesktopPolicyProbe {
+                    LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+                }
+            }
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    state.coroutineScope = rememberCoroutineScope()
+                    state.DesktopAppContent()
+                }
+                settle()
+                click("Подключить")
+                awaitState { state.warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED }
+                awaitState { fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it } }
+                assertEquals("warp", runtime.currentPolicySession?.engineId)
+                assertNull(state.proxyConnectionSnapshot.engineId)
+                if (fromHome) {
+                    click(onNodeWithContentDescription("Назад"))
+                    click(onNodeWithContentDescription("Отключить VPN"))
+                } else {
+                    click("Отключить")
+                }
+                assertNull(runtime.currentPolicySession)
+                awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
+                assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            }
+        }
+        assertEquals(1, events.count { it == "warp:close" })
+        assertTrue(events.indexOf("routes:close") in 0 until events.indexOf("warp:close"))
+    }
+
+    @Test
+    fun `a positive probe cannot finalize a WARP bridge lost during verification`() {
+        val probe = DesktopPolicyProbe {
+            connection.closeEgressSession()
+            LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.7", null, null, null))
+        }
+        withWarp(probe = probe) { fixture ->
+            click("Подключить")
+            awaitMessage("Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.")
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertNull(runtime.currentPolicySession)
+            assertTrue(fixture.logStore.readRecent().any { "Active VPN session verification failed" in it })
+            assertFalse(fixture.logStore.readRecent().any { "Доступ в интернет проверен." in it })
+        }
+        assertEquals(1, events.count { it == "warp:close" })
+        assertEquals(1, events.count { it == "routes:close" })
+    }
+
+    @Test
+    fun `closed WARP connection rejects the attempt without creating a classifier`() {
+        assertTrue(connection.stopAndClose())
+        withWarp {
+            click("Подключить")
+            awaitMessage("Другое переключение уже выполняется.")
+            assertNull(runtime.currentPolicySession)
+            assertTrue(events.isEmpty())
+        }
     }
 }
