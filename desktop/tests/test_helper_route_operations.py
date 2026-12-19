@@ -35,7 +35,7 @@ class HelperRouteOperationTest(unittest.TestCase):
                 mock.patch.object(helper, "run_ip") as run_ip:
             helper.add_route_operation({"kind": "dns", "servers": ["9.9.9.9"]}, PLAN)
             helper.add_route_operation({"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}, PLAN)
-        apply_dns.assert_called_once_with("ozero123456789", ["9.9.9.9"])
+        apply_dns.assert_called_once_with("ozero123456789", ["9.9.9.9"], None)
         run_ip.assert_not_called()
 
         with self.assertRaisesRegex(helper.HelperError, "Bridge route table lease is invalid"):
@@ -59,7 +59,7 @@ class HelperRouteOperationTest(unittest.TestCase):
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, PLAN)
-        revert.assert_called_once_with("ozero123456789")
+        revert.assert_called_once_with("ozero123456789", None)
 
         with mock.patch.object(helper.os.path, "exists", return_value=False), \
                 mock.patch.object(helper, "revert_warp_dns") as revert:
