@@ -72,7 +72,7 @@ class HelperRouteConflictTest(unittest.TestCase):
         self.assertEqual("tailscale0", raised.exception.interface_name)
         self.assertEqual("tailscaled", raised.exception.owner_name)
         self.assertIsNone(raised.exception.handover_manager)
-        self.assertIn("Turn it off in its app or NetworkManager, then retry", raised.exception.safe_message)
+        self.assertIn("Turn it off in its VPN app or NetworkManager, then retry", raised.exception.safe_message)
         self.assertIn("Ozero left routes unchanged", raised.exception.safe_message)
         self.assertEqual(
             ("ROUTE_CONFLICT", {"interface": "tailscale0", "owner": "tailscaled"}),
