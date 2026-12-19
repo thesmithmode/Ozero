@@ -8,6 +8,12 @@ import kotlin.test.assertEquals
 class MasterDnsDeployErrorTextTest {
 
     @Test
+    fun `non-error state cannot expose deployment configuration in the fallback message`() {
+        val result = masterDnsDeployErrorText(MasterDnsDeployState.Done("config"))
+        assertEquals(MasterDnsDeployErrorText(R.string.masterdns_deploy_error_unexpected), result)
+    }
+
+    @Test
     fun `structured port busy maps owner address protocol to formatted message`() {
         val text = masterDnsDeployErrorText(
             MasterDnsDeployState.PortBusy(

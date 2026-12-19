@@ -88,6 +88,9 @@ class AutoModeLanguageAndServersScreenMatrixTest {
         composeRule.onAllNodesWithTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING).assertCountEquals(0)
         composeRule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + EngineId.URNETWORK.name)
             .assertIsNotEnabled()
+        composeRule.runOnIdle { uiState.value = SettingsUiState.Loading }
+        composeRule.onNodeWithTag(SettingsTestTags.AUTO_MODE_SCREEN).assertIsDisplayed()
+        composeRule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_UP_PREFIX + EngineId.WARP.name).assertDoesNotExist()
     }
 
     @Test

@@ -1,9 +1,17 @@
 package ru.ozero.app.ui.settings.engines.singbox
 
+import androidx.compose.ui.graphics.Color
+import kotlin.test.assertEquals
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
 class SingboxLatencyColorTest {
+    @Test
+    fun `latency outside the scale clamps to the endpoint colors`() {
+        assertEquals(Color(0xFF00A651), singboxLatencyColor(Int.MIN_VALUE))
+        assertEquals(Color(0xFF050505), singboxLatencyColor(Int.MAX_VALUE))
+    }
+
     @Test
     fun `latency color moves from green to black as latency grows`() {
         val fast = singboxLatencyColor(50)
