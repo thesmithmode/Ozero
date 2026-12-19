@@ -1,12 +1,10 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import com.sun.jna.Function
 import com.sun.jna.Memory
 import com.sun.jna.Pointer
 import com.sun.jna.WString
 import java.util.concurrent.CancellationException
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceProcessInspector
-import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal class WindowsWarpHandshake(
     private val open: (String) -> Pipe? = { WindowsWarpUapiPipe.open(it) },
@@ -124,31 +122,36 @@ internal class WindowsWarpHandshake(
     }
 }
 
-private class WindowsWarpUapiPipe(private val handle: Pointer, private val tunnel: String) : WindowsWarpHandshake.Pipe {
+internal class WindowsWarpUapiPipe private constructor(
+    private val handle: Pointer,
+    private val tunnel: String,
+    private val calls: WindowsNetworkServiceNativeCalls,
+    private val ownsPipe: (String, Int) -> Boolean,
+) : WindowsWarpHandshake.Pipe {
     override fun request(): Boolean = Memory(4).use { value ->
-        if (kernel("GetNamedPipeServerProcessId").invokeInt(arrayOf(handle, value)) == 0) return false
-        if (!WindowsAmneziaWarpServiceProcessInspector.ownsPipe(tunnel, value.getInt(0))) return false
+        if (calls.kernelInt("GetNamedPipeServerProcessId", arrayOf(handle, value)) == 0) return false
+        if (!ownsPipe(tunnel, value.getInt(0))) return false
         value.setInt(0, PIPE_NOWAIT)
-        if (kernel("SetNamedPipeHandleState").invokeInt(arrayOf(handle, value, null, null)) == 0) return false
+        if (calls.kernelInt("SetNamedPipeHandleState", arrayOf(handle, value, null, null)) == 0) return false
         Memory(REQUEST.size.toLong()).use { request ->
             request.write(0, REQUEST, 0, REQUEST.size)
-            kernel("WriteFile").invokeInt(arrayOf(handle, request, REQUEST.size, value, null)) != 0 &&
+            calls.kernelInt("WriteFile", arrayOf(handle, request, REQUEST.size, value, null)) != 0 &&
                 value.getInt(0) == REQUEST.size
         }
     }
 
     override fun read(buffer: Memory, offset: Int, remaining: Int): Int = Memory(4).use { count ->
-        if (kernel("PeekNamedPipe").invokeInt(arrayOf(handle, null, 0, null, count, null)) == 0) return -1
+        if (calls.kernelInt("PeekNamedPipe", arrayOf(handle, null, 0, null, count, null)) == 0) return -1
         val available = count.getInt(0)
         if (available == 0) return 0
         if (available !in 1..remaining) return -1
         val target = buffer.share(offset.toLong())
-        if (kernel("ReadFile").invokeInt(arrayOf(handle, target, available, count, null)) == 0) return -1
+        if (calls.kernelInt("ReadFile", arrayOf(handle, target, available, count, null)) == 0) return -1
         count.getInt(0)
     }
 
     override fun close() {
-        kernel("CloseHandle").invokeInt(arrayOf(handle))
+        calls.kernelInt("CloseHandle", arrayOf(handle))
     }
 
     companion object {
@@ -157,14 +160,19 @@ private class WindowsWarpUapiPipe(private val handle: Pointer, private val tunne
         private const val SECURITY_SQOS_PRESENT = 0x00100000
         private const val GENERIC_READ_WRITE = -1073741824
         private val REQUEST = "get=1\n\n".toByteArray(Charsets.US_ASCII)
-        private fun kernel(name: String) = WindowsSystemLibraries.kernel32.getFunction(name, Function.ALT_CONVENTION)
 
-        fun open(tunnel: String): WindowsWarpHandshake.Pipe? {
+        fun open(
+            tunnel: String,
+            calls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
+            ownsPipe: (String, Int) -> Boolean = WindowsAmneziaWarpServiceProcessInspector::ownsPipe,
+        ): WindowsWarpHandshake.Pipe? {
             val name = WString("""\\.\pipe\ProtectedPrefix\Administrators\AmneziaWG\$tunnel""")
-            val handle = kernel("CreateFileW").invokePointer(
+            val handle = calls.kernelPointer(
+                "CreateFileW",
                 arrayOf(name, GENERIC_READ_WRITE, 0, null, OPEN_EXISTING, SECURITY_SQOS_PRESENT, null),
             ) ?: return null
-            return if (Pointer.nativeValue(handle) == -1L) null else WindowsWarpUapiPipe(handle, tunnel)
+            if (Pointer.nativeValue(handle) == -1L) return null
+            return WindowsWarpUapiPipe(handle, tunnel, calls, ownsPipe)
         }
     }
 }

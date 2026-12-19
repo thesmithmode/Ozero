@@ -214,7 +214,7 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
         }
         DesktopWarpConnection(
             egressStartupOutcomeProvider = { _, _ ->
-                DesktopWarpConnection.StartupOutcome.Started(lease, interfaceName = "ozeroWarp1")
+                DesktopWarpConnection.StartupOutcome.Started(lease, "ozeroWarp1", listOf("198.51.100.12"))
             },
         ).use { connection ->
             connection.disconnect()
