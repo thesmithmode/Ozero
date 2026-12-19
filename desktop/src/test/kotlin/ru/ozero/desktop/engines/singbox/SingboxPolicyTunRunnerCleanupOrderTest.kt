@@ -130,7 +130,7 @@ internal class SingboxPolicyTunRunnerCleanupOrderTest : SingboxPolicyTunRunnerTe
             )
 
             assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(config, listOf(target)))
-            assertEquals(listOf("ozero-sbox"), probes)
+            assertEquals(listOf("ozero-sbox", "ozero-sbox"), probes)
             assertEquals(3210L, process.receivedTimeout)
             if (deferred) {
                 assertTrue(events.indexOf("target.start") < events.indexOf("process.readiness"))
