@@ -75,6 +75,7 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     @Test
     fun `returns failures and disconnects for response status and IO errors`() = runTest {
         val cases = listOf(
+            Case("interim status", FakeConnection(URL(BASE), status = 100), "HTTP 100"),
             Case("bad request", FakeConnection(URL(BASE), status = 400), "HTTP 400"),
             Case("server error", FakeConnection(URL(BASE), status = 503), "HTTP 503"),
             Case("response code throws", FakeConnection(URL(BASE), responseCodeFailure = IOException("code")), "code"),
@@ -131,6 +132,11 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
     fun `redirect failures cover missing invalid and excessive targets`() = runTest {
         val cases = listOf(
             Case("missing location", FakeConnection(URL(BASE), status = 301), "did not include a target"),
+            Case(
+                "missing redirect host",
+                FakeConnection(URL(BASE), status = 302, location = "https:/next"),
+                "insecure or invalid",
+            ),
             Case(
                 "insecure target",
                 FakeConnection(URL(BASE), status = 302, location = "http://evil.example/x"),

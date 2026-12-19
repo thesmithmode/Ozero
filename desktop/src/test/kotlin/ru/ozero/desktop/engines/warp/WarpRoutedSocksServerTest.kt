@@ -26,6 +26,91 @@ import ru.ozero.desktop.engines.tgwss.WarpSocksSocketFactory
 
 class WarpRoutedSocksServerTest {
     @Test
+    fun `UDP rejects malformed domains before resolution and keeps serving the pinned client`() {
+        val resolutions = java.util.concurrent.ConcurrentLinkedQueue<String>()
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { host ->
+                resolutions.add(host)
+                arrayOf(LOOPBACK)
+            },
+            destinationAllowed = { it == LOOPBACK },
+        ).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { control ->
+                control.soTimeout = 3_000
+                val input = DataInputStream(control.getInputStream())
+                val output = control.getOutputStream()
+                handshake(input, output, endpoint)
+                DatagramSocket(0, LOOPBACK).use { source ->
+                    val associate = connectRequest(source.localPort).apply {
+                        this[1] = 3
+                        fill(0, 4, 8)
+                    }
+                    output.write(associate)
+                    assertArrayEquals(byteArrayOf(5, 0, 0, 1, 127, 0, 0, 1), input.readNBytes(8))
+                    val relay = InetSocketAddress(LOOPBACK, input.readUnsignedShort())
+                    verifyUdpFrames(source, relay)
+                }
+            }
+        }
+        assertEquals(listOf("valid-host.example", "valid-host.example"), resolutions.toList())
+    }
+
+    private fun verifyUdpFrames(source: DatagramSocket, relay: InetSocketAddress) {
+        DatagramSocket(0, LOOPBACK).use { target ->
+            target.soTimeout = 3_000
+            fun domain(name: String) = connectDomainRequest(name, target.localPort).apply { fill(0, 0, 2) }
+            val valid = domain("valid-host.example")
+            val invalid = listOf(
+                valid.clone().apply { this[1] = 1 },
+                valid.clone().apply { this[4] = 0 },
+                valid.clone().apply { this[4] = 254.toByte() },
+                valid.clone().apply { this[4] = 253.toByte() },
+                domain("bad-host.example."),
+                domain("bad_host.example"),
+                byteArrayOf(0, 0, 0, 4) + ByteArray(15),
+            )
+            invalid.forEach { frame -> source.send(DatagramPacket(frame, frame.size, relay)) }
+            for (payload in listOf(17, 18)) {
+                val frame = valid + payload.toByte()
+                source.send(DatagramPacket(frame, frame.size, relay))
+                val request = DatagramPacket(ByteArray(64), 64)
+                target.receive(request)
+                assertEquals(relay, request.socketAddress)
+                assertArrayEquals(byteArrayOf(payload.toByte()), request.data.copyOf(request.length))
+            }
+        }
+    }
+
+    @Test
+    fun `CONNECT rechecks destination permission after resolution before opening a socket`() {
+        val checks = AtomicInteger()
+        val opens = AtomicInteger()
+        WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { arrayOf(LOOPBACK) },
+            destinationAllowed = { checks.incrementAndGet() == 1 },
+            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ ->
+                opens.incrementAndGet()
+                throw IOException("Unexpected upstream")
+            },
+        ).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 3_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                handshake(input, output, endpoint)
+                output.write(connectDomainRequest("route.example", 443))
+                assertArrayEquals(byteArrayOf(5, 4, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10))
+            }
+        }
+        assertEquals(2, checks.get())
+        assertEquals(0, opens.get())
+    }
+
+    @Test
     fun `UDP source address comparison canonicalizes IPv4 mapped peers`() {
         val ipv4 = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         val mappedBytes = ByteArray(16).apply {
@@ -37,6 +122,8 @@ class WarpRoutedSocksServerTest {
         val mapped = Inet6Address.getByAddress(null, mappedBytes, 0)
         val ipv6Loopback = Inet6Address.getByAddress(null, ByteArray(16).apply { this[15] = 1 }, 0)
 
+        val partial = Inet6Address.getByAddress(null, mappedBytes.clone().apply { this[11] = 0 }, 0)
+        assertFalse(sameWarpSocksAddress(ipv4, partial))
         assertTrue(sameWarpSocksAddress(ipv4, mapped))
         assertTrue(normalizeWarpSocksAddress(mapped).isLoopbackAddress)
         assertFalse(sameWarpSocksAddress(ipv4, ipv6Loopback))
@@ -51,6 +138,8 @@ class WarpRoutedSocksServerTest {
         val usernameBytes = username.toByteArray(Charsets.US_ASCII)
         val passwordBytes = password.toByteArray(Charsets.US_ASCII)
 
+        assertFalse(credentials.matches(byteArrayOf(), passwordBytes))
+        assertFalse(credentials.matches(usernameBytes, byteArrayOf()))
         assertTrue(credentials.matches(usernameBytes, passwordBytes))
         credentials.wipe()
         credentials.wipe()

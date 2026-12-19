@@ -44,6 +44,8 @@ class DesktopWarpAutoConfigResponseMatrixTest {
         val invalidResponses = listOf(
             "not a config",
             """{"content":{"configBase64":"%%%"}}""",
+            """{"content":{"configBase64":"A"}}""",
+            """{"data":"none","configs":{"first":"missing","second":"still missing"}}""",
             """{"success":false,"content":{"amQuick":${JSONObject.quote(validConfig)}}}""",
             "x".repeat(DesktopWarpAutoConfig.MAX_RESPONSE_BYTES + 1),
         )
@@ -74,6 +76,9 @@ class DesktopWarpAutoConfigResponseMatrixTest {
             "188.114.95.255",
             "188.114.100.0",
             "162.159.x.1",
+            "other.example",
+            "162.159.999.invalid",
+            "162.159.99999999999.invalid",
             "999.159.195.1",
             "2001:db8::1",
         )
@@ -90,8 +95,36 @@ class DesktopWarpAutoConfigResponseMatrixTest {
     }
 
     @Test
+    fun `IPv6 only registration requires a matching default route`() = runTest {
+        val ipv6 = validConfig.replace("172.16.0.2, ", "").replace("0.0.0.0/0, ", "")
+        val profile = auto(ipv6).register().getOrThrow().profile.config
+        assertEquals("", profile.interfaceAddressV4)
+        assertEquals(listOf("::/0"), profile.allowedIps)
+
+        val mismatched = auto(ipv6.replace("::/0", "0.0.0.0/0")).register()
+        assertEquals(
+            "WARP mirror must include full-tunnel IPv4 or IPv6 routes",
+            mismatched.exceptionOrNull()?.message,
+        )
+    }
+
+    @Test
+    fun `mirror fallback ignores undecodable content and rejects negative keepalive`() = runTest {
+        val envelope = JSONObject()
+            .put("content", JSONObject().put("configBase64", "A"))
+            .put("data", "unavailable")
+            .put("config", validConfig)
+        assertEquals(validConfig, auto(envelope.toString()).register().getOrThrow().rawIni)
+        val invalid = auto(validConfig.replace("Keepalive = 25", "Keepalive = -1")).register()
+        assertEquals("WARP mirror returned invalid tunnel parameters", invalid.exceptionOrNull()?.message)
+    }
+
+    @Test
     fun `registration initialization validates each configured resource bound`() {
         assertThrows(IllegalArgumentException::class.java) { auto(validConfig, mirrors = List(129) { MIRROR }) }
+        assertThrows(IllegalArgumentException::class.java) {
+            auto(validConfig, mirrors = listOf("https:/api/warp"))
+        }
         assertThrows(IllegalArgumentException::class.java) { auto(validConfig, concurrency = 0) }
         assertThrows(IllegalArgumentException::class.java) { auto(validConfig, concurrency = 17) }
         assertThrows(IllegalArgumentException::class.java) { auto(validConfig, totalBudgetMs = 0) }
