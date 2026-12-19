@@ -31,7 +31,8 @@ def policy_request(dual):
 
 def journal(plan, operations):
     return dict(version=helper.STATE_VERSION, mode="routes", phase="active", uuid=LEASE,
-                uid=1000, tunnelUuid=PARENT, plan=plan, applied=operations, handoffConnections=[])
+                uid=1000, tunnelUuid=PARENT, plan=plan, applied=operations, handoffConnections=[],
+                dnsBackend="resolved")
 
 
 class PolicyFakeIpTest(unittest.TestCase):
