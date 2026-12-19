@@ -157,6 +157,55 @@ object RoutingConfigSingboxCompiler {
             "Routing groups expand beyond the Linux policy router rule limit"
         }
 
+        val dns = buildDnsRules(
+            compiledGroups,
+            ruleSetKinds,
+            config,
+            probeHosts,
+            fakeipServerTag,
+            directDnsServerTag,
+            directAllowed,
+        )
+
+        val ruleSets = JSONArray(
+            ruleSetDefinitions.map { (tag, path) ->
+                JSONObject().put("type", "local").put("tag", tag).put("format", "binary").put("path", path)
+            },
+        )
+        return CompiledRouting(
+            routeRules = routeRules,
+            ruleSets = ruleSets,
+            dnsRules = dns.rules,
+            usesDirectDns = dns.usesDirectDns,
+            finalTag = finalTarget.tag,
+            finalIsBridge = finalTarget.isBridge,
+            skippedGroups = skipped,
+            missingRuleSets = missing.toList(),
+        )
+    }
+
+    const val DIRECT_UNAVAILABLE =
+        "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
+
+    private val DOMAIN_FIELDS = setOf("domain", "domain_suffix", "domain_keyword", "domain_regex")
+
+    private data class CompiledGroup(
+        val group: RoutingGroup,
+        val predicates: List<Pair<String, Any>>,
+        val target: DesktopRoutingEngineOutbound,
+    )
+
+    private data class DnsRulesResult(val rules: JSONArray, val usesDirectDns: Boolean)
+
+    private fun buildDnsRules(
+        compiledGroups: List<CompiledGroup>,
+        ruleSetKinds: Map<String, RuleSetKind>,
+        config: RoutingConfig,
+        probeHosts: List<String>,
+        fakeipServerTag: String,
+        directDnsServerTag: String,
+        directAllowed: Boolean,
+    ): DnsRulesResult {
         val dnsRules = JSONArray()
         var usesDirectDns = false
         if (probeHosts.isNotEmpty()) {
@@ -205,33 +254,8 @@ object RoutingConfigSingboxCompiler {
             while (dnsRules.length() > 1) dnsRules.remove(0)
         }
 
-        val ruleSets = JSONArray(
-            ruleSetDefinitions.map { (tag, path) ->
-                JSONObject().put("type", "local").put("tag", tag).put("format", "binary").put("path", path)
-            },
-        )
-        return CompiledRouting(
-            routeRules = routeRules,
-            ruleSets = ruleSets,
-            dnsRules = dnsRules,
-            usesDirectDns = usesDirectDns,
-            finalTag = finalTarget.tag,
-            finalIsBridge = finalTarget.isBridge,
-            skippedGroups = skipped,
-            missingRuleSets = missing.toList(),
-        )
+        return DnsRulesResult(dnsRules, usesDirectDns)
     }
-
-    const val DIRECT_UNAVAILABLE =
-        "Direct routing is unavailable on Windows while the full-tunnel kill switch is active. Remove Direct rules or use a tunnel action."
-
-    private val DOMAIN_FIELDS = setOf("domain", "domain_suffix", "domain_keyword", "domain_regex")
-
-    private data class CompiledGroup(
-        val group: RoutingGroup,
-        val predicates: List<Pair<String, Any>>,
-        val target: DesktopRoutingEngineOutbound,
-    )
 
     private fun route(match: JSONObject, target: DesktopRoutingEngineOutbound): JSONObject {
         match.put("action", "route").put("outbound", target.tag)

@@ -395,11 +395,11 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
                     result is DesktopAutoConnectCoordinator.Result.Exhausted -> {
                         val message = "Не удалось подключиться: ${result.lastFailure}"
                         val alternative = DesktopEngineOption.URNETWORK.name
-                        if (manualEngineId == null &&
+                        val shouldOfferUrnetwork = manualEngineId == null &&
                             alternative in priority &&
                             desktopEngineSupported(alternative) &&
                             !userPreferences.urNetworkTermsAccepted
-                        ) {
+                        if (shouldOfferUrnetwork) {
                             "$message Для попытки через URnetwork откройте Настройки → URnetwork " +
                                 "и ознакомьтесь с условиями."
                         } else {
