@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 from unittest import mock
+from desktop.tests.test_helper_policy_fakeip_ipv6 import policy_request
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -67,6 +68,14 @@ class HelperStateValidationTest(unittest.TestCase):
             handoffConnections=[{"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"}],
         )
         active_result = self.helper.validate_warp_state(active, self.lease_id)
+        legacy_active = dict(active)
+        del legacy_active["dnsBackend"]
+        legacy_round_trip = self.helper.validate_warp_state(
+            self.helper.validate_warp_state(legacy_active, self.lease_id), self.lease_id
+        )
+        self.assertNotIn("dnsBackend", legacy_round_trip)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_warp_state(dict(legacy_active, dnsBackend=None), self.lease_id)
         self.assertEqual("resolved", self.helper.validate_warp_state(
             dict(active, dnsBackend="resolved"), self.lease_id
         )["dnsBackend"])
@@ -221,7 +230,7 @@ class HelperStateValidationTest(unittest.TestCase):
                 self.helper.validate_tgwss_underlay_state(invalid, self.lease_id)
 
     def test_route_lease_state_accepts_legacy_shape_and_rejects_invalid_journal_progress(self):
-        plan = self.helper.validate_routes_request(self.warp_plan())
+        plan = self.helper.validate_routes_request(policy_request(False))
         tunnel_uuid = "87654321-4321-4321-4321-cba987654321"
         expected = self.helper.planned_route_operations(plan)
         state = {
@@ -241,6 +250,14 @@ class HelperStateValidationTest(unittest.TestCase):
         active = dict(state, phase="active", dnsBackend="nftables", applied=expected,
                       handoffConnections=[{"uuid": tunnel_uuid, "type": "vpn", "device": "tun0"}])
         self.assertEqual("tun0", self.helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
+        legacy_active = dict(active)
+        del legacy_active["dnsBackend"]
+        legacy_round_trip = self.helper.validate_route_state(
+            self.helper.validate_route_state(legacy_active, self.lease_id), self.lease_id
+        )
+        self.assertNotIn("dnsBackend", legacy_round_trip)
+        with self.assertRaises(self.helper.HelperError):
+            self.helper.validate_route_state(dict(legacy_active, dnsBackend=None), self.lease_id)
 
         legacy = dict(state, hevUuid=state["tunnelUuid"])
         del legacy["tunnelUuid"]
