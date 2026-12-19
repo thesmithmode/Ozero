@@ -32,6 +32,25 @@ class LogcatReaderTest {
     }
 
     @Test
+    fun successfulSystemClearAlsoDiscardsBufferedMessages() {
+        val process = mockk<java.lang.Process>()
+        every { process.waitFor() } returns 0
+        mockkConstructor(ProcessBuilder::class)
+        every { anyConstructed<ProcessBuilder>().start() } returns process
+        val buffer = LogBuffer()
+        buffer.append(entry("before-clear"))
+        val reader = LogcatReader(buffer)
+
+        try {
+            reader.clearAll()
+            io.mockk.verify(exactly = 1) { process.waitFor() }
+            assertTrue(buffer.entries.value.isEmpty())
+        } finally {
+            reader.shutdown()
+        }
+    }
+
+    @Test
     fun `clearAll clears buffer even when logcat reset command fails`() {
         val buffer = LogBuffer()
         buffer.append(entry("before-clear"))

@@ -11,6 +11,18 @@ class CrashLogStoreTest {
     @TempDir lateinit var tmp: File
 
     @Test
+    fun inaccessibleCrashDirectoryDoesNotOverwriteAnExistingFileOrRethrow() {
+        val blocked = File(tmp, CrashLogStore.DIR_NAME)
+        blocked.writeText("preserved")
+        val store = CrashLogStore(tmp)
+
+        store.write(Thread.currentThread(), IllegalStateException("failure"))
+
+        assertEquals("preserved", blocked.readText())
+        assertTrue(store.list().isEmpty())
+    }
+
+    @Test
     fun `write creates file with stack trace`() {
         val store = CrashLogStore(tmp)
         val ex = IllegalStateException("boom")
