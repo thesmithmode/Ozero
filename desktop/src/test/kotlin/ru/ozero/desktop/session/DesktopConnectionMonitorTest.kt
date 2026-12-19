@@ -14,6 +14,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import java.nio.file.Path
@@ -187,7 +188,9 @@ class DesktopConnectionMonitorTest {
 
         val tick = monitor.tick()
         assertEquals(exited, tick.snapshots.warp)
-        assertEquals(listOf("FAILED"), tick.transition.events.map { it.message })
+        assertEquals(listOf(exited.errorMessage), tick.transition.events.map { it.message })
+        assertEquals(listOf("WARP"), tick.transition.events.map { it.component })
+        assertEquals(listOf(DesktopLogStore.Level.ERROR), tick.transition.events.map { it.level })
         val nextTick = monitor.tick()
         assertEquals(exited, nextTick.snapshots.warp)
         assertTrue(nextTick.transition.events.isEmpty())
