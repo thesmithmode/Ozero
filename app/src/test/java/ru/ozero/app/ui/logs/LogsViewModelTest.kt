@@ -265,6 +265,21 @@ class LogsViewModelTest {
     }
 
     @Test
+    fun exportReportsFailureWithoutReplacingAnExistingDirectory() = runTest(dispatcher) {
+        initUnifiedLogger()
+        UnifiedLogger.writeRawSync(logLine("ERROR", "App", "error line"))
+        val blocked = File(assertNotNull(UnifiedLogger.file()).parentFile, "ozero_error.log")
+        assertTrue(blocked.mkdir())
+        var result: File? = blocked
+
+        vm.createFilteredFile(LogLevel.ERROR) { result = it }
+        runCurrent()
+
+        assertNull(result)
+        assertTrue(blocked.isDirectory)
+    }
+
+    @Test
     fun `createFilteredFile returns null when no entries match`() = runTest(dispatcher) {
         initUnifiedLogger()
         UnifiedLogger.writeRawSync(logLine("INFO", "App", "info only"))

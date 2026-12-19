@@ -47,6 +47,20 @@ class VpnIntentLauncherMatrixTest {
     }
 
     @Test
+    @Config(sdk = [28])
+    fun proxyStartBeforeAndroidThirteenSkipsNotificationPermission() {
+        val fixture = fixture(TunnelState.Idle, TrafficMode.PROXY)
+
+        fixture.launcher.onConnectClick()
+
+        verify(exactly = 0) { fixture.notificationLauncher.launch(any()) }
+        verify(exactly = 0) { VpnService.prepare(fixture.activity) }
+        verify(exactly = 1) { fixture.viewModel.onVpnPermissionGranted() }
+        verifyServiceStart(fixture, true)
+        assertEquals(1, fixture.startedCount.get())
+    }
+
+    @Test
     fun `idle and failed state permission matrix routes notification TUN and proxy paths`() {
         listOf(TunnelState.Idle, TunnelState.Failed(EngineId.WARP, "failed"))
             .forEach { state ->

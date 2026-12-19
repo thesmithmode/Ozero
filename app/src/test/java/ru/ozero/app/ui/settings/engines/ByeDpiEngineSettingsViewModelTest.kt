@@ -95,6 +95,18 @@ class ByeDpiEngineSettingsViewModelTest {
     }
 
     @Test
+    fun clearingCustomArgumentsRestoresAcceptedDefaults() = runTest(dispatcher) {
+        repo.emit(SettingsModel.DEFAULT.copy(byedpiWinningArgs = "-K"))
+        advanceUntilIdle()
+        vm.onArgsChange("   ")
+        vm.onSave()
+        advanceUntilIdle()
+
+        assertEquals(listOf<String?>(null), repo.byedpiUpdates)
+        assertEquals(listOf(true), repo.defaultAcceptedUpdates)
+    }
+
+    @Test
     fun `onSave does not persist args over token limit`() = runTest(dispatcher) {
         advanceUntilIdle()
         vm.onArgsChange((1..ByeDpiArgs.MAX_TOKENS + 1).joinToString(" ") { "-x" })
