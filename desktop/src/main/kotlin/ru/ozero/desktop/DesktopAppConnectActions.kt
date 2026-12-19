@@ -251,16 +251,27 @@ internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<D
     startDesktopEngineAttempt(it, false)
 }
 
+internal fun engineStartError(
+    result: DesktopEngineStartOutcome?,
+    failure: Throwable?,
+    fallback: String,
+    exceptionFallback: String = fallback,
+    rejected: String = fallback,
+): String? {
+    if (failure != null) return failure.message ?: exceptionFallback
+    return when (result) {
+        DesktopEngineStartOutcome.Started, DesktopEngineStartOutcome.Cancelled -> null
+        DesktopEngineStartOutcome.Rejected -> rejected
+        is DesktopEngineStartOutcome.Failed -> result.message
+        null -> fallback
+    }
+}
+
 internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
     gfVpnError = null
     startDesktopEngine(DesktopEngineOption.GFVPN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
-            gfVpnError = when {
-                failure != null -> failure.message ?: "Не удалось подключить gfVPN."
-                result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
-                result is DesktopEngineStartOutcome.Failed -> result.message
-                else -> "Не удалось подключить gfVPN."
-            }
+            gfVpnError = engineStartError(result, failure, "Не удалось подключить gfVPN.")
             proxyConnectionSnapshot = policyRuntime.snapshot()
         }
     }
@@ -270,12 +281,7 @@ internal val DesktopAppState.connectMasterDns: () -> Unit get() = {
     masterDnsError = null
     startDesktopEngine(DesktopEngineOption.MASTERDNS.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
-            masterDnsError = when {
-                failure != null -> failure.message ?: "Не удалось подключить MasterDNS."
-                result == DesktopEngineStartOutcome.Started || result == DesktopEngineStartOutcome.Cancelled -> null
-                result is DesktopEngineStartOutcome.Failed -> result.message
-                else -> "Не удалось подключить MasterDNS."
-            }
+            masterDnsError = engineStartError(result, failure, "Не удалось подключить MasterDNS.")
             proxyConnectionSnapshot = policyRuntime.snapshot()
         }
     }
@@ -293,14 +299,13 @@ internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
             } else {
                 byeDpiRuntime.state
             }
-            byeDpiFailure = when {
-                failure != null -> failure.message ?: "Не удалось безопасно запустить ByeDPI."
-                result is DesktopEngineStartOutcome.Started -> null
-                result == DesktopEngineStartOutcome.Cancelled -> null
-                result is DesktopEngineStartOutcome.Failed -> result.message
-                result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
-                else -> "Не удалось запустить ByeDPI."
-            }
+            byeDpiFailure = engineStartError(
+                result,
+                failure,
+                fallback = "Не удалось запустить ByeDPI.",
+                exceptionFallback = "Не удалось безопасно запустить ByeDPI.",
+                rejected = "Другое переключение уже выполняется.",
+            )
         }
     }
 }
@@ -309,14 +314,13 @@ internal val DesktopAppState.connectFptn: () -> Unit get() = {
     startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             fptnSnapshot = fptnConnection.snapshot()
-            fptnImportError = when {
-                failure != null -> failure.message ?: "Не удалось безопасно подключить FPTN."
-                result is DesktopEngineStartOutcome.Started -> null
-                result == DesktopEngineStartOutcome.Cancelled -> null
-                result is DesktopEngineStartOutcome.Failed -> result.message
-                result == DesktopEngineStartOutcome.Rejected -> "Другое переключение уже выполняется."
-                else -> "Не удалось подключить FPTN."
-            }
+            fptnImportError = engineStartError(
+                result,
+                failure,
+                fallback = "Не удалось подключить FPTN.",
+                exceptionFallback = "Не удалось безопасно подключить FPTN.",
+                rejected = "Другое переключение уже выполняется.",
+            )
         }
     }
 }
