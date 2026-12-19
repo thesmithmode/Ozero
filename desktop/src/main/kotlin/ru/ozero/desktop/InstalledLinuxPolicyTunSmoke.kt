@@ -33,14 +33,31 @@ internal object InstalledLinuxPolicyTunSmoke {
     private const val SERVICE_PORT = 18080
     private const val DOMAIN = "ozero.test"
 
+    internal interface LabFiles {
+        val markerOwner: String
+        val markerWritable: Boolean
+        val markedNamespace: String
+        val currentNamespace: String
+        val resolverLines: List<String>
+    }
+
+    internal object SystemLabFiles : LabFiles {
+        private val marker = Path.of("/run/ozero-policy-lab/client-netns")
+        override val markerOwner get() = Files.getOwner(marker).name
+        override val markerWritable get() = Files.isWritable(marker)
+        override val markedNamespace get() = Files.readString(marker)
+        override val currentNamespace get() = Files.readSymbolicLink(Path.of("/proc/self/ns/net")).toString()
+        override val resolverLines get() = Files.readAllLines(Path.of("/etc/resolv.conf"))
+    }
+
     fun requireIsolatedLab(dependencies: RunDependencies) {
         check(dependencies.osName.startsWith("Linux") && dependencies.helperAvailable)
-        val namespace = Path.of("/run/ozero-policy-lab/client-netns")
-        check(Files.getOwner(namespace).name == "root" && !Files.isWritable(namespace))
-        check(Files.readString(namespace).trim() == Files.readSymbolicLink(Path.of("/proc/self/ns/net")).toString()) {
+        val files = dependencies.labFiles
+        check(files.markerOwner == "root" && !files.markerWritable)
+        check(files.markedNamespace.trim() == files.currentNamespace) {
             "The policy smoke is outside its isolated client network namespace"
         }
-        check(Files.readAllLines(Path.of("/etc/resolv.conf")).first() == "nameserver 127.0.0.53")
+        check(files.resolverLines.first() == "nameserver 127.0.0.53")
         requireLabNetwork(dependencies)
     }
 
@@ -77,6 +94,34 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        BundledSingboxRuntime.extract().use { bundle ->
+            val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
+            DesktopPolicyRuntime(store).use { runtime ->
+                exercise(
+                    connect = { profile ->
+                        runtime.connectWithOutcome(
+                            bundle.createEngine(profile),
+                            profile.sourceJson,
+                            profile.upstreamHosts,
+                            bypassLan = false,
+                            ipv6Enabled = true,
+                            dnsServerAddress = DNS,
+                        ).get(100, TimeUnit.SECONDS)
+                    },
+                    state = { runtime.snapshot().state },
+                    verify = { verifySession(dependencies) },
+                    disconnect = { runtime.disconnect().get(60, TimeUnit.SECONDS) },
+                )
+            }
+        }
+    }
+
+    internal fun exercise(
+        connect: (SingboxDesktopProfile) -> DesktopProxyConnection.StartOutcome,
+        state: () -> DesktopVpnController.State,
+        verify: () -> Unit,
+        disconnect: () -> Boolean,
+    ) {
         val profile = SingboxDesktopProfile.parse(
             """
             {
@@ -86,32 +131,20 @@ internal object InstalledLinuxPolicyTunSmoke {
             }
             """.trimIndent(),
         )
-        BundledSingboxRuntime.extract().use { bundle ->
-            val store = DesktopRoutingPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
-            DesktopPolicyRuntime(store).use { runtime ->
-                val outcome = runtime.connectWithOutcome(
-                    bundle.createEngine(profile),
-                    profile.sourceJson,
-                    profile.upstreamHosts,
-                    bypassLan = false,
-                    ipv6Enabled = true,
-                    dnsServerAddress = DNS,
-                ).get(100, TimeUnit.SECONDS)
-                check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Policy TUN failed: $outcome" }
-                check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
-                verifySession(dependencies)
-                check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
-                    "A failed data path must not be reported as verified"
-                }
-                check(runtime.disconnect().get(60, TimeUnit.SECONDS)) { "Policy TUN cleanup failed" }
-                check(runtime.snapshot().state == DesktopVpnController.State.STOPPED)
-            }
+        val outcome = connect(profile)
+        check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Policy TUN failed: $outcome" }
+        check(state() == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        verify()
+        check(state() == DesktopVpnController.State.ACTIVE_UNVERIFIED) {
+            "A failed data path must not be reported as verified"
         }
+        check(disconnect()) { "Policy TUN cleanup failed" }
+        check(state() == DesktopVpnController.State.STOPPED)
     }
 
     internal fun verifySession(
         dependencies: RunDependencies,
-        query: () -> String = ::queryFakeIp,
+        query: () -> String = { queryFakeIp(InetSocketAddress(DNS, InstalledDnsProbe.PORT)) },
         resolve: (String) -> List<String> = { host -> InetAddress.getAllByName(host).map { it.hostAddress } },
         request: (String, Int) -> String = { address, port -> requestInstalledHttpMarker(address, port) },
         connect: (String, Int) -> Unit = { address, port ->
@@ -155,9 +188,9 @@ internal object InstalledLinuxPolicyTunSmoke {
         error("Policy traffic succeeded after upstream shutdown")
     }
 
-    private fun queryFakeIp(): String = DatagramSocket().use { socket ->
+    internal fun queryFakeIp(server: InetSocketAddress): String = DatagramSocket().use { socket ->
         socket.soTimeout = 8_000
-        socket.connect(InetSocketAddress(DNS, InstalledDnsProbe.PORT))
+        socket.connect(server)
         val query = InstalledDnsProbe.query.copyOfRange(2, InstalledDnsProbe.query.size)
         socket.send(DatagramPacket(query, query.size))
         val packet = DatagramPacket(ByteArray(512), 512)

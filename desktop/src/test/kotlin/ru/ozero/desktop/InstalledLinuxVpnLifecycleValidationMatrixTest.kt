@@ -12,6 +12,29 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class InstalledLinuxVpnLifecycleValidationMatrixTest {
     @Test
+    fun `installed broker accepts only the packaged helper session for either authorization path`() {
+        val helper = "/usr/libexec/ozero/ozero-net-helper"
+        val expected = listOf("/usr/bin/pkexec", helper, "session")
+        assertEquals(expected, InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, true, 1000))
+        assertEquals(
+            listOf("/usr/bin/sudo", "-n", "/usr/bin/env", "PKEXEC_UID=1000", helper, "session"),
+            InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, false, 1000),
+        )
+        val alternate = listOf("/usr/bin/pkexec", "other", "session")
+        for (command in listOf(expected.dropLast(1), expected + "extra", alternate)) {
+            for (authorized in listOf(true, false)) {
+                val failure = assertThrows(IllegalStateException::class.java) {
+                    InstalledLinuxVpnLifecycleSmoke.brokerCommand(command, authorized, 1000)
+                }
+                assertEquals(
+                    "Installed helper broker did not request the standard pkexec session command",
+                    failure.message,
+                )
+            }
+        }
+    }
+
+    @Test
     fun `a reconnect rejection retains the diagnostic and never reuses the first cycle probes`() {
         val failures = listOf(
             DesktopEngineStartOutcome.Cancelled,
@@ -328,6 +351,8 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             ),
             FailureCase("missing tunnel route", { badIpv4TunnelRoute = true }, expectedDisconnects = 1),
             FailureCase("missing IPv6 tunnel route", { badIpv6TunnelRoute = true }, expectedDisconnects = 1),
+            FailureCase("wrong IPv4 route device", { wrongDeviceFor = "203.0.113.7" }, expectedDisconnects = 1),
+            FailureCase("wrong IPv6 route device", { wrongDeviceFor = "2001:db8::7" }, expectedDisconnects = 1),
             FailureCase("IPv4 marker", { badIpv4Marker = true }, expectedDisconnects = 1),
             FailureCase("IPv6 marker", { badIpv6Marker = true }, expectedDisconnects = 1),
             FailureCase("DNS probe", { failureAt = "dns" }, expectedDisconnects = 1),
@@ -461,6 +486,7 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             !session.connected && session.connectCount == 0 -> result(preflightCode, "")
             !session.connected -> result(if (leftover) 0 else 2, "")
             badRoute -> result(2, "unrouted")
+            address == session.wrongDeviceFor -> result(0, "$address dev lo")
             else -> result(0, "$address dev ozero-test")
         }
 
@@ -506,6 +532,7 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         var helperExit = true
         var helperDiagnosticAvailable = true
         var activeState = DesktopVpnController.State.ACTIVE_UNVERIFIED
+        var wrongDeviceFor: String? = null
         var badIpv4TunnelRoute = false
         var badIpv6TunnelRoute = false
         var badIpv4Marker = false
