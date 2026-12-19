@@ -105,6 +105,29 @@ class RoutingGroupModelTest {
     }
 
     @Test
+    fun configAllowsIdenticalRemoteRuleSetAcrossGroupsAndRejectsConflictingDefinitions() {
+        fun group(id: String, remote: RemoteRuleSet) = RoutingGroup(
+            id = id,
+            name = id,
+            enabled = true,
+            action = RoutingGroupAction.Auto,
+            sources = RoutingGroupSources(remoteRuleSets = listOf(remote)),
+        )
+        val first = RemoteRuleSet("shared", "https://example.com/a.srs", RuleSetKind.DOMAIN)
+        val identical = RemoteRuleSet("shared", "https://example.com/a.srs", RuleSetKind.DOMAIN)
+        assertEquals(2, RoutingConfig(groups = listOf(group("one", first), group("two", identical))).groups.size)
+
+        val differentUrl = RemoteRuleSet("shared", "https://example.com/b.srs", RuleSetKind.DOMAIN)
+        val differentKind = RemoteRuleSet("shared", "https://example.com/a.srs", RuleSetKind.IP)
+        assertFailsWith<IllegalArgumentException> {
+            RoutingConfig(groups = listOf(group("one", first), group("two", differentUrl)))
+        }
+        assertFailsWith<IllegalArgumentException> {
+            RoutingConfig(groups = listOf(group("one", first), group("two", differentKind)))
+        }
+    }
+
+    @Test
     fun configRejectsDuplicateIdsAndTooManyGroups() {
         val g = RoutingGroup("g", "g", false, RoutingGroupAction.Auto)
         assertFailsWith<IllegalArgumentException> { RoutingConfig(groups = listOf(g, g)) }
