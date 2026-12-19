@@ -2,9 +2,13 @@ package ru.ozero.desktop.vpn.routing
 
 import java.io.IOException
 import java.net.InetAddress
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.SynchronousQueue
+import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicInteger
@@ -22,6 +26,47 @@ import org.junit.jupiter.api.Test
 class UpstreamResolutionDeadlineTest {
     private val address = "192.0.2.1"
     private val host = "entry.example"
+
+    @Test
+    fun `executor cancellation is fatal only for required hostnames`() {
+        val workers = ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, SynchronousQueue()) { task, _ ->
+            (task as Future<*>).cancel(false)
+        }.apply { shutdown() }
+        val resolver = UpstreamBypassResolver(
+            scopedLookup = { _, _ -> error("Cancelled tasks must not run") },
+            executor = workers,
+        )
+
+        val failure = assertThrows(RouteConfigurationException::class.java) { resolver.resolve(listOf(host)) }
+        assertTrue(failure.cause is CancellationException)
+        assertEquals(listOf("$address/32"), resolver.resolve(listOf(address), listOf(host)))
+    }
+
+    @Test
+    fun `failed cancellation callback cannot mask a timeout or discard a required route`() {
+        val gate = CountDownLatch(1)
+        val attempts = AtomicInteger()
+        val resolver = UpstreamBypassResolver(
+            lookup = {
+                gate.await()
+                emptyArray()
+            },
+            totalTimeoutMillis = 50,
+            cancelPending = {
+                attempts.incrementAndGet()
+                throw IOException("Cancellation failed")
+            },
+        )
+
+        try {
+            val failure = assertThrows(RouteConfigurationException::class.java) { resolver.resolve(listOf(host)) }
+            assertTrue(failure.cause is TimeoutException)
+            assertEquals(listOf("$address/32"), resolver.resolve(listOf(address), listOf(host)))
+            assertEquals(2, attempts.get())
+        } finally {
+            gate.countDown()
+        }
+    }
 
     @Test
     fun `unavailable worker capacity fails required lookups but keeps explicit routes for optional names`() {
