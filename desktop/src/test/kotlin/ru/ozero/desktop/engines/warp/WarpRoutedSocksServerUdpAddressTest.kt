@@ -168,6 +168,19 @@ class WarpRoutedSocksServerUdpAddressTest {
         }
     }
 
+    @Test
+    fun `control EOF releases the UDP relay while the server remains available`() {
+        WarpRoutedSocksServer(routeActive = { true }).use { server ->
+            val endpoint = server.start()
+            association(endpoint).use { session ->
+                session.control.shutdownOutput()
+                assertEquals(-1, session.control.getInputStream().read())
+                DatagramSocket(session.relayPort, LOOPBACK).use { assertTrue(it.isBound) }
+            }
+            association(endpoint).use { assertTrue(it.control.isConnected) }
+        }
+    }
+
     private fun association(endpoint: WarpRoutedSocksEndpoint): UdpAssociation {
         val control = Socket(endpoint.host, endpoint.port).apply { soTimeout = SOCKET_TIMEOUT_MS }
         try {

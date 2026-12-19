@@ -364,8 +364,10 @@ internal class WarpRoutedSocksServer(
         val controlClosed = AtomicBoolean(false)
         val watcher = startTrackedThread("ozero-warp-socks-udp-control") {
             try {
-                if (input.read() >= 0) controlClosed.set(true)
+                input.read()
             } catch (_: IOException) {
+                Unit
+            } finally {
                 controlClosed.set(true)
             }
         }
