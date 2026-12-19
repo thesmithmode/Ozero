@@ -1141,7 +1141,7 @@ Link 7 (vpn0)
             mock.patch.object(
                 helper,
                 "remove_route_operation",
-                side_effect=lambda operation, _plan: removed.append(operation),
+                side_effect=lambda operation, _plan, _backend=None: removed.append(operation),
             ),
         ):
             with self.assertRaisesRegex(helper.HelperError, "simulated tunnel rule setup failure"):

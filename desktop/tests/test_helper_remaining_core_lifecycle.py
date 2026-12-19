@@ -110,7 +110,7 @@ class HelperWarpRouteRollbackTest(unittest.TestCase):
         state = {"phase": "active", "applied": list(operations), "plan": {"interfaceName": "ozero0"}}
         removed = []
         with mock.patch.object(helper, "write_state") as write, \
-                mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, _plan: removed.append(operation)):
+                mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, _plan, _backend=None: removed.append(operation)):
             helper.rollback_warp_routes(state)
         self.assertEqual(list(reversed(operations)), removed)
         self.assertEqual([], state["applied"])
