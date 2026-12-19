@@ -5,6 +5,7 @@ import androidx.compose.foundation.LocalScrollbarStyle
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -16,12 +17,23 @@ import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.first
 
 internal const val DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG = "desktop-engine-chips-row"
 internal const val DESKTOP_ENGINE_SCROLLBAR_TEST_TAG = "desktop-engine-scrollbar"
@@ -38,28 +50,48 @@ fun DesktopEngineChipsRow(
 ) {
     val scroll = scrollState
     val engines = desktopManualEngineChipOrder(engineOrder)
+    var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    val chipCoordinates = remember { mutableStateMapOf<String?, LayoutCoordinates>() }
+    LaunchedEffect(selectedEngineId, engines, scroll) {
+        if (selectedEngineId != null && engines.none { it.name == selectedEngineId }) return@LaunchedEffect
+        val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedEngineId] }
+            .first { (visible, chip) -> visible?.isAttached == true && chip?.isAttached == true }
+        if (visible == null || chip == null) return@LaunchedEffect
+        val left = chip.positionInRoot().x - visible.positionInRoot().x
+        val right = left + chip.size.width
+        val delta = when {
+            left < 0f -> left
+            right > visible.size.width -> right - visible.size.width
+            else -> 0f
+        }
+        if (delta != 0f) scroll.scrollTo((scroll.value + delta.toInt()).coerceIn(0, scroll.maxValue))
+    }
     Column(modifier) {
-        Row(
-            modifier = Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
-                .horizontalChipScroll(scroll)
-                .padding(horizontal = 16.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        Box(
+            Modifier.fillMaxWidth().testTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+                .onGloballyPositioned { viewport = it },
         ) {
-            for (engine in listOf(null) + engines) {
-                val id = engine?.name
-                FilterChip(
-                    selected = selectedEngineId == id,
-                    onClick = { onSelect(id) },
-                    // Keep every engine discoverable and actionable. Home routes unsupported chips
-                    // to their desktop capability/settings explanation without selecting them.
-                    enabled = true,
-                    label = { Text(engine?.displayName ?: "Авто") },
-                    modifier = Modifier.testTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX${id ?: "AUTO"}"),
-                    colors = FilterChipDefaults.filterChipColors(
-                        selectedContainerColor = MaterialTheme.colorScheme.primary,
-                        selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
-                    ),
-                )
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalChipScroll(scroll).padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                for (engine in listOf(null) + engines) {
+                    val id = engine?.name
+                    FilterChip(
+                        selected = selectedEngineId == id,
+                        onClick = { onSelect(id) },
+                        // Keep every engine discoverable and actionable. Home routes unsupported chips
+                        // to their desktop capability/settings explanation without selecting them.
+                        enabled = true,
+                        label = { Text(engine?.displayName ?: "Авто") },
+                        modifier = Modifier.testTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX${id ?: "AUTO"}")
+                            .onGloballyPositioned { chipCoordinates[id] = it },
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.primary,
+                            selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                        ),
+                    )
+                }
             }
         }
         HorizontalScrollbar(

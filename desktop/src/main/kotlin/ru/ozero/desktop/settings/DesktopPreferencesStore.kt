@@ -138,11 +138,15 @@ class DesktopPreferencesStore(
         val properties = readSettingsProperties()
         val preferences = preferencesFrom(properties)
         if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
-        val legacyExists = hasLegacySetupMarker()
-        if (properties?.containsKey(KEY_APP_MODE) == true || (properties == null && legacyExists)) {
-            save(preferences, onboardingPending = properties?.getProperty(KEY_ONBOARDING_PENDING) == "true")
+        if (!hasLegacySetupMarker()) return preferences
+        if (properties == null) {
+            try {
+                save(preferences)
+            } catch (_: IOException) {
+                return preferences
+            }
         }
-        if (legacyExists) clearLegacySetupMarker()
+        clearLegacySetupMarker()
         return preferences
     }
 
@@ -404,6 +408,12 @@ class DesktopPreferencesStore(
         if (backupVersion !in SUPPORTED_BACKUP_SCHEMA_VERSIONS) {
             throw IOException("Desktop preferences backup version is unsupported")
         }
+        if (backupVersion == PREVIOUS_BACKUP_SCHEMA_VERSION && !properties.containsKey(KEY_APP_MODE)) {
+            throw IOException("Desktop preferences backup version is unsupported")
+        }
+        if (backupVersion == BACKUP_SCHEMA_VERSION && properties.containsKey(KEY_APP_MODE)) {
+            throw IOException("Desktop preferences backup contains unsupported fields")
+        }
         if (properties.containsKey(KEY_APP_MODE) && properties.getProperty(KEY_APP_MODE) !in setOf("SIMPLE", "EXPERT")) {
             throw IOException("Desktop preferences backup has an invalid app mode")
         }
@@ -480,8 +490,9 @@ class DesktopPreferencesStore(
         private const val KEY_DNS_PRESET_ID = "dnsPresetId"
         private const val KEY_BACKUP_SCHEMA_VERSION = "schemaVersion"
         private const val LEGACY_BACKUP_SCHEMA_VERSION = "1"
-        private const val BACKUP_SCHEMA_VERSION = "2"
-        private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(LEGACY_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
+        private const val PREVIOUS_BACKUP_SCHEMA_VERSION = "2"
+        private const val BACKUP_SCHEMA_VERSION = "3"
+        private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(LEGACY_BACKUP_SCHEMA_VERSION, PREVIOUS_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"

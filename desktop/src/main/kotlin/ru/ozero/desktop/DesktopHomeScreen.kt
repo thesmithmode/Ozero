@@ -92,6 +92,11 @@ internal fun HomePage(
     homeScrollState: ScrollState = rememberScrollState(),
     errorDetailsListState: LazyListState = rememberLazyListState(),
 ) {
+    val errorVisibility = remember { HomeErrorVisibility() }
+    val onConnectAttempt = {
+        errorVisibility.clear()
+        actions.onConnect()
+    }
     val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
@@ -105,7 +110,6 @@ internal fun HomePage(
     val otherSessionLabel = model.session.otherSession.label
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
-    val onConnect = actions.onConnect
     val showSwitchEngine = model.controls.showSwitchEngine
     HomeAutoConnect(model.autoConnectAtLaunch, model.controls.selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
@@ -141,8 +145,9 @@ internal fun HomePage(
                     model.session.access,
                 )
             }
-            HomePowerControl(model, actions, compact, idle)
+            HomePowerControl(model, actions, compact, idle, onConnectAttempt)
             HomeConnectionControls(
+                errorVisibility = errorVisibility,
                 profileError = profileError ?: idleUnavailableReason,
                 connectionError = connectionSnapshot.errorMessage,
                 warpSnapshot = warpSnapshot,
@@ -153,7 +158,7 @@ internal fun HomePage(
                 errorDetailsListState = errorDetailsListState,
                 onManualEngineSelect = onManualEngineSelect,
                 onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
-                onSwitchEngine = onConnect.takeIf { showSwitchEngine },
+                onSwitchEngine = onConnectAttempt.takeIf { showSwitchEngine },
                 reserveErrorSpace = !compact && idle && !otherSessionActive,
             ) {
                 HomeStatusCards(model.session, compact)
@@ -224,6 +229,7 @@ private fun HomePowerControl(
     actions: DesktopHomePageActions,
     compact: Boolean,
     idle: Boolean,
+    onConnect: () -> Unit,
 ) {
     val connectionSnapshot = model.session.connection.snapshot
     val otherSessionActive = model.session.otherSession.active
@@ -233,7 +239,6 @@ private fun HomePowerControl(
     val onCancelConnect = actions.onCancelConnect
     val onDisconnect = actions.onDisconnect
     val onDisconnectOther = actions.onDisconnectOther
-    val onConnect = actions.onConnect
     val operationPending = connectionSnapshot.operationPending
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
     val selectedEngineCanStart = model.controls.selectedEngineAvailable || model.controls.selectedEngineSupported
@@ -699,8 +704,19 @@ private fun DesktopPowerDisc(
     }
 }
 
+private class HomeErrorVisibility {
+    var suppressedEngineErrors by mutableStateOf<Pair<String?, Set<String>>?>(null)
+    var dismissedErrors by mutableStateOf<Set<String>>(emptySet())
+
+    fun clear() {
+        suppressedEngineErrors = null
+        dismissedErrors = emptySet()
+    }
+}
+
 @Composable
 private fun HomeConnectionControls(
+    errorVisibility: HomeErrorVisibility,
     profileError: String?,
     connectionError: String?,
     warpSnapshot: DesktopWarpConnection.Snapshot,
@@ -715,17 +731,17 @@ private fun HomeConnectionControls(
     reserveErrorSpace: Boolean,
     statusCards: @Composable () -> Unit,
 ) {
-    var suppressedEngineErrors by remember { mutableStateOf<Pair<String?, Set<String>>?>(null) }
     val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
-    var dismissedErrors by remember { mutableStateOf<Set<String>>(emptySet()) }
+    val suppressedEngineErrors = errorVisibility.suppressedEngineErrors
+    val dismissedErrors = errorVisibility.dismissedErrors
     LaunchedEffect(currentErrors, suppressedEngineErrors, dismissedErrors) {
         val suppressed = suppressedEngineErrors?.second.orEmpty()
         if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
-            suppressedEngineErrors = null
+            errorVisibility.suppressedEngineErrors = null
         }
         val activeDismissedErrors = dismissedErrors.intersect(currentErrors)
         if (activeDismissedErrors != dismissedErrors) {
-            dismissedErrors = activeDismissedErrors
+            errorVisibility.dismissedErrors = activeDismissedErrors
         }
     }
     val suppressedForSelection = suppressedEngineErrors
@@ -742,7 +758,7 @@ private fun HomeConnectionControls(
             reserveErrorSpace = reserveErrorSpace,
             visibleErrors = visibleErrors,
             onShowDetails = { errorDetails = visibleErrors },
-            onDismiss = { dismissedErrors = dismissedErrors + it },
+            onDismiss = { errorVisibility.dismissedErrors = dismissedErrors + it },
         )
         statusCards()
         DesktopEngineChipsRow(
@@ -754,8 +770,11 @@ private fun HomeConnectionControls(
                     return@DesktopEngineChipsRow
                 }
                 if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
-                if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
-                    suppressedEngineErrors = engineId to currentErrors
+                if (engineId != manualEngineId) {
+                    errorVisibility.dismissedErrors = emptySet()
+                    if (currentErrors.isNotEmpty()) {
+                        errorVisibility.suppressedEngineErrors = engineId to currentErrors
+                    }
                 }
                 if (engineId != null && engineId in engineIdsNeedingConfiguration) {
                     onOpenManualEngineSettings(engineId)
