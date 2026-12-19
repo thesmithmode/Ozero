@@ -253,7 +253,8 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `run — onProbing вызывается ДО watchdog failure при no engine reachable — UI не застревает в Idle`() {
-        val runBody = source.substringAfter("suspend fun run()").substringBefore("private suspend fun resolveEnginePicks(")
+        val runBody = source.substringAfter("suspend fun run()")
+            .substringBefore("private suspend fun resolveEnginePicks(")
         val noPicksIdx = runBody.indexOf("if (picks.isEmpty()) {")
         val handleIdx = runBody.indexOf("handleNoEnginePicks(manualEngine, effectiveSettings)")
         assertTrue(noPicksIdx >= 0 && handleIdx > noPicksIdx, "run обязан делегировать пустые picks в обработчик")

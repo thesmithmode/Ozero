@@ -25,7 +25,7 @@ import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
-import ru.ozero.desktop.settings.DesktopWarpProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException

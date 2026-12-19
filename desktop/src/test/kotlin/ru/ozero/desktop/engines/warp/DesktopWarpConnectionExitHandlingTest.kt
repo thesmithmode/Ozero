@@ -99,15 +99,15 @@ class DesktopWarpConnectionExitHandlingTest {
         val firstSession = RecordingSession()
         val retrySession = RecordingSession()
         val attempts = AtomicInteger()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 if (attempts.incrementAndGet() == 1) {
                     DesktopWarpConnection.StartupOutcome.Started(session = firstSession, onExit = exit)
                 } else {
                     DesktopWarpConnection.StartupOutcome.Started(session = retrySession)
                 }
-            }
-        }
+            },
+        )
         val processFailure = IllegalStateException("synthetic WARP process failure")
 
         try {
@@ -154,15 +154,15 @@ class DesktopWarpConnectionExitHandlingTest {
         val firstSession = RecordingSession()
         val secondSession = RecordingSession()
         val attempts = AtomicInteger()
-        val connection = DesktopWarpConnection().apply {
+        val connection = DesktopWarpConnection(
             startupOutcomeProvider = { _, _ ->
                 if (attempts.incrementAndGet() == 1) {
                     DesktopWarpConnection.StartupOutcome.Started(session = firstSession, onExit = firstExit)
                 } else {
                     DesktopWarpConnection.StartupOutcome.Started(session = secondSession, onExit = secondExit)
                 }
-            }
-        }
+            },
+        )
 
         try {
             assertEquals(

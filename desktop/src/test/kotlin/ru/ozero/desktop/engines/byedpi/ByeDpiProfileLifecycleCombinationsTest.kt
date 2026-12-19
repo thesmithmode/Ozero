@@ -23,6 +23,7 @@ class ByeDpiProfileLifecycleCombinationsTest {
         readiness: String,
         failures: Int,
     ) {
+        val error = if (readiness == "interrupt") InterruptedException() else IOException()
         val process = FakeProcess(failures)
         var launches = 0
         lateinit var engineUnderTest: ByeDpiDesktopEngine
@@ -30,22 +31,22 @@ class ByeDpiProfileLifecycleCombinationsTest {
             readinessProbe = { port ->
                 assertEquals(ByeDpiDesktopEngine.State.Starting(port), engineUnderTest.state())
                 when (readiness) {
-                    "interrupt", "probe" -> throw if (readiness == "interrupt") InterruptedException() else IOException()
+                    "interrupt", "probe" -> throw error
                     "exit" -> process.exitSignal.complete(8)
                 }
                 true
             },
             processLauncher = ByeDpiProcessLauncher { _, port, arguments ->
-            launches++
-            assertEquals(24001, port)
-            val filter = "-H:A-b2.example 0-9.example"
-            val expected = when (mode) {
-                "WHITELIST" -> listOf(filter)
-                "BLACKLIST" -> listOf(filter, "-An")
-                else -> emptyList()
-            }
-            assertEquals(listOf("-Kt,h", "-o1", "-e97", "-An") + expected, arguments)
-            process
+                launches++
+                assertEquals(24001, port)
+                val filter = "-H:A-b2.example 0-9.example"
+                val expected = when (mode) {
+                    "WHITELIST" -> listOf(filter)
+                    "BLACKLIST" -> listOf(filter, "-An")
+                    else -> emptyList()
+                }
+                assertEquals(listOf("-Kt,h", "-o1", "-e97", "-An") + expected, arguments)
+                process
             },
         )
         engineUnderTest = engine
