@@ -1,14 +1,16 @@
 #!/usr/bin/env python3
-"""Reuse an exact FPTN runtime from a successful push of desktop.yml to PC."""
+"""Reuse an exact FPTN runtime from a successful native job of a trusted desktop.yml PC push."""
 
 import json
 import os
+from datetime import datetime
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import tarfile
+import zipfile
 
 ROOT = Path("desktop/src/main/resources/native")
 INTEGRITY = Path("desktop/scripts/native/cache-integrity.py")
@@ -33,9 +35,53 @@ def eligible_run(run, repository):
         and run.get("event") == "push"
         and run.get("head_branch") == "PC"
         and run.get("status") == "completed"
-        and run.get("conclusion") == "success"
+        and run.get("conclusion") in ("success", "failure", "cancelled")
         and (run.get("path") == WORKFLOW or run.get("path", "").startswith(WORKFLOW + "@"))
     )
+
+
+def eligible_artifact(artifact, run, jobs, key):
+    workflow_run = artifact.get("workflow_run") or {}
+    if (artifact.get("name") != "fptn-" + key or artifact.get("expired")
+            or artifact.get("size_in_bytes", 0) <= 0
+            or not str(artifact.get("id", "")).isdigit()
+            or workflow_run.get("id") != run.get("id")
+            or not run.get("head_sha")
+            or workflow_run.get("head_sha") != run.get("head_sha")):
+        return False
+    platform = next((name for prefix, name in (
+        ("ozero-native-Linux-", "Linux native — fptn"),
+        ("ozero-native-Windows-", "Windows native — fptn"),
+    ) if key.startswith(prefix)), None)
+    if not platform or not run.get("run_attempt"):
+        return False
+    try:
+        created = datetime.fromisoformat(artifact["created_at"].replace("Z", "+00:00"))
+        for job in jobs:
+            if (job.get("name") != platform or job.get("conclusion") != "success"
+                    or job.get("status") != "completed"
+                    or job.get("run_id") != run.get("id")
+                    or job.get("run_attempt") != run.get("run_attempt")
+                    or job.get("head_sha") != run.get("head_sha")):
+                continue
+            start = datetime.fromisoformat(job["started_at"].replace("Z", "+00:00"))
+            end = datetime.fromisoformat(job["completed_at"].replace("Z", "+00:00"))
+            if start <= created <= end:
+                return True
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return False
+    return False
+
+
+def download_artifact(repository, artifact_id, destination):
+    archive_path = destination / "artifact.zip"
+    with archive_path.open("wb") as output:
+        subprocess.run(["gh", "api", f"repos/{repository}/actions/artifacts/{artifact_id}/zip"],
+                       stdout=output, check=True, timeout=120)
+    with zipfile.ZipFile(archive_path) as archive:
+        if sorted(archive.namelist()) != ["key", "manifest", "native.tar"]:
+            raise ValueError("Invalid artifact contents.")
+        archive.extractall(destination)
 
 
 def prepare(stage, manifest, key):
@@ -78,11 +124,16 @@ def restore(stage, manifest, key):
         run = api(f"repos/{repository}/actions/runs/{run_id}")
         if not eligible_run(run, repository):
             continue
+        attempt = run.get("run_attempt")
+        if not isinstance(attempt, int) or attempt < 1:
+            continue
+        jobs = api(f"repos/{repository}/actions/runs/{run_id}/attempts/{attempt}/jobs?per_page=100")
+        if not eligible_artifact(artifact, run, jobs.get("jobs", []), key):
+            continue
         stage.parent.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=stage.parent) as temp:
             downloaded = Path(temp)
-            subprocess.run(["gh", "run", "download", run_id, "--repo", repository,
-                            "--name", artifact_name, "--dir", temp], check=True, timeout=120)
+            download_artifact(repository, artifact["id"], downloaded)
             if (downloaded / "key").read_text(encoding="utf-8") != key:
                 continue
             unpack(downloaded / "native.tar", downloaded)
@@ -97,7 +148,7 @@ def restore(stage, manifest, key):
             with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
                 output.write("restored=true\n")
             return
-    print("No matching successful PC runtime artifact found.")
+    print("No matching successful PC native job artifact found.")
 
 
 def main():
@@ -112,7 +163,7 @@ def main():
         try:
             restore(stage, manifest, key)
         except (OSError, ValueError, KeyError, tarfile.TarError,
-                subprocess.SubprocessError) as error:
+                subprocess.SubprocessError, zipfile.BadZipFile) as error:
             print(f"FPTN artifact restore failed; rebuilding: {type(error).__name__}")
     else:
         raise ValueError("Expected prepare or restore.")

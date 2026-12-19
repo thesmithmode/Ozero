@@ -150,7 +150,8 @@ class LinuxHelperSessionBrokerLaunchBoundaryTest {
                 !Files.isSymbolicLink(executable) &&
                 (Files.getAttribute(executable, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Number).toInt() == 0 &&
                 PosixFilePermission.GROUP_WRITE !in permissions &&
-                PosixFilePermission.OTHERS_WRITE !in permissions && Files.isExecutable(executable)
+                PosixFilePermission.OTHERS_WRITE !in permissions &&
+                Files.isExecutable(executable)
             if (!trusted) {
                 val failure = assertThrows(LinuxHelperBrokerException::class.java) {
                     client.start(uuid(), JSONObject().put("mode", "hev"))
