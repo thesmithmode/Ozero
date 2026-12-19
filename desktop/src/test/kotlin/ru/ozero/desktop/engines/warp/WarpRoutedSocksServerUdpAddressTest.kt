@@ -18,11 +18,14 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 
 class WarpRoutedSocksServerUdpAddressTest {
-    @Test
+    @ParameterizedTest
+    @ValueSource(strings = ["PROXY.example", "X", "A-b.test"])
     @Suppress("NestedBlockDepth")
-    fun `UDP domain request resolves through injected backend and preserves original reply endpoint`() {
+    fun `UDP domain request resolves through injected backend and preserves original reply endpoint`(domain: String) {
         DatagramSocket(0, LOOPBACK).use { upstream ->
             upstream.soTimeout = SOCKET_TIMEOUT_MS
             val resolverHost = AtomicReference<String?>()
@@ -53,15 +56,15 @@ class WarpRoutedSocksServerUdpAddressTest {
                 association(endpoint).use { session ->
                     DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { client ->
                         client.soTimeout = SOCKET_TIMEOUT_MS
-                        val host = "PROXY.example".toByteArray(Charsets.US_ASCII)
-                        val payload = byteArrayOf(44, 45)
+                        val host = domain.toByteArray(Charsets.US_ASCII)
+                        val payload = byteArrayOf(44)
                         val request = udpDomainFrame(host, upstream.localPort, payload)
                         client.send(DatagramPacket(request, request.size, LOOPBACK, session.relayPort))
 
                         val response = DatagramPacket(ByteArray(128), 128)
                         client.receive(response)
 
-                        assertEquals("proxy.example", resolverHost.get())
+                        assertEquals(domain.lowercase(), resolverHost.get())
                         assertArrayEquals(
                             udpDomainFrame(host, upstream.localPort, payload),
                             response.data.copyOf(response.length),
@@ -102,6 +105,13 @@ class WarpRoutedSocksServerUdpAddressTest {
                     DatagramSocket(InetSocketAddress(LOOPBACK, 0)).use { client ->
                         val invalidFrames = listOf(
                             byteArrayOf(0, 0),
+                            byteArrayOf(0, 0, 0, 1, 1, 2, 3, 4, 5),
+                            byteArrayOf(0, 0, 0, 4, 1, 2, 3, 4, 5),
+                            udpDomainFrame(byteArrayOf(-1), 53, byteArrayOf(1)),
+                            udpDomainFrame("-start".toByteArray(), 53, byteArrayOf(1)),
+                            udpDomainFrame("end-".toByteArray(), 53, byteArrayOf(1)),
+                            udpDomainFrame("a..b".toByteArray(), 53, byteArrayOf(1)),
+                            udpDomainFrame("a".repeat(64).toByteArray(), 53, byteArrayOf(1)),
                             byteArrayOf(0, 0, 0, 3, 0, 0, 53),
                             byteArrayOf(0, 0, 0, 3, 5, 'x'.code.toByte()),
                             udpDomainFrame("bad!host".toByteArray(), 53, byteArrayOf(1)),
