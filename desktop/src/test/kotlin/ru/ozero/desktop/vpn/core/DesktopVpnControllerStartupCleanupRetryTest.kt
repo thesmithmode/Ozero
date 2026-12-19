@@ -86,6 +86,32 @@ class DesktopVpnControllerStartupCleanupRetryTest {
         assertEquals(null, fixture.controller.failure)
     }
 
+    @Test
+    fun `a failed cleanup retry retains only the lease until it is released`() {
+        val events = mutableListOf<String>()
+        val retryFailure = IllegalStateException("still busy")
+        var attempts = 0
+        val routeFailure = RouteConfigurationException(
+            "route failure",
+            pendingCleanup = AutoCloseable {
+                attempts++
+                if (attempts <= 2) throw retryFailure
+            },
+        )
+        val fixture = fixture(events) { throw routeFailure }
+        with(fixture) {
+            assertThrows(RouteConfigurationException::class.java) {
+                controller.connect(engine, "{}", tunnelConfig, routePlan, provider)
+            }
+            assertEquals(DesktopVpnController.State.FAILED, controller.stop())
+            assertSame(retryFailure, controller.failure?.suppressed?.single())
+            assertEquals(DesktopVpnController.State.STOPPED, controller.stop())
+            assertEquals(null, controller.failure)
+            assertEquals(3, attempts)
+            assertEquals(listOf("engine-start", "hev-start", "hev-close", "proxy-close"), events)
+        }
+    }
+
     private fun fixture(
         events: MutableList<String>,
         activateRoutes: () -> AutoCloseable,

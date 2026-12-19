@@ -42,6 +42,24 @@ class LinuxRouteCleanupTest {
     }
 
     @Test
+    fun `rollback rethrowing the startup error still allows cleanup retry`() {
+        val shared = IllegalStateException("helper unavailable")
+        var attempts = 0
+
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            activateLinuxRouteLease(
+                start = { throw shared },
+                stop = { if (++attempts == 1) throw shared },
+            )
+        }
+
+        assertSame(shared, failure.cause)
+        assertEquals(0, shared.suppressed.size)
+        requireNotNull(failure.pendingCleanup).close()
+        assertEquals(2, attempts)
+    }
+
+    @Test
     fun `successful rollback preserves the original failure`() {
         val startFailure = RouteConfigurationException("start failed")
         var attempts = 0
@@ -108,6 +126,12 @@ class LinuxRouteCleanupTest {
         assertEquals(true, closed)
         assertThrows(IllegalArgumentException::class.java) {
             LinuxHelperLease("x".repeat(1_000)) {}
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LinuxHelperLease("x".repeat(36)) {}
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            LinuxHelperLease("AAAAAAAA-0000-0000-0000-000000000001") {}
         }
     }
 }

@@ -129,6 +129,47 @@ class DesktopLocalProxyRuntimeTest {
         assertTrue(engineCleanupAttempted.get())
     }
 
+    @Test
+    fun `retry closes only incomplete resources and avoids suppressing the same failure`() {
+        for (failSession in listOf(false, true)) {
+            var sessions = 0
+            var engines = 0
+            val shared = IllegalStateException("busy")
+            val engine = FixtureProxyEngine(
+                session = ProxyEngineSession("127.0.0.1", 1080) {
+                    if (++sessions == 1 && failSession) throw shared
+                },
+                onClose = { if (++engines == 1) throw shared },
+            )
+            val active = DesktopLocalProxyRuntime.start(engine, "{}")
+            assertSame(shared, assertThrows(IllegalStateException::class.java) { active.close() })
+            assertTrue(shared.suppressed.isEmpty())
+            assertEquals(failSession, active.isAlive())
+            active.close()
+            active.close()
+            assertFalse(active.isAlive())
+            assertEquals(if (failSession) 2 else 1, sessions)
+            assertEquals(2, engines)
+        }
+    }
+
+    @Test
+    fun `session owned engine requires no additional cleanup and reports process exit`() {
+        val exit = java.util.concurrent.CompletableFuture<Int>()
+        var closes = 0
+        val engine = object : DesktopLoopbackOnlyProxyEngine {
+            override val id = "fixture"
+            override fun start(configJson: String) = ProxyEngineSession(configJson, 1, exit) { closes++ }
+        }
+        DesktopLocalProxyRuntime.start(engine, "127.0.0.1").use {
+            assertTrue(it.isAlive())
+            exit.complete(1)
+            assertFalse(it.isAlive())
+        }
+        assertThrows(IllegalArgumentException::class.java) { DesktopLocalProxyRuntime.start(engine, "::1") }
+        assertEquals(2, closes)
+    }
+
     private class FixtureProxyEngine(
         private val session: ProxyEngineSession,
         private val onClose: () -> Unit,
