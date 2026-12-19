@@ -1,7 +1,8 @@
 package ru.ozero.desktop
 
-import com.sun.jna.Function
 import com.sun.jna.Memory
+import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
+import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal enum class WindowsElevationStatus {
@@ -18,20 +19,26 @@ internal object WindowsElevationGate {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             return WindowsElevationStatus.UNELEVATED
         }
-        return runCatching(::queryElevation).getOrDefault(WindowsElevationStatus.UNKNOWN)
+        return windowsStatus(
+            kernel = { JnaWindowsLibrary(WindowsSystemLibraries.kernel32) },
+            security = { JnaWindowsLibrary(WindowsSystemLibraries.advapi32) },
+        )
     }
 
-    private fun queryElevation(): WindowsElevationStatus {
-        val kernel32 = WindowsSystemLibraries.kernel32
+    internal fun windowsStatus(
+        kernel: () -> WindowsLibraryCalls,
+        security: () -> WindowsLibraryCalls,
+    ): WindowsElevationStatus = runCatching {
+        queryElevation(kernel(), security())
+    }.getOrDefault(WindowsElevationStatus.UNKNOWN)
+
+    private fun queryElevation(kernel32: WindowsLibraryCalls, advapi: WindowsLibraryCalls): WindowsElevationStatus {
         var token: com.sun.jna.Pointer? = null
         try {
-            val advapi = WindowsSystemLibraries.advapi32
-            val process = kernel32.getFunction("GetCurrentProcess", Function.ALT_CONVENTION)
-                .invokePointer(emptyArray())
+            val process = kernel32.pointer("GetCurrentProcess")
             val tokenOutput = Memory(com.sun.jna.Native.POINTER_SIZE.toLong())
             tokenOutput.clear()
-            val opened = advapi.getFunction("OpenProcessToken", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(process, TOKEN_QUERY, tokenOutput))
+            val opened = advapi.int("OpenProcessToken", process, TOKEN_QUERY, tokenOutput)
             if (opened == 0) return WindowsElevationStatus.UNKNOWN
             token = tokenOutput.getPointer(0L)
                 ?: return WindowsElevationStatus.UNKNOWN
@@ -40,8 +47,9 @@ internal object WindowsElevationGate {
             val returnedLength = Memory(Integer.BYTES.toLong())
             elevation.clear()
             returnedLength.clear()
-            val queried = advapi.getFunction("GetTokenInformation", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(token, TOKEN_ELEVATION, elevation, Integer.BYTES, returnedLength))
+            val queried = advapi.int(
+                "GetTokenInformation", token, TOKEN_ELEVATION, elevation, Integer.BYTES, returnedLength,
+            )
             if (queried == 0 || returnedLength.getInt(0L) < Integer.BYTES) {
                 return WindowsElevationStatus.UNKNOWN
             }
@@ -52,7 +60,7 @@ internal object WindowsElevationGate {
             }
         } finally {
             token?.let {
-                kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(it))
+                kernel32.int("CloseHandle", it)
             }
         }
     }
