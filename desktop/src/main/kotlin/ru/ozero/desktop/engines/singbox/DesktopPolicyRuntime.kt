@@ -139,113 +139,18 @@ internal class DesktopPolicyRuntime(
         ipv6Enabled: Boolean = true,
         dnsServerAddress: String = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS,
     ): CompletableFuture<DesktopProxyConnection.StartOutcome> {
-        val outcome = CompletableFuture<DesktopProxyConnection.StartOutcome>()
-        synchronized(lock) {
-            if (closed || operationPending || runner != null || pendingTargets.isNotEmpty()) {
-                outcome.complete(DesktopProxyConnection.StartOutcome.Rejected)
-                return outcome
-            }
-            operationPending = true
-            disconnecting = false
-            engineId = routingEngineId
-            liveEngineIds = emptyList()
-            activeProxyEndpoint = null
-            verified = false
-            errorMessage = null
-            diagnosticFailure = null
-            cancelStartRequested = false
+        val proxy = PolicyTunTargetFactory(routingEngineId) {
+            PolicyTunTargetProxy.start(engine, configJson, upstreamHosts, routingEngineId)
         }
-        executor.execute {
-            val currentThread = Thread.currentThread()
-            startupThread = currentThread
-            val liveTargets = mutableListOf<PolicyTunTarget>()
-            var activeRunner: SingboxPolicyTunRunner? = null
-            var targetOwnershipTransferred = false
-            val startupOutcome = try {
-                liveTargets += PolicyTunTargetProxy.start(engine, configJson, upstreamHosts, routingEngineId)
-                additionalTargetFactories.forEach { factory ->
-                    require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
-                        "A routing engine target was requested more than once."
-                    }
-                    val target = factory.create()
-                    liveTargets += target
-                    require(target.engineId == factory.engineId) {
-                        "A routing target factory returned a different engine identifier."
-                    }
-                }
-                activeRunner = runnerFactory()
-                val routing = policyStore.loadConfig()
-                // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
-                val policy = legacyProbePolicy()
-                val config = SingboxPolicyTunConfig.build(
-                    routing,
-                    liveTargets.first(),
-                    liveTargets,
-                    ipv6Enabled,
-                    dnsServerAddress,
-                    ruleSetFiles = ruleSetFiles,
-                    probeHosts = PROBE_HOSTS,
-                )
-                targetOwnershipTransferred = true
-                val result = activeRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
-                if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
-                synchronized(lock) {
-                    if (result == SingboxPolicyTunRunner.State.Active || activeRunner.hasPendingCleanup()) {
-                        runner = activeRunner
-                        liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
-                        activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
-                            policySession = PolicySession(policy, checkNotNull(engineId), dnsServerAddress)
-                            localProxyEndpointFor(liveTargets.firstOrNull())
-                        } else {
-                            null
-                        }
-                        activeRunner = null
-                    }
-                    if (result != SingboxPolicyTunRunner.State.Active) {
-                        val failed = result as? SingboxPolicyTunRunner.State.Failed
-                        errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                            failed?.message,
-                            "The desktop routing policy did not become active.",
-                        )
-                        recordDiagnosticFailure(failed?.failure)
-                    }
-                }
-                if (result != SingboxPolicyTunRunner.State.Active && runner == null) {
-                    activeRunner?.close()
-                    if (activeRunner?.state() != SingboxPolicyTunRunner.State.Stopped) {
-                        synchronized(lock) {
-                            runner = activeRunner
-                            liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
-                        }
-                        activeRunner = null
-                    }
-                }
-                val snapshot = snapshot()
-                if (result == SingboxPolicyTunRunner.State.Active) {
-                    DesktopProxyConnection.StartOutcome.Started
-                } else {
-                    DesktopProxyConnection.StartOutcome.Failed(
-                        snapshot.errorMessage ?: "The desktop routing policy did not become active.",
-                        cleanupComplete = runner == null,
-                        failure = snapshot.diagnosticFailure,
-                    )
-                }
-            } catch (failure: Throwable) {
-                handleStartupFailure(
-                    failure,
-                    activeRunner,
-                    if (targetOwnershipTransferred) emptyList() else liveTargets,
-                )
-            } finally {
-                synchronized(lock) {
-                    operationPending = false
-                    cancelStartRequested = false
-                    if (startupThread === currentThread) startupThread = null
-                }
-            }
-            outcome.complete(startupOutcome)
-        }
-        return outcome
+        return startTargets(
+            targets = emptyList(),
+            bypassLan = bypassLan,
+            targetFactories = listOf(proxy) + additionalTargetFactories,
+            activeEngineId = routingEngineId,
+            consentHandover = consentHandover,
+            ipv6Enabled = ipv6Enabled,
+            dnsServerAddress = dnsServerAddress,
+        )
     }
 
     fun startTargets(
@@ -273,6 +178,7 @@ internal class DesktopPolicyRuntime(
             engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
             liveEngineIds = emptyList()
             activeProxyEndpoint = null
+            verified = false
             errorMessage = null
             diagnosticFailure = null
             cancelStartRequested = false
@@ -325,8 +231,10 @@ internal class DesktopPolicyRuntime(
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
                         val failed = result as? SingboxPolicyTunRunner.State.Failed
-                        errorMessage = failed?.message
-                            ?: "The desktop routing policy did not become active."
+                        errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
+                            failed?.message,
+                            "The desktop routing policy did not become active.",
+                        )
                         recordDiagnosticFailure(failed?.failure)
                     }
                 }
