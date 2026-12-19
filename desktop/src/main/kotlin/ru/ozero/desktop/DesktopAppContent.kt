@@ -963,15 +963,7 @@ private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
         termsAccepted = userPreferences.urNetworkTermsAccepted,
         connection = urNetworkSnapshot,
         runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
-        onAcceptTerms = {
-            val updated = userPreferences.copy(urNetworkTermsAccepted = true)
-            runCatching { preferencesStore.save(updated) }
-                .map {
-                    userPreferences = updated
-                    true
-                }
-                .getOrDefault(false)
-        },
+        onAcceptTerms = ::acceptUrnetworkTerms,
     )
 }
 

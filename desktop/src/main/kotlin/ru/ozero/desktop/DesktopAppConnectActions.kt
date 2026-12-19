@@ -334,6 +334,38 @@ internal val DesktopAppState.connectFptn: () -> Unit get() = {
     }
 }
 
+internal fun DesktopAppState.acceptUrnetworkTerms(): Boolean {
+    val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+    return runCatching { preferencesStore.save(updated) }
+        .onSuccess { userPreferences = updated }
+        .isSuccess
+}
+
+internal fun DesktopAppState.confirmManualEngineTerms(
+    engineId: String?,
+    confirm: () -> Int = {
+        JOptionPane.showConfirmDialog(
+            null,
+            "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
+            "Условия URnetwork",
+            JOptionPane.OK_CANCEL_OPTION,
+            JOptionPane.INFORMATION_MESSAGE,
+        )
+    },
+): Boolean {
+    if (engineId != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted) return true
+    val answer = try {
+        confirm()
+    } catch (_: java.awt.HeadlessException) {
+        profileError = "Не удалось показать условия URnetwork."
+        return false
+    }
+    if (answer != JOptionPane.OK_OPTION) return false
+    if (acceptUrnetworkTerms()) return true
+    profileError = "Не удалось сохранить подтверждение условий URnetwork."
+    return false
+}
+
 internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDesktopEngine@{
     if (!autoConnectPending) {
         val manualEngineId = userPreferences.manualEngineId
@@ -347,22 +379,7 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
             )
             return@connectDesktopEngine
         }
-        if (manualEngineId == DesktopEngineOption.URNETWORK.name && !userPreferences.urNetworkTermsAccepted) {
-            val accepted = JOptionPane.showConfirmDialog(
-                null,
-                "URnetwork использует отдельную учётную запись и сетевой runtime. Продолжая, вы принимаете условия URnetwork.",
-                "Условия URnetwork",
-                JOptionPane.OK_CANCEL_OPTION,
-                JOptionPane.INFORMATION_MESSAGE,
-            ) == JOptionPane.OK_OPTION
-            if (!accepted) return@connectDesktopEngine
-            val updated = userPreferences.copy(urNetworkTermsAccepted = true)
-            if (runCatching { preferencesStore.save(updated) }.isFailure) {
-                profileError = "Не удалось сохранить подтверждение условий URnetwork."
-                return@connectDesktopEngine
-            }
-            userPreferences = updated
-        }
+        if (!confirmManualEngineTerms(manualEngineId)) return@connectDesktopEngine
         val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
         autoConnectPending = true
         profileError = null
