@@ -242,22 +242,14 @@ internal object DesktopLinuxPackageSmoke {
         val driver = object : InstalledHelperSmokeDriver {
             override fun stop(leaseId: String) = client.stop(leaseId)
             override fun verifyUnknownStopDidNotLaunch() {
-                check(launches.get() == 0) {
-                    "Repeated Stop for a lease that was never acquired launched the privileged helper"
-                }
-                check(brokerCommands.isEmpty()) {
-                    "Stopping an unknown lease invoked the production broker launcher"
-                }
+                BrokerSmokeChecks.verifyNoLaunch(launches.get(), brokerCommands)
             }
             override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long) =
                 client.start(leaseId, payload, timeoutMillis)
             override fun cancelPendingSmokeStart(uid: Long) =
                 this@DesktopLinuxPackageSmoke.cancelPendingSmokeStart(client, uid)
             override fun verifySingleProductionLaunch(helperPath: Path) {
-                check(launches.get() == 1) { "Network operations launched more than one helper broker" }
-                check(brokerCommands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath.toString(), "session")) {
-                    "The production broker factory did not build the exact installed pkexec session command"
-                }
+                BrokerSmokeChecks.verifySingleLaunch(launches.get(), brokerCommands, helperPath)
             }
             override fun startInvalidRequest(leaseId: String) = runCatching {
                 client.start(leaseId, JSONObject().put("version", 1).put("mode", "invalid"), 5_000)
@@ -341,12 +333,7 @@ internal object DesktopLinuxPackageSmoke {
             awaitWarpSmokeSnapshot(connection) {
                 !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED
             }
-            check(
-                launches.get() == 1 &&
-                    commands.singleOrNull() == listOf("/usr/bin/pkexec", helperPath.toString(), "session"),
-            ) {
-                "Stopping a WARP connect that never acquired a lease initiated another Polkit request"
-            }
+            BrokerSmokeChecks.verifySingleLaunch(launches.get(), commands, helperPath)
             check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
                 "The timed-out broker process remained alive after the WARP startup adapter failed"
             }
@@ -485,17 +472,7 @@ internal object DesktopLinuxPackageSmoke {
             }
             start.join(2_000)
             check(!start.isAlive) { "Cancelling authorization did not finish the connecting operation" }
-            check(startFailure.get() is LinuxHelperBrokerException) {
-                "Cancelling authorization did not return a broker failure to the pending start"
-            }
-            val failure = startFailure.get() as LinuxHelperBrokerException
-            check(failure.helperDidNotRun && failure.discardBroker) {
-                "A cancelled authorization was not classified as an uncreated helper lease"
-            }
-            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
-                "The cancelled authorization broker remained alive"
-            }
-
+            BrokerSmokeChecks.verifyCancellation(startFailure.get(), process.get())
             client.stop(leaseId)
             client.stop(leaseId)
             check(launches.get() == 1) {
@@ -626,13 +603,7 @@ internal object DesktopLinuxPackageSmoke {
             check(!startThread.isAlive) {
                 "Cancelling the installed pkexec command did not finish the connecting operation"
             }
-            val failure = startFailure.get() as? LinuxHelperBrokerException
-            check(failure?.helperDidNotRun == true && failure.discardBroker) {
-                "The cancelled installed pkexec command was not classified as an uncreated helper lease"
-            }
-            check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
-                "The fake pkexec process remained alive after cancellation"
-            }
+            BrokerSmokeChecks.verifyCancellation(startFailure.get(), process.get())
             installedClient.stop(leaseId)
             installedClient.stop(leaseId)
             check(commands.size == 1) { "Repeated Stop relaunched the installed pkexec command" }
@@ -786,5 +757,28 @@ internal object LinuxStartupDiagnostics {
         check(entries.any { it.contains("failure: java.lang.IllegalStateException") })
         check(entries.any { it.contains("at ru.ozero.desktop.DesktopLinuxPackageSmoke") })
         check(entries.none { it.contains("package-smoke-secret") })
+    }
+}
+
+internal object BrokerSmokeChecks {
+    fun verifyNoLaunch(count: Int, commands: List<List<String>>) {
+        check(count == 0) { "Stopping an unknown lease launched the privileged helper" }
+        check(commands.isEmpty()) { "Stopping an unknown lease invoked the production broker launcher" }
+    }
+
+    fun verifySingleLaunch(count: Int, commands: List<List<String>>, helper: Path) {
+        check(count == 1) { "Expected one helper broker launch, got $count" }
+        check(commands.singleOrNull() == listOf("/usr/bin/pkexec", helper.toString(), "session")) {
+            "The production broker factory did not build the exact installed pkexec session command"
+        }
+    }
+
+    fun verifyCancellation(failure: Throwable?, process: Process?) {
+        check(failure is LinuxHelperBrokerException && failure.helperDidNotRun && failure.discardBroker) {
+            "A cancelled authorization was not classified as an uncreated helper lease"
+        }
+        check(process != null && process.waitFor(2, TimeUnit.SECONDS)) {
+            "The cancelled authorization broker did not terminate"
+        }
     }
 }
