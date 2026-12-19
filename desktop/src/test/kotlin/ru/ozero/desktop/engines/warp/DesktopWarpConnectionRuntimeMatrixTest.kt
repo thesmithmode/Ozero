@@ -1,5 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.IOException
+import java.net.InetSocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -7,8 +10,14 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.linux.LinuxHelperReady
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionLease
+import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 
 class DesktopWarpConnectionRuntimeMatrixTest {
     @Test
@@ -113,6 +122,87 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             releaseClose.countDown()
             caller?.join(1_000)
             connection.stopAndClose()
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `runtime exit retains a failed relay cleanup before releasing its parent lease`() {
+        val exit = CompletableFuture<Int>()
+        val cleanup = mutableListOf<String>()
+        val retryAllowed = AtomicBoolean()
+        val cleanupAttempted = AtomicBoolean()
+        val lease = LinuxHelperSessionLease(
+            "12345678-1234-4234-8234-123456789abc",
+            LinuxHelperReady(ready = "READY"),
+            CompletableFuture(),
+        ) { cleanup += "parent" }
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection =
+                error("no upstream expected")
+
+            override fun close() {
+                cleanupAttempted.set(true)
+                if (!retryAllowed.get()) throw IOException("retry relay cleanup")
+                cleanup += "relay"
+            }
+        }
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = LinuxWarpSessionProvider.LinuxWarpSession(lease),
+                    interfaceName = "ozero-warp0",
+                    upstreamHosts = listOf("198.51.100.1"),
+                    onExit = exit,
+                )
+            },
+            linuxTelegramConnectorFactory = { _, _ -> connector },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+            )
+            it.createTelegramWssEngineConfig("{}")
+            exit.complete(1)
+
+            val failed = it.snapshot()
+            assertEquals(DesktopWarpConnection.State.FAILED, failed.state)
+            assertTrue(failed.errorMessage.orEmpty().contains("SOCKS relay could not be stopped"))
+            assertTrue(failed.sessionPresent)
+            assertTrue(cleanupAttempted.get())
+            assertTrue(cleanup.isEmpty())
+            assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            retryAllowed.set(true)
+            it.closeEgressSession()
+            it.closeEgressSession()
+            assertEquals(listOf("relay", "parent"), cleanup)
+            assertFalse(it.snapshot().sessionPresent)
+        }
+    }
+
+    @Test
+    fun `unpublished egress session that fails rollback remains available for retry`() {
+        val attempts = AtomicInteger()
+        val session = AutoCloseable {
+            if (attempts.incrementAndGet() == 1) throw IOException("cleanup failed")
+        }
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+            )
+            assertTrue(it.snapshot().sessionPresent)
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.NotStarted,
+                it.connectEgressOnly(profile(), "Retry").get(3, TimeUnit.SECONDS),
+            )
+            it.closeEgressSession()
+            assertFalse(it.snapshot().sessionPresent)
+            assertEquals(2, attempts.get())
         }
     }
 

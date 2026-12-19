@@ -347,6 +347,50 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
+    @Test
+    fun `out of range ports fail before starting transports or occupying the listener`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            TelegramWssProxy(65_536, "user", "password", protectSocket = { true })
+        }
+        TelegramWssProxy(webSockets = RecordingWebSockets(), closeTransport = {}).use { proxy ->
+            assertThrows(IllegalArgumentException::class.java) { proxy.start(65_536) }
+            assertTrue(proxy.start() > 0)
+        }
+    }
+
+    @Test
+    fun `shutdown during probe cancels the pending socket and discards late success`() {
+        val records = RecordingWebSockets(deferOpen = true)
+        lateinit var proxy: TelegramWssProxy
+        val factory = WebSocket.Factory { request, listener ->
+            val socket = records.newWebSocket(request, listener)
+            proxy.close()
+            records.sessions.element().open()
+            socket
+        }
+        proxy = TelegramWssProxy(webSockets = factory, closeTransport = {})
+        proxy.use {
+            assertNull(proxy.probeRemote(timeoutMs = 0))
+            assertTrue(records.sessions.single().cancelled)
+            assertNull(proxy.probeRemote(timeoutMs = 0))
+            assertEquals(1, records.sessions.size)
+        }
+    }
+
+    @Test
+    fun `probe result is discarded when the selected transport shuts down before returning`() {
+        val records = RecordingWebSockets()
+        lateinit var proxy: TelegramWssProxy
+        val factory = WebSocket.Factory { request, listener ->
+            records.newWebSocket(request, listener).also { proxy.close() }
+        }
+        proxy = TelegramWssProxy(webSockets = factory, closeTransport = {})
+        proxy.use {
+            assertNull(proxy.probeRemote(timeoutMs = 0))
+            assertTrue(records.sessions.single().cancelled)
+        }
+    }
+
     private fun connectToTelegram(input: DataInputStream, output: java.io.OutputStream) {
         output.write(byteArrayOf(5, 1, 0))
         output.flush()

@@ -1,7 +1,10 @@
 package ru.ozero.desktop.engines.warp
 
 import java.io.DataInputStream
+import java.io.IOException
+import java.net.InetSocketAddress
 import java.net.Socket
+import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -133,6 +136,67 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
         assertTrue(server.isClosed())
         server.close()
         assertFalse(runCatching { server.start() }.isSuccess)
+    }
+
+    @Test
+    fun `method count over the negotiation limit is rejected without waiting for the list`() {
+        WarpRoutedSocksServer(routeActive = { true }).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                client.getOutputStream().write(byteArrayOf(5, 33))
+                assertEquals(-1, client.getInputStream().read())
+            }
+        }
+    }
+
+    @Test
+    fun `lease lost during scoped connect releases the child before denying the client`() {
+        val revoked = ThreadLocal.withInitial { false }
+        val released = AtomicBoolean()
+        val connector = WarpTargetSocketConnector { target, _ ->
+            revoked.set(true)
+            WarpTargetSocketConnection(target, Socket()) { released.set(true) }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { !revoked.get() },
+            destinationAllowed = { it.isLoopbackAddress },
+            warpTargetSocketConnector = connector,
+        )
+        server.use {
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                authenticate(input, output, endpoint)
+                output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
+                assertEquals(listOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10).map { it.toInt() })
+                assertTrue(released.get())
+                assertEquals(-1, input.read())
+            }
+        }
+    }
+
+    @Test
+    fun `inactive startup retains connector cleanup failure and retries it once`() {
+        var attempts = 0
+        val failure = IOException("route cleanup failed")
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection =
+                error("inactive lease")
+
+            override fun close() {
+                if (++attempts == 1) throw failure
+            }
+        }
+        val server = WarpRoutedSocksServer(routeActive = { false }, warpTargetSocketConnector = connector)
+        val rejected = assertThrows(IllegalStateException::class.java) { server.start() }
+        assertEquals(failure, rejected.suppressed.single())
+        assertTrue(server.isClosed())
+        server.close()
+        server.close()
+        assertEquals(2, attempts)
     }
 
     private fun authenticate(
