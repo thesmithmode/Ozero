@@ -250,6 +250,31 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `TLS confirmation cannot follow a replaced source or bypass a busy store`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val source = group("one", "Source", 0, errorCode = "tls_certificate")
+        val initial = Model(snapshot = stopped, subscriptions = listOf(source))
+        val update = render(initial, events)
+        val confirm = "Доверять и повторить"
+        click("Повторить без проверки сертификата")
+        onNodeWithText(confirm).assertIsEnabled()
+        update(initial.copy(refreshing = AUTO_SUBSCRIPTIONS_REFRESH_ID))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        update(initial.copy(storeAvailable = false))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        update(initial.copy(subscriptions = listOf(source.copy(url = "https://changed.example/sub"))))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        update(initial.copy(subscriptions = listOf(source.copy(lastRefreshErrorCode = null))))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        update(initial.copy(subscriptions = emptyList()))
+        onNodeWithText(confirm).assertIsNotEnabled()
+        onNodeWithText("Отмена").performClick()
+        waitForIdle()
+        onNodeWithText(confirm).assertDoesNotExist()
+        assertTrue(events.isEmpty())
+    }
+
+    @Test
     fun `cached subscription profile keeps its origin and route summary after refresh failure`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val sourceJson = profileJsonWithServers((1..6).map { "node-$it.example" })

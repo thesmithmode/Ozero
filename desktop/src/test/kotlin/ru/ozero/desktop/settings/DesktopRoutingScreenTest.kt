@@ -25,11 +25,13 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.nio.file.Files
 import java.nio.file.Path
 import java.time.Instant
 import java.time.ZoneOffset
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -323,6 +325,53 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(
             DesktopRoutingScreenTags.RULE_SETS,
         ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
+    }
+
+    @Test
+    fun `rule list refresh recovers when the cache directory becomes writable`() = runComposeUiTest {
+        val lists = ruleSets()
+        Files.createDirectories(lists.cacheDirectory.parent)
+        Files.createFile(lists.cacheDirectory)
+        show(DesktopRoutingEditorState(store(), "Linux"), ruleSets = lists)
+        onNodeWithText("Обновить").performScrollTo().performClick()
+        val failure = "Не удалось обновить списки. Проверьте доступ к каталогу списков правил."
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Не удалось обновить списки", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText(failure).assertExists()
+        assertNull(lists.lastUpdate())
+        Files.delete(lists.cacheDirectory)
+        onNodeWithText("Обновить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithText(failure).assertDoesNotExist()
+        onNodeWithTag(DesktopRoutingScreenTags.RULE_SETS).assertTextEquals("Обновлены: 14.12.2026 11:00")
+        assertEquals(now, lists.lastUpdate())
+    }
+
+    @Test
+    fun `Windows editor retains a rejected legacy direct route until corrected`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "legacy", "Legacy", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domainSuffixes = listOf("example.org")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group), finalAction = RoutingGroupAction.Auto))
+        val state = DesktopRoutingEditorState(store(), "Windows 11")
+        show(state)
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        waitForIdle()
+        inside(DesktopRoutingScreenTags.EDITOR, "Напрямую").assertIsSelected()
+        field("Название").performScrollTo().performTextReplacement("Updated")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText(DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE).assertExists()
+        assertEquals(group, store().loadConfig().groups.single())
+        inside(DesktopRoutingScreenTags.EDITOR, "Текущий движок").performScrollTo().performClick()
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        assertEquals(group.copy(name = "Updated", action = RoutingGroupAction.Auto), store().loadConfig().groups.single())
     }
 
     @Test
