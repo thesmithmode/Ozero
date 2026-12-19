@@ -21,11 +21,16 @@ fi
 as_root() { if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
 
 smoke_sudo_policy() {
-  cat <<'POLICY'
-ozero-ci ALL=(root) NOPASSWD: /usr/bin/env PKEXEC_UID=* /usr/libexec/ozero/ozero-net-helper session, /usr/bin/mktemp -d -- /tmp/ozero-pkexec-smoke.XXXXXX, /usr/bin/install -o root -g root -m 0755 /tmp/ozero-pkexec-smoke-*/pkexec /tmp/ozero-pkexec-smoke.*/pkexec, /usr/bin/chmod 0755 /tmp/ozero-pkexec-smoke.*, /usr/bin/rm -rf -- /tmp/ozero-pkexec-smoke.*
+  local uid="${1:?numeric uid is required}"
+  [[ "$uid" =~ ^[0-9]+$ ]] || return 1
+  sed "s/@UID@/$uid/g" <<'POLICY'
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/env ^PKEXEC_UID[=]@UID@ /usr/libexec/ozero/ozero-net-helper session$
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/mktemp ^-d -- /tmp/ozero-pkexec-smoke[.]XXXXXX$
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/install ^-o root -g root -m 0755 /tmp/ozero-pkexec-smoke-[0-9]+/pkexec /tmp/ozero-pkexec-smoke[.][a-zA-Z0-9]{6}/pkexec$
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/chmod ^0755 /tmp/ozero-pkexec-smoke[.][a-zA-Z0-9]{6}$
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/rm ^-rf -- /tmp/ozero-pkexec-smoke[.][a-zA-Z0-9]{6}$
 POLICY
 }
-
 
 shopt -s nullglob
 packages=("$package_dir"/*.deb)
@@ -44,16 +49,30 @@ test -x /usr/libexec/ozero/ozero-net-helper
 cmp -s "$repo_root/desktop/linux/ozero-net-helper" /usr/libexec/ozero/ozero-net-helper
 
 if [[ "$(id -u)" -eq 0 ]]; then
-  id ozero-ci >/dev/null 2>&1 || useradd -m -u 1000 ozero-ci
   if [[ "${OZERO_INSIDE_CONTAINER:-}" == 1 ]]; then
-    apt-get install -y -qq sudo
+    apt-get install -y -qq sudo util-linux passwd coreutils
+  fi
+  id ozero-ci >/dev/null 2>&1 || useradd -m ozero-ci
+  if [[ "${OZERO_INSIDE_CONTAINER:-}" == 1 ]]; then
     policy_file="$(mktemp)"
-    smoke_sudo_policy >"$policy_file"
+    smoke_sudo_policy "$(id -u ozero-ci)" >"$policy_file"
     visudo -cf "$policy_file"
     install -o root -g root -m 0440 "$policy_file" /etc/sudoers.d/ozero-ci-smoke
     rm -f -- "$policy_file"
     trap 'rm -f -- /etc/sudoers.d/ozero-ci-smoke' EXIT
-    runuser -u ozero-ci -- sudo -n -l >/dev/null
+    uid="$(id -u ozero-ci)"
+    check_sudo_command() { runuser -u ozero-ci -- sudo -n -l -- "$@" >/dev/null; }
+    check_sudo_command /usr/bin/env "PKEXEC_UID=$uid" /usr/libexec/ozero/ozero-net-helper session
+    check_sudo_command /usr/bin/mktemp -d -- /tmp/ozero-pkexec-smoke.XXXXXX
+    check_sudo_command /usr/bin/install -o root -g root -m 0755 /tmp/ozero-pkexec-smoke-123/pkexec /tmp/ozero-pkexec-smoke.aB1234/pkexec
+    check_sudo_command /usr/bin/chmod 0755 /tmp/ozero-pkexec-smoke.aB1234
+    check_sudo_command /usr/bin/rm -rf -- /tmp/ozero-pkexec-smoke.aB1234
+    if check_sudo_command /usr/bin/env "PKEXEC_UID=0" /usr/libexec/ozero/ozero-net-helper session ||
+       check_sudo_command /usr/bin/rm -rf -- /tmp/ozero-pkexec-smoke.aB1234/extra ||
+       check_sudo_command /usr/bin/chmod 0755 /tmp/ozero-pkexec-smoke-123; then
+      echo "::error::sudo policy accepted unexpected arguments"
+      exit 1
+    fi
   fi
   owner_uid="$(id -u ozero-ci)"
   owner_prefix=(runuser -u ozero-ci -- env HOME=/home/ozero-ci)
