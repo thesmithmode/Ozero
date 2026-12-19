@@ -74,8 +74,7 @@ class DesktopAppLogNavigationTest {
 
                 onNodeWithText("Очистить").performClick()
                 onNodeWithText("Очистить журнал").performClick()
-                mainClock.advanceTimeBy(600)
-                waitForIdle()
+                awaitText("Нет событий для выбранных фильтров.")
                 onNodeWithText("Нет событий для выбранных фильтров.").assertIsDisplayed()
                 assertTrue(logStore.readRecent().isEmpty())
             }
@@ -130,6 +129,7 @@ class DesktopAppLogNavigationTest {
 
     private fun androidx.compose.ui.test.ComposeUiTest.awaitText(text: String) {
         waitUntil(timeoutMillis = 10_000) {
+            mainClock.advanceTimeByFrame()
             onAllNodesWithText(text, substring = true).fetchSemanticsNodes().isNotEmpty()
         }
     }
