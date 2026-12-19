@@ -44,13 +44,13 @@ import ru.ozero.desktop.settings.desktopString
 
 internal fun shouldShowDesktopOnboarding(
     paths: DesktopPaths = DesktopPaths.current,
-    legacyModeExists: () -> Boolean = { DesktopPreferencesStore.hasLegacySetupMarker() },
+    legacySetupExists: () -> Boolean = { DesktopPreferencesStore.hasLegacySetupMarker() },
 ): Boolean = runCatching {
     val preferences = paths.preferences()
     if (!Files.notExists(preferences, NOFOLLOW_LINKS)) {
         return@runCatching DesktopPreferencesStore(preferences).onboardingPending()
     }
-    !legacyModeExists() &&
+    !legacySetupExists() &&
         listOf(
             paths.warpProfiles(),
             paths.routingPolicy(),
@@ -63,7 +63,6 @@ internal fun shouldShowDesktopOnboarding(
         ).all { Files.notExists(it, NOFOLLOW_LINKS) }
 }.getOrDefault(false)
 
-/** Same pages and order as Android OnboardingContent: language, why, backup, permissions. */
 private enum class SetupPage { Language, Intro, Backup, Permissions }
 
 /**
