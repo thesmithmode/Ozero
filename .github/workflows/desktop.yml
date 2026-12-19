@@ -1300,7 +1300,16 @@ jobs:
           timeout --kill-after=5s 45s xvfb-run -a bash -euo pipefail -c '
             SKIKO_RENDER_API=SOFTWARE "$1" &
             app_pid=$!
-            trap "kill $app_pid 2>/dev/null || true; wait $app_pid 2>/dev/null || true" EXIT
+            cleanup_app() {
+              kill "$app_pid" 2>/dev/null || true
+              for attempt in $(seq 1 5); do
+                kill -0 "$app_pid" 2>/dev/null || return 0
+                sleep 1
+              done
+              kill -KILL "$app_pid" 2>/dev/null || true
+              wait "$app_pid" 2>/dev/null || true
+            }
+            trap cleanup_app EXIT
             for attempt in $(seq 1 40); do
               if ! kill -0 "$app_pid" 2>/dev/null; then
                 echo "::error::Ozero exited before opening its main window"
@@ -1312,7 +1321,13 @@ jobs:
               fi
               sleep 1
             done
-            echo "::error::Ozero exited before opening its main window"
+            echo "::error::Ozero remained running but did not show its main window"
+            echo "::group::Visible window IDs for launcher PID"
+            xdotool search --all --onlyvisible --pid "$app_pid" 2>/dev/null || true
+            echo "::endgroup::"
+            echo "::group::Window IDs with expected title"
+            xdotool search --all --name "^Ozero VPN$" 2>/dev/null || true
+            echo "::endgroup::"
             exit 1
           ' bash "$launcher"
       - name: Verify installed Debian app connects, routes traffic, and restores the namespace

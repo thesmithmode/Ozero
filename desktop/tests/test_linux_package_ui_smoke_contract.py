@@ -91,6 +91,12 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         )
         self.assertIn("Linux Debian launcher smoke log (redacted)", install_step)
         self.assertIn("Upload Linux Debian smoke diagnostics", workflow)
+        self.assertIn('SKIKO_RENDER_API=SOFTWARE "$1" &', workflow)
+        self.assertIn('xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"', workflow)
+        self.assertIn('echo "::error::Ozero remained running but did not show its main window"', workflow)
+        self.assertIn('xdotool search --all --onlyvisible --pid "$app_pid" 2>/dev/null || true', workflow)
+        self.assertIn('xdotool search --all --name "^Ozero VPN$" 2>/dev/null || true', workflow)
+        self.assertIn('kill -KILL "$app_pid" 2>/dev/null || true', workflow)
 
 
 if __name__ == "__main__":
