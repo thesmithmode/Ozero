@@ -139,12 +139,15 @@ internal fun requestDesktopBackupPassword(
         confirmation?.let { Arrays.fill(it, '\u0000') }
         return null
     }
-    if (password.size !in 12..1024 || (confirmation != null && !password.contentEquals(confirmation))) {
+    val error = when {
+        password.size !in 12..1024 -> "Пароль должен содержать от 12 до 1024 символов."
+        confirmation != null && !password.contentEquals(confirmation) -> "Пароли не совпадают."
+        else -> null
+    }
+    if (error != null) {
         Arrays.fill(password, '\u0000')
         confirmation?.let { Arrays.fill(it, '\u0000') }
-        reportError(
-            if (confirmation == null) "Пароль должен содержать от 12 до 1024 символов." else "Пароли не совпадают.",
-        )
+        reportError(error)
         return null
     }
     confirmation?.let { Arrays.fill(it, '\u0000') }
