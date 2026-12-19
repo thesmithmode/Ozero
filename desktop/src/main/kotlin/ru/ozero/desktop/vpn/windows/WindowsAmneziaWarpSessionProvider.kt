@@ -4,7 +4,6 @@ import com.sun.jna.Function
 import com.sun.jna.LastErrorException
 import com.sun.jna.Memory
 import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
@@ -221,14 +220,14 @@ internal object WindowsAmneziaWarpProcessWait {
     }
 }
 
-internal class WindowsAmneziaWarpProcessHandle(private val handle: Pointer) :
-    WindowsAmneziaWarpCapturedProcessHandle {
-    private val kernel = WindowsSystemLibraries.kernel32
+internal class WindowsAmneziaWarpProcessHandle(
+    private val handle: Pointer,
+    private val kernel: WindowsLibraryCalls = JnaWindowsLibrary(WindowsSystemLibraries.kernel32),
+) : WindowsAmneziaWarpCapturedProcessHandle {
     private var closed = false
 
     override fun awaitExit(timeoutMillis: Int): Boolean {
-        val result = kernel.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(handle, timeoutMillis))
+        val result = kernel.int("WaitForSingleObject", handle, timeoutMillis)
         return when (result) {
             WAIT_OBJECT_0 -> true
             WAIT_TIMEOUT -> false
@@ -238,7 +237,7 @@ internal class WindowsAmneziaWarpProcessHandle(private val handle: Pointer) :
 
     override fun close() {
         if (closed) return
-        kernel.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
+        kernel.int("CloseHandle", handle)
         closed = true
     }
 }
@@ -250,6 +249,8 @@ internal class WindowsWarpRuntimeTreeCleaner(
     private val requireSecureDirectory: (Path) -> Unit,
     private val inspectOverride: ((Path) -> WindowsWarpRuntimeDeleteTarget?)? = null,
     private val deleteOverride: ((Path, WindowsWarpRuntimeDeleteTarget) -> WindowsWarpRuntimeDeleteResult)? = null,
+    private val attributesFor: (Path) -> Int = ::windowsWarpFileAttributes,
+    private val deleteNative: (String, Path) -> Int = ::deleteWindowsWarpEntry,
 ) {
     fun delete() {
         assertTunnelUnregistered()
@@ -293,9 +294,7 @@ internal class WindowsWarpRuntimeTreeCleaner(
         require(!fileAttributes.isSymbolicLink && !fileAttributes.isOther) {
             "The Windows WARP runtime contains an unsafe filesystem entry."
         }
-        val attributes = WindowsSystemLibraries.kernel32
-            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(WString(path.toString())))
+        val attributes = attributesFor(path)
         require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
             "The Windows WARP runtime contains an unavailable or reparse entry."
         }
@@ -312,18 +311,26 @@ internal class WindowsWarpRuntimeTreeCleaner(
 
     private fun deleteEntry(path: Path, target: WindowsWarpRuntimeDeleteTarget): WindowsWarpRuntimeDeleteResult {
         val functionName = if (target.isDirectory) "RemoveDirectoryW" else "DeleteFileW"
-        val function = WindowsSystemLibraries.kernel32.getFunction(
-            functionName,
-            Function.ALT_CONVENTION or Function.THROW_LAST_ERROR,
-        )
         return try {
-            Native.setLastError(0)
-            val deleted = function.invokeInt(arrayOf(WString(path.toString()))) != 0
+            val deleted = deleteNative(functionName, path) != 0
             WindowsWarpRuntimeDeleteResult(deleted, if (deleted) 0 else Native.getLastError())
         } catch (failure: LastErrorException) {
             WindowsWarpRuntimeDeleteResult(false, failure.errorCode)
         }
     }
+}
+
+private fun windowsWarpFileAttributes(path: Path): Int = WindowsSystemLibraries.kernel32
+    .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+    .invokeInt(arrayOf(WString(path.toString())))
+
+private fun deleteWindowsWarpEntry(functionName: String, path: Path): Int {
+    val function = WindowsSystemLibraries.kernel32.getFunction(
+        functionName,
+        Function.ALT_CONVENTION or Function.THROW_LAST_ERROR,
+    )
+    Native.setLastError(0)
+    return function.invokeInt(arrayOf(WString(path.toString())))
 }
 
 internal object WindowsAmneziaWarpServiceProcessInspector {
@@ -364,20 +371,19 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
             }
             return calls.queryBinaryPath(service)
         } finally {
-            service?.takeIf(::validHandle)?.let {
-                calls.closeServiceHandle(it)
-            }
-            manager?.takeIf(::validHandle)?.let {
-                calls.closeServiceHandle(it)
-            }
+            closeServiceHandles(calls, service, manager)
         }
     }
 
     internal fun ownsPipe(tunnel: String, pid: Int): Boolean {
         require(tunnel.matches(Regex("ozero[a-zA-Z0-9]{9}")))
-        val executable = serviceRuntimeRootPath().resolve(tunnel).resolve("amneziawg.exe")
+        return ownsRuntimePipe(tunnel, pid, serviceRuntimeRootPath(), nativeCalls)
+    }
+
+    internal fun ownsRuntimePipe(tunnel: String, pid: Int, root: Path, calls: NativeCalls): Boolean {
+        val executable = root.resolve(tunnel).resolve("amneziawg.exe")
         return WindowsAmneziaWarpServiceIdentity.names(tunnel).any { name ->
-            captureOwnedServiceProcess(name, executable, nativeCalls, pid)?.use { !it.awaitExit(0) } == true
+            captureOwnedServiceProcess(name, executable, calls, pid)?.use { !it.awaitExit(0) } == true
         }
     }
 
@@ -440,13 +446,13 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
             process?.takeIf(::validHandle)?.let {
                 calls.closeProcessHandle(it)
             }
-            service?.takeIf(::validHandle)?.let {
-                calls.closeServiceHandle(it)
-            }
-            manager?.takeIf(::validHandle)?.let {
-                calls.closeServiceHandle(it)
-            }
+            closeServiceHandles(calls, service, manager)
         }
+    }
+
+    private fun closeServiceHandles(calls: NativeCalls, service: Pointer?, manager: Pointer?) {
+        service?.takeIf(::validHandle)?.let(calls::closeServiceHandle)
+        manager?.takeIf(::validHandle)?.let(calls::closeServiceHandle)
     }
 
     private object JnaNativeCalls : NativeCalls {
@@ -483,29 +489,34 @@ internal object WindowsAmneziaWarpServiceProcessInspector {
             WindowsAmneziaWarpProcessHandle(handle)
     }
 
-    private fun queryServiceBinaryPath(service: Pointer?): String {
+    private fun queryServiceBinaryPath(service: Pointer?): String =
+        readServiceBinaryPath(service, JnaWindowsLibrary(WindowsSystemLibraries.advapi32))
+
+    internal fun readServiceBinaryPath(service: Pointer?, api: WindowsLibraryCalls): String {
         val requiredBytes = Memory(Integer.BYTES.toLong())
-        WindowsSystemLibraries.advapi32.getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(service, Pointer.NULL, 0, requiredBytes))
+        api.int("QueryServiceConfigW", service, Pointer.NULL, 0, requiredBytes)
         val size = requiredBytes.getInt(0)
         if (size !in 1..MAX_SERVICE_CONFIG_BYTES) {
             throw IOException("Windows tunnel service configuration size is invalid.")
         }
         val buffer = Memory(size.toLong())
         check(
-            WindowsSystemLibraries.advapi32.getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(service, buffer, size, requiredBytes)) != 0,
+            api.int("QueryServiceConfigW", service, buffer, size, requiredBytes) != 0,
         ) { "Windows tunnel service configuration could not be read." }
         return WindowsAmneziaWarpServiceConfig(buffer).also { it.read() }.binaryPath?.getWideString(0)
             ?: throw IOException("Windows tunnel service binary path is missing.")
     }
 
-    private fun queryAmneziaWarpServiceStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus {
+    private fun queryAmneziaWarpServiceStatus(service: Pointer?): WindowsAmneziaWarpServiceStatus =
+        readServiceStatus(service, JnaWindowsLibrary(WindowsSystemLibraries.advapi32))
+
+    internal fun readServiceStatus(service: Pointer?, api: WindowsLibraryCalls): WindowsAmneziaWarpServiceStatus {
         val status = WindowsAmneziaWarpServiceStatus()
         val bytesNeeded = Memory(Integer.BYTES.toLong())
         check(
-            WindowsSystemLibraries.advapi32.getFunction("QueryServiceStatusEx", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded)) != 0,
+            api.int(
+                "QueryServiceStatusEx", service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded,
+            ) != 0,
         ) { "AmneziaWG service status could not be queried." }
         status.read()
         return status
@@ -798,9 +809,7 @@ class WindowsAmneziaWarpSessionProvider {
         require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
             "The Windows WARP service path is not a plain directory."
         }
-        val kernel = WindowsSystemLibraries.kernel32
-        val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+        val attributes = windowsWarpFileAttributes(path.toAbsolutePath().normalize())
         require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
             "The Windows WARP service path is a reparse point or is unavailable."
         }
@@ -821,7 +830,19 @@ class WindowsAmneziaWarpSessionProvider {
             .getOrDefault(false)
     }
 
-    private fun protectForMachine(plaintext: ByteArray, name: String): ByteArray {
+    private fun protectForMachine(plaintext: ByteArray, name: String): ByteArray = protectProfile(
+        plaintext,
+        name,
+        crypt = { JnaWindowsLibrary(WindowsSystemLibraries.crypt32) },
+        kernel = { JnaWindowsLibrary(WindowsSystemLibraries.kernel32) },
+    )
+
+    internal fun protectProfile(
+        plaintext: ByteArray,
+        name: String,
+        crypt: () -> WindowsLibraryCalls,
+        kernel: () -> WindowsLibraryCalls,
+    ): ByteArray {
         require(plaintext.isNotEmpty())
         val inputMemory = Memory(plaintext.size.toLong()).apply { write(0, plaintext, 0, plaintext.size) }
         val input = WinCrypt.DATA_BLOB().apply {
@@ -830,21 +851,19 @@ class WindowsAmneziaWarpSessionProvider {
             write()
         }
         val output = WinCrypt.DATA_BLOB().apply { write() }
-        var kernel32: NativeLibrary? = null
+        var kernel32: WindowsLibraryCalls? = null
         try {
-            val cryptLibrary = WindowsSystemLibraries.crypt32
-            kernel32 = WindowsSystemLibraries.kernel32
-            val description = WString(name)
-            val result = cryptLibrary.getFunction("CryptProtectData", Function.ALT_CONVENTION).invokeInt(
-                arrayOf(
-                    input,
-                    description,
-                    Pointer.NULL,
-                    Pointer.NULL,
-                    Pointer.NULL,
-                    CRYPTPROTECT_LOCAL_MACHINE or CRYPTPROTECT_UI_FORBIDDEN,
-                    output,
-                ),
+            val cryptLibrary = crypt()
+            kernel32 = kernel()
+            val result = cryptLibrary.int(
+                "CryptProtectData",
+                input,
+                WString(name),
+                Pointer.NULL,
+                Pointer.NULL,
+                Pointer.NULL,
+                CRYPTPROTECT_LOCAL_MACHINE or CRYPTPROTECT_UI_FORBIDDEN,
+                output,
             )
             output.read()
             if (result == 0 || output.pbData == null || output.cbData !in 1..MAX_CONFIG_BYTES) {
@@ -854,8 +873,7 @@ class WindowsAmneziaWarpSessionProvider {
         } finally {
             if (output.pbData != null) {
                 runCatching {
-                    kernel32?.getFunction("LocalFree", Function.ALT_CONVENTION)
-                        ?.invokePointer(arrayOf(output.pbData))
+                    kernel32?.pointer("LocalFree", output.pbData)
                 }
             }
             inputMemory.clear(plaintext.size.toLong())

@@ -681,17 +681,19 @@ internal object WindowsEgressGuard {
         filterSubLayer: Guid = subLayerKey,
     ): Pair<WfpFilter, List<Any>> = filterStructure(spec, filterProvider, filterSubLayer)
 
-    private fun interfaceLuid(interfaceIndex: Int): Long {
+    private fun interfaceLuid(interfaceIndex: Int): Long =
+        resolveInterfaceLuid(interfaceIndex) { JnaWindowsLibrary(NativeLibrary.getInstance("iphlpapi")) }
+
+    internal fun resolveInterfaceLuid(interfaceIndex: Int, load: () -> WindowsLibraryCalls): Long {
         require(interfaceIndex > 0) { "Invalid network interface index" }
         val library = try {
-            NativeLibrary.getInstance("iphlpapi")
+            load()
         } catch (failure: Throwable) {
             throw WindowsEgressGuardException("Could not load iphlpapi.dll", failure)
         }
         val luidMemory = Memory(java.lang.Long.BYTES.toLong())
         luidMemory.clear()
-        val status = library.getFunction("ConvertInterfaceIndexToLuid", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(interfaceIndex, luidMemory))
+        val status = library.int("ConvertInterfaceIndexToLuid", interfaceIndex, luidMemory)
         if (status != 0) throw WindowsEgressGuardException("ConvertInterfaceIndexToLuid failed with status $status")
         val luid = luidMemory.getLong(0L)
         if (luid == 0L) throw WindowsEgressGuardException("Windows returned an empty interface LUID")
@@ -974,34 +976,29 @@ internal object WindowsEgressGuard {
         }
     }
 
-    private fun acquireGlobalSemaphore(): SemaphoreLease {
+    private fun acquireGlobalSemaphore(): SemaphoreLease =
+        acquireGuardSemaphore { JnaWindowsLibrary(WindowsSystemLibraries.kernel32) }
+
+    internal fun acquireGuardSemaphore(load: () -> WindowsLibraryCalls): SemaphoreLease {
         val kernel32 = try {
-            WindowsSystemLibraries.kernel32
+            load()
         } catch (failure: Throwable) {
             throw WindowsEgressGuardException("Could not load kernel32.dll for WFP lease coordination", failure)
         }
         val name = wideString(PROCESS_GUARD_MUTEX_NAME)
-        val handle = kernel32.getFunction("CreateSemaphoreW", Function.ALT_CONVENTION)
-            .invokePointer(arrayOf(null, 1, 1, name))
+        val handle = kernel32.pointer("CreateSemaphoreW", null, 1, 1, name)
             ?: throw WindowsEgressGuardException("CreateSemaphoreW could not create the WFP guard lease semaphore")
-        val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(handle, 0))
+        val wait = kernel32.int("WaitForSingleObject", handle, 0)
         if (wait != WAIT_OBJECT_0) {
-            kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
+            kernel32.int("CloseHandle", handle)
             if (wait == WAIT_TIMEOUT) {
                 throw WindowsEgressGuardException("Another process already owns the Windows full-tunnel guard")
             }
             throw WindowsEgressGuardException("WaitForSingleObject failed for the Windows guard semaphore: $wait")
         }
         return SemaphoreLease(
-            releaseSemaphore = {
-                kernel32.getFunction("ReleaseSemaphore", Function.ALT_CONVENTION)
-                    .invokeInt(arrayOf(handle, 1, null))
-            },
-            closeHandle = {
-                kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION)
-                    .invokeInt(arrayOf(handle))
-            },
+            releaseSemaphore = { kernel32.int("ReleaseSemaphore", handle, 1, null) },
+            closeHandle = { kernel32.int("CloseHandle", handle) },
         )
     }
 
