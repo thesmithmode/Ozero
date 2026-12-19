@@ -144,22 +144,7 @@ internal fun DesktopSplitTunnelScreen(
             RoutingPolicyEditorContent(
                 modifier = Modifier.fillMaxWidth().heightIn(min = 220.dp, max = 420.dp),
                 policy = routingPolicy,
-                engineOptions = availableEngineIds.distinct().map { id ->
-                    RoutingEngineOption(
-                        id,
-                        when (id) {
-                            "singbox" -> "Sing-box"
-                            "opera" -> "Opera"
-                            "masque" -> "MASQUE"
-                            "masterdns" -> "MasterDNS"
-                            "warp" -> "WARP"
-                            "fptn" -> "FPTN"
-                            "urnetwork" -> "URnetwork"
-                            "byedpi-singbox" -> "ByeDPI → Sing-box"
-                            else -> id
-                        }
-                    )
-                },
+                engineOptions = routingEngineOptions(availableEngineIds),
                 labels = RoutingPolicyEditorLabels(
                     title = "Группы маршрутизации",
                     defaultAction = "Итоговое действие (final)",
@@ -239,3 +224,22 @@ internal fun DesktopSplitTunnelModeSelector(
         textAlign = TextAlign.Center,
     )
 }
+
+
+private fun routingEngineOptions(availableEngineIds: List<String>): List<RoutingEngineOption> =
+    availableEngineIds.distinct().map { id ->
+        RoutingEngineOption(
+            id,
+            when (id) {
+                "singbox" -> "Sing-box"
+                "opera" -> "Opera"
+                "masque" -> "MASQUE"
+                "masterdns" -> "MasterDNS"
+                "warp" -> "WARP"
+                "fptn" -> "FPTN"
+                "urnetwork" -> "URnetwork"
+                "byedpi-singbox" -> "ByeDPI → Sing-box"
+                else -> id
+            },
+        )
+    }
