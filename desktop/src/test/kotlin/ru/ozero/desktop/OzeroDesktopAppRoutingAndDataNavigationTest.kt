@@ -36,9 +36,12 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingPolicyEditorTags
+import ru.ozero.shared.routingui.RoutingPresets
 
 @OptIn(ExperimentalTestApi::class)
 internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavigationTestFixture() {
+    private val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root routing policy import presents invalid JSON and clears the error after a valid import`() {
@@ -80,6 +83,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         val preferences = DesktopPreferencesStore()
         preferences.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val policies = DesktopRoutingPolicyStore()
+        if (windows) policies.saveConfig(RoutingPresets.russia().copy(finalAction = RoutingGroupAction.Auto))
         var before = emptyList<RoutingGroup>()
         var original: RoutingGroup? = null
         withApp {
@@ -156,7 +160,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             Files.move(path, path.resolveSibling("original-policy.json"))
             Files.createDirectory(path)
             onNodeWithTag(
-                DesktopRoutingScreenTags.FINAL_ACTION + "direct",
+                DesktopRoutingScreenTags.FINAL_ACTION + if (windows) "auto" else "direct",
             ).performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertExists()
@@ -167,7 +171,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             val recovered = DesktopRoutingPolicyStore().loadConfig()
             assertEquals(stored.groups.size + 1, recovered.groups.size)
             assertEquals(stored.groups, recovered.groups.dropLast(1))
-            assertEquals(RoutingGroupAction.Direct, recovered.finalAction)
+            assertEquals(if (windows) RoutingGroupAction.Auto else RoutingGroupAction.Direct, recovered.finalAction)
         }
     }
 
@@ -182,8 +186,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
         withApp {
             clickDock("Туннелирование")
             onNodeWithText(message).assertExists()
-            // The default config is shown (final route «Напрямую» selected) while the file stays untouched.
-            assertTrue(onNodeWithText("Напрямую").fetchSemanticsNode().config[SemanticsProperties.Selected])
+            val defaultAction = if (windows) "Текущий движок" else "Напрямую"
+            assertTrue(onNodeWithText(defaultAction).fetchSemanticsNode().config[SemanticsProperties.Selected])
             back()
             clickDock("Туннелирование")
             onNodeWithText(message).assertExists()
@@ -192,13 +196,16 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             settle()
             onNodeWithText(message).assertDoesNotExist()
             assertEquals(RoutingGroupAction.Block, DesktopRoutingPolicyStore().loadConfig().finalAction)
-            onNodeWithText("Напрямую").performSemanticsAction(SemanticsActions.OnClick)
+            if (!windows) onNodeWithText("Напрямую").performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            assertEquals(RoutingGroupAction.Direct, DesktopRoutingPolicyStore().loadConfig().finalAction)
+            assertEquals(
+                if (windows) RoutingGroupAction.Block else RoutingGroupAction.Direct,
+                DesktopRoutingPolicyStore().loadConfig().finalAction,
+            )
             onNodeWithText("Текущий движок").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(
-                DesktopRoutingPolicyStore.defaultConfig("Linux").copy(finalAction = RoutingGroupAction.Auto),
+                DesktopRoutingPolicyStore.defaultConfig().copy(finalAction = RoutingGroupAction.Auto),
                 DesktopRoutingPolicyStore().loadConfig(),
             )
         }

@@ -4,16 +4,25 @@ import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.nio.file.Path
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.core.DesktopProxyConnection.StartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.shared.routingui.RoutingPresets
 
 class InstalledLinuxPolicyExerciseTest {
+    @Test
+    fun `lab policy explicitly routes DNS and traffic through the tunnel`(@TempDir directory: Path) {
+        val store = InstalledLinuxPolicyTunSmoke.createLabPolicyStore(directory.resolve("lab-policy.json"))
+        assertEquals(RoutingPresets.fullTunnel(), store.loadConfig("Linux"))
+    }
+
     @Test
     fun `the controlled policy session stays unverified after upstream loss until disconnect`() {
         val events = mutableListOf<String>()
