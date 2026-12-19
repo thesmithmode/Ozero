@@ -164,10 +164,15 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "STATE_UNAVAILABLE" ->
         "Системный помощник не может прочитать или сохранить состояние маршрутизации. Проверьте системный журнал и права доступа."
     "ROUTES_UNAVAILABLE" -> "Не удалось проверить таблицу маршрутов. Проверьте iproute2 и системный журнал."
-    "DNS_SETUP_FAILED" -> "Не удалось настроить или проверить DNS через VPN. Проверьте настройки DNS и системный журнал."
+    "DNS_SETUP_FAILED" ->
+        "Не удалось настроить или проверить DNS через VPN. Проверьте настройки DNS и системный журнал."
     "ROUTE_TABLE_IN_USE" -> "Таблица маршрутов Ozero уже занята. Проверьте активные VPN-подключения."
     "PORT_IN_USE" -> "Порт ByeDPI уже занят. Закройте приложение, использующее этот порт, и повторите попытку."
     "SESSION_ACTIVE" -> "Уже активно другое подключение Ozero. Отключите его и повторите попытку."
+    else -> linuxHelperFailureTextTail(code, params)
+}
+
+private fun linuxHelperFailureTextTail(code: String, params: JSONObject): String = when (code) {
     "STALE_SESSION" ->
         "Остался интерфейс или процесс прошлого подключения Ozero. Подождите несколько секунд и повторите; " +
             "если не помогло, перезапустите приложение."
