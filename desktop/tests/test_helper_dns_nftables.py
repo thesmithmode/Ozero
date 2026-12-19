@@ -226,16 +226,28 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
             helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan)
         remove.assert_called_once_with()
 
-    def test_route_dns_recovery_uses_backend_from_persisted_journal(self):
+    def test_route_dns_recovery_uses_backend_and_interface_from_persisted_journal(self):
         dns_operation = {"kind": "dns", "servers": ["1.1.1.1"]}
         plan = {"interfaceName": "ozero0"}
-        with (
-            mock.patch.object(helper.os.path, "exists", return_value=True),
-            mock.patch.object(helper, "revert_warp_dns") as revert,
-        ):
-            helper.remove_route_operation(dns_operation, plan, "resolved")
-        revert.assert_called_once_with("ozero0", "resolved")
-        revert.assert_not_called()
+        cases = (
+            (True, "resolved", True, False),
+            (False, "resolved", False, True),
+            (False, "nftables", False, True),
+        )
+        for interface_exists, backend, should_revert, should_remove_redirect in cases:
+            with self.subTest(interface_exists=interface_exists, backend=backend), \
+                    mock.patch.object(helper.os.path, "exists", return_value=interface_exists), \
+                    mock.patch.object(helper, "revert_warp_dns") as revert, \
+                    mock.patch.object(helper, "remove_nft_dns_redirect") as remove_redirect:
+                helper.remove_route_operation(dns_operation, plan, backend)
+            if should_revert:
+                revert.assert_called_once_with("ozero0", backend)
+            else:
+                revert.assert_not_called()
+            if should_remove_redirect:
+                remove_redirect.assert_called_once_with()
+            else:
+                remove_redirect.assert_not_called()
 
 
 def _root_netns_available():
