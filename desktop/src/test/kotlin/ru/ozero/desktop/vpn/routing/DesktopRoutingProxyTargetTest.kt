@@ -199,4 +199,34 @@ class DesktopRoutingProxyTargetTest {
         assertThrows(IllegalStateException::class.java) { target.singboxOutboundJson() }
         assertThrows(IllegalStateException::class.java) { target.upstreamHosts }
     }
+
+    @Test
+    fun `upstream validation rejects ambiguous numeric names and special address ranges`() {
+        val session = ProxyEngineSession("127.0.0.1", 1080) {}
+        val hosts = listOf(
+            "", " ", " a.example", "a.example ", "a b.example", "a\u0000b.example",
+            "a".repeat(254), "a.localhost", "bad_host.example", "a..example",
+            "127。0。0。1", "169。254。1。2", "0.1.2.3", "224.0.0.1", "255.255.255.255",
+            "::", "ff02::1", "fe80::2", "fe80::2%1", "2001:db8:::2",
+        )
+        for (host in hosts) {
+            assertThrows(IllegalArgumentException::class.java, {
+                DesktopRoutingProxyTarget.fromRunningSession(session, "warp", listOf(host))
+            }, host)
+        }
+        val allowed = listOf("169.253.1.1", "223.255.255.255", "BÜCHER.example.")
+        DesktopRoutingProxyTarget.fromRunningSession(session, "warp", allowed).use {
+            assertEquals(listOf("169.253.1.1", "223.255.255.255", "xn--bcher-kva.example"), it.upstreamHosts)
+        }
+    }
+
+    @Test
+    fun `SOCKS loopback requires canonical octets without embedded whitespace`() {
+        for (host in listOf("127.0.0.256", "127.0.0.01", "127.0.0.1 ", "127.0. 0.1", "127.0.x.1")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                val session = ProxyEngineSession(host, 1080) {}
+                DesktopRoutingProxyTarget.fromRunningSession(session, "warp", listOf("edge.example"))
+            }
+        }
+    }
 }
