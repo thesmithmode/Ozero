@@ -70,6 +70,57 @@ class DesktopProxyChainEngineTest {
         assertEquals(listOf("head"), stopped)
     }
 
+    @Test
+    fun `resource failures preserve order even when the engines have no separate close method`() {
+        val events = mutableListOf<String>()
+        val first = IllegalStateException("first")
+        val second = IllegalStateException("second")
+        val chain = DesktopProxyChainEngine(
+            FakeEngine("head", events),
+            FakeEngine("tail", events),
+            "{}",
+            """{"outbounds":[{"type":"vless","server":"proxy.example"}]}""",
+            listOf(
+                AutoCloseable { throw first },
+                AutoCloseable { events += "release" },
+                AutoCloseable { throw second },
+            ),
+        )
+        val session = chain.start("{}")
+        val failure = assertThrows(IllegalStateException::class.java) { chain.close() }
+        assertEquals(first, failure.cause)
+        assertEquals(second, first.suppressed.single())
+        session.close()
+        assertEquals(listOf("tail", "head", "release"), events)
+    }
+
+    @Test
+    fun `either proxy failure completes the combined exit only once`() {
+        for (failHead in listOf(false, true)) {
+            val head = java.util.concurrent.CompletableFuture<Int>()
+            val tail = java.util.concurrent.CompletableFuture<Int>()
+            fun engine(exit: java.util.concurrent.CompletableFuture<Int>) = object : DesktopProxyEngine {
+                override val id = "fixture"
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080, exit) {}
+            }
+            DesktopProxyChainEngine(
+                engine(head),
+                engine(tail),
+                "{}",
+                """{"outbounds":[{"type":"vless","server":"proxy.example"}]}""",
+            ).use { chain ->
+                val session = chain.start("{}")
+                val failure = IllegalStateException("proxy stopped")
+                (if (failHead) head else tail).completeExceptionally(failure)
+                (if (failHead) tail else head).complete(0)
+                val exit = requireNotNull(session.onExit).toCompletableFuture()
+                val reported = assertThrows(java.util.concurrent.CompletionException::class.java) { exit.join() }
+                assertEquals(failure, reported.cause)
+                assertEquals(false, session.isAlive())
+            }
+        }
+    }
+
     private class FakeEngine(
         override val id: String,
         private val stopped: MutableList<String>,

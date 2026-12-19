@@ -162,6 +162,22 @@ class LinuxRouteConfiguratorBrokerTest {
         }
     }
 
+    @Test
+    fun `broker framing preserves control characters inside one address field`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            val addresses = listOf("10.88.0.2/32", "x\\\"\b\u000c\n\r\t\u0001")
+            configurator.createUrnetworkTunLease(addresses, 1500).close()
+            configurator.createSingboxPolicyTunLease(RoutePlan.SINGBOX_TUN_ADDRESSES, RoutePlan.SINGBOX_TUN_MTU).close()
+            val frames = requests(process)
+            assertEquals(listOf("start", "stop", "start", "stop"), frames.map { it.getString("operation") })
+            assertEquals(addresses, jsonValues(frames[0].getJSONObject("payload"), "addresses"))
+            assertEquals(false, frames[2].getJSONObject("payload").has("parentLeaseId"))
+        }
+    }
+
     private fun routePlan() = RoutePlan(
         interfaceName = RoutePlan.SINGBOX_LINUX_INTERFACE,
         addresses = RoutePlan.SINGBOX_TUN_ADDRESSES,
