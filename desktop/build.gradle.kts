@@ -442,6 +442,7 @@ compose.desktop {
         mainClass = "ru.ozero.desktop.MainKt"
         nativeDistributions {
             targetFormats(TargetFormat.Exe, TargetFormat.Deb)
+            modules("java.net.http")
             packageName = "Ozero"
             packageVersion = desktopPackageVersion.get()
             linux {

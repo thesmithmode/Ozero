@@ -12,6 +12,12 @@ WORKFLOW = ROOT / ".github/workflows/desktop.yml"
 
 
 class LinuxPackageUiSmokeContractTest(unittest.TestCase):
+    def test_packaged_runtime_includes_http_client_for_gfvpn_startup(self):
+        distributions = BUILD.read_text(encoding="utf-8").split("nativeDistributions {", 1)[1]
+        shared_settings = distributions.split("linux {", 1)[0].split("windows {", 1)[0]
+
+        self.assertRegex(shared_settings, r'(?m)^\s*modules\([^)]*"java\.net\.http"')
+
     def test_coroutines_swing_runtime_has_one_version_catalog_alias(self):
         version_catalog = VERSION_CATALOG.read_text(encoding="utf-8")
 
