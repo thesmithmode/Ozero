@@ -82,6 +82,29 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    fun `owner reporting the same failure twice preserves the original and permits retry`() {
+        val engine = Engine()
+        val primary = IllegalStateException("engine busy")
+        val cleanup = IllegalArgumentException("release failed")
+        primary.addSuppressed(cleanup)
+        engine.startError = primary
+        engine.ownerError = cleanup
+        assertSame(primary, assertThrows(IllegalStateException::class.java) { engine.open() })
+        assertSame(cleanup, primary.suppressed.singleOrNull())
+
+        engine.startError = null
+        val target = engine.open()
+        engine.sessionError = primary
+        engine.ownerError = primary
+        val failed = assertThrows(IllegalStateException::class.java) { target.close() }
+        assertSame(primary, failed.cause)
+        engine.sessionError = null
+        engine.ownerError = null
+        target.close()
+        assertEquals(2, engine.events.count { it == "session" })
+    }
+
+    @Test
     fun `engine without separate owner releases session exactly once`() {
         var releases = 0
         val engine = object : DesktopProxyEngine {

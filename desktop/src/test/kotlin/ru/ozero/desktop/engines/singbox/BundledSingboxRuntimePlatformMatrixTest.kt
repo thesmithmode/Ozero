@@ -3,8 +3,21 @@ package ru.ozero.desktop.engines.singbox
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class BundledSingboxRuntimePlatformMatrixTest {
+    @Test
+    fun `absent platform properties reject extraction before opening a bundle`() {
+        withPlatform("Linux", "amd64") {
+            System.clearProperty("os.name")
+            assertThrows(UnsupportedOperationException::class.java) { SingboxPolicyTunRunner.extractBundled() }
+            System.clearProperty("os.arch")
+            assertThrows(IllegalArgumentException::class.java) { BundledSingboxRuntime.extract() }
+        }
+    }
+
     @Test
     fun `extraction rejects unsupported architecture before resource creation`() {
         withPlatform("Linux", "aarch64") {

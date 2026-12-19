@@ -173,6 +173,50 @@ class SingboxPolicyTunRunnerAdmissionTest {
         assertFalse(runner.hasPendingCleanup())
     }
 
+    @Test
+    fun `delayed process and target exits cannot fail a replacement session`() {
+        val events = mutableListOf<String>()
+        val previousProcess = CompletableFuture<Int>()
+        var processExit = previousProcess
+        val process = object : PolicyTunProcess by process(events) {
+            override fun exitSignal() = processExit
+        }
+        val previousTarget = CompletableFuture<Int>()
+        val currentTarget = CompletableFuture<Int>()
+        runner(events, vpnProcess = process).use { runner ->
+            val first = target(events, previousTarget)
+            assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(validConfig(first), first))
+            assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+            processExit = CompletableFuture()
+            val second = target(events, currentTarget)
+            assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(validConfig(second), second))
+            previousProcess.complete(1)
+            previousTarget.completeExceptionally(IllegalStateException("old session"))
+            assertEquals(SingboxPolicyTunRunner.State.Active, runner.state())
+            currentTarget.complete(1)
+            assertTrue(runner.state() is SingboxPolicyTunRunner.State.Failed)
+            assertEquals(1, events.count { it == "routes.close" })
+        }
+        assertEquals(2, events.count { it == "routes.close" })
+    }
+
+    @Test
+    fun `a target close callback cannot start another session while route teardown is in progress`() {
+        val events = mutableListOf<String>()
+        val runner = runner(events)
+        val replacement = target(events)
+        var duringStop: SingboxPolicyTunRunner.State? = null
+        val first = target(events) {
+            duringStop = runner.start(validConfig(replacement), replacement)
+        }
+        assertEquals(SingboxPolicyTunRunner.State.Active, runner.start(validConfig(first), first))
+        assertEquals(SingboxPolicyTunRunner.State.Stopped, runner.stop())
+        assertEquals(SingboxPolicyTunRunner.State.Stopping, duringStop)
+        assertFalse(runner.hasPendingCleanup())
+        assertEquals(1, events.count { it == "process.start" })
+        replacement.close()
+    }
+
     private fun runner(
         events: MutableList<String>,
         configured: Boolean = true,
