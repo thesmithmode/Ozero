@@ -172,34 +172,7 @@ internal fun DesktopRoutingScreen(
             modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
         )
         state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        SectionCard("Маршрут по умолчанию") {
-            Text(
-                "Трафик, который не попал ни в одну группу.",
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
-            ActionChips(
-                state.config.finalAction,
-                availableEngineIds,
-                state.directAllowed,
-                tagPrefix = DesktopRoutingScreenTags.FINAL_ACTION,
-            ) {
-                state.setFinal(it)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Приватные сети напрямую", modifier = Modifier.weight(1f))
-                Switch(
-                    checked = state.config.privateDirect,
-                    enabled = state.directAllowed,
-                    onCheckedChange = { state.setPrivateDirect(it) },
-                    modifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
-                )
-            }
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text("Пресет «Россия»") }
-                TextButton(onClick = { state.applyFullTunnelPreset() }) { Text("Всё через VPN") }
-            }
-        }
+        DefaultRouteCard(state, availableEngineIds)
         SectionCard("Группы") {
             Text(
                 "Группы проверяются сверху вниз, срабатывает первая совпавшая.",
@@ -292,6 +265,39 @@ internal fun DesktopRoutingScreen(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineIds: List<String>) {
+    SectionCard("Маршрут по умолчанию") {
+        Text(
+            "Трафик, который не попал ни в одну группу.",
+            style = MaterialTheme.typography.bodySmall,
+            color = OzeroDesktopPalette.Text2,
+        )
+        ActionChips(
+            state.config.finalAction,
+            availableEngineIds,
+            state.directAllowed,
+            tagPrefix = DesktopRoutingScreenTags.FINAL_ACTION,
+        ) {
+            state.setFinal(it)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("Приватные сети напрямую", modifier = Modifier.weight(1f))
+            Switch(
+                checked = state.config.privateDirect,
+                enabled = state.directAllowed,
+                onCheckedChange = { state.setPrivateDirect(it) },
+                modifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
+            )
+        }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text("Пресет «Россия»") }
+            TextButton(onClick = { state.applyFullTunnelPreset() }) { Text("Всё через VPN") }
+        }
     }
 }
 

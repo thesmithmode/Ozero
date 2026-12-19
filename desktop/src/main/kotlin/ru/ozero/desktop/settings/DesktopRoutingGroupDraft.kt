@@ -37,21 +37,10 @@ internal data class DesktopRoutingGroupDraft(
 
     /** Builds the group; throws [IllegalArgumentException] with a Russian message identifying the field. */
     fun toGroup(): RoutingGroup {
-        val trimmedName = name.trim()
-        if (trimmedName.isEmpty()) throw RoutingDraftFailure("Введите название группы.")
-        val action = when (actionKind) {
-            RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(
-                engineId ?: throw RoutingDraftFailure("Выберите движок."),
-            )
-            RoutingGroupActionKind.AUTO -> RoutingGroupAction.Auto
-            RoutingGroupActionKind.DIRECT -> RoutingGroupAction.Direct
-            RoutingGroupActionKind.BLOCK -> RoutingGroupAction.Block
-        }
+        val trimmedName = validatedName()
+        val action = routingAction()
         val portLines = RoutingGroupOps.lines(ports)
-        val singlePorts = portLines.filter { ':' !in it }.map { line ->
-            line.toIntOrNull()?.takeIf { it in 1..65535 }
-                ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
-        }
+        val singlePorts = parseSinglePorts(portLines)
         val sources = original.sources.copy(
             ruleSets =
             original.sources.ruleSets.filter { it in ruleSets } +
@@ -73,10 +62,7 @@ internal data class DesktopRoutingGroupDraft(
             portRanges = portLines.filter { ':' in it }.distinct(),
             processNames = RoutingGroupOps.lines(processNames).distinct(),
             processPaths = RoutingGroupOps.lines(processPaths).distinct(),
-            userIds = RoutingGroupOps.lines(userIds).map { line ->
-                line.toIntOrNull()?.takeIf { it >= 0 }
-                    ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
-            }.distinct(),
+            userIds = parseUserIds(),
         )
         val group = RoutingGroup(
             id = original.id,
@@ -91,6 +77,31 @@ internal data class DesktopRoutingGroupDraft(
         DesktopRoutingConfigJson.validateGroup(group)
         return group
     }
+
+    private fun validatedName(): String = name.trim().ifEmpty {
+        throw RoutingDraftFailure("Введите название группы.")
+    }
+
+    private fun routingAction(): RoutingGroupAction = when (actionKind) {
+        RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(
+            engineId ?: throw RoutingDraftFailure("Выберите движок."),
+        )
+        RoutingGroupActionKind.AUTO -> RoutingGroupAction.Auto
+        RoutingGroupActionKind.DIRECT -> RoutingGroupAction.Direct
+        RoutingGroupActionKind.BLOCK -> RoutingGroupAction.Block
+    }
+
+    private fun parseSinglePorts(lines: List<String>): List<Int> =
+        lines.filter { ':' !in it }.map { line ->
+            line.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
+        }
+
+    private fun parseUserIds(): List<Int> =
+        RoutingGroupOps.lines(userIds).map { line ->
+            line.toIntOrNull()?.takeIf { it >= 0 }
+                ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
+        }.distinct()
 
     private fun canonical(text: String, what: String, normalize: (String) -> String?): List<String> =
         RoutingGroupOps.lines(text).map {
