@@ -108,40 +108,17 @@ fun DesktopGfVpnSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
         Text("gfVPN", style = MaterialTheme.typography.titleLarge)
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Подключение", style = MaterialTheme.typography.titleSmall)
-                Text(
-                    "gfVPN v2 запускает Xray-core (VLESS, Reality, VMess, Trojan), hysteria2 или WireGuard (WARP) " +
-                        "для выбранного сервера и пропускает трафик через маршрутизацию Ozero.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                Text(
-                    presentation.status,
-                    color = if (state == DesktopVpnController.State.FAILED) {
-                        MaterialTheme.colorScheme.error
-                    } else {
-                        MaterialTheme.colorScheme.primary
-                    },
-                )
-                when (presentation.connectAction) {
-                    true -> Button(
-                        onClick = actions.onConnect,
-                        enabled = nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
-                    ) { Text(presentation.label) }
-                    false -> OutlinedButton(
-                        onClick = actions.onDisconnect,
-                        enabled = !operationPending,
-                        colors = desktopSurfaceOutlinedButtonColors(),
-                    ) { Text(presentation.label) }
-                    null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
-                }
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Text("Использовать в Auto-режиме", modifier = Modifier.weight(1f))
-                    Switch(checked = autoEnabled, onCheckedChange = actions.onAutoEnabled, enabled = editingEnabled)
-                }
-            }
-        }
+        DesktopGfVpnConnectionCard(
+            presentation = presentation,
+            state = state,
+            connectEnabled = nodes.isNotEmpty() && !unsaved && !operationPending && !busy,
+            disconnectEnabled = !operationPending,
+            autoEnabled = autoEnabled,
+            editingEnabled = editingEnabled,
+            onConnect = actions.onConnect,
+            onDisconnect = actions.onDisconnect,
+            onAutoEnabled = actions.onAutoEnabled,
+        )
         DesktopGfVpnServerList(
             selection = settings.selection,
             nodes = nodes,
@@ -212,6 +189,51 @@ fun DesktopGfVpnSettingsScreen(
                     (settings.subscriptionUrls.isNotEmpty() || settings.backendSpec.isNotBlank()),
                 colors = desktopSurfaceOutlinedButtonColors(),
             ) { Text("Обновить подписки") }
+        }
+    }
+}
+
+@Composable
+private fun DesktopGfVpnConnectionCard(
+    presentation: DesktopGfVpnPresentation,
+    state: DesktopVpnController.State,
+    connectEnabled: Boolean,
+    disconnectEnabled: Boolean,
+    autoEnabled: Boolean,
+    editingEnabled: Boolean,
+    onConnect: () -> Unit,
+    onDisconnect: () -> Unit,
+    onAutoEnabled: (Boolean) -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
+        Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Подключение", style = MaterialTheme.typography.titleSmall)
+            Text(
+                "gfVPN v2 запускает Xray-core (VLESS, Reality, VMess, Trojan), hysteria2 или WireGuard (WARP) " +
+                    "для выбранного сервера и пропускает трафик через маршрутизацию Ozero.",
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            Text(
+                presentation.status,
+                color = if (state == DesktopVpnController.State.FAILED) {
+                    MaterialTheme.colorScheme.error
+                } else {
+                    MaterialTheme.colorScheme.primary
+                },
+            )
+            when (presentation.connectAction) {
+                true -> Button(onClick = onConnect, enabled = connectEnabled) { Text(presentation.label) }
+                false -> OutlinedButton(
+                    onClick = onDisconnect,
+                    enabled = disconnectEnabled,
+                    colors = desktopSurfaceOutlinedButtonColors(),
+                ) { Text(presentation.label) }
+                null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
+            }
+            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("Использовать в Auto-режиме", modifier = Modifier.weight(1f))
+                Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = editingEnabled)
+            }
         }
     }
 }

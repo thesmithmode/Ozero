@@ -283,22 +283,28 @@ private fun SetupModeCard(mode: DesktopAppMode, selected: Boolean, onSelect: (De
             Spacer(Modifier.height(12.dp))
             HorizontalDivider(color = border.copy(alpha = 0.35f))
             Spacer(Modifier.height(12.dp))
-            features.forEach { feature ->
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                    Icon(
-                        if (simple) Icons.Filled.CheckCircle else Icons.Filled.Settings,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = if (simple) accent else MaterialTheme.colorScheme.outline,
-                    )
-                    Spacer(Modifier.width(10.dp))
-                    Text(
-                        feature,
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-            }
+            SetupModeFeatures(features, simple, accent)
+        }
+    }
+}
+
+
+@Composable
+private fun SetupModeFeatures(features: List<String>, simple: Boolean, accent: Color) {
+    features.forEach { feature ->
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
+            Icon(
+                if (simple) Icons.Filled.CheckCircle else Icons.Filled.Settings,
+                contentDescription = null,
+                modifier = Modifier.size(16.dp),
+                tint = if (simple) accent else MaterialTheme.colorScheme.outline,
+            )
+            Spacer(Modifier.width(10.dp))
+            Text(
+                feature,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }
