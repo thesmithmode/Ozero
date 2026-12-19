@@ -31,6 +31,14 @@ class DomainListManagerTest {
     }
 
     @Test
+    fun explicitMediaRootAvoidsAddingAnExtraMediaProbeRegardlessOfCase() {
+        val domains = listOf("youtube.com", "GoogleVideo.Com")
+        val configured = builtIn2.copy(domains = domains)
+
+        assertEquals(domains, manager.getActiveDomains(listOf(configured)))
+    }
+
+    @Test
     fun `load on empty store saves and returns built-ins`() {
         val result = manager.load()
         assertEquals(3, result.size)

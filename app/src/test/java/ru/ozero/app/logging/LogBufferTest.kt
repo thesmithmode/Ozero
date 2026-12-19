@@ -15,6 +15,20 @@ class LogBufferTest {
     )
 
     @Test
+    fun oversizedBatchRetainsNewestEntriesInOrderAndAnEmptyBatchPreservesThem() {
+        val buffer = LogBuffer(capacity = 2)
+        buffer.append(entry(0))
+
+        buffer.appendAll(listOf(entry(1), entry(2), entry(3)))
+        val snapshot = buffer.entries.value
+        buffer.appendAll(emptyList())
+
+        assertEquals(listOf(entry(2), entry(3)), snapshot)
+        assertEquals(snapshot, buffer.entries.value)
+        assertEquals(2, buffer.size())
+    }
+
+    @Test
     fun `circular buffer drops oldest at capacity`() {
         val buf = LogBuffer(capacity = 3)
         repeat(5) { buf.append(entry(it)) }

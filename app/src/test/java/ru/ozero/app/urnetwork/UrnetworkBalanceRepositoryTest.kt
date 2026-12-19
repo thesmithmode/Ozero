@@ -18,6 +18,34 @@ import kotlin.test.assertNull
 class UrnetworkBalanceRepositoryTest {
 
     @Test
+    fun auxiliaryFetchFailuresPreservePriorMetricsWhileBalanceAdvances() = runTest {
+        val bridge = object : FakeBridge(snapshot = sample(balance = 500L)) {
+            var offline = false
+            override suspend fun fetchNetworkReliability(): Double {
+                check(!offline)
+                return 0.75
+            }
+
+            override suspend fun fetchReferralCount(): Long {
+                check(!offline)
+                return 4L
+            }
+        }
+        val repo = RealUrnetworkBalanceRepository(bridge)
+        repo.refresh()
+        bridge.offline = true
+        bridge.snapshot = sample(balance = 800L)
+
+        repo.refresh()
+
+        val state = repo.state.value
+        assertEquals(800L, state.snapshot?.balanceBytes)
+        assertEquals(0.75, state.meanReliabilityWeight)
+        assertEquals(4L, state.totalReferrals)
+        assertNull(state.lastError)
+    }
+
+    @Test
     fun `state INITIAL до refresh`() = runTest {
         val repo = RealUrnetworkBalanceRepository(FakeBridge(snapshot = sample()))
         assertEquals(UrnetworkBalanceState.INITIAL, repo.state.value)

@@ -8,6 +8,17 @@ import kotlin.test.assertFailsWith
 class BoundedReadersTest {
 
     @Test
+    fun nonPositiveLimitsRejectInputBeforeConsumingAnyBytes() {
+        listOf(0, -1).forEach { limit ->
+            val input = byteArrayOf(1, 2).inputStream()
+
+            assertFailsWith<IllegalArgumentException> { input.readBytesBounded(limit) }
+
+            assertEquals(2, input.available())
+        }
+    }
+
+    @Test
     fun `readBytesBounded returns payload within limit`() {
         val bytes = byteArrayOf(1, 2, 3)
 
