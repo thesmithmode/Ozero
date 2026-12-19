@@ -1,8 +1,6 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import com.sun.jna.Function
 import com.sun.jna.Memory
-import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
@@ -22,7 +20,6 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
-import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal data class WindowsPipeWaitResult(val succeeded: Boolean, val errorCode: Int)
 
@@ -577,7 +574,7 @@ class WindowsNetworkBrokerClient internal constructor(
                     timeoutMillis = WAIT_TIMEOUT.toLong(),
                     wait = { remainingMillis ->
                         val waitSucceeded = api.waitNamedPipe(WString(PIPE), remainingMillis) != 0
-                        val waitError = if (waitSucceeded) 0 else Native.getLastError()
+                        val waitError = if (waitSucceeded) 0 else api.lastError()
                         onStage("wait-pipe-returned succeeded=$waitSucceeded win32Error=$waitError")
                         WindowsPipeWaitResult(waitSucceeded, waitError)
                     },
@@ -588,7 +585,7 @@ class WindowsNetworkBrokerClient internal constructor(
                     OPEN_EXISTING, 0, Pointer.NULL,
                 )
                 val opened = handle != null && Pointer.nativeValue(handle) != -1L
-                val openError = if (opened) 0 else Native.getLastError()
+                val openError = if (opened) 0 else api.lastError()
                 onStage("create-pipe-handle-returned succeeded=$opened win32Error=$openError")
                 check(opened) {
                     "Could not connect to installed Ozero network service"
@@ -613,11 +610,10 @@ class WindowsNetworkBrokerClient internal constructor(
         override fun close() = lease.close()
     }
 
-    internal open class Api {
-        // Keep fake Api subclasses usable on non-Windows test hosts; load JNA only on native calls.
-        private val kernel by lazy { WindowsSystemLibraries.kernel32 }
-        private fun k(name: String): Function = kernel.getFunction(name, Function.ALT_CONVENTION)
-
+    internal open class Api(
+        private val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
+        private val programFilesPath: () -> String? = { System.getenv("ProgramFiles") },
+    ) {
         companion object {
             private const val SERVICE_NAME = "OzeroNetworkBroker"
             private const val SC_MANAGER_CONNECT = 0x0001
@@ -628,7 +624,10 @@ class WindowsNetworkBrokerClient internal constructor(
             private const val MAX_SERVICE_CONFIG_BYTES = 64 * 1024
         }
 
-        open fun waitNamedPipe(name: WString, timeout: Int): Int = k("WaitNamedPipeW").invokeInt(arrayOf(name, timeout))
+        internal fun lastError(): Int = nativeCalls.lastError()
+
+        open fun waitNamedPipe(name: WString, timeout: Int): Int =
+            nativeCalls.kernelInt("WaitNamedPipeW", arrayOf(name, timeout))
         open fun createFile(
             name: WString,
             access: Int,
@@ -637,11 +636,13 @@ class WindowsNetworkBrokerClient internal constructor(
             creation: Int,
             flags: Int,
             template: Pointer?,
-        ): Pointer? = k("CreateFileW").invokePointer(arrayOf(name, access, share, security, creation, flags, template))
+        ): Pointer? = nativeCalls.kernelPointer(
+            "CreateFileW", arrayOf(name, access, share, security, creation, flags, template),
+        )
 
         open fun read(handle: Pointer, memory: Memory, length: Int): Int {
             val count = Memory(4)
-            check(k("ReadFile").invokeInt(arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
+            check(nativeCalls.kernelInt("ReadFile", arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
                 "Windows network service pipe read failed"
             }
             return count.getInt(0)
@@ -649,14 +650,14 @@ class WindowsNetworkBrokerClient internal constructor(
 
         open fun write(handle: Pointer, memory: Memory, length: Int): Int {
             val count = Memory(4)
-            check(k("WriteFile").invokeInt(arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
+            check(nativeCalls.kernelInt("WriteFile", arrayOf(handle, memory, length, count, Pointer.NULL)) != 0) {
                 "Windows network service pipe write failed"
             }
             return count.getInt(0)
         }
 
         open fun close(handle: Pointer) {
-            k("CloseHandle").invokeInt(arrayOf(handle))
+            nativeCalls.kernelInt("CloseHandle", arrayOf(handle))
         }
 
         open fun verifyServiceServer(pipe: Pointer, onStage: (String) -> Unit) {
@@ -684,27 +685,27 @@ class WindowsNetworkBrokerClient internal constructor(
 
         internal open fun queryPipeServerPid(pipe: Pointer): Triple<Boolean, Int, Int> {
             val pidOut = Memory(4)
-            val readPid = k("GetNamedPipeServerProcessId").invokeInt(arrayOf(pipe, pidOut)) != 0
-            return Triple(readPid, pidOut.getInt(0), if (readPid) 0 else Native.getLastError())
+            val readPid = nativeCalls.kernelInt("GetNamedPipeServerProcessId", arrayOf(pipe, pidOut)) != 0
+            return Triple(readPid, pidOut.getInt(0), if (readPid) 0 else nativeCalls.lastError())
         }
 
         internal open fun openServiceManager(onStage: (String) -> Unit): Pointer? {
-            val handle = WindowsSystemLibraries.advapi32
-                .getFunction("OpenSCManagerW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT))
+            val handle = nativeCalls.advapiPointer(
+                "OpenSCManagerW", arrayOf(Pointer.NULL, Pointer.NULL, SC_MANAGER_CONNECT),
+            )
             val opened = handle != null && Pointer.nativeValue(handle) != 0L
-            val error = if (opened) 0 else Native.getLastError()
+            val error = if (opened) 0 else nativeCalls.lastError()
             onStage("service-identity-scm-open succeeded=$opened win32Error=$error")
             check(opened) { "Could not query installed network service (Win32 error $error)" }
             return handle
         }
 
         internal open fun openBrokerService(manager: Pointer?, onStage: (String) -> Unit): Pointer? {
-            val handle = WindowsSystemLibraries.advapi32
-                .getFunction("OpenServiceW", Function.ALT_CONVENTION)
-                .invokePointer(arrayOf(manager, WString(SERVICE_NAME), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS))
+            val handle = nativeCalls.advapiPointer(
+                "OpenServiceW", arrayOf(manager, WString(SERVICE_NAME), SERVICE_QUERY_CONFIG or SERVICE_QUERY_STATUS),
+            )
             val opened = handle != null && Pointer.nativeValue(handle) != 0L
-            val error = if (opened) 0 else Native.getLastError()
+            val error = if (opened) 0 else nativeCalls.lastError()
             onStage("service-identity-scm-service-open succeeded=$opened win32Error=$error")
             check(opened) { "Could not query installed network service (Win32 error $error)" }
             return handle
@@ -713,10 +714,11 @@ class WindowsNetworkBrokerClient internal constructor(
         internal open fun queryBrokerStatus(service: Pointer?, onStage: (String) -> Unit): WindowsBrokerServiceStatus {
             val status = WindowsBrokerServiceStatus()
             val bytesNeeded = Memory(Integer.BYTES.toLong())
-            val queried = WindowsSystemLibraries.advapi32
-                .getFunction("QueryServiceStatusEx", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded)) != 0
-            val error = if (queried) 0 else Native.getLastError()
+            val queried = nativeCalls.advapiInt(
+                "QueryServiceStatusEx",
+                arrayOf(service, SC_STATUS_PROCESS_INFO, status.pointer, status.size(), bytesNeeded),
+            ) != 0
+            val error = if (queried) 0 else nativeCalls.lastError()
             onStage("service-identity-scm-status succeeded=$queried win32Error=$error")
             check(queried) { "Could not query installed network service status (Win32 error $error)" }
             status.read()
@@ -725,27 +727,25 @@ class WindowsNetworkBrokerClient internal constructor(
 
         internal open fun queryBrokerCommand(service: Pointer?, onStage: (String) -> Unit): String {
             val requiredBytes = Memory(Integer.BYTES.toLong())
-            WindowsSystemLibraries.advapi32
-                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(service, Pointer.NULL, 0, requiredBytes))
+            nativeCalls.advapiInt("QueryServiceConfigW", arrayOf(service, Pointer.NULL, 0, requiredBytes))
             val configSize = requiredBytes.getInt(0)
-            val sizeError = Native.getLastError()
+            val sizeError = nativeCalls.lastError()
             onStage("service-identity-scm-config-size bytes=$configSize win32Error=$sizeError")
             check(configSize in 1..MAX_SERVICE_CONFIG_BYTES) {
                 "Installed network service configuration size is invalid (Win32 error $sizeError)"
             }
             val configBuffer = Memory(configSize.toLong())
-            val queried = WindowsSystemLibraries.advapi32
-                .getFunction("QueryServiceConfigW", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(service, configBuffer, configSize, requiredBytes)) != 0
-            val error = if (queried) 0 else Native.getLastError()
+            val queried = nativeCalls.advapiInt(
+                "QueryServiceConfigW", arrayOf(service, configBuffer, configSize, requiredBytes),
+            ) != 0
+            val error = if (queried) 0 else nativeCalls.lastError()
             onStage("service-identity-scm-config succeeded=$queried win32Error=$error")
             check(queried) { "Could not query installed network service configuration (Win32 error $error)" }
             return WindowsBrokerServiceConfig(configBuffer).also { it.read() }.binaryPath?.getWideString(0).orEmpty()
         }
 
         internal open fun expectedBrokerCommand(onStage: (String) -> Unit): String {
-            val programFiles = System.getenv("ProgramFiles")
+            val programFiles = programFilesPath()
             onStage("service-identity-program-files-present=${programFiles != null}")
             checkNotNull(programFiles) { "ProgramFiles is required for the Windows network service" }
             val expected = "$programFiles\\Ozero\\Ozero.exe".replace('/', '\\')
@@ -753,8 +753,7 @@ class WindowsNetworkBrokerClient internal constructor(
         }
 
         internal open fun closeServiceHandle(handle: Pointer) {
-            WindowsSystemLibraries.advapi32.getFunction("CloseServiceHandle", Function.ALT_CONVENTION)
-                .invokeInt(arrayOf(handle))
+            nativeCalls.advapiInt("CloseServiceHandle", arrayOf(handle))
         }
 
         private fun requireTrustedServiceIdentity(
