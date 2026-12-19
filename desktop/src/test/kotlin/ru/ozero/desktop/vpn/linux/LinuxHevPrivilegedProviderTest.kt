@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.linux
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
 import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
@@ -22,6 +23,27 @@ import ru.ozero.desktop.vpn.forwarder.HevSocksUdpMode
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class LinuxHevPrivilegedProviderTest {
+    @Test
+    fun `HEV rejects relay fields and clears leaked credentials before stopping`() {
+        assumeLinuxX64()
+        for (metadata in listOf(
+            LinuxHelperReady("READY", port = 12345),
+            LinuxHelperReady("READY", token = ByteArray(32) { 42 }),
+        )) {
+            var stops = 0
+            val provider = LinuxHevPrivilegedProvider { id, _, _ ->
+                LinuxHelperSessionLease(id, metadata, CompletableFuture()) {
+                    stops++
+                    metadata.token?.let { assertArrayEquals(ByteArray(32), it) }
+                }
+            }
+            val failure = assertThrows(IOException::class.java) { provider.start(validRequest()) }
+            assertEquals("Ozero Linux privilege helper returned an invalid readiness response", failure.message)
+            assertTrue(failure.suppressed.isEmpty())
+            assertEquals(1, stops)
+        }
+    }
+
     @Test
     @ResourceLock(Resources.SYSTEM_PROPERTIES)
     fun `a prepared Linux request cannot be used on another platform`() {

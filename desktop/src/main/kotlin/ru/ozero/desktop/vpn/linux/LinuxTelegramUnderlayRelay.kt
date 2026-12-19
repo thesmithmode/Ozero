@@ -8,7 +8,6 @@ import javax.net.SocketFactory
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
-import java.util.Base64
 import java.util.UUID
 import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
@@ -69,13 +68,14 @@ class LinuxTelegramUnderlayRelay internal constructor(
             }
             val port = lease.ready.port ?: throw IOException("Linux TGWSS helper returned no listening port")
             val token = lease.ready.token ?: throw IOException("Linux TGWSS helper returned no session token")
-            if (token.size != TOKEN_SIZE || lease.exitSignal.isDone) {
-                token.fill(0)
+            val validEndpoint = lease.ready.pid == null && port in 1..65535
+            if (!validEndpoint || token.size != TOKEN_SIZE || lease.exitSignal.isDone) {
                 throw IOException("Linux TGWSS helper returned invalid readiness metadata")
             }
             return Session(lease, port, token).also { token.fill(0) }
         } catch (failure: Throwable) {
             lease?.let { activeLease ->
+                activeLease.ready.token?.fill(0)
                 runCatching { activeLease.stop(CANCEL_TIMEOUT_MILLIS) }.onFailure(failure::addSuppressed)
             }
             if (failure is InterruptedException) {
@@ -189,9 +189,10 @@ class LinuxTelegramUnderlayRelay internal constructor(
 
     companion object {
         private const val READY_LINE = "READY"
+        private val READY_PREFIX = "$READY_LINE ".toByteArray(Charsets.US_ASCII)
         private const val SOCKET_MARK = 438
         private const val WARP_EGRESS_SOCKET_MARK = 439
-        private const val TOKEN_SIZE = 32
+        private const val TOKEN_SIZE = LinuxHelperRelayToken.SIZE
         private const val TELEGRAM_WSS_PORT = 443
         private const val CONNECT_TIMEOUT_MILLIS = 5_000
         private const val SOCKS_USERNAME = "ozero-tgwss"
@@ -237,55 +238,30 @@ class LinuxTelegramUnderlayRelay internal constructor(
 
         internal fun parseReady(line: ByteArray): Pair<Int, ByteArray> {
             try {
-                if (line.size > MAX_READY_LINE_LENGTH ||
-                    line.size < 6 + 1 + 1 + 43 ||
-                    line[0] != 'R'.code.toByte() ||
-                    line[1] != 'E'.code.toByte() ||
-                    line[2] != 'A'.code.toByte() ||
-                    line[3] != 'D'.code.toByte() ||
-                    line[4] != 'Y'.code.toByte() ||
-                    line[5] != ' '.code.toByte()
+                val minimum = READY_PREFIX.size + 2 + LinuxHelperRelayToken.ENCODED_SIZE
+                if (line.size !in minimum..MAX_READY_LINE_LENGTH ||
+                    READY_PREFIX.indices.any { line[it] != READY_PREFIX[it] }
                 ) {
                     throw IOException("Linux TGWSS helper returned an invalid readiness response")
                 }
-                var separator = 6
+                var separator = READY_PREFIX.size
                 while (separator < line.size && line[separator] != ' '.code.toByte()) separator++
-                if (separator !in 7..11 ||
-                    separator + 1 + 43 != line.size ||
-                    line[6] !in '1'.code.toByte()..'9'.code.toByte()
+                if (separator - READY_PREFIX.size !in 1..5 ||
+                    separator + 1 + LinuxHelperRelayToken.ENCODED_SIZE != line.size ||
+                    line[READY_PREFIX.size] !in '1'.code.toByte()..'9'.code.toByte()
                 ) {
                     throw IOException("Linux TGWSS helper returned invalid readiness metadata")
                 }
                 var port = 0
-                for (index in 6 until separator) {
+                for (index in READY_PREFIX.size until separator) {
                     val digit = line[index] - '0'.code.toByte()
                     if (digit !in 0..9) throw IOException("Linux TGWSS helper returned an invalid port")
                     port = port * 10 + digit
                 }
                 if (port !in 1..65535) throw IOException("Linux TGWSS helper returned an invalid port")
 
-                val encoded = line.copyOfRange(separator + 1, line.size)
-                val token = try {
-                    if (encoded.any { value ->
-                            value !in 'A'.code.toByte()..'Z'.code.toByte() &&
-                                value !in 'a'.code.toByte()..'z'.code.toByte() &&
-                                value !in '0'.code.toByte()..'9'.code.toByte() &&
-                                value != '-'.code.toByte() &&
-                                value != '_'.code.toByte()
-                        }
-                    ) {
-                        throw IOException("Linux TGWSS helper returned an invalid authentication token")
-                    }
-                    Base64.getUrlDecoder().decode(encoded)
-                } catch (_: IllegalArgumentException) {
-                    throw IOException("Linux TGWSS helper returned an invalid authentication token")
-                } finally {
-                    encoded.fill(0)
-                }
-                if (token.size != TOKEN_SIZE) {
-                    token.fill(0)
-                    throw IOException("Linux TGWSS helper readiness values are invalid")
-                }
+                val token = LinuxHelperRelayToken.decodeAndClear(line.copyOfRange(separator + 1, line.size))
+                    ?: throw IOException("Linux TGWSS helper returned an invalid authentication token")
                 return port to token
             } finally {
                 line.fill(0)

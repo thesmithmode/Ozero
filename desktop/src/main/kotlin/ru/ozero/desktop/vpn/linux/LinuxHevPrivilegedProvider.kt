@@ -35,7 +35,8 @@ class LinuxHevPrivilegedProvider internal constructor(
                 JSONObject(serializeRequest(request)),
                 READY_TIMEOUT_SECONDS * 1_000,
             )
-            if (lease.ready.ready != READY_LINE || lease.ready.pid != null) {
+            if (!lease.ready.isPlainReady) {
+                lease.ready.token?.fill(0)
                 lease.stop(LinuxHevPrivilegedProvider.CANCEL_TIMEOUT_MILLIS)
                 throw IOException("Ozero Linux privilege helper returned an invalid readiness response")
             }
@@ -151,7 +152,6 @@ class LinuxHevPrivilegedProvider internal constructor(
     companion object {
         private const val PROTOCOL_VERSION = 1
         private const val READY_TIMEOUT_SECONDS = 60L
-        private const val READY_LINE = "READY"
         private const val CANCEL_TIMEOUT_MILLIS = READY_TIMEOUT_SECONDS * 2_000
         private const val REQUIRED_FWMARK = 438
         private const val MIN_SOCKS_PORT = 1024
