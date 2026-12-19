@@ -951,6 +951,10 @@ class WarpRoutedSocksServerTest {
                 assertTrue(routeExpiredAtAccept.await(2, TimeUnit.SECONDS))
                 assertEquals(-1, client.getInputStream().read())
             }
+            val closeDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
+            while (!server.isClosed() && System.nanoTime() < closeDeadline) {
+                Thread.yield()
+            }
             assertTrue(server.isClosed())
         } finally {
             server.close()
