@@ -176,7 +176,7 @@ def summarize():
     conan = os.environ.get("FPTN_CONAN_HIT", "")
     source = (f"verified artifact (run {restored})" if valid and restored.isdigit()
               else "exact cache" if valid and primary else "rebuild")
-    conan_status = "hit" if conan == "true" else "miss" if conan == "false" else "skipped"
+    conan_status = "skipped" if valid else "hit" if conan == "true" else "miss"
     with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as summary:
         summary.write(f"FPTN runtime: {source}; Conan cache: {conan_status}.\n")
 

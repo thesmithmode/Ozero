@@ -188,6 +188,7 @@ class RuntimeArtifactCacheTests(unittest.TestCase):
                 ({"FPTN_PRIMARY_HIT": "true", "FPTN_VALID": "false",
                   "FPTN_CONAN_HIT": "true"}, "rebuild", "hit"),
                 ({"FPTN_CONAN_HIT": "false"}, "rebuild", "miss"),
+                ({"FPTN_VALID": "false", "FPTN_CONAN_HIT": ""}, "rebuild", "miss"),
             ]
             for env, source, conan in cases:
                 with self.subTest(env=env), patch.dict(cache.os.environ,
