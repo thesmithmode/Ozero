@@ -310,6 +310,8 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertTrue(socksPort in 1..65535)
             port.set(socksPort)
             assertTrue(connection.stopAndClose())
+            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
+            assertFalse(connection.observedState.value.snapshot.operationPending)
         } finally {
             connection.stopAndClose()
         }
@@ -364,6 +366,8 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertEquals("startup failed", connection.snapshot().diagnosticFailure?.message)
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
+            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
+            assertFalse(connection.observedState.value.snapshot.operationPending)
         } finally {
             connection.stopAndClose()
         }
@@ -388,6 +392,8 @@ class DesktopWarpConnectionStartupAttemptTest {
             awaitSnapshot(connection) { !it.operationPending && it.state == DesktopWarpConnection.State.STOPPED }
             assertFalse(connection.snapshot().sessionPresent)
             assertTrue(connection.stopAndClose())
+            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
+            assertFalse(connection.observedState.value.snapshot.operationPending)
         } finally {
             assertTrue(connection.stopAndClose())
         }
@@ -445,6 +451,8 @@ class DesktopWarpConnectionStartupAttemptTest {
             assertFalse(connection.snapshot().sessionPresent)
 
             connection.clearRecoverableFailure()
+            assertEquals(connection.snapshot(), connection.observedState.value.snapshot)
+            assertFalse(connection.observedState.value.snapshot.operationPending)
 
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
             assertEquals(null, connection.snapshot().errorMessage)
