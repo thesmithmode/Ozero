@@ -25,6 +25,68 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class WindowsHevTunnelServiceBackendResourceMatrixTest {
     @Test
+    fun `missing DLL identity blocks startup and preserves cleanup failure`(@TempDir root: Path) {
+        val bytes = byteArrayOf(1)
+        val cleanup = IOException("locked")
+        val backend = WindowsHevTunnelServiceBackend(
+            isWindowsHost = { true },
+            runtimeRootProvider = { root },
+            runtimeProvider = { windowsRuntime().copy(executableSha256 = sha256(bytes), wintunDllSha256 = null) },
+            restrictAcl = {},
+            securePath = {},
+            resourceReader = { _, _ -> bytes },
+            processStarter = { _, _, _ -> error("Unverified runtime reached process launch") },
+            treeDeleter = { throw cleanup },
+        )
+        val failure = assertThrows(IllegalArgumentException::class.java) { backend.start(startRequest()) }
+        assertEquals(listOf(cleanup), failure.suppressed.toList())
+        assertEquals(0L, Files.walk(root).use { paths -> paths.filter { Files.isRegularFile(it) }.count() })
+    }
+
+    @Test
+    fun `stopped child with a message-less wait failure emits bounded diagnostics before cleanup`(@TempDir root: Path) {
+        val bytes = byteArrayOf(1)
+        val waitFailure = IOException()
+        val native = mutableListOf<Throwable>()
+        val child = FakeHevProcess(
+            aliveAfterTimeout = false,
+            diagnostic = "x".repeat(4096) + "tail",
+            awaitFailure = waitFailure,
+        )
+        val backend = WindowsHevTunnelServiceBackend(
+            isWindowsHost = { true },
+            runtimeRootProvider = { root },
+            runtimeProvider = {
+                windowsRuntime().copy(executableSha256 = sha256(bytes), wintunDllSha256 = sha256(bytes))
+            },
+            restrictAcl = {},
+            securePath = {},
+            resourceReader = { _, _ -> bytes },
+            processStarter = { _, _, _ -> child },
+            onNativeFailure = native::add,
+        )
+        val request = startRequest()
+        assertEquals(waitFailure, assertThrows(IOException::class.java) { backend.start(request) })
+        assertEquals(native, waitFailure.suppressed.toList())
+        assertEquals("HEV exited during startup; native output: " + "x".repeat(4092) + "tail", native.single().message)
+        assertTrue(child.closed)
+        assertFalse(Files.exists(root.resolve(request.leaseId.toString())))
+    }
+
+    @Test
+    fun `completed ACL wait still checks liveness and drains output after its capture cap`() {
+        val process = object : CompletedCommandProcess(0, "A".repeat(8192) + "B".repeat(4096)) {
+            override fun isAlive() = true
+            override fun exitValue(): Int = throw IllegalThreadStateException()
+        }
+        val result = awaitWindowsCommand(process, 100)
+        assertTrue(result.completed)
+        assertFalse(result.terminated)
+        assertNull(result.exitCode)
+        assertEquals("A".repeat(1024), result.output)
+    }
+
+    @Test
     fun `HEV startup process and cleanup outcomes are fake driven`() {
         val root = Files.createTempDirectory("hev-backend-matrix")
         val exe = "fake executable".toByteArray()
@@ -264,7 +326,7 @@ class WindowsHevTunnelServiceBackendResourceMatrixTest {
         }
     }
 
-    private class CompletedCommandProcess(
+    private open class CompletedCommandProcess(
         private val exitCode: Int,
         output: String,
     ) : Process() {

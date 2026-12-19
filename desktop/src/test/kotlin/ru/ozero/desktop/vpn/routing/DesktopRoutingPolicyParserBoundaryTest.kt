@@ -44,6 +44,7 @@ class DesktopRoutingPolicyParserBoundaryTest {
             "empty domain" to "",
             "leading dot" to ".example.org",
             "trailing dot" to "example.org.",
+            "normalized trailing dot" to "example.org。",
             "surrounding whitespace" to " example.org",
             "overlong label" to "${"a".repeat(64)}.example.org",
             "overlong full name" to tooLongDomain,
@@ -98,7 +99,9 @@ class DesktopRoutingPolicyParserBoundaryTest {
             DesktopRoutingPolicyJson.fromJson(policy(high).toString()).rules.single().priority,
         )
 
-        listOf(-1, DesktopRoutingPolicyJson.MAX_RULE_PRIORITY + 1, 1.5, 2_147_483_648L, "not-a-number")
+        val overflowingExponent = 1.toBigDecimal().scaleByPowerOfTen(400)
+        val aboveMaximum = DesktopRoutingPolicyJson.MAX_RULE_PRIORITY + 1
+        listOf(-1, aboveMaximum, 1.5, 2_147_483_648L, "not-a-number", overflowingExponent)
             .forEach { priority ->
                 val invalidRule = rule().put("priority", priority)
                 assertThrows(IllegalArgumentException::class.java) {

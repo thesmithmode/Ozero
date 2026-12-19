@@ -130,6 +130,7 @@ class WindowsHevTunnelServiceBackendRecoveryTest {
             WindowsCommandResult(false, true, null, "") to "timed out",
             WindowsCommandResult(true, false, 0, "") to "remained alive",
             WindowsCommandResult(true, true, 1, "denied") to "denied",
+            WindowsCommandResult(true, true, null, "unknown status") to "unknown status",
         )
         for ((result, reason) in errors) {
             commands.clear()
@@ -142,6 +143,21 @@ class WindowsHevTunnelServiceBackendRecoveryTest {
             assertTrue(Files.isDirectory(lease))
         }
         assertTrue(terminated.isEmpty())
+    }
+
+    @Test
+    fun `orphan recovery refuses linked executables and linked lease directories`() {
+        val outside = Files.createDirectory(root.resolve("outside"))
+        val target = Files.writeString(outside.resolve("program"), "untouched")
+        val lease = newLease()
+        val executable = Files.createSymbolicLink(lease.resolve("hev-socks5-tunnel.exe"), target)
+        assertRejected(executable)
+        Files.delete(executable)
+        Files.delete(lease)
+        Files.createSymbolicLink(lease, outside)
+        assertRejected(lease)
+        assertTrue(terminated.isEmpty())
+        assertEquals("untouched", Files.readString(target))
     }
 
     private fun newLease(): Path = Files.createDirectories(runtime.resolve(UUID.randomUUID().toString()))

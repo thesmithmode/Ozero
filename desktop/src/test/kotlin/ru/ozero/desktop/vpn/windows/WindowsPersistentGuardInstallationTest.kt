@@ -47,6 +47,21 @@ class WindowsPersistentGuardInstallationTest {
     )
 
     @Test
+    fun `access errors while checking WFP ownership never count as missing records`() {
+        for (operation in listOf("FwpmFilterGetByKey0", "FwpmProviderGetByKey0", "FwpmSubLayerGetByKey0")) {
+            api.calls.clear()
+            api.failAt = operation
+            val failure = assertThrows(WindowsEgressGuardException::class.java) { install() }
+            assertTrue(failure.message.orEmpty().contains(operation))
+            assertFalse("FwpmFilterAdd0" in api.calls)
+            assertFalse("FwpmSubLayerAdd0" in api.calls)
+            assertFalse("FwpmTransactionCommit0" in api.calls)
+            assertEquals(listOf("FwpmEngineClose0", "release"), api.calls.takeLast(2))
+            assertFalse(active.get())
+        }
+    }
+
+    @Test
     fun `persistent marker records every filter and missing metadata prevents premature release`() {
         val interfaces = mutableSetOf<Int>()
         val lease = install {

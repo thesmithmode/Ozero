@@ -28,6 +28,31 @@ class WindowsRouteSnapshotBoundaryTest {
     )
 
     @Test
+    fun `DNS rollback failure retains the guard until an exact restore succeeds`() {
+        val guarded = plan.copy(
+            bypassLan = true,
+            tunnelRoutes = DesktopLanRoutePolicy.tunnelRoutes(false),
+            dnsServers = listOf("192.0.2.1"),
+        )
+        val write = IOException("route")
+        val restore = IOException("DNS")
+        backend.writeFailure = write
+        backend.restoreFailure = restore
+        val error = assertThrows(RouteConfigurationException::class.java) { configurator.activate(guarded) }
+        assertSame(write, error.cause)
+        assertSame(restore, write.suppressed.single())
+        assertEquals(listOf("protect", "dns", "add $endpoint", "remove $endpoint", "dns"), backend.events)
+        assertEquals(guarded.dnsServers, backend.dns.ipv4)
+        backend.restoreFailure = null
+        val pending = requireNotNull(error.pendingCleanup)
+        pending.close()
+        pending.close()
+        assertTrue(backend.dns.ipv4.isEmpty())
+        assertEquals(listOf("dns", "release"), backend.events.takeLast(2))
+        assertEquals(1, backend.events.count { it == "release" })
+    }
+
+    @Test
     fun `egress validation requires a distinct hardware peer and a live tunnel`() {
         val candidate = plan.copy(tunnelRoutes = emptyList(), egressOnly = true)
         val valid = backend.upstream
@@ -161,6 +186,7 @@ class WindowsRouteSnapshotBoundaryTest {
         var upstream = UpstreamRoute(7, 3, "192.0.2.1", "0.0.0.0/0", true)
         var existing = emptyList<RouteEntry>()
         var writeFailure: Exception? = null
+        var restoreFailure: IOException? = null
         var dns = WindowsDnsSnapshot(emptyList(), emptyList())
 
         override fun findRoute(interfaceName: String, address: String) = upstream
@@ -176,6 +202,7 @@ class WindowsRouteSnapshotBoundaryTest {
         override fun snapshot(interfaceIndex: Int) = dns
         override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
             events += "dns"
+            if (ipv4.isEmpty() && ipv6.isEmpty()) restoreFailure?.let { throw it }
             dns = WindowsDnsSnapshot(ipv4, ipv6)
         }
     }
