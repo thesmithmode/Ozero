@@ -144,6 +144,28 @@ class DesktopOnboardingScreenTest {
     }
 
     @Test
+    fun `English backup page explains restoration and offers settings import`() = runComposeUiTest {
+        var imports = 0
+        setContent {
+            OzeroDesktopTheme(languageTag = "en") {
+                DesktopOnboardingScreen(
+                    importBusy = false,
+                    importMessage = null,
+                    onImport = { imports++ },
+                    onComplete = { true },
+                )
+            }
+        }
+        repeat(2) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithText("Restore from backup").assertIsDisplayed()
+        onNodeWithText(
+            "If you have an Ozero backup, choose the file to restore available settings.",
+        ).assertIsDisplayed()
+        onNodeWithText("Import settings").performScrollTo().performClick()
+        runOnIdle { assertEquals(1, imports) }
+    }
+
+    @Test
     fun `first page picks the language like Android and the whole setup follows it`() = runComposeUiTest {
         val tag = mutableStateOf<String?>(null)
         val picked = mutableListOf<String?>()
