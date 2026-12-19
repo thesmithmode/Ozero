@@ -48,7 +48,9 @@ class DesktopWarpConnectionCleanupRetryMatrixTest {
     fun `failed start without a pending cleanup lease can be reset for another attempt`() {
         val failure = IOException("synthetic configuration failure")
         val session = FlakySession(failuresBeforeClose = 0)
-        var outcome: () -> DesktopWarpConnection.StartupOutcome = { DesktopWarpConnection.StartupOutcome.Failed(failure) }
+        var outcome: () -> DesktopWarpConnection.StartupOutcome = {
+            DesktopWarpConnection.StartupOutcome.Failed(failure)
+        }
         val connection = DesktopWarpConnection(startupOutcomeProvider = { _, _ -> outcome() })
 
         try {

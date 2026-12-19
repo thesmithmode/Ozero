@@ -19,14 +19,16 @@ class DesktopKillSwitchInfoTest {
     @Test
     fun `Linux explains TUN kill switch applies only during active full tunnel`() = checkRow(
         osName = "Linux",
-        platformDetail = "Защита действует во время активного полнотуннельного подключения: маршрут TUN блокирует обход VPN " +
+        platformDetail =
+        "Защита действует во время активного полнотуннельного подключения: маршрут TUN блокирует обход VPN " +
             "при сбое. Без активного подключения системный трафик не блокируется; настройка отдельно не отключается.",
     )
 
     @Test
     fun `Windows explains WFP kill switch applies only during guarded tunnel modes`() = checkRow(
         osName = "Windows 11",
-        platformDetail = "Защита действует во время активного полнотуннельного подключения или режима обхода локальной сети: " +
+        platformDetail =
+        "Защита действует во время активного полнотуннельного подключения или режима обхода локальной сети: " +
             "сетевые фильтры блокируют обход VPN при сбое. Без активного подключения трафик не блокируется; " +
             "настройка отдельно не отключается.",
     )
