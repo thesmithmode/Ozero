@@ -64,7 +64,7 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.SIMPLE))
 
         openBackupScreen(launcher) {
-            onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+            confirmBackupImport()
             waitForText("Резервная копия восстановлена.")
         }
 
@@ -88,7 +88,7 @@ class DesktopAppBackupRestoreMatrixTest {
         val launcher = FakeBackupDialogLauncher(archive, WRONG_PASSWORD.toCharArray())
 
         openBackupScreen(launcher) {
-            onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+            confirmBackupImport()
             waitForText("Не удалось восстановить копию. Проверьте файл и пароль.")
         }
 
@@ -103,7 +103,7 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(current)
         val cancelledFile = FakeBackupDialogLauncher(file = null, password = PASSWORD.toCharArray())
         openBackupScreen(cancelledFile) {
-            onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+            confirmBackupImport()
             mainClock.advanceTimeBy(100)
         }
         assertEquals(1, cancelledFile.chooseCalls)
@@ -112,7 +112,7 @@ class DesktopAppBackupRestoreMatrixTest {
 
         val cancelledPassword = FakeBackupDialogLauncher(home.resolve("unused.ozbk"), password = null)
         openBackupScreen(cancelledPassword) {
-            onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+            confirmBackupImport()
             mainClock.advanceTimeBy(100)
         }
         assertEquals(1, cancelledPassword.chooseCalls)
@@ -129,7 +129,7 @@ class DesktopAppBackupRestoreMatrixTest {
         DesktopPreferencesStore().save(current)
 
         openBackupScreen(FakeBackupDialogLauncher(malformed, PASSWORD.toCharArray())) {
-            onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+            confirmBackupImport()
             waitForText("Не удалось восстановить копию. Проверьте файл и пароль.")
         }
 
@@ -188,6 +188,12 @@ class DesktopAppBackupRestoreMatrixTest {
 
     private fun ComposeUiTest.clickOnboardingButton(tag: String) {
         waitForButton(tag).performSemanticsAction(SemanticsActions.OnClick)
+    }
+
+    private fun ComposeUiTest.confirmBackupImport() {
+        onNodeWithText("Импортировать настройки из зашифрованной копии").performClick()
+        waitForText("Заменить текущие настройки?")
+        onNodeWithText("Продолжить импорт").performClick()
     }
 
     private fun openBackupScreen(
