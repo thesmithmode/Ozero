@@ -71,6 +71,70 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
         )
 
     @Test
+    fun `missing and mismatched policy sessions cancel before probing or tearing down`() = runBlocking {
+        runtime().use { runtime ->
+            assertEquals(DesktopEngineStartOutcome.Cancelled, finish(runtime) { error("unexpected probe") })
+            val current = start(runtime)
+            val outcome = finalizeDesktopPolicyStart(
+                runtime, "warp", DesktopPolicyProbe { error("unexpected probe") },
+                advance = { _, _ -> error("stale activation") },
+                disconnect = { error("other owner") },
+                onActive = { error("unexpected activation") },
+            )
+            assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
+            assertSame(current, runtime.currentPolicySession)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `rejected activation reports actual cleanup and skips probes without a policy owner`(
+        cleaned: Boolean,
+    ) = runBlocking {
+        runtime().use { runtime ->
+            val current = start(runtime)
+            var disconnects = 0
+            val outcome = finalizeDesktopPolicyStart(
+                runtime, null, DesktopPolicyProbe { error("unexpected probe") },
+                advance = { session, result ->
+                    assertSame(current, session)
+                    assertNull(result)
+                    false
+                },
+                disconnect = {
+                    assertSame(current, it)
+                    disconnects++
+                    cleaned
+                },
+                onActive = { error("unexpected activation") },
+            ) as DesktopEngineStartOutcome.Failed
+            assertEquals(1, disconnects)
+            assertEquals(cleaned, outcome.cleanupComplete)
+            assertEquals("SESSION_NOT_ACTIVE", outcome.errorCode)
+        }
+    }
+
+    @Test
+    fun `cancelled probe reports failed rollback to prevent automatic fallback`() = runBlocking {
+        runtime().use { runtime ->
+            val current = start(runtime)
+            var disconnected: DesktopPolicyRuntime.PolicySession? = null
+            val result = finalizeDesktopPolicyStart(
+                runtime, "SingBox", DesktopPolicyProbe { throw java.util.concurrent.CancellationException() },
+                advance = { _, _ -> error("cancelled activation") },
+                disconnect = {
+                    disconnected = it
+                    false
+                },
+                onActive = { error("unexpected activation") },
+            ) as DesktopEngineStartOutcome.Failed
+            assertSame(current, disconnected)
+            assertFalse(result.cleanupComplete)
+            assertTrue(result.message.contains("после отмены проверки"))
+        }
+    }
+
+    @Test
     fun `clean profile Auto skips unaccepted URnetwork and never treats standalone ByeDPI as an external route`() {
         val preferences = DesktopUserPreferences()
         val readiness = DesktopEngineReadiness(warpSupported = true, byeDpiSupported = true, urNetworkSupported = true)
