@@ -88,6 +88,31 @@ class DesktopFileDialogsTest {
     }
 
     @Test
+    fun `backup password reports bounds before confirmation mismatch`() {
+        fun check(value: String, repeat: String, expected: String?) {
+            val errors = mutableListOf<String>()
+            val result = requestDesktopBackupPassword(
+                confirm = true,
+                prompt = { panel, _ ->
+                    val fields = panel.components.filterIsInstance<JPasswordField>()
+                    fields.first().text = value
+                    fields.last().text = repeat
+                    JOptionPane.OK_OPTION
+                },
+                reportError = { errors += it },
+            )
+            assertEquals(listOfNotNull(expected), errors)
+            if (expected == null) assertEquals(value, result?.concatToString()) else assertNull(result)
+        }
+        val bounds = "Пароль должен содержать от 12 до 1024 символов."
+        check("abc", "abc", bounds)
+        check("abc", "xyz", bounds)
+        check("p".repeat(1025), "p".repeat(1025), bounds)
+        check("p".repeat(12), "x".repeat(12), "Пароли не совпадают.")
+        check("p".repeat(12), "p".repeat(12), null)
+    }
+
+    @Test
     fun `failed prompt clears both password fields before propagating the error`() {
         for (confirm in listOf(true, false)) {
             var fields = emptyList<JPasswordField>()
