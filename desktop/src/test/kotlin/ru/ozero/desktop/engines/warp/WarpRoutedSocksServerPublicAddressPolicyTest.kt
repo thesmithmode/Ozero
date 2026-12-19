@@ -34,6 +34,9 @@ class WarpRoutedSocksServerPublicAddressPolicyTest {
     @Test
     fun `public address policy accepts global IPv6 and rejects local special multicast and other ranges`() {
         assertTrue(isPublicUnicast("2001:4860:4860::8888"))
+        assertFalse(isPublicUnicast("1fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
+        assertTrue(isPublicUnicast("2000::"))
+        assertTrue(isPublicUnicast("3fff:ffff:ffff:ffff:ffff:ffff:ffff:ffff"))
         assertFalse(isPublicUnicast("4000::1"))
         assertFalse(isPublicUnicast("fd00::1"))
         assertFalse(isPublicUnicast("fe80::1"))
