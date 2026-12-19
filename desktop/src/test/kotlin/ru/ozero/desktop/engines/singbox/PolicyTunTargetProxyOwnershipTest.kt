@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 
@@ -91,6 +92,43 @@ class PolicyTunTargetProxyOwnershipTest {
         target.close()
         target.close()
         assertEquals(1, releases)
+    }
+
+    @Test
+    fun `ownerless engine preserves startup errors and releases invalid sessions`() {
+        val startup = IllegalStateException("start failed")
+        var releases = 0
+        val engine = object : DesktopProxyEngine {
+            override val id = "singbox"
+            override fun start(configJson: String): ProxyEngineSession {
+                if (configJson.isEmpty()) throw startup
+                return ProxyEngineSession("192.0.2.3", 1080) { releases++ }
+            }
+        }
+        val hosts = listOf("192.0.2.1")
+        val failure = assertThrows(IllegalStateException::class.java) {
+            PolicyTunTargetProxy.start(engine, "", hosts)
+        }
+        assertSame(startup, failure)
+        assertThrows(IllegalArgumentException::class.java) { PolicyTunTargetProxy.start(engine, "{}", hosts) }
+        assertEquals(1, releases)
+    }
+
+    @Test
+    fun `chained engine is admitted under its routing alias and both sessions follow target ownership`() {
+        val head = Engine("byedpi")
+        val tail = Engine("singbox")
+        val hosts = listOf("192.0.2.1")
+        val profile = """{"outbounds":[{"type":"socks","server":"192.0.2.1","server_port":1080}]}"""
+        val chain = DesktopProxyChainEngine(head, tail, "{}", profile)
+        PolicyTunTargetProxy.start(chain, "{}", hosts, "byedpi-singbox").use { target ->
+            assertEquals("byedpi-singbox", target.engineId)
+            assertFalse(target.isExited())
+            head.exit.complete(3)
+            assertTrue(target.isExited())
+        }
+        assertEquals(listOf("start", "session", "owner"), head.events)
+        assertEquals(head.events, tail.events)
     }
 
     private class Engine(override val id: String = "OPERA") : DesktopProxyEngine, AutoCloseable {

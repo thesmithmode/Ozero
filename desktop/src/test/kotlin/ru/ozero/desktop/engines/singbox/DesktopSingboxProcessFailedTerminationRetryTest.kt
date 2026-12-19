@@ -57,6 +57,8 @@ class DesktopSingboxProcessFailedTerminationRetryTest {
         assertTrue(child.isAlive)
         assertTrue(Files.isRegularFile(savedConfig), "config must remain while its child is alive")
 
+        assertEquals(firstStop, runtime.start("replacement", privateDirectory))
+        assertEquals("{}", Files.readString(savedConfig))
         val retry = runtime.stop()
 
         assertEquals(DesktopSingboxProcess.State.Stopped, retry)

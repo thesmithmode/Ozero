@@ -84,6 +84,52 @@ class DesktopPolicyRuntimeRollbackTest {
     }
 
     @Test
+    fun `successful rollback leaves no runtime or target after device rejection`() {
+        runtime(AutoCloseable { events += "runtime:close" }).use { runtime ->
+            repeat(2) {
+                val failure = runtime.start(false) as DesktopProxyConnection.StartOutcome.Failed
+                assertTrue(failure.cleanupComplete)
+                assertEquals("device rejected", failure.failure?.message)
+                assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+                assertNull(runtime.currentPolicySession)
+            }
+        }
+        assertEquals(2, events.count { it == "target:masque" })
+        assertEquals(2, events.count { it == "runtime:close" })
+    }
+
+    @Test
+    fun `cancel during proxy activation retains the runner if runtime disposal fails`() {
+        val removal = IOException("runtime busy")
+        var attempts = 0
+        lateinit var runtime: DesktopPolicyRuntime
+        runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore(directory.resolve("policy.json"))) {
+            SingboxPolicyTunRunner(
+                process = DesktopPolicyRuntimeFakeProcess(events),
+                deviceFactory = PolicyTunDeviceLeaseFactory { AutoCloseable { events += "device:close" } },
+                routeFactory = PolicyTunRouteLeaseFactory { _, _ ->
+                    check(runtime.cancelConnect())
+                    AutoCloseable { events += "routes:close" }
+                },
+                privateDataDirectory = directory,
+                interfaceProbe = PolicyTunInterfaceProbe { true },
+                runtimeOwner = AutoCloseable { if (++attempts == 1) throw removal },
+            )
+        }
+        runtime.use {
+            val result = it.start(true) as DesktopProxyConnection.StartOutcome.Failed
+            assertFalse(result.cleanupComplete)
+            assertTrue(result.failure is java.util.concurrent.CancellationException)
+            assertSame(removal, checkNotNull(result.failure).suppressed.single())
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, it.start(true))
+            assertTrue(it.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, attempts)
+            assertEquals(1, events.count { event -> event == "engine:close" })
+            assertEquals(1, events.count { event -> event == "routes:close" })
+        }
+    }
+
+    @Test
     fun `failure before handoff retains the runtime and preserves both diagnostics`() {
         val cleanup = IOException("runtime removal failed")
         var attempts = 0

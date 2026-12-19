@@ -1,12 +1,17 @@
 package ru.ozero.desktop.engines.singbox
 
 import java.io.IOException
+import java.net.InetAddress
+import java.net.NetworkInterface
 import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.engines.urnetwork.WindowsUrnetworkInterfaceConfigurator
 import ru.ozero.desktop.vpn.core.TunnelOptions
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
@@ -89,6 +94,16 @@ class SingboxPolicyDeviceBoundaryTest {
             } else {
                 assertSame(identityFailure, failure)
             }
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `non Linux configuration probe matches live loopback by interface name and display name`() {
+        val loopback = checkNotNull(NetworkInterface.getByInetAddress(InetAddress.getLoopbackAddress()))
+        withRoutingHost("Windows 11") {
+            assertTrue(PlatformPolicyTunInterfaceProbe.isConfigured(loopback.name))
+            loopback.displayName?.let { assertTrue(PlatformPolicyTunInterfaceProbe.isConfigured(it)) }
         }
     }
 
