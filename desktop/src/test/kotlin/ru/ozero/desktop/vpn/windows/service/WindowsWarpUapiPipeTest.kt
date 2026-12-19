@@ -18,7 +18,8 @@ class WindowsWarpUapiPipeTest {
 
         override fun kernelPointer(name: String, arguments: Array<out Any?>): Pointer? {
             assertEquals("CreateFileW", name)
-            assertEquals("\\\\.\\pipe\\ProtectedPrefix\\Administrators\\AmneziaWG\\ozero123456789", arguments[0].toString())
+            val expected = "\\\\.\\pipe\\ProtectedPrefix\\Administrators\\AmneziaWG\\ozero123456789"
+            assertEquals(expected, arguments[0].toString())
             assertEquals(3, arguments[4])
             assertEquals(0x00100000, arguments[5])
             return handle
