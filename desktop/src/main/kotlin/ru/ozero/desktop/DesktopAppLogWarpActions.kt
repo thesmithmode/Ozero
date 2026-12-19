@@ -3,10 +3,12 @@ package ru.ozero.desktop
 import androidx.compose.foundation.layout.size
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
@@ -122,12 +124,21 @@ internal val DesktopAppState.savedDesktopServerId get() = userPreferences.select
     userPreferences.lastEngineId == GFVPN_ENGINE_ID && desktopGfVpnServers.any { it.id == selectedId }
 }
 
+// Enqueue before dispatching to IO so an older snapshot cannot overwrite a later clear or refresh.
+private fun DesktopAppState.launchDiagnosticOperation(operation: suspend () -> Unit) {
+    coroutineScope.launch(start = CoroutineStart.UNDISPATCHED) {
+        diagnosticOperations.withLock {
+            withContext(Dispatchers.IO) { operation() }
+        }
+    }
+}
+
 internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = {
         level,
         component,
         message
     ->
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         try {
             desktopLogStore.append(level, component, message)
             val entries = desktopLogStore.readRecent()
@@ -149,7 +160,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
         message,
         failure
     ->
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         try {
             DesktopConnectionDiagnostics.recordFailure(desktopLogStore, component, message, failure)
             val entries = desktopLogStore.readRecent()
@@ -167,7 +178,7 @@ internal val DesktopAppState.recordDesktopFailure: (String, String, Throwable) -
 }
 
 internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         try {
             val entries = desktopLogStore.readRecent()
             withContext(Dispatchers.Main) {
@@ -184,7 +195,7 @@ internal val DesktopAppState.refreshDesktopLogs: () -> Unit get() = {
 }
 
 internal val DesktopAppState.clearDesktopLogs: () -> Unit get() = {
-    coroutineScope.launch(Dispatchers.IO) {
+    launchDiagnosticOperation {
         try {
             desktopLogStore.clear()
             withContext(Dispatchers.Main) {
