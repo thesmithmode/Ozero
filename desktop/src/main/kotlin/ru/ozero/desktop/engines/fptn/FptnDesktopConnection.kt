@@ -97,6 +97,9 @@ class FptnDesktopConnection private constructor(
     private var pendingTunLease: AutoCloseable? = null
 
     @Volatile
+    private var pendingWorkspace: Path? = null
+
+    @Volatile
     private var closed = false
 
     private val _observedState = MutableStateFlow(VersionedSnapshot(0, snapshot()))
@@ -210,7 +213,7 @@ class FptnDesktopConnection private constructor(
                             attemptResult = StartAttemptResult.ACTIVE
                         }
                     } catch (failure: Throwable) {
-                        val cleanupLeaseRetained = runner != null || pendingTunLease != null
+                        val cleanupLeaseRetained = hasPendingCleanup()
                         if (cancelConnectRequested && !cleanupLeaseRetained) {
                             errorMessage = null
                             diagnosticFailure = null
@@ -274,7 +277,7 @@ class FptnDesktopConnection private constructor(
 
     fun stopAndClose(): Boolean {
         val task = synchronized(lock) {
-            if (closed && runner == null && pendingTunLease == null) return true
+            if (closed && !hasPendingCleanup()) return true
             closed = true
             executor.submit<Boolean> {
                 operation = Operation.DISCONNECT
@@ -350,6 +353,7 @@ class FptnDesktopConnection private constructor(
                     LinuxRouteConfigurator().createFptnTunLease()
                 } catch (failure: RouteConfigurationException) {
                     tunLease = failure.pendingCleanup
+                    pendingTunLease = tunLease
                     throw failure
                 }
                 pendingTunLease = tunLease
@@ -420,6 +424,7 @@ class FptnDesktopConnection private constructor(
     /**
      * Releases everything a failed [startRunner] acquired. When cleanup itself fails, the still-owned
      * process and leases stay published as [runner] so a later stop can retry their release.
+     * Before process creation, the pending TUN lease and workspace are tracked separately.
      */
     private fun rollbackFailedStart(
         failure: Throwable,
@@ -446,11 +451,13 @@ class FptnDesktopConnection private constructor(
             }
         }
         if (cleanupFailure == null) throw failure
-        process?.let { child ->
+        if (process == null) {
+            pendingWorkspace = workspace
+        } else {
             runner = FptnRunnerSession(
-                child,
-                child.inputStream.bufferedReader(StandardCharsets.UTF_8),
-                child.outputStream,
+                process,
+                process.inputStream.bufferedReader(StandardCharsets.UTF_8),
+                process.outputStream,
                 routeLease ?: NO_ROUTE_LEASE,
                 tunLease ?: NO_ROUTE_LEASE,
                 workspace,
@@ -462,6 +469,8 @@ class FptnDesktopConnection private constructor(
         throw IllegalStateException(CLEANUP_FAILED, failure)
     }
 
+    private fun hasPendingCleanup() = runner != null || pendingTunLease != null || pendingWorkspace != null
+
     private fun stopRunner() {
         tunMonitor?.cancel(false)
         tunMonitor = null
@@ -469,6 +478,8 @@ class FptnDesktopConnection private constructor(
         if (active == null) {
             pendingTunLease?.close()
             pendingTunLease = null
+            pendingWorkspace?.let(::deleteTree)
+            pendingWorkspace = null
             state = DesktopVpnController.State.STOPPED
             publishSnapshot()
             return

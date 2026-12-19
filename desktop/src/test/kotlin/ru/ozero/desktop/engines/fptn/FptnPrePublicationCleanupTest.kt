@@ -31,7 +31,7 @@ class FptnPrePublicationCleanupTest {
     private var deniedMode: String? = null
     private val broker by lazy {
         if (deniedMode == null) {
-            FakeBrokerProcess(stopFailureCount = stopFailures)
+            FakeBrokerProcess(startError = startError, stopFailureCount = stopFailures)
         } else {
             FakeBrokerProcess(responseOverride = { request ->
                 val denied = request.optJSONObject("payload")?.optString("mode") == deniedMode
@@ -41,6 +41,7 @@ class FptnPrePublicationCleanupTest {
             })
         }
     }
+    private var startError: String? = null
     private var stopFailures = 0
     private lateinit var workspace: Path
 
@@ -166,6 +167,19 @@ class FptnPrePublicationCleanupTest {
     }
 
     @Test
+    fun `refused TUN provisioning preserves the helper cleanup lease across failed rollbacks`() {
+        startError = "provisioning refused"
+        stopFailures = 3
+        exercise(launch = { error("host must not launch") }) { connection, result ->
+            assertFalse(::workspace.isInitialized)
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
+            assertEquals(listOf("start", "stop", "stop", "stop"), operations())
+            assertTrue(connection.stopAndClose())
+            assertEquals(listOf("start", "stop", "stop", "stop", "stop"), operations())
+        }
+    }
+
+    @Test
     fun `egress startup exposes a helper bound target and closes the TUN after the host stops`() {
         val child = ExitingHost()
         exercise(launch = { child }) { connection, result ->
@@ -214,8 +228,8 @@ class FptnPrePublicationCleanupTest {
     }
 
     @Test
-    fun `cancellation during host launch keeps the pending TUN lease until stop succeeds`() {
-        stopFailures = 1
+    fun `cancellation during host launch retains the TUN and workspace until stop succeeds`() {
+        stopFailures = 2
         val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
         client.use {
             LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
@@ -233,8 +247,13 @@ class FptnPrePublicationCleanupTest {
                     assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
                     assertEquals(listOf("start", "stop"), operations())
                     assertEquals("host launch failed", connection.snapshot().diagnosticFailure?.cause?.message)
+                    assertTrue(Files.isDirectory(workspace))
+                    assertFalse(connection.stopAndClose())
+                    assertTrue(Files.isDirectory(workspace))
                     assertTrue(connection.stopAndClose())
-                    assertEquals(listOf("start", "stop", "stop"), operations())
+                    assertFalse(Files.exists(workspace))
+                    assertTrue(connection.stopAndClose())
+                    assertEquals(listOf("start", "stop", "stop", "stop"), operations())
                 } finally {
                     connection.close()
                     if (::workspace.isInitialized) Files.deleteIfExists(workspace)
