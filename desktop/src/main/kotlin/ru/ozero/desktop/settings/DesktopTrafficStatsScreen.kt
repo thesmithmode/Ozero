@@ -138,9 +138,7 @@ internal fun DesktopTrafficStatsScreen(
                     engines = stats.availableEngines,
                     selected = engineFilter,
                     onToggle = { engine ->
-                        engineFilter = engineFilter.toMutableSet().apply {
-                            if (!add(engine)) remove(engine)
-                        }
+                        engineFilter = toggleEngineFilter(engineFilter, engine)
                     },
                     onClear = { engineFilter = emptySet() },
                 )
@@ -312,9 +310,7 @@ private fun TrafficLineChart(
     val axisWidth = if (largeText) 56.dp else 44.dp
     val axes = if (largeText) 3 else 5
     val axisLabels = (axes downTo 0).map { formatTrafficBytes((niceMax * it / axes).toLong()) }
-    val labels = chartLabels(stats.chartBuckets, timeframe).let {
-        if (largeText && it.size > 3) listOf(it.first(), it[it.lastIndex / 2], it.last()) else it
-    }
+    val labels = visibleChartLabels(chartLabels(stats.chartBuckets, timeframe), largeText)
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)) {
         Column(modifier = modifier.padding(8.dp)) {
             Row(modifier = Modifier.weight(1f)) {
@@ -652,3 +648,13 @@ private fun ChartTimeLabels(labels: List<String>, axisWidth: Dp) {
         }
     }
 }
+
+private fun toggleEngineFilter(current: Set<String>, engine: String): Set<String> =
+    current.toMutableSet().apply { if (!add(engine)) remove(engine) }
+
+private fun visibleChartLabels(labels: List<String>, largeText: Boolean): List<String> =
+    if (largeText && labels.size > 3) {
+        listOf(labels.first(), labels[labels.lastIndex / 2], labels.last())
+    } else {
+        labels
+    }
