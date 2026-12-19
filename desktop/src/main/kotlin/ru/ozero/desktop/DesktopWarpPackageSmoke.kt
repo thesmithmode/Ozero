@@ -57,21 +57,19 @@ internal object DesktopWarpPackageSmoke {
         reportStage: (String) -> Unit,
     ) {
         var tunnelRoutes: List<String>? = null
-        val connection = DesktopWarpConnection().apply {
-            startupOutcomeProvider = { runtimeProfile, bypassLan ->
-                val resolved = DesktopWarpRoutePlanFactory.create(
+        val connection = DesktopWarpConnection(startupOutcomeProvider = { runtimeProfile, bypassLan ->
+            val resolved = DesktopWarpRoutePlanFactory.create(
                     runtimeProfile.config,
-                    linux = false,
-                    bypassLan = bypassLan,
-                )
-                tunnelRoutes = resolved.routePlan.tunnelRoutes
-                DesktopWarpConnection.StartupOutcome.Started(
-                    session = AutoCloseable {},
-                    interfaceName = resolved.interfaceName,
-                    upstreamHosts = resolved.upstreamHosts,
-                )
-            }
-        }
+                linux = false,
+                bypassLan = bypassLan,
+            )
+            tunnelRoutes = resolved.routePlan.tunnelRoutes
+            DesktopWarpConnection.StartupOutcome.Started(
+                session = AutoCloseable {},
+                interfaceName = resolved.interfaceName,
+                upstreamHosts = resolved.upstreamHosts,
+            )
+        })
         try {
             reportStage("package:warp-synthetic-connect-started")
             val result = connection.connect(profile, "Installed IPv4-only WARP route plan")

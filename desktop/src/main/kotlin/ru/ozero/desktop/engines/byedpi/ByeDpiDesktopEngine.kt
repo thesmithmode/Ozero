@@ -44,6 +44,23 @@ class ByeDpiDesktopEngine private constructor(
     ) : this(executable, startupTimeoutMillis, shutdownTimeoutMillis, null, null, null, null)
 
     internal companion object {
+
+        private const val LOOPBACK_HOST = "127.0.0.1"
+        private const val DEFAULT_PORT = 1080
+        private const val AUTO_PORT = 0
+        private const val MAX_PORT = 65_535
+        private const val MAX_CONFIG_LENGTH = 65_536
+        private const val MAX_HOST_COUNT = 256
+        private const val DEFAULT_STARTUP_TIMEOUT_MILLIS = 5_000L
+        private const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 1_500L
+        private const val MAX_TIMEOUT_MILLIS = 60_000L
+        private const val PROBE_INTERVAL_MILLIS = 100L
+        private const val SOCKET_TIMEOUT_MILLIS = 300
+        private const val SOCKS5_VERSION: Byte = 0x05
+        private const val SOCKS5_NO_AUTH: Byte = 0x00
+        private val SOCKS5_NO_AUTH_GREETING = byteArrayOf(0x05, 0x01, 0x00)
+        private val CONFIG_KEYS = setOf("args", "socksPort", "hostsMode", "hosts")
+        private const val DEFAULT_ARGUMENTS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
         fun forTesting(
             executable: Path,
             startupTimeoutMillis: Long = DEFAULT_STARTUP_TIMEOUT_MILLIS,
@@ -374,24 +391,7 @@ class ByeDpiDesktopEngine private constructor(
         }
     }
 
-    private companion object {
-        const val LOOPBACK_HOST = "127.0.0.1"
-        const val DEFAULT_PORT = 1080
-        const val AUTO_PORT = 0
-        const val MAX_PORT = 65_535
-        const val MAX_CONFIG_LENGTH = 65_536
-        const val MAX_HOST_COUNT = 256
-        const val DEFAULT_STARTUP_TIMEOUT_MILLIS = 5_000L
-        const val DEFAULT_SHUTDOWN_TIMEOUT_MILLIS = 1_500L
-        const val MAX_TIMEOUT_MILLIS = 60_000L
-        const val PROBE_INTERVAL_MILLIS = 100L
-        const val SOCKET_TIMEOUT_MILLIS = 300
-        const val SOCKS5_VERSION: Byte = 0x05
-        const val SOCKS5_NO_AUTH: Byte = 0x00
-        val SOCKS5_NO_AUTH_GREETING = byteArrayOf(0x05, 0x01, 0x00)
-        val CONFIG_KEYS = setOf("args", "socksPort", "hostsMode", "hosts")
-        const val DEFAULT_ARGUMENTS = "-Kt,h -o1 -e97 -An -Ku -a1 -An"
-    }
+
 }
 
 /** Runtime and routing support advertised for the desktop full-tunnel integration. */
