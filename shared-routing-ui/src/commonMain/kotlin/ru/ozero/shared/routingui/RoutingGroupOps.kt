@@ -135,9 +135,9 @@ object RoutingGroupOps {
 
     /** Parses a port list such as "443, 8443\n53" into numbers; returns null on any invalid entry. */
     fun parsePorts(text: String): List<Int>? {
-        val values = text.split(',', '\n', ' ').map(String::trim).filter(String::isNotEmpty).distinct()
+        val values = text.split(',', '\n', ' ').map(String::trim).filter(String::isNotEmpty)
         val ports = values.map { it.toIntOrNull()?.takeIf { port -> port in 1..65535 } ?: return null }
-        return ports
+        return ports.distinct()
     }
 }
 
