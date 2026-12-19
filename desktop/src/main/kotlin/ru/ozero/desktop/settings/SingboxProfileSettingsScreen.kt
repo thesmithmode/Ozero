@@ -711,12 +711,22 @@ private fun subscriptionErrorLabel(code: String): String = when (code) {
     else -> "Не удалось обновить подписку."
 }
 
+private fun chooseSingboxExportFile(): File? {
+    val chooser = JFileChooser().apply {
+        dialogTitle = "Экспорт профиля sing-box"
+        fileFilter = FileNameExtensionFilter("Профиль sing-box (*.json)", "json")
+        selectedFile = File("sing-box-profile.json")
+    }
+    return if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) chooser.selectedFile else null
+}
+
 @Composable
-private fun SingboxProfileSummary(
+internal fun SingboxProfileSummary(
     profile: SingboxDesktopProfile,
     selectionSaved: Boolean,
     subscriptionProfile: Boolean,
     onSaveSelection: () -> Unit,
+    chooseExportFile: () -> File? = ::chooseSingboxExportFile,
 ) {
     var confirmExport by remember { mutableStateOf(false) }
     var exportError by remember { mutableStateOf(false) }
@@ -805,13 +815,8 @@ private fun SingboxProfileSummary(
                 TextButton(
                     onClick = {
                         confirmExport = false
-                        val chooser = JFileChooser().apply {
-                            dialogTitle = "Экспорт профиля sing-box"
-                            fileFilter = FileNameExtensionFilter("Профиль sing-box (*.json)", "json")
-                            selectedFile = File("sing-box-profile.json")
-                        }
-                        if (chooser.showSaveDialog(null) == JFileChooser.APPROVE_OPTION) {
-                            val selected = chooser.selectedFile.toPath()
+                        chooseExportFile()?.let { file ->
+                            val selected = file.toPath()
                             val destination = if (selected.fileName.toString().endsWith(".json", ignoreCase = true)) {
                                 selected
                             } else {

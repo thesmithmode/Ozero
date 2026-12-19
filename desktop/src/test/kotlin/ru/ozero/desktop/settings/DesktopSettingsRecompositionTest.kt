@@ -1,0 +1,207 @@
+package ru.ozero.desktop.settings
+
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.runComposeUiTest
+import androidx.compose.ui.unit.dp
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.shared.routingui.RoutingPolicyModel
+
+@OptIn(ExperimentalTestApi::class)
+class DesktopSettingsRecompositionTest {
+    @Test
+    fun `about actions follow current link permissions and opener`() = runComposeUiTest {
+        val first = mutableListOf<URI>()
+        val second = mutableListOf<URI>()
+        var opener by mutableStateOf<(URI) -> Unit>({ first += it })
+        var allowed by mutableStateOf(false)
+        var version by mutableStateOf("1.0")
+        setContent {
+            OzeroDesktopTheme {
+                DesktopAboutScreen(Modifier.size(900.dp, 900.dp), allowed, opener, version)
+            }
+        }
+
+        val disabled = onNodeWithText("Система не позволяет открывать ссылки из Ozero.")
+        val project = onNodeWithText("Открыть страницу проекта")
+        val releases = onNodeWithText("Версии и обновления")
+        val telegram = onNodeWithText("Telegram-канал Ozero")
+        disabled.assertExists()
+        onNodeWithText("Версия 1.0").assertExists()
+        listOf(project, releases, telegram).forEach { it.assertIsNotEnabled() }
+
+        runOnIdle { allowed = true }
+        disabled.assertDoesNotExist()
+        project.assertIsEnabled().performClick()
+        runOnIdle { opener = { second += it } }
+        telegram.assertIsEnabled().performClick()
+        runOnIdle { version = "2.0" }
+        onNodeWithText("Версия 2.0").assertExists()
+        releases.assertIsEnabled().performClick()
+        runOnIdle { allowed = false }
+        disabled.assertExists()
+        listOf(project, releases, telegram).forEach { it.assertIsNotEnabled() }
+        assertEquals(listOf(URI("https://github.com/thesmithmode/Ozero")), first)
+        assertEquals(
+            listOf(URI("https://t.me/vpn_ozero"), URI("https://github.com/thesmithmode/Ozero/releases")),
+            second,
+        )
+    }
+
+    @Test
+    fun `manual sing box selection requires an identifier and import waits for disconnect`() = runComposeUiTest {
+        val profile = manualProfile()
+        var id by mutableStateOf<String?>(null)
+        var disconnecting by mutableStateOf(true)
+        val calls = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                SingboxProfileSettingsScreen(
+                    modifier = Modifier.size(900.dp, 900.dp),
+                    scrollState = rememberScrollState(),
+                    profile = profile,
+                    profileId = id,
+                    savedProfileId = "saved",
+                    importError = null,
+                    preferencesError = null,
+                    connectionSnapshot = SingboxDesktopConnection.Snapshot(
+                        state = DesktopVpnController.State.STOPPED,
+                        operationPending = false,
+                        disconnecting = disconnecting,
+                        errorMessage = null,
+                    ),
+                    onImport = { calls += "import" },
+                    onSaveSelection = { calls += "save" },
+                )
+            }
+        }
+        val importAction = onNodeWithText("Выбрать другой JSON-профиль")
+        importAction.assertIsNotEnabled()
+        val warning = onNodeWithText("Ранее выбран профиль sing-box.", substring = true)
+        warning.assertExists()
+        onNodeWithText("Экспортировать JSON-профиль").assertDoesNotExist()
+        runOnIdle { disconnecting = false }
+        importAction.assertIsEnabled().performClick()
+        runOnIdle { id = "new" }
+        warning.assertDoesNotExist()
+        onNodeWithText("Сохранить выбранный профиль").performScrollTo().performClick()
+        runOnIdle { id = "saved" }
+        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        assertEquals(listOf("import", "save"), calls)
+    }
+
+    @Test
+    fun `split tunnel reports mode and policy errors independently`() = runComposeUiTest {
+        var modeError by mutableStateOf<String?>("Mode failure")
+        var policyError by mutableStateOf<String?>(null)
+        setContent {
+            OzeroDesktopTheme {
+                DesktopSplitTunnelScreen(
+                    selectedMode = DesktopSplitTunnelMode.ALL,
+                    onModeChange = {},
+                    routingPolicy = RoutingPolicyModel(),
+                    routingMatchModes = emptyMap(),
+                    availableEngineIds = listOf("warp"),
+                    routingPolicyError = policyError,
+                    onRoutingPolicyChange = {},
+                    onRoutingMatchModesChange = {},
+                    onImportRoutingPolicy = {},
+                    onExportRoutingPolicy = {},
+                    error = modeError,
+                    modifier = Modifier.size(600.dp, 600.dp),
+                    scrollState = rememberScrollState(),
+                )
+            }
+        }
+        val mode = onNodeWithText("Mode failure")
+        val policy = onNodeWithText("Policy failure", substring = true)
+        mode.assertExists()
+        policy.assertDoesNotExist()
+        runOnIdle { policyError = "Policy failure" }
+        mode.assertExists()
+        policy.performScrollTo().assertExists()
+        runOnIdle { modeError = null }
+        mode.assertDoesNotExist()
+        policy.assertExists()
+        runOnIdle { policyError = null }
+        policy.assertDoesNotExist()
+    }
+
+    @Test
+    fun `export confirmation handles cancellation, write failure and extension choices`(@TempDir dir: Path) =
+        runComposeUiTest {
+            val profile = manualProfile()
+            var selection: Path? = null
+            var requests = 0
+            setContent {
+                OzeroDesktopTheme {
+                    SingboxProfileSummary(
+                        profile = profile,
+                        selectionSaved = false,
+                        subscriptionProfile = false,
+                        onSaveSelection = {},
+                        chooseExportFile = {
+                            requests++
+                            selection?.toFile()
+                        },
+                    )
+                }
+            }
+
+            val failure = onNodeWithText("Не удалось экспортировать профиль.", substring = true)
+            val success = onNodeWithText("JSON-профиль экспортирован.")
+            fun export(path: Path?) {
+                val before = requests
+                selection = path
+                onNodeWithText("Экспортировать JSON-профиль").performClick()
+                onNodeWithText("JSON-файл содержит адреса серверов", substring = true).assertExists()
+                assertEquals(before, requests)
+                failure.assertDoesNotExist()
+                success.assertDoesNotExist()
+                onNodeWithText("Выбрать файл").performClick()
+                waitForIdle()
+                assertEquals(before + 1, requests)
+            }
+
+            export(null)
+            failure.assertDoesNotExist()
+            success.assertDoesNotExist()
+            export(dir.resolve("missing/profile"))
+            failure.assertExists()
+            success.assertDoesNotExist()
+            export(dir.resolve("profile"))
+            success.assertExists()
+            assertEquals(profile.sourceJson, Files.readString(dir.resolve("profile.json")))
+            export(dir.resolve("next.JSON"))
+            success.assertExists()
+            assertEquals(profile.sourceJson, Files.readString(dir.resolve("next.JSON")))
+            assertEquals(2L, Files.list(dir).use { it.count() })
+        }
+
+    private fun manualProfile() = SingboxDesktopProfile.parse(
+        """
+        {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+         "outbounds":[{"type":"vless","server":"manual.example","server_port":443,
+         "uuid":"00000000-0000-4000-8000-000000000000"}]}
+        """.trimIndent(),
+    )
+}
