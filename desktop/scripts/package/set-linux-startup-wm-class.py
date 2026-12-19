@@ -37,6 +37,23 @@ def set_startup_wm_class(package_root: Path) -> Path:
     entry = entries[0]
     if entry.is_symlink() or not entry.is_file():
         raise ValueError("Debian desktop entry must be a regular file")
+    normalize_desktop_entry(entry)
+    if generated_entry is None:
+        source = package_root / "opt/ozero/lib" / entry.name
+        source_parents = (package_root / "opt", package_root / "opt/ozero", source.parent, source)
+        if any(path.is_symlink() for path in source_parents):
+            raise ValueError("Debian desktop entry must be a regular file")
+        if source != entry and source.exists():
+            if not source.is_file():
+                raise ValueError("Debian desktop entry must be a regular file")
+            normalize_desktop_entry(source)
+        return entry
+    installed_entry = applications / generated_entry.name
+    shutil.copy2(entry, installed_entry)
+    return installed_entry
+
+
+def normalize_desktop_entry(entry: Path) -> None:
     try:
         lines = entry.read_text(encoding="utf-8").splitlines()
     except (OSError, UnicodeError) as failure:
@@ -59,12 +76,20 @@ def set_startup_wm_class(package_root: Path) -> Path:
         lines[keys[0]] = value
     else:
         lines.insert(section_end, value)
+    section_end = next(
+        (
+            index for index in range(section_start + 1, len(lines))
+            if lines[index].startswith("[") and lines[index].endswith("]")
+        ),
+        len(lines),
+    )
+    group = [
+        line for line in lines[section_start + 1:section_end]
+        if not line.startswith("Categories=")
+        and not (line.startswith("MimeType=") and not line.partition("=")[2].strip())
+    ]
+    lines[section_start + 1:section_end] = ["Categories=Network;"] + group
     entry.write_text("\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    if generated_entry is None:
-        return entry
-    installed_entry = applications / generated_entry.name
-    shutil.copy2(entry, installed_entry)
-    return installed_entry
 
 
 if __name__ == "__main__":
