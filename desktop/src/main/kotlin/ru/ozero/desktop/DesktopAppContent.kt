@@ -125,102 +125,102 @@ private fun DesktopAppState.disconnectHomeOther() {
 }
 
 private fun DesktopAppState.homeOtherSession() = DesktopHomeOtherSession(
-        active = autoConnectPending ||
-            urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
-            fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-            fptnSnapshot.operationPending ||
-            byeDpiState != DesktopVpnController.State.STOPPED ||
-            byeDpiOperationPending ||
-            warpSessionBusy ||
-            proxyConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
-        label = homeOtherSessionLabel(),
-        state = if (autoConnectPending) {
-            DesktopVpnController.State.STARTING
-        } else if (urNetworkSnapshot.state !=
-            UrnetworkDesktopConnection.State.STOPPED
-        ) {
-            urNetworkSnapshot.state.toVpnControllerState()
-        } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-            fptnSnapshot.operationPending
-        ) {
-            fptnSnapshot.state
-        } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
-            byeDpiOperationPending
-        ) {
-            byeDpiState
-        } else if (proxyConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
-        ) {
-            proxyConnectionSnapshot.state
-        } else if (warpSessionBusy) {
-            warpConnectionSnapshot.state.toVpnControllerState()
-        } else {
-            DesktopVpnController.State.STOPPED
-        },
-        operationPending = fptnSnapshot.operationPending ||
-            byeDpiOperationPending ||
-            warpConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.operationPending ||
-            autoConnectPending ||
-            urNetworkSnapshot.state in setOf(
-                UrnetworkDesktopConnection.State.STARTING,
-                UrnetworkDesktopConnection.State.STOPPING,
-            ),
+    active = autoConnectPending ||
+        urNetworkSnapshot.state != UrnetworkDesktopConnection.State.STOPPED ||
+        fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+        fptnSnapshot.operationPending ||
+        byeDpiState != DesktopVpnController.State.STOPPED ||
+        byeDpiOperationPending ||
+        warpSessionBusy ||
+        proxyConnectionSnapshot.operationPending ||
+        proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED,
+    label = homeOtherSessionLabel(),
+    state = if (autoConnectPending) {
+        DesktopVpnController.State.STARTING
+    } else if (urNetworkSnapshot.state !=
+        UrnetworkDesktopConnection.State.STOPPED
+    ) {
+        urNetworkSnapshot.state.toVpnControllerState()
+    } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+        fptnSnapshot.operationPending
+    ) {
+        fptnSnapshot.state
+    } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
+        byeDpiOperationPending
+    ) {
+        byeDpiState
+    } else if (proxyConnectionSnapshot.operationPending ||
+        proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+    ) {
+        proxyConnectionSnapshot.state
+    } else if (warpSessionBusy) {
+        warpConnectionSnapshot.state.toVpnControllerState()
+    } else {
+        DesktopVpnController.State.STOPPED
+    },
+    operationPending = fptnSnapshot.operationPending ||
+        byeDpiOperationPending ||
+        warpConnectionSnapshot.operationPending ||
+        proxyConnectionSnapshot.operationPending ||
+        autoConnectPending ||
+        urNetworkSnapshot.state in setOf(
+            UrnetworkDesktopConnection.State.STARTING,
+            UrnetworkDesktopConnection.State.STOPPING,
+        ),
 )
 
 private fun DesktopAppState.homeOtherSessionLabel(): String? = if (autoConnectPending) {
-            desktopEngineLogLabel(userPreferences.manualEngineId)
-        } else if (urNetworkSnapshot.state !=
-            UrnetworkDesktopConnection.State.STOPPED
-        ) {
-            "URnetwork"
-        } else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
-            fptnSnapshot.operationPending
-        ) {
-            "FPTN"
-        } else if (byeDpiState != DesktopVpnController.State.STOPPED ||
-            byeDpiOperationPending
-        ) {
-            "ByeDPI"
-        } else if (warpSessionBusy) {
-            "WARP"
-        } else if (proxyConnectionSnapshot.operationPending ||
-            proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
-        ) {
-            proxyConnectionSnapshot.engineId ?: "Proxy"
-        } else {
-            null
-        }
+    desktopEngineLogLabel(userPreferences.manualEngineId)
+} else if (urNetworkSnapshot.state !=
+    UrnetworkDesktopConnection.State.STOPPED
+) {
+    "URnetwork"
+} else if (fptnSnapshot.state != DesktopVpnController.State.STOPPED ||
+    fptnSnapshot.operationPending
+) {
+    "FPTN"
+} else if (byeDpiState != DesktopVpnController.State.STOPPED ||
+    byeDpiOperationPending
+) {
+    "ByeDPI"
+} else if (warpSessionBusy) {
+    "WARP"
+} else if (proxyConnectionSnapshot.operationPending ||
+    proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED
+) {
+    proxyConnectionSnapshot.engineId ?: "Proxy"
+} else {
+    null
+}
 
 private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = DesktopHomePageActions(
-                onAutoConnectHandled = { autoConnectStartupHandled = true },
-                onAutoConnectUnavailable = {
-    autoStartError =
-        "Автоподключение не выполнено: настройте выбранный движок и его профиль."
-                },
-                onManualEngineSelect = { engineId ->
-    val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
-    runCatching { preferencesStore.save(updatedPreferences) }
-        .onSuccess {
-            warpConnection.clearRecoverableFailure()
-            profileError = null
-            warpProfileError = null
-            userPreferences = updatedPreferences
-        }
-        .onFailure {
-            profileSaveError =
-                "Не удалось сохранить выбранный движок в настройках ПК."
-        }.isSuccess
-                },
-                onCancelConnect = { cancelHomeConnect(access) },
-                onConnect = connectDesktopEngine,
-                onDisconnect = {
-    cancelDesktopIpMetadataLookup()
-    policyRuntime.disconnect()
-                },
-                onDisconnectOther = { disconnectHomeOther() },
-                onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
+    onAutoConnectHandled = { autoConnectStartupHandled = true },
+    onAutoConnectUnavailable = {
+        autoStartError =
+            "Автоподключение не выполнено: настройте выбранный движок и его профиль."
+    },
+    onManualEngineSelect = { engineId ->
+        val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
+        runCatching { preferencesStore.save(updatedPreferences) }
+            .onSuccess {
+                warpConnection.clearRecoverableFailure()
+                profileError = null
+                warpProfileError = null
+                userPreferences = updatedPreferences
+            }
+            .onFailure {
+                profileSaveError =
+                    "Не удалось сохранить выбранный движок в настройках ПК."
+            }.isSuccess
+    },
+    onCancelConnect = { cancelHomeConnect(access) },
+    onConnect = connectDesktopEngine,
+    onDisconnect = {
+        cancelDesktopIpMetadataLookup()
+        policyRuntime.disconnect()
+    },
+    onDisconnectOther = { disconnectHomeOther() },
+    onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
 )
 
 @Composable
@@ -290,7 +290,7 @@ private fun DesktopAppState.AppHome(
                 (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
                 urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING,
         ),
-            actions = homePageActions(access),
+        actions = homePageActions(access),
     )
 }
 

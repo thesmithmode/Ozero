@@ -288,7 +288,6 @@ private fun SetupModeCard(mode: DesktopAppMode, selected: Boolean, onSelect: (De
     }
 }
 
-
 @Composable
 private fun SetupModeFeatures(features: List<String>, simple: Boolean, accent: Color) {
     features.forEach { feature ->
