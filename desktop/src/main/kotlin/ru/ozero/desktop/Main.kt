@@ -432,70 +432,7 @@ internal fun OzeroDesktopApp(
     state.policyProbe = policyProbe
     state.coroutineScope = coroutineScope
     with(state) {
-        LaunchedEffect(warpAutoConfig) {
-            while (isActive) {
-                warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
-                delay(WARP_COOLDOWN_POLL_MS)
-            }
-        }
-        LaunchedEffect(Unit) {
-            if (autoConnectAtLaunch) {
-                runCatching {
-                    if (!autoStartManager.isEnabled()) autoStartManager.enable()
-                }.onFailure {
-                    autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
-                }
-            }
-        }
-        LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
-            if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
-                val selectedId = selectedSubscriptionProfileId
-                val saved = selectedId?.let { id ->
-                    subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
-                }
-                if (saved != null) {
-                    runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
-                        .onSuccess { profile = it }
-                        .onFailure {
-                            subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop."
-                        }
-                }
-            }
-        }
-        val currentRefreshDueSubscriptions = rememberUpdatedState(refreshDueSubscriptions)
-        LaunchedEffect(subscriptionStore) {
-            while (isActive) {
-                currentRefreshDueSubscriptions.value()
-                delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
-            }
-        }
-        LaunchedEffect(connectionMonitor) {
-            launch { connectionMonitor.collectSingboxState() }
-            launch { connectionMonitor.collectFptnState() }
-            launch { connectionMonitor.collectWarpState() }
-            connectionMonitor.run { tick ->
-                for (event in tick.transition.events) {
-                    val failure = event.failure
-                    if (failure != null) {
-                        recordDesktopFailure(event.component, event.message, failure)
-                    } else {
-                        recordDesktopEvent(event.level, event.component, event.message)
-                    }
-                }
-                tick.transition.profileError?.let { profileError = it }
-                tick.transition.masterDnsError?.let { masterDnsError = it }
-                tick.traffic.liveTraffic?.let { liveTraffic = it }
-                tick.traffic.sessions?.let { desktopTrafficSessions = it }
-                if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
-                connectionSnapshot = tick.snapshots.singbox
-                warpConnectionSnapshot = tick.snapshots.warp
-                proxyConnectionSnapshot = tick.snapshots.proxy
-                byeDpiState = tick.snapshots.byeDpiState
-                byeDpiFailure = tick.snapshots.byeDpiFailure
-                fptnSnapshot = tick.snapshots.fptn
-                urNetworkSnapshot = tick.snapshots.urNetwork
-            }
-        }
+        MonitorDesktopConnections()
 
         LaunchedEffect(engineUnavailableReason) {
             engineUnavailableReason?.let { recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", it) }
@@ -524,5 +461,73 @@ internal fun OzeroDesktopApp(
         }
 
         DesktopAppContent()
+    }
+}
+
+@Composable
+private fun DesktopAppState.MonitorDesktopConnections() {
+    LaunchedEffect(warpAutoConfig) {
+        while (isActive) {
+            warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+            delay(WARP_COOLDOWN_POLL_MS)
+        }
+    }
+    LaunchedEffect(Unit) {
+        if (autoConnectAtLaunch) {
+            runCatching {
+                if (!autoStartManager.isEnabled()) autoStartManager.enable()
+            }.onFailure {
+                autoStartError = it.message ?: "Не удалось включить запуск Ozero при входе."
+            }
+        }
+    }
+    LaunchedEffect(subscriptionGroups, userPreferences.lastEngineId, userPreferences.selectedServerId) {
+        if (profile == null && userPreferences.lastEngineId == SINGBOX_ENGINE_ID) {
+            val selectedId = selectedSubscriptionProfileId
+            val saved = selectedId?.let { id ->
+                subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }.firstOrNull { it.id == id }
+            }
+            if (saved != null) {
+                runCatching { SingboxDesktopProfile.parse(saved.profileJson) }
+                    .onSuccess { profile = it }
+                    .onFailure {
+                        subscriptionError = "Сохранённый сервер подписки больше не поддерживается desktop."
+                    }
+            }
+        }
+    }
+    val currentRefreshDueSubscriptions = rememberUpdatedState(refreshDueSubscriptions)
+    LaunchedEffect(subscriptionStore) {
+        while (isActive) {
+            currentRefreshDueSubscriptions.value()
+            delay(SUBSCRIPTION_AUTO_UPDATE_TICK_MS)
+        }
+    }
+    LaunchedEffect(connectionMonitor) {
+        launch { connectionMonitor.collectSingboxState() }
+        launch { connectionMonitor.collectFptnState() }
+        launch { connectionMonitor.collectWarpState() }
+        connectionMonitor.run { tick ->
+            for (event in tick.transition.events) {
+                val failure = event.failure
+                if (failure != null) {
+                    recordDesktopFailure(event.component, event.message, failure)
+                } else {
+                    recordDesktopEvent(event.level, event.component, event.message)
+                }
+            }
+            tick.transition.profileError?.let { profileError = it }
+            tick.transition.masterDnsError?.let { masterDnsError = it }
+            tick.traffic.liveTraffic?.let { liveTraffic = it }
+            tick.traffic.sessions?.let { desktopTrafficSessions = it }
+            if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error
+            connectionSnapshot = tick.snapshots.singbox
+            warpConnectionSnapshot = tick.snapshots.warp
+            proxyConnectionSnapshot = tick.snapshots.proxy
+            byeDpiState = tick.snapshots.byeDpiState
+            byeDpiFailure = tick.snapshots.byeDpiFailure
+            fptnSnapshot = tick.snapshots.fptn
+            urNetworkSnapshot = tick.snapshots.urNetwork
+        }
     }
 }
