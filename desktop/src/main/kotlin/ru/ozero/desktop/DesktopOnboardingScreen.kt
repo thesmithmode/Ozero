@@ -39,6 +39,7 @@ import kotlinx.coroutines.launch
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
 import ru.ozero.desktop.settings.desktopString
 
@@ -172,11 +173,12 @@ private fun SetupExplanation(title: String, description: String) {
 
 @Composable
 private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
+    val (title, description) = backupSetupText(LocalDesktopLanguageTag.current)
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(desktopString("onboarding_title_2"), style = MaterialTheme.typography.headlineMedium)
+        Text(title, style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            desktopString("onboarding_body_2"),
+            description,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
@@ -186,13 +188,46 @@ private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
             enabled = !busy,
             modifier = Modifier.fillMaxWidth().testTag("onboarding_import"),
         ) {
-            Text(desktopString("onboarding_import_backup"))
+            Text(backupImportLabel(LocalDesktopLanguageTag.current))
         }
         if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         if (message != null) {
             Text(message, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
         }
     }
+}
+
+@Composable
+private fun backupImportLabel(language: String): String = when (language) {
+    "zh-CN" -> "导入设置"
+    "ar" -> "استيراد الإعدادات"
+    "fr" -> "Importer les paramètres"
+    "hi" -> "सेटिंग्स आयात करें"
+    "de" -> "Einstellungen importieren"
+    "ja" -> "設定をインポート"
+    else -> desktopString("backup_import_button")
+}
+
+private fun backupSetupText(language: String): Pair<String, String> = when (language) {
+    "en" -> "Restore from backup" to
+        "If you have an Ozero backup, choose the file to restore available settings."
+    "zh-CN" -> "从备份恢复" to "如果您有 Ozero 备份，请选择文件以恢复可用的设置。"
+    "es" -> "Restaurar desde una copia" to
+        "Si tienes una copia de seguridad de Ozero, elige el archivo para restaurar los ajustes disponibles."
+    "ar" -> "الاستعادة من نسخة احتياطية" to
+        "إذا كان لديك ملف نسخ احتياطي من Ozero، فاختره لاستعادة الإعدادات المتاحة."
+    "fr" -> "Restaurer une sauvegarde" to
+        "Si vous avez une sauvegarde Ozero, choisissez le fichier pour restaurer les paramètres disponibles."
+    "hi" -> "बैकअप से पुनर्स्थापित करें" to
+        "यदि आपके पास Ozero का बैकअप है, तो उपलब्ध सेटिंग्स पुनर्स्थापित करने के लिए फ़ाइल चुनें।"
+    "pt" -> "Restaurar de backup" to
+        "Se você tem um backup do Ozero, escolha o arquivo para restaurar as configurações disponíveis."
+    "de" -> "Aus Sicherung wiederherstellen" to
+        "Wenn Sie eine Ozero-Sicherung haben, wählen Sie die Datei, um verfügbare Einstellungen wiederherzustellen."
+    "ja" -> "バックアップから復元" to
+        "Ozero のバックアップがある場合は、ファイルを選択して利用可能な設定を復元してください。"
+    else -> "Загрузка из резервной копии" to
+        "Если у вас есть резервная копия Ozero, выберите файл для восстановления доступных настроек."
 }
 
 @Composable
