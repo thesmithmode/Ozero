@@ -37,6 +37,9 @@ data class UrnetworkControlPlaneEndpoint(
     }
 }
 
+internal val URNETWORK_TUN_ADDRESSES = java.util.List.of("10.88.0.2/32", "fd88::2/128")
+internal const val URNETWORK_MTU = 1500
+
 class UrnetworkDesktopEgressMetadata(
     interfaceName: String,
     addresses: List<String>,
@@ -53,10 +56,7 @@ class UrnetworkDesktopEgressMetadata(
     init {
         require(interfaceName in SUPPORTED_INTERFACE_NAMES)
         require(mtu == URNETWORK_MTU)
-        require(addresses == URNETWORK_TUN_ADDRESSES)
-        val canonicalAddresses = addresses.map { RouteInputs.addressPrefix(it).prefix }
-        require(addresses == canonicalAddresses) { "Tunnel addresses must be canonical CIDR literals" }
-        require(canonicalAddresses.distinct().size == canonicalAddresses.size)
+        require(this.addresses == URNETWORK_TUN_ADDRESSES)
         require(controlPlaneEndpoints.isNotEmpty())
         require(
             parentHelperLeaseId == null ||
@@ -73,8 +73,6 @@ class UrnetworkDesktopEgressMetadata(
     companion object {
         private val SUPPORTED_INTERFACE_NAMES = setOf("ozero-urnet", "OzeroUrnet")
         private val REQUIRED_CONTROL_PLANE_HOSTS = setOf("api.bringyour.com", "connect.bringyour.com")
-        private val URNETWORK_TUN_ADDRESSES = listOf("10.88.0.2/32", "fd88::2/128")
-        private const val URNETWORK_MTU = 1500
     }
 }
 

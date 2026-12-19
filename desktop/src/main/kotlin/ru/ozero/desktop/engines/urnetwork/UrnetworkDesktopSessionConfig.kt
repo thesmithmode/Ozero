@@ -165,10 +165,10 @@ class UrnetworkDesktopSessionConfig private constructor(
         }
 
         private fun isSingleLineToken(value: String, maxLength: Int): Boolean =
-            value.isNotBlank() && value.length <= maxLength && value.none { it.isWhitespace() || it.isISOControl() }
+            value.length <= maxLength && value.none { it.isWhitespace() || it.isISOControl() }
 
         private fun isIdentifier(value: String, maxLength: Int): Boolean =
-            value.isNotBlank() && value.length <= maxLength && value.none { it.isISOControl() }
+            value.length <= maxLength && value.none { it.isISOControl() }
 
         private const val MAX_CLIENT_JWT_LENGTH = 16_384
         private const val MAX_NETWORK_SPACE_JSON_LENGTH = 1_048_576

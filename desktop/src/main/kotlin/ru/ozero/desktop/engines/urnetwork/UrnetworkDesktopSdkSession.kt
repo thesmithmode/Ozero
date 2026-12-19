@@ -284,11 +284,17 @@ private class CallbackSubscription(
     private val handle: Long,
     @Suppress("unused") private val callback: UrnetworkNativeApi.PacketBatchCallback,
 ) : AutoCloseable {
-    private val closed = AtomicBoolean(false)
+    private var unsubscribed = false
+    private var released = false
 
+    @Synchronized
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
-        nativeApi.urnet_sub_close(handle)
+        if (released) return
+        if (!unsubscribed) {
+            nativeApi.urnet_sub_close(handle)
+            unsubscribed = true
+        }
         check(nativeApi.urnet_release(handle) != 0.toByte()) { "URnetwork packet callback cleanup failed" }
+        released = true
     }
 }

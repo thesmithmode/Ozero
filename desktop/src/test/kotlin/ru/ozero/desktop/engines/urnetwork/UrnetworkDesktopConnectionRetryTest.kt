@@ -1,14 +1,30 @@
 package ru.ozero.desktop.engines.urnetwork
 
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 
 class UrnetworkDesktopConnectionRetryTest {
+    @Test
+    fun `recursive startup is rejected before creating a second session`(@TempDir directory: Path) {
+        lateinit var connection: UrnetworkDesktopConnection
+        val session = FakeSession()
+        connection = UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(directory, "test")) {
+            val failure = assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+            assertEquals("URnetwork is already starting or connected", failure.message)
+            session
+        }
+        assertEquals(UrnetworkDesktopConnection.ConnectResult.CONNECTED, connection.connect(true))
+        assertTrue(connection.stopAndClose())
+        assertEquals(1, session.closeCalls)
+    }
+
     @Test
     fun `clean startup failure can be retried without a cleanup lease`() {
         val directory = Files.createTempDirectory("ozero-urnetwork-clean-retry-")
