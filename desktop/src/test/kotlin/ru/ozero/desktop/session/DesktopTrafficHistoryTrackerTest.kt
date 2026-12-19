@@ -117,4 +117,27 @@ class DesktopTrafficHistoryTrackerTest {
         assertNotNull(update.error)
         assertNull(tracker.observe(idle, 2_000).sessions)
     }
+
+    @Test
+    fun `partial warp counters do not overwrite a sample and failed checkpoints are retried`() {
+        val tracker = tracker(linuxHost = false, checkpointMillis = 1000)
+        val active = DesktopWarpConnection.State.VERIFIED
+        val path = directory.resolve("traffic.json")
+        tracker.observe(warp(active, 100, 50), 1000)
+        val initial = Files.readString(path)
+        tracker.observe(warp(active, 150, null), 1500)
+        assertEquals(initial, Files.readString(path))
+        Files.delete(path)
+        Files.createDirectory(path)
+        val failure = tracker.observe(warp(active, 200, 80), 2000)
+        assertTrue(failure.errorChanged)
+        assertNotNull(failure.error)
+        Files.delete(path)
+        tracker.observe(warp(active, 250, 90), 2001)
+        assertTrue(Files.isRegularFile(path))
+        tracker.observe(warp(active, 500, null), 2100)
+        val finished = requireNotNull(tracker.observe(idle, 2200).sessions).single()
+        assertEquals(250L, finished.rxBytes)
+        assertEquals(90L, finished.txBytes)
+    }
 }
