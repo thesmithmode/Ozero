@@ -104,8 +104,11 @@ object RoutingConfigSingboxCompiler {
                     tags += remote.tag
                 }
             }
+            val requiresRuleSet =
+                group.sources.ruleSets.isNotEmpty() || group.sources.remoteRuleSets.isNotEmpty()
+            val unavailableMatchAllRuleSets = group.matchAll && requiresRuleSet && tags.isEmpty()
             val predicates = predicates(group, tags)
-            if (predicates.isEmpty()) {
+            if (predicates.isEmpty() || unavailableMatchAllRuleSets) {
                 skipped += group.id
                 null
             } else {
