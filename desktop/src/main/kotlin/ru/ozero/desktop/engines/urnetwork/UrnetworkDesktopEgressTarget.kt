@@ -93,7 +93,10 @@ internal class UrnetworkDesktopEgressTarget(
 
     private var state = State.PREPARED
     private var session: UrnetworkDesktopRuntimeSession? = null
-    private var pendingStartupCleanup: RetryableUrnetworkStartupCleanup? = null
+
+    // The target owns the tunnel until the SDK session takes over, including on hosts without a helper lease.
+    private var pendingStartupCleanup: RetryableUrnetworkStartupCleanup? =
+        RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, tunLease))
     private var tunLease: AutoCloseable? = tunLease
     private val stateLock = Any()
     private val exit = CompletableFuture<Throwable>()
@@ -118,6 +121,7 @@ internal class UrnetworkDesktopEgressTarget(
             val activeSession = sessionFactory(tunnel, tunLease)
             synchronized(stateLock) {
                 session = activeSession
+                pendingStartupCleanup = null
                 tunLease = null
                 check(activeSession.isReady()) { "URnetwork packet bridge is not ready" }
                 state = State.READY
@@ -133,20 +137,17 @@ internal class UrnetworkDesktopEgressTarget(
         } catch (failure: Throwable) {
             synchronized(stateLock) {
                 state = State.FAILED
-                if (session == null) {
-                    val cleanup = RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, tunLease))
-                    pendingStartupCleanup = cleanup
-                    tunLease = null
-                    runCatching { cleanup.close() }.onFailure { cleanupFailure ->
-                        failure.addSuppressed(cleanupFailure)
-                    }.onSuccess {
-                        pendingStartupCleanup = null
-                    }
-                }
+                runCatching { closePendingStartup() }.onFailure(failure::addSuppressed)
             }
             exit.complete(failure)
             throw failure
         }
+    }
+
+    private fun closePendingStartup() {
+        pendingStartupCleanup?.close()
+        pendingStartupCleanup = null
+        tunLease = null
     }
 
     override fun close() {
@@ -156,12 +157,7 @@ internal class UrnetworkDesktopEgressTarget(
             try {
                 session?.close()
                 session = null
-                pendingStartupCleanup?.close()
-                pendingStartupCleanup = null
-                if (session == null && tunLease != null) {
-                    RetryableUrnetworkStartupCleanup(listOfNotNull(tunnel, tunLease)).close()
-                    tunLease = null
-                }
+                closePendingStartup()
                 state = State.STOPPED
             } catch (failure: Throwable) {
                 state = State.FAILED
