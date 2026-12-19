@@ -43,7 +43,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         installed = []
         rolled_back = []
 
-        def install(operation, _plan):
+        def install(operation, _plan, _backend=None):
             installed.append(operation)
             cancelled.set()
 
@@ -109,7 +109,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         singbox.assert_not_called()
         ensure_singbox.assert_not_called()
         ensure_tun.assert_called_once_with("ozero0", plan())
-        add.assert_called_once_with(ops[0], plan())
+        add.assert_called_once_with(ops[0], plan(), None)
         rollback.assert_not_called()
         self.assertEqual("active", write.call_args.args[0]["phase"])
 
