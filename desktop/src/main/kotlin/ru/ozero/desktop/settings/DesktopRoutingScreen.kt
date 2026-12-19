@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -9,6 +10,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -22,6 +25,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -131,7 +135,7 @@ internal fun routingGroupSummary(group: RoutingGroup): String {
 
 private val ruleSetDateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
 internal fun DesktopRoutingScreen(
     state: DesktopRoutingEditorState,
@@ -149,6 +153,11 @@ internal fun DesktopRoutingScreen(
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
+    val editorNameField = remember { BringIntoViewRequester() }
+    var editorOpenRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(editorOpenRequest) {
+        if (editing != null) editorNameField.bringIntoView()
+    }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
             scrollState,
@@ -211,21 +220,37 @@ internal fun DesktopRoutingScreen(
                     last = index == groups.lastIndex,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
-                    onEdit = { editing = DesktopRoutingGroupDraft(group) },
+                    onEdit = {
+                        if (editing?.original?.id != group.id) {
+                            editing = DesktopRoutingGroupDraft(group)
+                            editingError = null
+                        }
+                        editorOpenRequest++
+                    },
                     onRemove = {
                         state.remove(group.id)
-                        if (editing?.original?.id == group.id) editing = null
+                        if (editing?.original?.id == group.id) {
+                            editing = null
+                            editingError = null
+                        }
                     },
                 )
             }
             Button(
-                onClick = { state.add()?.let { editing = DesktopRoutingGroupDraft(it) } },
+                onClick = {
+                    state.add()?.let {
+                        editing = DesktopRoutingGroupDraft(it)
+                        editingError = null
+                        editorOpenRequest++
+                    }
+                },
                 modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
             ) { Text("Добавить группу") }
         }
         editing?.let { draft ->
             GroupEditor(
                 draft = draft,
+                nameFieldModifier = Modifier.bringIntoViewRequester(editorNameField),
                 availableEngineIds = availableEngineIds,
                 directAllowed = state.directAllowed,
                 runningProcesses = runningProcesses,
@@ -360,6 +385,7 @@ private fun ActionChips(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun GroupRow(
     group: RoutingGroup,
@@ -370,27 +396,34 @@ private fun GroupRow(
     onEdit: () -> Unit,
     onRemove: () -> Unit,
 ) {
-    Row(
+    Column(
         modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.GROUP + group.id),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(4.dp),
     ) {
-        Switch(
-            checked = group.enabled,
-            onCheckedChange = onToggle,
-            modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
-        )
-        Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
-            Text(group.name, fontWeight = FontWeight.Medium)
-            Text(
-                routingGroupSummary(group),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text(group.name, fontWeight = FontWeight.Medium)
+                Text(
+                    routingGroupSummary(group),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Text2,
+                )
+            }
+            Switch(
+                checked = group.enabled,
+                onCheckedChange = onToggle,
+                modifier = Modifier.testTag(DesktopRoutingScreenTags.GROUP_SWITCH + group.id),
             )
         }
-        TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
-        TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
-        TextButton(onClick = onEdit) { Text("Изменить") }
-        TextButton(onClick = onRemove) { Text("Удалить") }
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
+            TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
+            TextButton(onClick = onEdit) { Text("Изменить") }
+            TextButton(onClick = onRemove) { Text("Удалить") }
+        }
     }
 }
 
@@ -398,6 +431,7 @@ private fun GroupRow(
 @Composable
 private fun GroupEditor(
     draft: DesktopRoutingGroupDraft,
+    nameFieldModifier: Modifier,
     availableEngineIds: List<String>,
     directAllowed: Boolean,
     runningProcesses: () -> List<DesktopRunningProcess>,
@@ -417,7 +451,7 @@ private fun GroupEditor(
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
                 label = { Text("Название") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = nameFieldModifier.fillMaxWidth(),
             )
             Text("Действие")
             ActionChips(
@@ -510,7 +544,7 @@ private fun GroupEditor(
                 color = OzeroDesktopPalette.Text2,
             )
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = onSave) { Text("Сохранить") }
                 TextButton(onClick = onCancel) { Text("Отмена") }
             }
