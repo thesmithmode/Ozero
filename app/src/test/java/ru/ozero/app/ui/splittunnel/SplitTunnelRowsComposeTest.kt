@@ -78,6 +78,29 @@ class SplitTunnelRowsComposeTest {
     private fun mode(value: SplitTunnelMode) = rule.onNodeWithTag(SplitTunnelTestTags.MODE_SEGMENT_PREFIX + value.name)
 
     @Test
+    fun withoutAnIconProviderCheckboxUpdatesStayScopedToTheSelectedPackage() {
+        rule.setContent {
+            OzeroTheme {
+                SplitTunnelScreenContent(
+                    state = state.value,
+                    onBack = { backCount++ },
+                    onModeChange = {},
+                    onToggleApp = { id, checked -> toggles += id to checked },
+                    onQuery = {},
+                )
+            }
+        }
+        checkbox(second).performClick()
+        rule.runOnIdle { state.value = state.value.copy(editable = false) }
+        checkbox(second).assertIsNotEnabled()
+        rule.onNodeWithTag(SplitTunnelTestTags.BACK).performClick()
+        rule.runOnIdle {
+            assertEquals(listOf(second.packageName to true), toggles)
+            assertEquals(1, backCount)
+        }
+    }
+
+    @Test
     fun identicalLabelsKeepDistinctSelectionsAndLoadedIconsAfterReorder() {
         render()
         checkbox(first).assertIsOn().performClick()

@@ -149,6 +149,29 @@ class BackupDocumentRecoveryComposeTest {
     }
 
     @Test
+    fun documentReturnedAfterRecreationCannotExportWithoutAnActiveCategorySelection() {
+        val restoration = render()
+        text(R.string.backup_export_button).performClick()
+        toggle(split)
+        confirm().performClick()
+        rule.runOnIdle { assertEquals(Intent.ACTION_CREATE_DOCUMENT, checkNotNull(request).second.action) }
+        restoration.emulateSavedInstanceStateRestore()
+        val file = File.createTempFile("previous", ".ozb", rule.activity.cacheDir)
+        try {
+            file.writeText("previous")
+            respond(Uri.fromFile(file))
+            coVerify(exactly = 0) { manager.export(any()) }
+            assertEquals("previous", file.readText())
+            assertEquals(BackupUiState.Idle, model.uiState.value)
+            text(R.string.backup_export_button).assertIsEnabled().performClick()
+            checkBox(split).assertIsOn()
+            cancel().performClick()
+        } finally {
+            file.delete()
+        }
+    }
+
+    @Test
     fun emptyArchiveAndCancelledSubsetCannotAuthorizeTheNextImport() {
         render()
         open(document("empty", """{"version":1}"""))

@@ -100,6 +100,31 @@ class MainConnectionRecoveryTest {
     }
 
     @Test
+    fun unrelatedConnectedEngineNeverPollsTheUrnetworkBridge() = runTest {
+        var calls = 0
+        val bridge = object : UrnetworkSdkBridge by FakeUrnetworkBridge() {
+            override fun isRunning(): Boolean {
+                calls++
+                return true
+            }
+            override fun peerCount() = 7
+        }
+        connect()
+        val model = model(bridge = bridge)
+        backgroundScope.launch { model.urnetworkPeerCount.collect() }
+        observe(model)
+        tick(4_000)
+        assertEquals(0, calls)
+        assertEquals(0, model.urnetworkPeerCount.value)
+        tunnel.onDisconnecting()
+        tunnel.reset()
+        connect(EngineId.URNETWORK)
+        tick(2_000)
+        assertTrue(calls > 0)
+        assertEquals(7, model.urnetworkPeerCount.value)
+    }
+
+    @Test
     fun discoveryFailureRetriesOnlyTheTunnelAndStopsAtAutomaticSelection() = runTest {
         strategy = {
             if (attempts.size == 1) throw IOException("transport unavailable")

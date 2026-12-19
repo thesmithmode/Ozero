@@ -1,5 +1,17 @@
 package ru.ozero.app.ui
 
+import ru.ozero.app.ui.settings.engines.MasqueSettingsUiState
+import ru.ozero.app.ui.settings.engines.MasqueSettingsViewModel
+import ru.ozero.app.ui.settings.engines.OperaEngineSettingsViewModel
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficTestTags
+import ru.ozero.app.ui.settings.engines.UrnetworkSharedTrafficViewModel
+import ru.ozero.app.ui.settings.engines.WarpEngineSettingsViewModel
+import ru.ozero.app.urnetwork.DayBytes
+import ru.ozero.enginewarp.WarpSettingsUiState
+import androidx.compose.runtime.mutableStateOf
+import ru.ozero.app.ui.servers.ServersTestTags
+import ru.ozero.app.ui.servers.ServersUiState
+import ru.ozero.app.ui.servers.ServersViewModel
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.runtime.CompositionLocalProvider
@@ -143,6 +155,132 @@ class RootNavigationScreensFlowTest {
     private fun back() {
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         rule.waitForIdle()
+    }
+
+    @Test
+    fun sharedTrafficAllowsReturningWhileUsageIsStillLoading() {
+        val model = mockk<UrnetworkSharedTrafficViewModel>()
+        every { model.unpaidBytes } returns MutableStateFlow(0L)
+        every { model.isLoading } returns MutableStateFlow(true)
+        every { model.dailyBytes } returns MutableStateFlow(emptyList<DayBytes>())
+        register(model)
+        render(TopScreen.UrnetworkSharedTraffic)
+        rule.onNodeWithTag(UrnetworkSharedTrafficTestTags.LOADING).assertExists()
+        rule.onNode(hasClickAction()).performClick()
+        rule.runOnIdle { assertEquals(1, backClicks) }
+    }
+
+    @Test
+    fun nestedAdvancedRouteReturnsToItsParentBeforeOtherSettingsCanOpen() {
+        registerExpertSettings()
+        val warp = mockk<WarpEngineSettingsViewModel>(relaxed = true)
+        every { warp.uiState } returns MutableStateFlow(WarpSettingsUiState())
+        every { warp.cooldownRemainingMs } returns MutableStateFlow(0L)
+        register(warp)
+        val masque = mockk<MasqueSettingsViewModel>(relaxed = true)
+        every { masque.state } returns MutableStateFlow(MasqueSettingsUiState())
+        register(masque)
+        val opera = mockk<OperaEngineSettingsViewModel>(relaxed = true)
+        every { opera.settings } returns MutableStateFlow(SettingsModel.DEFAULT)
+        val servers = OperaEngineSettingsViewModel.ServerListState(region = SettingsModel.DEFAULT.operaRegion)
+        every { opera.servers } returns MutableStateFlow(servers)
+        register(opera)
+        val singbox = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
+        every { singbox.state } returns MutableStateFlow(SingboxSettingsUiState())
+        register(singbox)
+        val main = idleMain()
+        rule.setContent {
+            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
+                OzeroTheme { RootNavigation(main) { error("Unexpected connect") } }
+            }
+        }
+        fun open(tag: String) {
+            scroll(hasTestTag(tag))
+            rule.onNodeWithTag(tag).performScrollTo().performClick()
+        }
+        rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
+        open("settings_singbox_row")
+        rule.onNodeWithTag("singbox_advanced_settings_button").performClick()
+        rule.onNodeWithText(rule.activity.getString(R.string.singbox_advanced_title)).assertExists()
+        back()
+        rule.onNodeWithTag("singbox_advanced_settings_button").assertExists()
+        back()
+        open("settings_warp_row")
+        rule.onNodeWithTag("warp_settings").assertExists()
+        back()
+        open("settings_masque_row")
+        rule.onNodeWithText(rule.activity.getString(R.string.masque_title)).assertExists()
+        back()
+        open("settings_opera_row")
+        rule.onNodeWithText(rule.activity.getString(R.string.settings_opera_summary)).assertExists()
+        rule.onNodeWithContentDescription(rule.activity.getString(R.string.settings_back)).performClick()
+        rule.onNodeWithTag(SettingsTestTags.BACK).performClick()
+        rule.onNodeWithTag("power_disc").assertExists()
+        verify(exactly = 0) { opera.checkServers(any()) }
+    }
+
+    @Test
+    fun mainWithOnlyRequiredActionsUsesTheLatestConnectHandler() {
+        val main = idleMain()
+        val calls = mutableListOf<Int>()
+        val generation = mutableStateOf(1)
+        rule.setContent {
+            val current = generation.value
+            OzeroTheme {
+                MainScreen(
+                    viewModel = main,
+                    onConnectClick = { calls += current },
+                    onOpenSettings = { error("Unexpected settings") },
+                )
+            }
+        }
+        rule.onNodeWithTag("power_disc").performClick()
+        rule.runOnIdle { generation.value = 2 }
+        rule.onNodeWithTag("power_disc").performClick()
+        rule.runOnIdle { assertEquals(listOf(1, 2), calls) }
+    }
+
+    @Test
+    fun serverRouteShowsEmptyStateAfterLoadingAndCanReturnWithoutSaving() {
+        val model = mockk<ServersViewModel>(relaxed = true)
+        val state = MutableStateFlow<ServersUiState>(ServersUiState.Loading)
+        every { model.uiState } returns state
+        register(model)
+        render(TopScreen.Servers)
+        rule.onNodeWithTag(ServersTestTags.LOADING).assertExists()
+        rule.runOnIdle { state.value = ServersUiState.Empty }
+        rule.onNodeWithTag(ServersTestTags.EMPTY).assertExists()
+        rule.onNodeWithTag(ServersTestTags.SAVE).assertDoesNotExist()
+        rule.onNodeWithTag(ServersTestTags.BACK).performClick()
+        rule.runOnIdle { assertEquals(1, backClicks) }
+        verify(exactly = 0) { model.onSavePair() }
+    }
+
+    @Test
+    fun automaticPriorityActionsFollowTheLatestOrderWhenManualModeEnds() {
+        val settings = mockk<SettingsViewModel>(relaxed = true)
+        val state = MutableStateFlow<SettingsUiState>(SettingsUiState.Loading)
+        every { settings.uiState } returns state
+        register(settings)
+        render(TopScreen.AutoModeSettings)
+        rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_SECTION).assertDoesNotExist()
+        val order = listOf(EngineId.FPTN, EngineId.WARP, EngineId.URNETWORK)
+        val manual = SettingsModel.DEFAULT.copy(manualEngine = EngineId.WARP, engineAutoPriority = order)
+        rule.runOnIdle { state.value = SettingsUiState.Content(manual) }
+        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING).assertExists()
+        val up = rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_UP_PREFIX + EngineId.WARP.name)
+        up.performClick()
+        verify(exactly = 1) { settings.onMoveAutoPriority(order, EngineId.WARP, -1) }
+        val updated = listOf(EngineId.WARP, EngineId.FPTN, EngineId.URNETWORK)
+        rule.runOnIdle {
+            state.value = SettingsUiState.Content(manual.copy(manualEngine = null, engineAutoPriority = updated))
+        }
+        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING).assertDoesNotExist()
+        up.assertIsNotEnabled()
+        rule.onNodeWithTag(SettingsTestTags.AUTO_PRIORITY_DOWN_PREFIX + EngineId.WARP.name).performClick()
+        verify(exactly = 1) { settings.onMoveAutoPriority(updated, EngineId.WARP, 1) }
+        back()
+        assertEquals(1, backClicks)
     }
 
     @Test
