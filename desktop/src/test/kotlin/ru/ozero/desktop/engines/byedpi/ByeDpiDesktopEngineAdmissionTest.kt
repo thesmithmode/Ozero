@@ -103,8 +103,8 @@ class ByeDpiDesktopEngineAdmissionTest {
     fun `capability rejection records its reason and does not launch`() {
         var launches = 0
         val engine = engine(availability = {
-                ByeDpiDesktopCapabilities(false, false, false, "platform unavailable")
-            }) { _, _, _ ->
+            ByeDpiDesktopCapabilities(false, false, false, "platform unavailable")
+        }) { _, _, _ ->
             launches++
             FakeProcess()
         }

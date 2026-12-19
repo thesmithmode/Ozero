@@ -52,20 +52,20 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
             tunInterfaceExists = { true },
             resolveServerIpv4 = { "192.0.2.3" },
             runnerStarter = { _, _, _, _, mode ->
-            check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
-            events += "prepare"
-            val process = BridgeProcess()
-            FptnRunnerSession(
-                process, "".reader().buffered(), process.outputStream,
-                AutoCloseable { events += "routes" },
-                AutoCloseable { events += "tun" },
-                Files.createTempDirectory(home, "bridge"),
-                DesktopFptnEgressTarget(
-                    RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
-                    listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
-                    CompletableFuture(), process::isAlive, { true },
-                ),
-            )
+                check(mode == FptnDesktopConnection.RoutingMode.EGRESS_ONLY)
+                events += "prepare"
+                val process = BridgeProcess()
+                FptnRunnerSession(
+                    process, "".reader().buffered(), process.outputStream,
+                    AutoCloseable { events += "routes" },
+                    AutoCloseable { events += "tun" },
+                    Files.createTempDirectory(home, "bridge"),
+                    DesktopFptnEgressTarget(
+                        RoutePlan.FPTN_WINDOWS_INTERFACE, listOf("10.0.0.2/32"), 1400,
+                        listOf("192.0.2.3"), null, CompletableFuture.completedFuture(Unit),
+                        CompletableFuture(), process::isAlive, { true },
+                    ),
+                )
             },
         )
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)

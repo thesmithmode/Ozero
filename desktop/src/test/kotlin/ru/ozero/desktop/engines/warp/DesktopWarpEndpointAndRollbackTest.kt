@@ -84,7 +84,7 @@ class DesktopWarpEndpointAndRollbackTest {
             if (attempts.incrementAndGet() == 1) throw IOException("temporary cleanup failure")
         }
         DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
-                StartupOutcome.Started(session = lease, interfaceName = "ozeroRetry", upstreamHosts = emptyList())
+            StartupOutcome.Started(session = lease, interfaceName = "ozeroRetry", upstreamHosts = emptyList())
         }).use { connection ->
             val result = connection.connectEgressOnly(profile(), "primary").get(5, TimeUnit.SECONDS)
             assertEquals(StartupAttemptResult.FailedCleanupLeasePending, result)
@@ -117,10 +117,10 @@ class DesktopWarpEndpointAndRollbackTest {
             val entered = CountDownLatch(1)
             val resume = CountDownLatch(1)
             DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
-                    entered.countDown()
-                    check(resume.await(5, TimeUnit.SECONDS))
-                    StartupOutcome.Failed(IOException("startup failure"), pending.takeUnless { mode == "absent" })
-                }).use { connection ->
+                entered.countDown()
+                check(resume.await(5, TimeUnit.SECONDS))
+                StartupOutcome.Failed(IOException("startup failure"), pending.takeUnless { mode == "absent" })
+            }).use { connection ->
                 val result = connection.connect(profile(), "cancel")
                 try {
                     assertTrue(entered.await(5, TimeUnit.SECONDS))
@@ -150,14 +150,14 @@ class DesktopWarpEndpointAndRollbackTest {
     fun `single family egress reopens with only the new addresses and handshake state`() {
         val closed = mutableListOf<String>()
         DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
-                val addresses = profile.config
-                val local = addresses.interfaceAddressV4.ifEmpty { addresses.interfaceAddressV6 }
-                StartupOutcome.Started(
-                    session = AutoCloseable { closed += local },
-                    interfaceName = "ozeroTest",
-                    upstreamHosts = listOf("192.0.2.1"),
-                    peerHandshakeConfirmed = consent,
-                )
+            val addresses = profile.config
+            val local = addresses.interfaceAddressV4.ifEmpty { addresses.interfaceAddressV6 }
+            StartupOutcome.Started(
+                session = AutoCloseable { closed += local },
+                interfaceName = "ozeroTest",
+                upstreamHosts = listOf("192.0.2.1"),
+                peerHandshakeConfirmed = consent,
+            )
         }).use { connection ->
             val inputs = listOf("10.64.0.2/32", "fd00::2/128")
             inputs.forEachIndexed { index, address ->
