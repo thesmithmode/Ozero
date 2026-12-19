@@ -1,0 +1,178 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+
+internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
+    private val starts = AtomicInteger()
+
+    override fun createWarpConnection() = DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
+        starts.incrementAndGet()
+        DesktopWarpConnection.StartupOutcome.Failed(IOException("Offline"))
+    })
+
+    private fun configure(response: suspend () -> Result<String>) {
+        with(desktop) {
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            warpAutoConfig.useOfflineTransport(response)
+            val group = cachedSource("Fallback")
+            val selected = group.profiles.first()
+            profile = SingboxDesktopProfile.parse(selected.profileJson)
+            subscriptionGroups = listOf(group)
+            userPreferences = userPreferences.copy(
+                manualEngineId = null,
+                engineAutoPriority = listOf("WARP", "SINGBOX"),
+                lastEngineId = "singbox",
+                selectedServerId = "sb-${selected.id}",
+                singboxChainProfileIds = listOf("missing-wrapper"),
+            )
+        }
+    }
+
+    private fun assertReleased() {
+        with(desktop) {
+            assertFalse(warpRegistrationInProgress)
+            assertNull(warpRegistrationProgress)
+            assertNull(warpRegistrationJob)
+            assertNull(warpFirstConnectCancellation.get())
+            assertNull(policyRuntime.currentPolicySession)
+            assertEquals(0, starts.get())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `only automatic mode tries the next engine after the last mirror fails`(manual: Boolean) {
+        val attempts = AtomicInteger()
+        configure {
+            attempts.incrementAndGet()
+            Result.failure(IOException("Offline"))
+        }
+        with(desktop) {
+            if (manual) userPreferences = userPreferences.copy(manualEngineId = "WARP")
+            val generation = desktopIpMetadataRequestGeneration.get()
+            connectDesktopEngine()
+            awaitUi { !autoConnectPending }
+            val failure = if (manual) {
+                "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль."
+            } else {
+                "Обновите подписку: один из узлов цепочки больше недоступен."
+            }
+            assertEquals("Не удалось подключиться: $failure", profileError)
+            assertEquals(generation + (if (manual) 1 else 2), desktopIpMetadataRequestGeneration.get())
+            assertEquals(DesktopWarpAutoConfig.DEFAULT_MIRRORS.size, attempts.get())
+            assertEquals(attempts.get(), warpRegistrationCurrent)
+            assertEquals(attempts.get(), warpRegistrationTotal)
+            assertEquals(0L, warpCooldownRemainingMs)
+            assertTrue(warpProfileStore.load().isEmpty())
+            assertReleased()
+        }
+    }
+
+    @Test
+    fun `cancelling after partial progress releases the mirrors and never falls back`() {
+        val attempts = AtomicInteger()
+        val pending = AtomicInteger()
+        val gate = CompletableDeferred<Result<String>>()
+        configure {
+            if (attempts.incrementAndGet() == 1) {
+                Result.failure(IOException("Offline"))
+            } else {
+                pending.incrementAndGet()
+                try {
+                    gate.await()
+                } finally {
+                    pending.decrementAndGet()
+                }
+            }
+        }
+        with(desktop) {
+            val generation = desktopIpMetadataRequestGeneration.get()
+            try {
+                connectDesktopEngine()
+                awaitUi { warpRegistrationCurrent == 1 && pending.get() > 0 }
+                assertEquals("1/${DesktopWarpAutoConfig.DEFAULT_MIRRORS.size}", warpRegistrationProgress)
+                assertTrue(autoConnectCoordinator.cancel())
+                awaitUi { !autoConnectPending }
+                assertNull(profileError)
+                assertEquals(generation + 1, desktopIpMetadataRequestGeneration.get())
+                assertEquals(0, pending.get())
+                assertTrue(warpProfiles.isEmpty())
+                assertReleased()
+            } finally {
+                gate.cancel()
+            }
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a late cancellation or removed selection invalidates the registered attempt`(remove: Boolean) {
+        val response = CompletableDeferred<Result<String>>()
+        configure { response.await() }
+        with(desktop) {
+            val previous = Job().also { it.complete() }
+            warpRegistrationJob = previous
+            val result = startDesktopEngine("WARP")
+            try {
+                awaitUi { warpRegistrationJob?.isActive == true }
+                checkNotNull(warpRegistrationJob).invokeOnCompletion {
+                    if (remove) {
+                        warpProfiles = emptyList()
+                    } else {
+                        warpFirstConnectCancellation.get()?.set(true)
+                    }
+                }
+                response.complete(Result.success(offlineWarpIni))
+                assertEquals(DesktopEngineStartOutcome.Cancelled, result.get(10, TimeUnit.SECONDS))
+                assertEquals(!remove, warpProfiles.isNotEmpty())
+                assertTrue(warpCooldownRemainingMs > 0)
+                assertReleased()
+            } finally {
+                response.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `a failed profile write keeps the mirror cooldown without publishing a usable slot`() {
+        val requests = AtomicInteger()
+        configure {
+            requests.incrementAndGet()
+            Result.success(offlineWarpIni)
+        }
+        with(desktop) {
+            val expected = DesktopEngineStartOutcome.Failed(
+                true,
+                "Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.",
+            )
+            blockWrites(DesktopPaths.current.warpProfiles()) {
+                assertEquals(expected, startDesktopEngine("WARP").get(10, TimeUnit.SECONDS))
+            }
+            val initial = requests.get()
+            assertTrue(initial > 0)
+            assertTrue(warpCooldownRemainingMs > 0)
+            assertEquals(expected, startDesktopEngine("WARP").get(10, TimeUnit.SECONDS))
+            assertEquals(initial, requests.get())
+            assertTrue(warpProfiles.isEmpty())
+            assertTrue(warpProfileStore.load().isEmpty())
+            assertNull(preferredWarpProfileId)
+            assertReleased()
+        }
+    }
+}

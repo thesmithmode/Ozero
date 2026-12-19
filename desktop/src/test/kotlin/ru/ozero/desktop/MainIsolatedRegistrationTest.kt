@@ -28,21 +28,30 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
 
+internal val offlineWarpIni = """
+    [Interface]
+    PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
+    Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
+    DNS = 1.1.1.1, 2606:4700:4700::1111
+    MTU = 1280
+
+    [Peer]
+    PublicKey = ${DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY}
+    AllowedIPs = 0.0.0.0/0, ::/0
+    Endpoint = engage.cloudflareclient.com:4500
+    PersistentKeepalive = 25
+""".trimIndent()
+
+internal fun DesktopWarpAutoConfig.useOfflineTransport(response: suspend () -> Result<String>) {
+    val offline = DesktopWarpRegistrationTransport { _, _, _ -> response() }
+    val field = DesktopWarpAutoConfig::class.java.getDeclaredField("transport")
+    field.isAccessible = true
+    field.set(this, offline)
+    check(field.get(this) === offline)
+}
+
 @OptIn(ExperimentalTestApi::class, InternalComposeApi::class)
 internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
-    private val ini = """
-        [Interface]
-        PrivateKey = AwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwM=
-        Address = 172.16.0.2, 2606:4700:110:8af5:7421:75f0:3c0f:f366
-        DNS = 1.1.1.1, 2606:4700:4700::1111
-        MTU = 1280
-
-        [Peer]
-        PublicKey = ${DesktopWarpAutoConfig.CLOUDFLARE_WARP_PEER_PUBKEY}
-        AllowedIPs = 0.0.0.0/0, ::/0
-        Endpoint = engage.cloudflareclient.com:4500
-        PersistentKeepalive = 25
-    """.trimIndent()
     private val store get() = DesktopWarpProfileStore()
     private val preferences get() = DesktopPreferencesStore()
 
@@ -61,16 +70,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
                     fixture.Content(warpRuntimeSupport = windowsWarpSupport(serviceAvailable = homeConnection != null))
                 }
                 settle()
-                // OzeroDesktopApp remembers its own registration client. Replace only
-                // the transport on this composition before the first button action.
-                runOnIdle {
-                    val config = data.rememberedAppState().warpAutoConfig
-                    val offline = DesktopWarpRegistrationTransport { _, _, _ -> response() }
-                    val field = DesktopWarpAutoConfig::class.java.getDeclaredField("transport")
-                    field.isAccessible = true
-                    field.set(config, offline)
-                    check(field.get(config) === offline)
-                }
+                runOnIdle { data.rememberedAppState().warpAutoConfig.useOfflineTransport(response) }
                 scenario()
             }
         }
@@ -128,7 +128,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         preferences.save(DesktopUserPreferences(manualEngineId = "WARP", engineAutoPriority = listOf("WARP")))
         registration({
             requests.incrementAndGet()
-            Result.success(ini)
+            Result.success(offlineWarpIni)
         }, connection) {
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState { starts.get() == 1 }
@@ -145,7 +145,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
     @Test
     fun failedRegistrationCanRetryAndSelectTheSavedProfile() {
         var fail = true
-        registration({ if (fail) Result.failure(IOException("offline")) else Result.success(ini) }) {
+        registration({ if (fail) Result.failure(IOException("offline")) else Result.success(offlineWarpIni) }) {
             click("Сгенерировать")
             awaitMessage("Не удалось получить WARP-конфигурацию. Источники недоступны или вернули неверный профиль.")
             assertTrue(store.load().isEmpty())
@@ -183,7 +183,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
 
     @Test
     fun generatedProfileSurvivesASelectionWriteFailureAndIsReusedOnRetry() {
-        registration({ Result.success(ini) }) {
+        registration({ Result.success(offlineWarpIni) }) {
             blockWrites(DesktopPaths.current.preferences()) {
                 click("Сгенерировать")
                 awaitMessage(
@@ -194,7 +194,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         }
         val slot = store.load().single()
         assertNull(preferences.load().selectedServerId)
-        registration({ Result.success(ini) }) {
+        registration({ Result.success(offlineWarpIni) }) {
             click("Сгенерировать")
             awaitState { preferences.load().selectedServerId == "warp-profile-${slot.id}" }
             assertEquals(slot.id, store.load().single().id)
@@ -206,7 +206,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         val existing = localWarpSlot("Original")
         val full = List(50) { DesktopWarpProfileSlot(name = "Local-$it", profile = existing.profile) }
         store.save(full)
-        registration({ Result.success(ini) }) {
+        registration({ Result.success(offlineWarpIni) }) {
             click("Сгенерировать")
             awaitMessage("Достигнут лимит сохранённых WARP-профилей.")
             assertEquals(full.map { it.id }, store.load().map { it.id })

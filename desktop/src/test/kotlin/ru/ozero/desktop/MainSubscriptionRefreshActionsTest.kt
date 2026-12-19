@@ -1,0 +1,181 @@
+package ru.ozero.desktop
+
+import java.util.Base64
+import java.util.concurrent.CopyOnWriteArrayList
+import javax.swing.SwingUtilities
+import okhttp3.OkHttpClient
+import okhttp3.Protocol
+import okhttp3.Response
+import okhttp3.ResponseBody.Companion.toResponseBody
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.BeforeEach
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopSubscriptionClient
+
+internal class MainSubscriptionRefreshActionsTest : MainDesktopActionFixture() {
+    private val source = cachedSource("Source")
+    private val other = cachedSource("Other", 1)
+    private val requests = CopyOnWriteArrayList<String>()
+
+    @BeforeEach
+    fun installOfflineClient() {
+        val link = "vless://00000000-0000-4000-8000-000000000000@fresh.example:443?" +
+            "encryption=none&security=tls&sni=fresh.example#Replacement"
+        val body = Base64.getEncoder().encode(link.toByteArray())
+        val transport = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            requests += request.url.toString()
+            Response.Builder()
+                .request(request)
+                .protocol(Protocol.HTTP_1_1)
+                .code(if (request.url.encodedPath == "/fail") 503 else 200)
+                .message("Offline")
+                .body(body.toResponseBody())
+                .build()
+        }.build()
+        val offline = DesktopSubscriptionClient(transport, transport)
+        val field = DesktopAppState::class.java.getDeclaredField("subscriptionClient")
+        field.isAccessible = true
+        field.set(desktop, offline)
+        assertSame(offline, desktop.subscriptionClient)
+        desktop.subscriptionGroups = listOf(source, other)
+        desktop.subscriptionStore.save(desktop.subscriptionGroups)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a single refresh replaces the selected cache even when the stale preference cannot be reset`(
+        blocked: Boolean,
+    ) {
+        with(desktop) {
+            val selected = source.profiles.last()
+            selectSubscriptionProfile(selected)
+            val original = userPreferences
+            fun refresh() {
+                refreshSubscription(source.id, false)
+                awaitUi { refreshingSubscriptionId == null }
+            }
+            if (blocked) {
+                blockWrites(DesktopPaths.current.preferences()) { refresh() }
+                assertEquals("Обновите выбор sing-box: сервер из подписки изменился.", profileSaveError)
+                assertEquals(original, userPreferences)
+            } else {
+                refresh()
+                assertNull(profileSaveError)
+                assertEquals(original.copy(selectedServerId = null), userPreferences)
+            }
+            assertEquals(userPreferences, preferencesStore.load())
+            assertEquals(listOf(source.url), requests.toList())
+            assertNull(subscriptionError)
+            assertNull(profile)
+            assertEquals("Replacement", subscriptionGroups.first().profiles.single().name)
+            assertEquals(other, subscriptionGroups.last())
+            assertEquals(subscriptionGroups, subscriptionStore.load())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `editing a source after a failed selection reset does not restore stale profile data`(blocked: Boolean) {
+        with(desktop) {
+            val selected = source.profiles.first()
+            selectSubscriptionProfile(selected)
+            val previous = userPreferences
+            val url = "https://source.example/fail"
+            fun edit() {
+                editSubscription(source.id, "Updated", url)
+                awaitUi { refreshingSubscriptionId == null }
+            }
+            if (blocked) {
+                blockWrites(DesktopPaths.current.preferences()) { edit() }
+                assertEquals("Не удалось сбросить выбор изменённой подписки.", profileSaveError)
+                assertEquals(previous, userPreferences)
+            } else {
+                edit()
+                assertNull(profileSaveError)
+                assertNull(userPreferences.selectedServerId)
+            }
+            val updated = subscriptionStore.load().first()
+            assertEquals("http", updated.lastRefreshErrorCode)
+            assertEquals(url, updated.url)
+            assertTrue(updated.profiles.isEmpty())
+            assertEquals(listOf(url), requests.toList())
+            assertNull(profile)
+            assertEquals(userPreferences, preferencesStore.load())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `changing an unrelated source leaves any current profile and selection untouched`(selected: Boolean) {
+        with(desktop) {
+            if (selected) selectSubscriptionProfile(other.profiles.first())
+            val before = userPreferences
+            val active = profile
+            editSubscription(source.id, "New", "https://source.example/new")
+            awaitUi { refreshingSubscriptionId == null }
+            assertNull(subscriptionError)
+            assertSame(active, profile)
+            assertEquals(before, userPreferences)
+            assertEquals(other, subscriptionStore.load().last())
+            assertEquals(1, requests.size)
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `late refresh completion cannot clear a newer busy owner or an unrelated selection`(batch: Boolean) {
+        with(desktop) {
+            selectSubscriptionProfile(other.profiles.first())
+            val before = userPreferences
+            val active = profile
+            SwingUtilities.invokeAndWait {
+                if (batch) {
+                    refreshSubscriptionBatch(listOf(source), "batch")
+                } else {
+                    refreshSubscription(source.id, null)
+                }
+                refreshingSubscriptionId = other.id
+            }
+            awaitUi { subscriptionGroups.first().profiles.size == 1 }
+            assertEquals(other.id, refreshingSubscriptionId)
+            assertEquals(listOf(source.url), requests.toList())
+            assertEquals(other, subscriptionGroups.last())
+            assertSame(active, profile)
+            assertEquals(before, preferencesStore.load())
+            assertEquals(subscriptionGroups, subscriptionStore.load())
+        }
+    }
+
+    @Test
+    fun `failed subscription writes cannot publish a replacement or start an edit request`() {
+        with(desktop) {
+            val original = subscriptionGroups
+            selectSubscriptionProfile(source.profiles.last())
+            val active = profile
+            val before = userPreferences
+            blockWrites(DesktopPaths.current.subscriptions()) {
+                editSubscription(source.id, "New", "https://source.example/new")
+                assertEquals("Не удалось сохранить подписку. Проверьте название и URL.", subscriptionError)
+                assertTrue(requests.isEmpty())
+                refreshSubscription(source.id, null)
+                awaitUi { refreshingSubscriptionId == null }
+                assertEquals("Не удалось безопасно сохранить обновлённую подписку.", subscriptionError)
+                refreshAllSubscriptions()
+                awaitUi { refreshingSubscriptionId == null }
+                assertEquals("Не удалось безопасно сохранить обновлённые подписки.", subscriptionError)
+            }
+            assertEquals(listOf(source.url, source.url, other.url), requests.toList())
+            assertEquals(original, subscriptionGroups)
+            assertEquals(original, subscriptionStore.load())
+            assertSame(active, profile)
+            assertEquals(before, preferencesStore.load())
+        }
+    }
+}
