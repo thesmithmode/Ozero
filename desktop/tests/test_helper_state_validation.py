@@ -62,6 +62,7 @@ class HelperStateValidationTest(unittest.TestCase):
             pid=4242,
             startTicks=25,
             dnsApplied=True,
+            dnsBackend="nftables",
             applied=operations,
             handoffConnections=[{"uuid": "87654321-4321-4321-4321-cba987654321", "type": "vpn", "device": "tun0"}],
         )
@@ -237,7 +238,7 @@ class HelperStateValidationTest(unittest.TestCase):
         self.assertIsNone(self.helper.validate_route_state(state, self.lease_id)["dnsBackend"])
         journaled = dict(state, dnsBackend="nftables", applied=expected[:])
         self.assertEqual("nftables", self.helper.validate_route_state(journaled, self.lease_id)["dnsBackend"])
-        active = dict(state, phase="active", applied=expected,
+        active = dict(state, phase="active", dnsBackend="nftables", applied=expected,
                       handoffConnections=[{"uuid": tunnel_uuid, "type": "vpn", "device": "tun0"}])
         self.assertEqual("tun0", self.helper.validate_route_state(active, self.lease_id)["handoffConnections"][0]["device"])
 
