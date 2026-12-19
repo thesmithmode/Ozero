@@ -31,6 +31,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -157,7 +158,12 @@ internal fun DesktopRoutingScreen(
     val editorNameField = remember { BringIntoViewRequester() }
     var editorOpenRequest by remember { mutableStateOf(0) }
     LaunchedEffect(editorOpenRequest) {
-        if (editing != null) editorNameField.bringIntoView()
+        if (editing != null) {
+            // The editor is inserted during composition and needs a layout pass first.
+            withFrameNanos { }
+            withFrameNanos { }
+            editorNameField.bringIntoView()
+        }
     }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
