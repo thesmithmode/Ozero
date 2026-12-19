@@ -20,6 +20,13 @@ fi
 
 as_root() { if [[ "$(id -u)" -eq 0 ]]; then "$@"; else sudo "$@"; fi; }
 
+smoke_sudo_policy() {
+  cat <<'POLICY'
+ozero-ci ALL=(root) NOPASSWD: /usr/bin/env PKEXEC_UID=* /usr/libexec/ozero/ozero-net-helper session, /usr/bin/mktemp -d -- /tmp/ozero-pkexec-smoke.XXXXXX, /usr/bin/install -o root -g root -m 0755 /tmp/ozero-pkexec-smoke-*/pkexec /tmp/ozero-pkexec-smoke.*/pkexec, /usr/bin/chmod 0755 /tmp/ozero-pkexec-smoke.*, /usr/bin/rm -rf -- /tmp/ozero-pkexec-smoke.*
+POLICY
+}
+
+
 shopt -s nullglob
 packages=("$package_dir"/*.deb)
 (( ${#packages[@]} == 1 )) || { echo "::error::expected one .deb in $package_dir, found ${#packages[@]}"; exit 1; }
@@ -38,6 +45,16 @@ cmp -s "$repo_root/desktop/linux/ozero-net-helper" /usr/libexec/ozero/ozero-net-
 
 if [[ "$(id -u)" -eq 0 ]]; then
   id ozero-ci >/dev/null 2>&1 || useradd -m -u 1000 ozero-ci
+  if [[ "${OZERO_INSIDE_CONTAINER:-}" == 1 ]]; then
+    apt-get install -y -qq sudo
+    policy_file="$(mktemp)"
+    smoke_sudo_policy >"$policy_file"
+    visudo -cf "$policy_file"
+    install -o root -g root -m 0440 "$policy_file" /etc/sudoers.d/ozero-ci-smoke
+    rm -f -- "$policy_file"
+    trap 'rm -f -- /etc/sudoers.d/ozero-ci-smoke' EXIT
+    runuser -u ozero-ci -- sudo -n -l >/dev/null
+  fi
   owner_uid="$(id -u ozero-ci)"
   owner_prefix=(runuser -u ozero-ci -- env HOME=/home/ozero-ci)
 else
