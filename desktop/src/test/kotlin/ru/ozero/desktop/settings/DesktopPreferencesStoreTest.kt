@@ -304,11 +304,13 @@ class DesktopPreferencesStoreTest {
         val previous = legacy.get("app_mode", null)
         try {
             legacy.put("app_mode", DesktopAppMode.EXPERT.name)
+            assertTrue(DesktopPreferencesStore.hasLegacyAppMode())
             val loaded = DesktopPreferencesStore(settingsFile).loadMigratingLegacyAppMode()
 
             assertEquals(DesktopAppMode.EXPERT, loaded.appMode)
             assertEquals(loaded, DesktopPreferencesStore(settingsFile).load())
             assertEquals(null, legacy.get("app_mode", null))
+            assertFalse(DesktopPreferencesStore.hasLegacyAppMode())
         } finally {
             if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
             // The migration assertions above exercise the in-process value. A failure to flush
