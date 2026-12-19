@@ -756,11 +756,9 @@ class DesktopWarpConnection internal constructor(
                     val sample = trafficSampler.sample(interfaceName)
                     if (sample != null) {
                         synchronized(lock) {
-                            if (generation == samplingGeneration &&
-                                state.isActive() &&
-                                operation == null &&
-                                sample != trafficSample
-                            ) {
+                            val samplingSessionIsActive =
+                                generation == samplingGeneration && state.isActive() && operation == null
+                            if (samplingSessionIsActive && sample != trafficSample) {
                                 trafficSample = sample
                                 publishSnapshot()
                             }

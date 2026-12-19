@@ -34,6 +34,7 @@ class ByeDpiDesktopEngineLifecycleTest {
             ByeDpiProcessLauncher { _, _, _ -> process },
             startupTimeoutMillis = 1_000,
             portAllocator = { server.localPort },
+            readinessProbe = null,
         )
 
         try {
@@ -71,6 +72,7 @@ class ByeDpiDesktopEngineLifecycleTest {
                 ByeDpiProcessLauncher { _, _, _ -> process },
                 startupTimeoutMillis = 1_000,
                 portAllocator = { server.localPort },
+                readinessProbe = null,
             )
 
             try {
@@ -300,7 +302,7 @@ class ByeDpiDesktopEngineLifecycleTest {
         executable: Path,
         launcher: ByeDpiProcessLauncher,
         startupTimeoutMillis: Long = 1,
-        readinessProbe: (Int) -> Boolean = { true },
+        readinessProbe: ((Int) -> Boolean)? = { true },
         portAllocator: () -> Int = { 24_001 },
     ) = ByeDpiDesktopEngine.forTesting(
         executable = executable,
