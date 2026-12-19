@@ -136,31 +136,6 @@ class SingboxProfileSettingsScreenTest {
         waitForIdle()
     }
 
-    private fun group(
-        id: String,
-        name: String,
-        order: Int,
-        errorCode: String? = null,
-        insecure: Boolean = false,
-        profiles: List<DesktopSubscriptionProfile> = emptyList(),
-        bytesUsed: Long = 0,
-        bytesRemaining: Long = 0,
-        lastAttemptAt: Long = 0,
-    ) = DesktopSubscriptionGroup(
-        id = id,
-        name = name,
-        url = "https://$id.example/sub",
-        allowInsecureTls = insecure,
-        lastUpdated = 1_700_000_000_000,
-        lastAttemptAt = lastAttemptAt,
-        lastRefreshErrorCode = errorCode,
-        bytesUsed = bytesUsed,
-        bytesRemaining = bytesRemaining,
-        expiryDate = 1_800_000_000,
-        userOrder = order,
-        profiles = profiles,
-    )
-
     @Test
     fun `compact subscriptions wrap actions and allow selection by profile name`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -672,6 +647,27 @@ class SingboxProfileSettingsScreenTest {
     }
 
     @Test
+    fun `TLS failure on an already trusted source does not prompt again and removal follows its id`() =
+        runComposeUiTest {
+            val events = mutableListOf<String>()
+            val first = group("first", "First", 0)
+            val second = group("second", "Second", 1, errorCode = "tls_certificate", insecure = true)
+            val initial = Model(snapshot = stopped, subscriptions = listOf(first, second))
+            val update = render(initial, events)
+            onNodeWithText("Не проверять сертификат TLS").assertExists()
+            onNodeWithText("Повторить без проверки сертификата").assertDoesNotExist()
+            click("Удалить", index = 1)
+            onNodeWithText("источник «Second»", substring = true).assertExists()
+            val renamed = second.copy(name = "Updated", userOrder = 0)
+            update(initial.copy(subscriptions = listOf(renamed, first.copy(userOrder = 1))))
+            onNodeWithText("источник «Updated»", substring = true).assertExists()
+            val confirmations = onAllNodesWithText("Удалить")
+            confirmations[confirmations.fetchSemanticsNodes().lastIndex].performClick()
+            waitForIdle()
+            assertEquals(listOf("remove:second"), events)
+        }
+
+    @Test
     fun `source editor truncates pasted values and keeps its draft across refresh`() = runComposeUiTest {
         val events = mutableListOf<String>()
         val initial = Model(snapshot = stopped)
@@ -694,3 +690,28 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Добавить подписку").assertIsNotEnabled()
     }
 }
+
+private fun group(
+    id: String,
+    name: String,
+    order: Int,
+    errorCode: String? = null,
+    insecure: Boolean = false,
+    profiles: List<DesktopSubscriptionProfile> = emptyList(),
+    bytesUsed: Long = 0,
+    bytesRemaining: Long = 0,
+    lastAttemptAt: Long = 0,
+) = DesktopSubscriptionGroup(
+    id = id,
+    name = name,
+    url = "https://$id.example/sub",
+    allowInsecureTls = insecure,
+    lastUpdated = 1_700_000_000_000,
+    lastAttemptAt = lastAttemptAt,
+    lastRefreshErrorCode = errorCode,
+    bytesUsed = bytesUsed,
+    bytesRemaining = bytesRemaining,
+    expiryDate = 1_800_000_000,
+    userOrder = order,
+    profiles = profiles,
+)

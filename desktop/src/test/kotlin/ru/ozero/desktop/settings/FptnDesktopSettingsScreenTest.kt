@@ -11,6 +11,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -151,6 +152,56 @@ class FptnDesktopSettingsScreenTest {
         waitForIdle()
         onNodeWithText("Подождите…").assertIsNotEnabled()
         onNodeWithText("Сохранить SNI").assertIsNotEnabled()
+    }
+
+    @Test
+    fun `server selection without a country survives a pending operation and reconnect`() = runComposeUiTest {
+        val primary = FptnDesktopServer("First", "primary.example", 443, "fingerprint", "US")
+        val backup = FptnDesktopServer("Backup", "backup.example", 8443, "fingerprint", null)
+        var selected by mutableStateOf(primary)
+        var pending by mutableStateOf(false)
+        var state by mutableStateOf(DesktopVpnController.State.STOPPED)
+        val events = mutableListOf<String>()
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.size(460.dp, 560.dp)) {
+                    FptnDesktopSettingsScreen(
+                        servers = listOf(primary, backup),
+                        selectedServer = selected,
+                        sniEditorState = FptnSniEditorUiState(DEFAULT_FPTN_SNI_DOMAIN, DEFAULT_FPTN_SNI_DOMAIN, null),
+                        sniEditorActions = FptnSniEditorUiActions({}, {}, {}),
+                        state = state,
+                        operationPending = pending,
+                        failure = null,
+                        importError = null,
+                        onImport = {},
+                        onSelectServer = { selected = it },
+                        onConnect = { events += selected.host },
+                        onDisconnect = { events += "disconnect" },
+                    )
+                }
+            }
+        }
+        onNodeWithText("backup.example:8443").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithText("Backup").assertIsSelected()
+        onNodeWithText("Подключить FPTN").performScrollTo().performClick()
+        pending = true
+        waitForIdle()
+        onNodeWithText("Подождите…").assertIsNotEnabled()
+        onNodeWithText("First").assertIsNotEnabled()
+        onNodeWithText("Заменить токен").assertIsNotEnabled()
+        state = DesktopVpnController.State.ACTIVE_UNVERIFIED
+        pending = false
+        waitForIdle()
+        onNodeWithText("Backup").assertIsSelected().assertIsNotEnabled()
+        onNodeWithText("Проверка подключения…").performScrollTo().assertIsEnabled().performClick()
+        state = DesktopVpnController.State.STOPPED
+        waitForIdle()
+        onNodeWithText("Backup").assertIsSelected().assertIsEnabled()
+        onNodeWithText("Подключить FPTN").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(listOf("backup.example", "disconnect", "backup.example"), events)
     }
 
     @Test

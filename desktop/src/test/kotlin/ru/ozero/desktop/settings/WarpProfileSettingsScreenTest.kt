@@ -143,6 +143,29 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     }
 
     @Test
+    fun `pending cleanup locks an open WARP draft until disconnect succeeds`() = runComposeUiTest {
+        val calls = Calls().apply { acceptEdit = true }
+        val slot = slot("home", "Home", ipv6 = true)
+        val initial = State(listOf(slot), slot.id, stopped)
+        val update = render(initial, calls)
+        click("Изменить")
+        onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
+        val retained = stopped.copy(state = DesktopWarpConnection.State.FAILED, sessionPresent = true)
+        update(initial.copy(snapshot = retained))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        update(initial.copy(snapshot = stopped.copy(operationPending = true)))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        assertTrue(calls.edits.isEmpty())
+        update(initial)
+        onNode(hasSetTextAction() and hasText("1360")).assertExists()
+        onNodeWithText("Сохранить").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(slot.id, calls.edits.single().slotId)
+        assertEquals("1360", calls.edits.single().mtu)
+        onNodeWithText("Редактировать конфиг").assertDoesNotExist()
+    }
+
+    @Test
     fun `profile editor exposes DNS presets through the existing edit action`() = runComposeUiTest {
         val calls = Calls().apply { acceptEdit = true }
         val profile = slot("dns", "DNS WARP", ipv6 = false)
