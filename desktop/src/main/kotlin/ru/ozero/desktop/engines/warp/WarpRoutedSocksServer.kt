@@ -256,10 +256,9 @@ internal class WarpRoutedSocksServer(
             var candidate: Socket? = null
             try {
                 val scopedConnection = warpTargetSocketConnector?.connect(destination, CONNECT_TIMEOUT_MS)
-                val connectedSocket = scopedConnection?.socket ?: Socket().apply {
-                    connect(destination, CONNECT_TIMEOUT_MS)
-                }
+                val connectedSocket = scopedConnection?.socket ?: Socket()
                 candidate = connectedSocket
+                if (scopedConnection == null) connectedSocket.connect(destination, CONNECT_TIMEOUT_MS)
                 clients += connectedSocket
                 if (scopedConnection != null) warpConnections[connectedSocket] = scopedConnection
                 upstream = connectedSocket
@@ -275,18 +274,18 @@ internal class WarpRoutedSocksServer(
             reply(output, if (isRouteActive()) SOCKS_HOST_UNREACHABLE else SOCKS_GENERAL_FAILURE)
             return
         }
-        connected.soTimeout = ROUTE_POLL_TIMEOUT_MS
-        client.soTimeout = ROUTE_POLL_TIMEOUT_MS
-        reply(output, SOCKS_OK)
-        val down = startTrackedThread("ozero-warp-socks-down") {
-            try {
-                copy(connected, client)
-            } finally {
-                runCatching { client.close() }
-                runCatching { connected.close() }
-            }
-        }
         try {
+            connected.soTimeout = ROUTE_POLL_TIMEOUT_MS
+            client.soTimeout = ROUTE_POLL_TIMEOUT_MS
+            reply(output, SOCKS_OK)
+            val down = startTrackedThread("ozero-warp-socks-down") {
+                try {
+                    copy(connected, client)
+                } finally {
+                    runCatching { client.close() }
+                    runCatching { connected.close() }
+                }
+            }
             copy(client, connected, input)
             runCatching { connected.shutdownOutput() }
             if (!awaitThread(down)) throw IOException("WARP SOCKS TCP relay did not stop")
@@ -309,7 +308,7 @@ internal class WarpRoutedSocksServer(
                 } catch (_: SocketTimeoutException) {
                     continue
                 }
-                if (count < 0) break
+                if (count < 0 || !isRouteActive()) break
                 output.write(buffer, 0, count)
                 output.flush()
             }
@@ -574,15 +573,18 @@ internal class WarpRoutedSocksServer(
         }
     }
 
+    override fun close() = close(CLOSE_WAIT_MS)
+
     @Synchronized
-    override fun close() {
+    internal fun close(waitMillis: Long) {
+        require(waitMillis > 0) { "A bounded shutdown wait is required" }
         closeResources(retryFailedTargetConnector = true)
-        if (!awaitThread(acceptor)) throw IOException("WARP SOCKS accept loop did not stop")
-        if (!workers.awaitTermination(CLOSE_WAIT_MS, TimeUnit.MILLISECONDS)) {
+        if (!awaitThread(acceptor, waitMillis)) throw IOException("WARP SOCKS accept loop did not stop")
+        if (!workers.awaitTermination(waitMillis, TimeUnit.MILLISECONDS)) {
             throw IOException("WARP SOCKS connections did not stop")
         }
         relayThreads.forEach { thread ->
-            if (!awaitThread(thread)) throw IOException("WARP SOCKS relay thread did not stop")
+            if (!awaitThread(thread, waitMillis)) throw IOException("WARP SOCKS relay thread did not stop")
         }
     }
 
@@ -600,10 +602,10 @@ internal class WarpRoutedSocksServer(
         }
     }
 
-    private fun awaitThread(thread: Thread?): Boolean {
+    private fun awaitThread(thread: Thread?, waitMillis: Long = CLOSE_WAIT_MS): Boolean {
         if (thread == null || thread === Thread.currentThread()) return true
         return try {
-            thread.join(CLOSE_WAIT_MS)
+            thread.join(waitMillis)
             !thread.isAlive
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()

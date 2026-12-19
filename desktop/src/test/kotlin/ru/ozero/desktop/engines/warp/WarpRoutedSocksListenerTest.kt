@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.io.IOException
 import java.net.BindException
 import java.net.InetAddress
@@ -7,6 +9,7 @@ import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -141,6 +144,58 @@ class WarpRoutedSocksListenerTest {
             returnAccept.countDown()
             server.close()
         }
+    }
+
+    @Test
+    fun `shutdown cannot authenticate a buffered password and reports a stalled worker until retry`() {
+        val passwordBuffered = CountDownLatch(1)
+        val deliverPassword = CompletableFuture<Unit>()
+        val peer = CompletableFuture<Socket>()
+        val listener = object : ServerSocket() {
+            private var first = true
+
+            override fun accept(): Socket {
+                if (!first) return super.accept()
+                first = false
+                return peer.join()
+            }
+        }
+        val server = WarpRoutedSocksServer({ true })
+        val replies = ByteArrayOutputStream()
+        try {
+            val endpoint = server.start { listener }
+            assertThrows(IllegalArgumentException::class.java) { server.close(0) }
+            val username = endpoint.username.toByteArray()
+            val password = endpoint.password.toByteArray()
+            val request = byteArrayOf(5, 1, 2, 1, username.size.toByte()) + username +
+                byteArrayOf(password.size.toByte()) + password
+            val buffered = object : ByteArrayInputStream(request) {
+                override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                    val count = super.read(buffer, offset, length)
+                    if (available() == 0) {
+                        passwordBuffered.countDown()
+                        deliverPassword.join()
+                    }
+                    return count
+                }
+            }
+            peer.complete(
+                object : Socket() {
+                    override fun getInetAddress(): InetAddress = InetAddress.getLoopbackAddress()
+                    override fun setSoTimeout(timeout: Int) = Unit
+                    override fun getInputStream() = buffered
+                    override fun getOutputStream() = replies
+                },
+            )
+            assertTrue(passwordBuffered.await(3, TimeUnit.SECONDS))
+            val failure = assertThrows(IOException::class.java) { server.close(1_000) }
+            assertEquals("WARP SOCKS connections did not stop", failure.message)
+            assertTrue(server.isClosed())
+        } finally {
+            deliverPassword.complete(Unit)
+            server.close()
+        }
+        assertEquals(listOf(5, 2, 1, 1), replies.toByteArray().map { it.toInt() })
     }
 
     private class Route : WarpTargetSocketConnector {
