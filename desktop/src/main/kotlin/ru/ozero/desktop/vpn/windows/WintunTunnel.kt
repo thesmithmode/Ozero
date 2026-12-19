@@ -429,7 +429,11 @@ internal interface WintunApi : AutoCloseable {
     override fun close()
 }
 
-private class JnaWintunApi private constructor(private val library: NativeLibrary) : WintunApi {
+internal class JnaWintunApi(
+    private val resolve: (String) -> Function,
+    kernel: (String) -> Function,
+    private val releaseLibrary: () -> Unit,
+) : WintunApi {
     private val closeAdapterFn = fn("WintunCloseAdapter")
     private val endSessionFn = fn("WintunEndSession")
     private val getReadEventFn = fn("WintunGetReadWaitEvent")
@@ -440,10 +444,8 @@ private class JnaWintunApi private constructor(private val library: NativeLibrar
     private val startSessionFn = fn("WintunStartSession")
     private val openAdapterFn = fn("WintunOpenAdapter")
     private val createAdapterFn = fn("WintunCreateAdapter")
-    private val getLastErrorFn = WindowsSystemLibraries.kernel32
-        .getFunction("GetLastError", Function.ALT_CONVENTION)
-    private val waitForSingleObjectFn = WindowsSystemLibraries.kernel32
-        .getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
+    private val getLastErrorFn = kernel("GetLastError")
+    private val waitForSingleObjectFn = kernel("WaitForSingleObject")
 
     override fun openAdapter(name: String): Pointer? = openAdapterFn.invokePointer(arrayOf(WString(name)))
 
@@ -453,8 +455,7 @@ private class JnaWintunApi private constructor(private val library: NativeLibrar
     override fun startSession(adapter: Pointer, capacity: Long): Pointer? =
         startSessionFn.invokePointer(arrayOf(adapter, capacity.toInt()))
 
-    override fun receive(session: Pointer): ByteArray? {
-        val size = Memory(Int.SIZE_BYTES.toLong())
+    override fun receive(session: Pointer): ByteArray? = Memory(Int.SIZE_BYTES.toLong()).use { size ->
         size.clear()
         val packet = receiveFn.invokePointer(arrayOf(session, size)) ?: run {
             val error = lastError()
@@ -511,12 +512,12 @@ private class JnaWintunApi private constructor(private val library: NativeLibrar
 
     private fun lastError(): Int = getLastErrorFn.invokeInt(emptyArray())
     private fun fn(name: String): Function = try {
-        library.getFunction(name, Function.ALT_CONVENTION)
+        resolve(name)
     } catch (e: UnsatisfiedLinkError) {
         throw WintunException("The loaded Wintun DLL does not export $name", cause = e)
     }
 
-    override fun close() = library.close()
+    override fun close() = releaseLibrary()
 
     companion object {
         private const val ERROR_ACCESS_DENIED = 5
@@ -534,7 +535,11 @@ private class JnaWintunApi private constructor(private val library: NativeLibrar
                 )
             }
             return try {
-                JnaWintunApi(library)
+                JnaWintunApi(
+                    resolve = { library.getFunction(it, Function.ALT_CONVENTION) },
+                    kernel = { WindowsSystemLibraries.kernel32.getFunction(it, Function.ALT_CONVENTION) },
+                    releaseLibrary = library::close,
+                )
             } catch (failure: Throwable) {
                 runCatching { library.close() }
                 throw failure
