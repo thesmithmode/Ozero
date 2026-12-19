@@ -5,6 +5,7 @@ import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.lang.reflect.Proxy
 import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -12,6 +13,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 
 class UrnetworkNativeLibraryTest {
     @Test
@@ -141,6 +145,45 @@ class UrnetworkNativeLibraryTest {
         } finally {
             memory.close()
         }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `load fails before creating user storage on unsupported or unbundled targets`(@TempDir temp: Path) {
+        val storage = temp.resolve("storage")
+        val os = System.getProperty("os.name")
+        val arch = System.getProperty("os.arch")
+        try {
+            System.setProperty("os.name", "FreeBSD")
+            System.setProperty("os.arch", "amd64")
+            assertThrows(UnsupportedOperationException::class.java) { UrnetworkNativeLibrary.load(storage.toString()) }
+            System.setProperty("os.name", "Linux")
+            System.setProperty("os.arch", "arm64")
+            assertThrows(IllegalArgumentException::class.java) { UrnetworkNativeLibrary.load(storage.toString()) }
+            System.setProperty("os.arch", "x86_64")
+            for (host in listOf("Linux", "Windows 11")) {
+                val target = UrnetworkNativeLibrary.target(host, "x86_64")
+                if (javaClass.getResource(target.resource) != null) continue
+                System.setProperty("os.name", host)
+                val failure = assertThrows(IOException::class.java) { UrnetworkNativeLibrary.load(storage.toString()) }
+                assertTrue(failure.message.orEmpty().contains("missing"))
+            }
+            assertFalse(Files.exists(storage))
+        } finally {
+            System.setProperty("os.name", os)
+            System.setProperty("os.arch", arch)
+        }
+    }
+
+    @Test
+    fun `default resource loader rejects missing artifacts without touching the destination`(@TempDir temp: Path) {
+        val destination = temp.resolve("sdk")
+        Files.writeString(destination, "previous")
+        val failure = assertThrows(IOException::class.java) {
+            UrnetworkNativeLibrary.copyResource("/missing-sdk", destination)
+        }
+        assertTrue(failure.message.orEmpty().contains("missing"))
+        assertEquals("previous", Files.readString(destination))
     }
 
     private fun api(onCall: (String, Array<out Any?>?) -> Any?): UrnetworkNativeApi =

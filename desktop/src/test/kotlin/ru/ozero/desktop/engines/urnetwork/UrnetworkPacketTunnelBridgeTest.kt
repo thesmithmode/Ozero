@@ -1,10 +1,14 @@
 package ru.ozero.desktop.engines.urnetwork
 
+import com.sun.jna.LastErrorException
+import java.io.IOException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -156,6 +160,172 @@ class UrnetworkPacketTunnelBridgeTest {
                 assertEquals(before, attempts)
             }
         }
+    }
+
+    @Test
+    fun `batch encoding counts framing bytes at the four MiB boundary`() {
+        val packets = List(64) { ByteArray(65534) }
+        val batch = UrnetworkPacketBatchCodec.encode(packets)
+        assertEquals(4 * 1024 * 1024, batch.size)
+        assertEquals(64, UrnetworkPacketBatchCodec.decode(batch).size)
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkPacketBatchCodec.encode(packets.dropLast(1) + ByteArray(65535))
+        }
+    }
+
+    @Test
+    fun `poll interval is bounded and duplicate starts never replace a subscription`() {
+        val tunnel = InMemoryPacketTunnel()
+        val sdk = EchoPacketBatchPort()
+        for (invalid in listOf(0L, 101L)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                UrnetworkPacketTunnelBridge(tunnel, sdk, invalid)
+            }
+        }
+        UrnetworkPacketTunnelBridge(tunnel, sdk, 100).use {
+            it.start()
+            assertThrows(IllegalStateException::class.java) { it.start() }
+            assertEquals(1, sdk.subscribeCount)
+            assertTrue(it.isHealthy())
+        }
+        assertEquals(1, tunnel.closeCount)
+    }
+
+    @Test
+    fun `failed subscription keeps the startup failure and suppresses tunnel cleanup failure`() {
+        val failure = IllegalArgumentException("subscription")
+        val cleanup = IOException("close tunnel")
+        val tunnel = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+            override fun close() = throw cleanup
+        }
+        val port = object : UrnetworkPacketBatchPort by EchoPacketBatchPort() {
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable = throw failure
+        }
+
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port)
+        assertSame(failure, assertThrows(IllegalArgumentException::class.java) { bridge.start() })
+        assertSame(cleanup, failure.suppressed.single())
+        assertFalse(bridge.isHealthy())
+        assertThrows(IllegalStateException::class.java) { bridge.start() }
+    }
+
+    @Test
+    fun `only the nested Linux EAGAIN code permits a retry`() {
+        val failures = listOf(
+            IllegalArgumentException("write"),
+            IOException("write"),
+            IOException("write", RuntimeException()),
+            IOException("write", RuntimeException(IllegalStateException())),
+            IOException("write", RuntimeException(LastErrorException(5))),
+            IOException("write", LastErrorException(11)),
+        )
+        for (error in failures) {
+            val port = EchoPacketBatchPort()
+            var attempts = 0
+            val tunnel = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+                override fun writePacket(packet: ByteArray) {
+                    attempts++
+                    throw error
+                }
+            }
+            UrnetworkPacketTunnelBridge(tunnel, port).use {
+                val failure = it.start()
+                port.deliver(byteArrayOf(1), byteArrayOf(2))
+                assertSame(error, failure.get(2, TimeUnit.SECONDS))
+                assertEquals(1, attempts)
+                assertFalse(it.isHealthy())
+            }
+        }
+    }
+
+    @Test
+    fun `stopping during a retry discards the remainder of the receive batch`() {
+        lateinit var bridge: UrnetworkPacketTunnelBridge
+        val sdk = EchoPacketBatchPort()
+        var attempts = 0
+        val tunnel = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+            override fun writePacket(packet: ByteArray) {
+                attempts++
+                bridge.stopPumping()
+                throw IOException("busy", RuntimeException(LastErrorException(11)))
+            }
+        }
+        bridge = UrnetworkPacketTunnelBridge(tunnel, sdk)
+        bridge.use {
+            val failure = bridge.start()
+            sdk.deliver(byteArrayOf(1), byteArrayOf(2))
+            assertEquals(1, attempts)
+            assertFalse(failure.isDone)
+            assertFalse(bridge.isHealthy())
+        }
+    }
+
+    @Test
+    fun `stopping inside a tunnel read does not forward the last packet to the SDK`() {
+        lateinit var bridge: UrnetworkPacketTunnelBridge
+        val sdk = EchoPacketBatchPort()
+        val read = CountDownLatch(1)
+        val tunnel = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+            override fun readPacket(): ByteArray {
+                bridge.stopPumping()
+                read.countDown()
+                return byteArrayOf(1)
+            }
+        }
+        bridge = UrnetworkPacketTunnelBridge(tunnel, sdk)
+        bridge.use {
+            bridge.start()
+            assertTrue(read.await(2, TimeUnit.SECONDS))
+        }
+        assertTrue(sdk.sentPackets.isEmpty())
+    }
+
+    @Test
+    fun `unsolicited sender interruption signals failure`() {
+        val error = InterruptedException("sender")
+        UrnetworkPacketTunnelBridge(InMemoryPacketTunnel(), EchoPacketBatchPort()).use {
+            val failure = it.start { throw error }
+            assertSame(error, failure.get(2, TimeUnit.SECONDS))
+            assertFalse(it.isHealthy())
+        }
+    }
+
+    @Test
+    fun `interrupted close retains the tunnel until the sender and subscription have stopped`() {
+        val tunnel = InMemoryPacketTunnel()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val unsubscribe = IOException("subscription")
+        var closes = 0
+        val port = object : UrnetworkPacketBatchPort by EchoPacketBatchPort() {
+            override fun subscribe(onBatch: (ByteArray) -> Unit) = AutoCloseable {
+                if (++closes == 1) throw unsubscribe
+            }
+        }
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, port)
+        bridge.start {
+            entered.countDown()
+            try {
+                release.await(5, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                release.await(5, TimeUnit.SECONDS)
+            }
+            false
+        }
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            Thread.currentThread().interrupt()
+            val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
+            assertSame(unsubscribe, failure.cause)
+            assertTrue(unsubscribe.suppressed.single() is InterruptedException)
+            assertEquals(0, tunnel.closeCount)
+        } finally {
+            Thread.interrupted()
+            release.countDown()
+            bridge.close()
+        }
+        assertEquals(1, tunnel.closeCount)
+        assertEquals(2, closes)
     }
 
     private class InMemoryPacketTunnel : PacketTunnelDevice {

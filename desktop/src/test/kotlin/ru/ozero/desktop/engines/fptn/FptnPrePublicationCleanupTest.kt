@@ -16,16 +16,31 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 
 @EnabledOnOs(OS.LINUX)
 class FptnPrePublicationCleanupTest {
-    private val broker by lazy { FakeBrokerProcess(stopFailureCount = stopFailures) }
+    private var deniedMode: String? = null
+    private val broker by lazy {
+        if (deniedMode == null) {
+            FakeBrokerProcess(stopFailureCount = stopFailures)
+        } else {
+            FakeBrokerProcess(responseOverride = { request ->
+                val denied = request.optJSONObject("payload")?.optString("mode") == deniedMode
+                JSONObject().put("requestId", request.getString("requestId")).put("ok", !denied).apply {
+                    if (denied) put("error", "provisioning refused") else put("result", JSONObject())
+                }
+            })
+        }
+    }
     private var stopFailures = 0
     private lateinit var workspace: Path
 
@@ -122,6 +137,109 @@ class FptnPrePublicationCleanupTest {
             assertEquals(ids.take(2).reversed(), ids.takeLast(2))
             assertEquals(1, child.waits)
             assertFalse(Files.exists(workspace))
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["fptn-tun", "routes"])
+    fun `refused provisioning rolls back only acquired resources before reporting failure`(mode: String) {
+        deniedMode = mode
+        val child = ExitingHost()
+        exercise(launch = { child }, fullTunnel = false) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP, result)
+            assertTrue(connection.snapshot().diagnosticFailure is RouteConfigurationException)
+            val frames = broker.requestBytes.toString(Charsets.UTF_8).lineSequence()
+                .filter(String::isNotBlank).map(::JSONObject).toList()
+            val starts = frames.filter { it.getString("operation") == "start" }
+            val stops = frames.filter { it.getString("operation") == "stop" }
+            assertEquals(mode, starts.last().getJSONObject("payload").getString("mode"))
+            assertEquals(starts.map { it.getString("leaseId") }.reversed(), stops.map { it.getString("leaseId") })
+            if (mode == "routes") {
+                assertEquals(1, child.waits)
+                assertFalse(Files.exists(workspace))
+            } else {
+                assertFalse(::workspace.isInitialized)
+                assertEquals(0, child.waits)
+            }
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
+    fun `egress startup exposes a helper bound target and closes the TUN after the host stops`() {
+        val child = ExitingHost()
+        exercise(launch = { child }) { connection, result ->
+            assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+            val target = checkNotNull(connection.activeEgressTarget())
+            val request = JSONObject(broker.requestBytes.toString(Charsets.UTF_8))
+            assertEquals(request.getString("leaseId"), target.parentHelperLeaseId)
+            assertTrue(target.isReady())
+            assertTrue(connection.markVerified())
+            assertSame(target, connection.activeEgressTarget())
+            assertTrue(connection.stopAndClose())
+            assertFalse(target.isReady())
+            assertEquals(1, child.waits)
+            assertFalse(Files.exists(workspace))
+            assertEquals(listOf("start", "stop"), operations())
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows egress uses the runner interface without requesting a Linux parent lease`() {
+        val os = System.getProperty("os.name")
+        val child = ExitingHost()
+        try {
+            System.setProperty("os.name", "Windows 11")
+            FptnDesktopConnection(
+                tunInterfaceExists = { error("Unexpected Linux interface probe") },
+                resolveServerIpv4 = { "192.0.2.1" },
+                launchRunnerProcessForTesting = {
+                    workspace = it
+                    child
+                },
+            ).use { connection ->
+                val result = attempt(connection, null)
+                assertEquals(FptnDesktopConnection.StartAttemptResult.ACTIVE, result)
+                val target = checkNotNull(connection.activeEgressTarget())
+                assertEquals(null, target.parentHelperLeaseId)
+                assertTrue(target.isReady())
+                assertEquals(listOf("192.0.2.1"), target.upstreamHosts)
+            }
+        } finally {
+            System.setProperty("os.name", os)
+        }
+        assertFalse(Files.exists(workspace))
+        assertEquals(1, child.waits)
+    }
+
+    @Test
+    fun `cancellation during host launch keeps the pending TUN lease until stop succeeds`() {
+        stopFailures = 1
+        val client = LinuxHelperSessionBrokerClient(launchBroker = { broker }, expectedUid = { 1000L })
+        client.use {
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                lateinit var connection: FptnDesktopConnection
+                connection = FptnDesktopConnection(
+                    resolveServerIpv4 = { "192.0.2.1" },
+                    launchRunnerProcessForTesting = { directory ->
+                        workspace = directory
+                        assertTrue(connection.cancelConnect())
+                        throw IOException("host launch failed")
+                    },
+                )
+                try {
+                    val result = attempt(connection, null)
+                    assertEquals(FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED, result)
+                    assertEquals(listOf("start", "stop"), operations())
+                    assertEquals("host launch failed", connection.snapshot().diagnosticFailure?.cause?.message)
+                    assertTrue(connection.stopAndClose())
+                    assertEquals(listOf("start", "stop", "stop"), operations())
+                } finally {
+                    connection.close()
+                    if (::workspace.isInitialized) Files.deleteIfExists(workspace)
+                }
+            }
         }
     }
 
