@@ -378,541 +378,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                                     }
                             },
                         )
-                        DesktopTab.Settings -> if (settingsDestination == null) {
-                            SettingsPage(
-                                scrollState = settingsScrollState,
-                                modifier = Modifier.weight(1f),
-                                appearance = DesktopSettingsAppearance(
-                                    appMode = appMode,
-                                    onAppModeSelected = { selectedMode ->
-                                        val updated = userPreferences.copy(appMode = selectedMode)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess {
-                                                userPreferences = updated
-                                                appMode = selectedMode
-                                                profileSaveError = null
-                                            }
-                                            .onFailure {
-                                                profileSaveError = "Не удалось сохранить режим интерфейса."
-                                            }
-                                    },
-                                    languageTag = userPreferences.languageTag,
-                                ),
-                                manualEngineId = userPreferences.manualEngineId,
-                                onManualEngineSelect = { engineId ->
-                                    val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
-                                    runCatching { preferencesStore.save(updatedPreferences) }
-                                        .onSuccess { userPreferences = updatedPreferences }
-                                        .onFailure {
-                                            profileSaveError =
-                                                "Не удалось сохранить выбранный движок в настройках ПК."
-                                        }
-                                },
-                                autoStartEnabled = userPreferences.autoConnect,
-                                autoStartUnavailableReason = autoStartManager.availabilityError(),
-                                autoStartError = autoStartError,
-                                onAutoStartToggle = { enabled ->
-                                    val previous = userPreferences
-                                    runCatching {
-                                        if (enabled) autoStartManager.enable() else autoStartManager.disable()
-                                        val updated = previous.copy(autoConnect = enabled)
-                                        preferencesStore.save(updated)
-                                        updated
-                                    }.onSuccess { updated ->
-                                        userPreferences = updated
-                                        autoStartError = null
-                                    }.onFailure { failure ->
-                                        runCatching {
-                                            if (enabled) autoStartManager.disable() else autoStartManager.enable()
-                                        }
-                                        autoStartError =
-                                            failure.message ?: "Не удалось сохранить настройку запуска при входе."
-                                    }
-                                },
-                                networkSettings = DesktopNetworkSettings(
-                                    dnsPresetId = userPreferences.dnsPresetId,
-                                    ipv6 = DesktopIpv6Settings(
-                                        enabled = userPreferences.ipv6Enabled,
-                                        available = desktopIpv6Available(userPreferences.manualEngineId),
-                                        onToggle = { enabled ->
-                                            val updated = userPreferences.copy(ipv6Enabled = enabled)
-                                            runCatching { preferencesStore.save(updated) }
-                                                .onSuccess {
-                                                    userPreferences = updated
-                                                    profileSaveError = null
-                                                }
-                                                .onFailure { profileSaveError = "Не удалось сохранить настройку IPv6." }
-                                        },
-                                    ),
-                                ),
-                                preferencesError = profileSaveError,
-                                onOpenServers = { navigationState.openTab(DesktopTab.Servers) },
-                                onOpenSplitTunnel = { navigationState.openTab(DesktopTab.SplitTunnel) },
-                                onNavigate = navigationState::openSettingsDestination,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Singbox) {
-                            SingboxProfileSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = singboxSettingsScrollState,
-                                profile = profile,
-                                profileId = profileId,
-                                savedProfileId = savedProfileId,
-                                importError = singboxImportError,
-                                preferencesError = profileSaveError,
-                                connectionSnapshot = connectionSnapshot,
-                                subscriptionState = SingboxSubscriptionState(
-                                    subscriptions = subscriptionGroups,
-                                    subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
-                                    refreshingSubscriptionId = refreshingSubscriptionId,
-                                    subscriptionError = subscriptionError,
-                                    anotherSessionActive = warpSessionBusy ||
-                                        byeDpiOperationPending ||
-                                        byeDpiState != DesktopVpnController.State.STOPPED ||
-                                        fptnSnapshot.operationPending ||
-                                        fptnSnapshot.state != DesktopVpnController.State.STOPPED,
-                                ),
-                                subscriptionActions = SingboxSubscriptionActions(
-                                    onAddSubscription = addSubscription,
-                                    onEditSubscription = editSubscription,
-                                    onRefreshSubscription = { id -> refreshSubscription(id, null) },
-                                    onRefreshAllSubscriptions = refreshAllSubscriptions,
-                                    onRemoveSubscription = removeSubscription,
-                                    onMoveSubscription = moveSubscription,
-                                    onAllowInsecureTlsRetry = allowInsecureTlsRetry,
-                                    onDisableInsecureTls = disableInsecureTls,
-                                    onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
-                                ),
-                                selection = SingboxSubscriptionSelection(
-                                    selectedSubscriptionProfileId = selectedSubscriptionProfileId,
-                                    chainProfileIds = userPreferences.singboxChainProfileIds,
-                                    onChainProfileToggle = { profileId, enabled ->
-                                        val ids = if (enabled) {
-                                            (userPreferences.singboxChainProfileIds + profileId).distinct()
-                                        } else {
-                                            userPreferences.singboxChainProfileIds.filterNot { it == profileId }
-                                        }
-                                        val updated = userPreferences.copy(singboxChainProfileIds = ids)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess {
-                                                userPreferences = updated
-                                                profileSaveError = null
-                                            }
-                                            .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
-                                    },
-                                    sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
-                                    onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
-                                    onSelectSubscriptionProfile = selectSubscriptionProfile,
-                                ),
-                                onSelectImportedProfile = { importedProfile ->
-                                    profile = importedProfile
-                                    singboxImportError = null
-                                    profileError = null
-                                    profileSaveError = null
-                                    subscriptionError = null
-                                },
-                                onImport = importSingboxProfile,
-                                onSaveSelection = saveSingboxProfileSelection,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Dns) {
-                            DesktopDnsSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                settings = desktopDnsSettings,
-                                preferencesError = profileSaveError,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Fptn) {
-                            FptnDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = fptnSettingsScrollState,
-                                servers = fptnToken?.servers.orEmpty(),
-                                selectedServer = selectedFptnServer,
-                                sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
-                                sniEditorActions = FptnSniEditorUiActions(
-                                    onChange = updateFptnSniDraft,
-                                    onSave = saveFptnSni,
-                                    onReset = resetFptnSni,
-                                ),
-                                state = fptnSnapshot.state,
-                                operationPending = fptnSnapshot.operationPending,
-                                failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
-                                importError = fptnImportError,
-                                onImport = importFptnToken,
-                                onSelectServer = selectFptnServer,
-                                onConnect = connectFptn,
-                                onDisconnect = disconnectFptn,
-                            )
-                        } else if (settingsDestination == SettingsDestination.ByeDpi) {
-                            val policyByeDpiSession = proxyConnectionSnapshot.engineId == "byedpi-singbox"
-                            val byeDpiScreenState =
-                                if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
-                            ByeDpiDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                available = byeDpiCapabilities.availableForFullTunnel,
-                                unavailableReason = byeDpiCapabilities.reason,
-                                state = byeDpiScreenState,
-                                failure =
-                                if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
-                                operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
-                                settings = byeDpiSettings,
-                                settingsError = byeDpiSettingsError,
-                                settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
-                                    !byeDpiOperationPending &&
-                                    !proxyConnectionSnapshot.operationPending,
-                                onSaveSettings = { candidate ->
-                                    runCatching { byeDpiSettingsStore.save(candidate) }
-                                        .onSuccess {
-                                            byeDpiSettings = candidate
-                                            byeDpiSettingsError = null
-                                        }
-                                        .onFailure {
-                                            byeDpiSettingsError = it.message ?: "Не удалось сохранить параметры ByeDPI."
-                                        }
-                                },
-                                onConnect = connectByeDpi,
-                                onDisconnect = disconnectByeDpi,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Warp) {
-                            DesktopWarpTransportToggle(
-                                selected = DesktopWarpTransport.WIREGUARD,
-                                onSelect = { transport ->
-                                    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
-                                    val engineId =
-                                        desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
-                                    if (engineId != userPreferences.manualEngineId) {
-                                        val updated = userPreferences.copy(manualEngineId = engineId)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess { userPreferences = updated }
-                                            .onFailure {
-                                                profileSaveError =
-                                                    "Не удалось сохранить выбранный движок в настройках ПК."
-                                            }
-                                    }
-                                },
-                            )
-                            WarpProfileSettingsScreen(
-                                runtimeSupport = warpRuntimeSupport,
-                                modifier = Modifier.weight(1f),
-                                scrollState = warpSettingsScrollState,
-                                profiles = warpProfiles,
-                                selectedProfileId = selectedWarpProfileId,
-                                importError = warpProfileError,
-                                connectionSnapshot = warpConnectionSnapshot,
-                                registrationInProgress = warpRegistrationInProgress,
-                                registrationProgress = warpRegistrationProgress,
-                                registrationCurrent = warpRegistrationCurrent,
-                                registrationTotal = warpRegistrationTotal,
-                                cooldownRemainingMs = warpCooldownRemainingMs,
-                                actions = WarpProfileActions(
-                                    onGenerate = generateWarpProfile,
-                                    onCancelGenerate = cancelWarpProfileGeneration,
-                                    onImport = importWarpProfile,
-                                    onConnect = {
-                                        val attempt = startDesktopEngine(DesktopEngineOption.WARP.name)
-                                        attempt.whenComplete { result, failure ->
-                                            SwingUtilities.invokeLater {
-                                                warpConnectionSnapshot = warpConnection.snapshot()
-                                                warpProfileError = when {
-                                                    failure != null ->
-                                                        failure.message
-                                                            ?: "Не удалось безопасно подключить WARP."
-                                                    result is DesktopEngineStartOutcome.Started -> null
-                                                    result == DesktopEngineStartOutcome.Cancelled -> null
-                                                    result is DesktopEngineStartOutcome.Failed -> result.message
-                                                    result == DesktopEngineStartOutcome.Rejected ->
-                                                        "Другое переключение уже выполняется."
-                                                    else -> "Не удалось подключить WARP."
-                                                }
-                                            }
-                                        }
-                                    },
-                                    onDisconnect = {
-                                        cancelDesktopIpMetadataLookup()
-                                        if (proxyConnectionSnapshot.engineId == "warp") {
-                                            policyRuntime.disconnect()
-                                        } else {
-                                            warpConnection.disconnect()
-                                        }
-                                    },
-                                    onCreateCopy = createWarpProfileCopy,
-                                    onSelect = saveWarpProfileSelection,
-                                    onRename = renameWarpProfile,
-                                    onEdit = editWarpProfile,
-                                    onDelete = deleteWarpProfile,
-                                ),
-                            )
-                        } else if (settingsDestination == SettingsDestination.AutoMode) {
-                            DesktopAutoModeSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                priority = userPreferences.engineAutoPriority,
-                                manualEngineId = userPreferences.manualEngineId,
-                                urNetworkTermsAccepted = userPreferences.urNetworkTermsAccepted,
-                                onEnableUrNetworkAuto = if (
-                                    desktopEngineSupported(DesktopEngineOption.URNETWORK.name) &&
-                                    !autoConnectPending &&
-                                    activeEngineId == null
-                                ) {
-                                    {
-                                        val priority = userPreferences.engineAutoPriority
-                                        val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
-                                        val fallback = DesktopEngineOption.URNETWORK.name
-                                        val updated = userPreferences.copy(
-                                            manualEngineId = null,
-                                            urNetworkTermsAccepted = true,
-                                            engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
-                                                priority.toMutableList().apply { add(warpIndex + 1, fallback) }
-                                            } else {
-                                                priority
-                                            },
-                                        )
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess { userPreferences = updated }
-                                            .isSuccess
-                                    }
-                                } else {
-                                    null
-                                },
-                                proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
-                                onProxyChainEnabledChange = { enabled ->
-                                    val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
-                                    runCatching { preferencesStore.save(updated) }
-                                        .onSuccess { userPreferences = updated }
-                                        .onFailure { profileSaveError = "Не удалось сохранить настройку цепочки." }
-                                },
-                                onMove = { engineId, delta ->
-                                    val current = userPreferences.engineAutoPriority
-                                    val index = current.indexOf(engineId)
-                                    val target = index + delta
-                                    if (index >= 0 && target in current.indices) {
-                                        val reordered = current.toMutableList().apply {
-                                            add(target, removeAt(index))
-                                        }
-                                        val updatedPreferences = userPreferences.copy(engineAutoPriority = reordered)
-                                        runCatching { preferencesStore.save(updatedPreferences) }
-                                            .onSuccess { userPreferences = updatedPreferences }
-                                            .onFailure {
-                                                profileSaveError = "Не удалось сохранить порядок Auto-режима."
-                                            }
-                                    }
-                                },
-                            )
-                        } else if (settingsDestination == SettingsDestination.Opera) {
-                            DesktopOperaSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = operaSettingsScrollState,
-                                region = userPreferences.operaRegion,
-                                selection = userPreferences.operaSelection,
-                                serverAddress = userPreferences.operaServerAddress,
-                                serverList = operaServerList,
-                                autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
-                                saveError = profileSaveError,
-                                onCheckServers = checkOperaServers,
-                                onAutoEnabledChange = { enabled ->
-                                    val priority = if (enabled) {
-                                        (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
-                                    } else {
-                                        userPreferences.engineAutoPriority
-                                            .filterNot { it == DesktopEngineOption.OPERA.name }
-                                            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
-                                    }
-                                    val updatedPreferences = userPreferences.copy(engineAutoPriority = priority)
-                                    runCatching { preferencesStore.save(updatedPreferences) }
-                                        .onSuccess { userPreferences = updatedPreferences }
-                                        .onFailure { profileSaveError = "Не удалось сохранить Auto-приоритет Opera." }
-                                },
-                                onSave = { region, selection, address ->
-                                    val updatedPreferences = userPreferences.copy(
-                                        operaRegion = region,
-                                        operaSelection = selection,
-                                        operaServerAddress = address,
-                                    )
-                                    val save = runCatching { preferencesStore.save(updatedPreferences) }
-                                    if (save.isSuccess) {
-                                        userPreferences = updatedPreferences
-                                        profileSaveError = null
-                                        true
-                                    } else {
-                                        profileSaveError = "Не удалось сохранить настройки Opera Proxy."
-                                        false
-                                    }
-                                },
-                            )
-                        } else if (settingsDestination == SettingsDestination.Masque) {
-                            DesktopWarpTransportToggle(
-                                selected = DesktopWarpTransport.MASQUE,
-                                onSelect = { transport ->
-                                    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
-                                    val engineId =
-                                        desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
-                                    if (engineId != userPreferences.manualEngineId) {
-                                        val updated = userPreferences.copy(manualEngineId = engineId)
-                                        runCatching { preferencesStore.save(updated) }
-                                            .onSuccess { userPreferences = updated }
-                                            .onFailure {
-                                                profileSaveError =
-                                                    "Не удалось сохранить выбранный движок в настройках ПК."
-                                            }
-                                    }
-                                },
-                            )
-                            DesktopMasqueSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = masqueSettingsScrollState,
-                                registered = masqueSettings.profile != null,
-                                transport = masqueSettings.transport,
-                                autoEnabled = DesktopEngineOption.MASQUE.name in userPreferences.engineAutoPriority,
-                                canClear = masqueSettings.profile != null || masqueError != null,
-                                active = proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
-                                    proxyConnectionSnapshot.operationPending,
-                                busy = masqueBusy,
-                                error = masqueError,
-                                onRegister = registerMasqueProfile,
-                                onClear = clearMasqueProfile,
-                                onTransport = saveMasqueTransport,
-                                onAutoEnabled = setMasqueAutoEnabled,
-                            )
-                        } else if (settingsDestination == SettingsDestination.GfVpn) {
-                            DesktopGfVpnSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = gfVpnSettingsScrollState,
-                                settings = gfVpnSettings,
-                                nodes = gfVpnNodes,
-                                latencies = gfVpnLatencies,
-                                autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
-                                message = gfVpnMessage ?: GfVpnV2Runtime.UNSUPPORTED_MESSAGE
-                                    .takeUnless { gfVpnController.supported },
-                                error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
-                                    .takeIf { gfVpnSessionActive },
-                                busy = gfVpnBusy,
-                                state = gfVpnConnectionState,
-                                operationPending = gfVpnOperationPending,
-                                actions = DesktopGfVpnActions(
-                                    onSave = saveGfVpnSettings,
-                                    onRefresh = refreshGfVpn,
-                                    onMeasure = measureGfVpn,
-                                    onSelect = selectGfVpnNode,
-                                    onAutoEnabled = setGfVpnAutoEnabled,
-                                    onConnect = connectGfVpn,
-                                    onDisconnect = disconnectMasterDns,
-                                ),
-                            )
-                        } else if (settingsDestination == SettingsDestination.MasterDns) {
-                            DesktopMasterDnsSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                scrollState = masterDnsSettingsScrollState,
-                                configToml = masterDnsConfig.configToml,
-                                resolvers = masterDnsConfig.resolvers,
-                                autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
-                                error = masterDnsError ?: proxyConnectionSnapshot.errorMessage
-                                    .takeIf { masterDnsSessionActive },
-                                state = masterDnsConnectionState,
-                                operationPending = masterDnsOperationPending,
-                                onSave = saveMasterDnsConfig,
-                                onAutoEnabled = setMasterDnsAutoEnabled,
-                                onConnect = connectMasterDns,
-                                onDisconnect = disconnectMasterDns,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Logs) {
-                            DesktopLogsScreen(
-                                modifier = Modifier.weight(1f),
-                                entries = desktopLogEntries,
-                                error = desktopLogError,
-                                actionMessage = desktopLogActionMessage,
-                                logLocation = desktopLogStore.location().toString(),
-                                onRefresh = refreshDesktopLogs,
-                                onClear = clearDesktopLogs,
-                                onCopy = { text ->
-                                    runCatching {
-                                        Toolkit.getDefaultToolkit().systemClipboard
-                                            .setContents(StringSelection(text), null)
-                                    }.onSuccess {
-                                        desktopLogActionMessage = "Журнал скопирован в буфер обмена."
-                                    }.onFailure {
-                                        desktopLogActionMessage = "Не удалось скопировать журнал."
-                                    }
-                                },
-                                onExport = { text ->
-                                    chooseDesktopLogExportFile()?.let { target ->
-                                        runCatching { DesktopLogExport.write(target.toPath(), text) }
-                                            .onSuccess { desktopLogActionMessage = "Файл журнала сохранён." }
-                                            .onFailure {
-                                                desktopLogActionMessage = "Не удалось сохранить файл журнала."
-                                            }
-                                    }
-                                },
-                            )
-                        } else if (settingsDestination == SettingsDestination.TrafficStats) {
-                            DesktopTrafficStatsScreen(
-                                modifier = Modifier.weight(1f),
-                                listState = trafficStatsListState,
-                                sessions = desktopTrafficSessions,
-                                liveEngineId = when {
-                                    connectionSnapshot.state ==
-                                        DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                                        connectionSnapshot.state == DesktopVpnController.State.VERIFIED -> "SINGBOX"
-                                    warpConnectionSnapshot.state ==
-                                        DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
-                                        warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED -> "WARP"
-                                    proxyConnectionSnapshot.state ==
-                                        DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                                        proxyConnectionSnapshot.state == DesktopVpnController.State.VERIFIED ->
-                                        proxyConnectionSnapshot.engineId ?: "PROXY"
-                                    byeDpiState == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                                        byeDpiState == DesktopVpnController.State.VERIFIED -> "BYEDPI"
-                                    fptnSnapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
-                                        fptnSnapshot.state == DesktopVpnController.State.VERIFIED -> "FPTN"
-                                    else -> null
-                                },
-                                liveWarpSnapshot = warpConnectionSnapshot,
-                                error = desktopTrafficStatsError,
-                                onDeleteSession = deleteDesktopTrafficSession,
-                                onClearSessions = clearDesktopTrafficSessions,
-                            )
-                        } else if (settingsDestination == SettingsDestination.About) {
-                            DesktopAboutScreen(modifier = Modifier.weight(1f))
-                        } else if (settingsDestination == SettingsDestination.Urnetwork) {
-                            UrnetworkDesktopSettingsScreen(
-                                modifier = Modifier.weight(1f),
-                                termsAccepted = userPreferences.urNetworkTermsAccepted,
-                                connection = urNetworkSnapshot,
-                                runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
-                                onAcceptTerms = {
-                                    val updated = userPreferences.copy(urNetworkTermsAccepted = true)
-                                    runCatching { preferencesStore.save(updated) }
-                                        .map {
-                                            userPreferences = updated
-                                            true
-                                        }
-                                        .getOrDefault(false)
-                                },
-                            )
-                        } else if (settingsDestination == SettingsDestination.Backup) {
-                            DesktopBackupScreen(
-                                modifier = Modifier.weight(1f),
-                                message = desktopBackupMessage,
-                                busy = desktopBackupBusy,
-                                onExport = exportDesktopBackup,
-                                onImport = importDesktopBackup,
-                            )
-                        } else if (settingsDestination == SettingsDestination.Language) {
-                            DesktopLanguageScreen(
-                                modifier = Modifier.weight(1f),
-                                currentTag = userPreferences.languageTag,
-                                saveError = profileSaveError,
-                                onSelect = { tag ->
-                                    val updated = userPreferences.copy(languageTag = tag)
-                                    runCatching { preferencesStore.save(updated) }
-                                        .onSuccess {
-                                            userPreferences = updated
-                                            profileSaveError = null
-                                        }
-                                        .onFailure { profileSaveError = "Не удалось сохранить язык интерфейса." }
-                                },
-                            )
-                        } else {
-                            SettingsDestinationPage(
-                                destination = requireNotNull(settingsDestination),
-                                modifier = Modifier.weight(1f),
-                            )
-                        }
+                        DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
                     }
                     if (selectedTab == DesktopTab.Home) {
                         DesktopDock(
@@ -979,4 +445,608 @@ internal fun DesktopAppState.DesktopAppContent() {
             }
         }
     }
+}
+
+@Composable
+private fun DesktopAppState.AppSettings(modifier: Modifier) {
+    if (settingsDestination == null) {
+        AppSettingsOverview(modifier)
+    } else if (settingsDestination == SettingsDestination.Singbox) {
+        AppSettingsSingbox(modifier)
+    } else if (settingsDestination == SettingsDestination.Dns) {
+        DesktopDnsSettingsScreen(
+            modifier = modifier,
+            settings = desktopDnsSettings,
+            preferencesError = profileSaveError,
+        )
+    } else if (settingsDestination == SettingsDestination.Fptn) {
+        AppSettingsFptn(modifier)
+    } else if (settingsDestination == SettingsDestination.ByeDpi) {
+        AppSettingsByeDpi(modifier)
+    } else if (settingsDestination == SettingsDestination.Warp) {
+        AppSettingsWarp(modifier)
+    } else if (settingsDestination == SettingsDestination.AutoMode) {
+        AppSettingsAutoMode(modifier)
+    } else if (settingsDestination == SettingsDestination.Opera) {
+        AppSettingsOpera(modifier)
+    } else if (settingsDestination == SettingsDestination.Masque) {
+        AppSettingsMasque(modifier)
+    } else if (settingsDestination == SettingsDestination.GfVpn) {
+        AppSettingsGfVpn(modifier)
+    } else if (settingsDestination == SettingsDestination.MasterDns) {
+        AppSettingsMasterDns(modifier)
+    } else if (settingsDestination == SettingsDestination.Logs) {
+        AppSettingsLogs(modifier)
+    } else if (settingsDestination == SettingsDestination.TrafficStats) {
+        AppSettingsTrafficStats(modifier)
+    } else if (settingsDestination == SettingsDestination.About) {
+        DesktopAboutScreen(modifier = modifier)
+    } else if (settingsDestination == SettingsDestination.Urnetwork) {
+        AppSettingsUrnetwork(modifier)
+    } else if (settingsDestination == SettingsDestination.Backup) {
+        DesktopBackupScreen(
+            modifier = modifier,
+            message = desktopBackupMessage,
+            busy = desktopBackupBusy,
+            onExport = exportDesktopBackup,
+            onImport = importDesktopBackup,
+        )
+    } else if (settingsDestination == SettingsDestination.Language) {
+        DesktopLanguageScreen(
+            modifier = modifier,
+            currentTag = userPreferences.languageTag,
+            saveError = profileSaveError,
+            onSelect = { tag ->
+                val updated = userPreferences.copy(languageTag = tag)
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess {
+                        userPreferences = updated
+                        profileSaveError = null
+                    }
+                    .onFailure { profileSaveError = "Не удалось сохранить язык интерфейса." }
+            },
+        )
+    } else {
+        SettingsDestinationPage(
+            destination = requireNotNull(settingsDestination),
+            modifier = modifier,
+        )
+    }
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
+    SettingsPage(
+        scrollState = settingsScrollState,
+        modifier = modifier,
+        appearance = DesktopSettingsAppearance(
+            appMode = appMode,
+            onAppModeSelected = { selectedMode ->
+                val updated = userPreferences.copy(appMode = selectedMode)
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess {
+                        userPreferences = updated
+                        appMode = selectedMode
+                        profileSaveError = null
+                    }
+                    .onFailure {
+                        profileSaveError = "Не удалось сохранить режим интерфейса."
+                    }
+            },
+            languageTag = userPreferences.languageTag,
+        ),
+        manualEngineId = userPreferences.manualEngineId,
+        onManualEngineSelect = { engineId ->
+            val updatedPreferences = userPreferences.copy(manualEngineId = engineId)
+            runCatching { preferencesStore.save(updatedPreferences) }
+                .onSuccess { userPreferences = updatedPreferences }
+                .onFailure {
+                    profileSaveError =
+                        "Не удалось сохранить выбранный движок в настройках ПК."
+                }
+        },
+        autoStartEnabled = userPreferences.autoConnect,
+        autoStartUnavailableReason = autoStartManager.availabilityError(),
+        autoStartError = autoStartError,
+        onAutoStartToggle = { enabled ->
+            val previous = userPreferences
+            runCatching {
+                if (enabled) autoStartManager.enable() else autoStartManager.disable()
+                val updated = previous.copy(autoConnect = enabled)
+                preferencesStore.save(updated)
+                updated
+            }.onSuccess { updated ->
+                userPreferences = updated
+                autoStartError = null
+            }.onFailure { failure ->
+                runCatching {
+                    if (enabled) autoStartManager.disable() else autoStartManager.enable()
+                }
+                autoStartError =
+                    failure.message ?: "Не удалось сохранить настройку запуска при входе."
+            }
+        },
+        networkSettings = DesktopNetworkSettings(
+            dnsPresetId = userPreferences.dnsPresetId,
+            ipv6 = DesktopIpv6Settings(
+                enabled = userPreferences.ipv6Enabled,
+                available = desktopIpv6Available(userPreferences.manualEngineId),
+                onToggle = { enabled ->
+                    val updated = userPreferences.copy(ipv6Enabled = enabled)
+                    runCatching { preferencesStore.save(updated) }
+                        .onSuccess {
+                            userPreferences = updated
+                            profileSaveError = null
+                        }
+                        .onFailure { profileSaveError = "Не удалось сохранить настройку IPv6." }
+                },
+            ),
+        ),
+        preferencesError = profileSaveError,
+        onOpenServers = { navigationState.openTab(DesktopTab.Servers) },
+        onOpenSplitTunnel = { navigationState.openTab(DesktopTab.SplitTunnel) },
+        onNavigate = navigationState::openSettingsDestination,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
+    SingboxProfileSettingsScreen(
+        modifier = modifier,
+        scrollState = singboxSettingsScrollState,
+        profile = profile,
+        profileId = profileId,
+        savedProfileId = savedProfileId,
+        importError = singboxImportError,
+        preferencesError = profileSaveError,
+        connectionSnapshot = connectionSnapshot,
+        subscriptionState = SingboxSubscriptionState(
+            subscriptions = subscriptionGroups,
+            subscriptionStoreAvailable = loadedSubscriptionGroups.isSuccess,
+            refreshingSubscriptionId = refreshingSubscriptionId,
+            subscriptionError = subscriptionError,
+            anotherSessionActive = warpSessionBusy ||
+                byeDpiOperationPending ||
+                byeDpiState != DesktopVpnController.State.STOPPED ||
+                fptnSnapshot.operationPending ||
+                fptnSnapshot.state != DesktopVpnController.State.STOPPED,
+        ),
+        subscriptionActions = SingboxSubscriptionActions(
+            onAddSubscription = addSubscription,
+            onEditSubscription = editSubscription,
+            onRefreshSubscription = { id -> refreshSubscription(id, null) },
+            onRefreshAllSubscriptions = refreshAllSubscriptions,
+            onRemoveSubscription = removeSubscription,
+            onMoveSubscription = moveSubscription,
+            onAllowInsecureTlsRetry = allowInsecureTlsRetry,
+            onDisableInsecureTls = disableInsecureTls,
+            onToggleAutoUpdate = toggleSubscriptionAutoUpdate,
+        ),
+        selection = SingboxSubscriptionSelection(
+            selectedSubscriptionProfileId = selectedSubscriptionProfileId,
+            chainProfileIds = userPreferences.singboxChainProfileIds,
+            onChainProfileToggle = { profileId, enabled ->
+                val ids = if (enabled) {
+                    (userPreferences.singboxChainProfileIds + profileId).distinct()
+                } else {
+                    userPreferences.singboxChainProfileIds.filterNot { it == profileId }
+                }
+                val updated = userPreferences.copy(singboxChainProfileIds = ids)
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess {
+                        userPreferences = updated
+                        profileSaveError = null
+                    }
+                    .onFailure { profileSaveError = "Не удалось сохранить цепочку sing-box." }
+            },
+            sortSubscriptionProfilesByName = userPreferences.singboxSortByName,
+            onSubscriptionProfileSortChanged = setSubscriptionProfileSortByName,
+            onSelectSubscriptionProfile = selectSubscriptionProfile,
+        ),
+        onSelectImportedProfile = { importedProfile ->
+            profile = importedProfile
+            singboxImportError = null
+            profileError = null
+            profileSaveError = null
+            subscriptionError = null
+        },
+        onImport = importSingboxProfile,
+        onSaveSelection = saveSingboxProfileSelection,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
+    FptnDesktopSettingsScreen(
+        modifier = modifier,
+        scrollState = fptnSettingsScrollState,
+        servers = fptnToken?.servers.orEmpty(),
+        selectedServer = selectedFptnServer,
+        sniEditorState = FptnSniEditorUiState(fptnSni, fptnSniDraft, fptnSniError),
+        sniEditorActions = FptnSniEditorUiActions(
+            onChange = updateFptnSniDraft,
+            onSave = saveFptnSni,
+            onReset = resetFptnSni,
+        ),
+        state = fptnSnapshot.state,
+        operationPending = fptnSnapshot.operationPending,
+        failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
+        importError = fptnImportError,
+        onImport = importFptnToken,
+        onSelectServer = selectFptnServer,
+        onConnect = connectFptn,
+        onDisconnect = disconnectFptn,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
+    val policyByeDpiSession = proxyConnectionSnapshot.engineId == "byedpi-singbox"
+    val byeDpiScreenState =
+        if (policyByeDpiSession) proxyConnectionSnapshot.state else byeDpiState
+    ByeDpiDesktopSettingsScreen(
+        modifier = modifier,
+        available = byeDpiCapabilities.availableForFullTunnel,
+        unavailableReason = byeDpiCapabilities.reason,
+        state = byeDpiScreenState,
+        failure =
+        if (policyByeDpiSession) proxyConnectionSnapshot.errorMessage else byeDpiFailure,
+        operationPending = byeDpiOperationPending || proxyConnectionSnapshot.operationPending,
+        settings = byeDpiSettings,
+        settingsError = byeDpiSettingsError,
+        settingsEditable = byeDpiScreenState == DesktopVpnController.State.STOPPED &&
+            !byeDpiOperationPending &&
+            !proxyConnectionSnapshot.operationPending,
+        onSaveSettings = { candidate ->
+            runCatching { byeDpiSettingsStore.save(candidate) }
+                .onSuccess {
+                    byeDpiSettings = candidate
+                    byeDpiSettingsError = null
+                }
+                .onFailure {
+                    byeDpiSettingsError = it.message ?: "Не удалось сохранить параметры ByeDPI."
+                }
+        },
+        onConnect = connectByeDpi,
+        onDisconnect = disconnectByeDpi,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
+    DesktopWarpTransportToggle(
+        selected = DesktopWarpTransport.WIREGUARD,
+        onSelect = { transport ->
+            settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
+            val engineId =
+                desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
+            if (engineId != userPreferences.manualEngineId) {
+                val updated = userPreferences.copy(manualEngineId = engineId)
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess { userPreferences = updated }
+                    .onFailure {
+                        profileSaveError =
+                            "Не удалось сохранить выбранный движок в настройках ПК."
+                    }
+            }
+        },
+    )
+    WarpProfileSettingsScreen(
+        runtimeSupport = warpRuntimeSupport,
+        modifier = modifier,
+        scrollState = warpSettingsScrollState,
+        profiles = warpProfiles,
+        selectedProfileId = selectedWarpProfileId,
+        importError = warpProfileError,
+        connectionSnapshot = warpConnectionSnapshot,
+        registrationInProgress = warpRegistrationInProgress,
+        registrationProgress = warpRegistrationProgress,
+        registrationCurrent = warpRegistrationCurrent,
+        registrationTotal = warpRegistrationTotal,
+        cooldownRemainingMs = warpCooldownRemainingMs,
+        actions = WarpProfileActions(
+            onGenerate = generateWarpProfile,
+            onCancelGenerate = cancelWarpProfileGeneration,
+            onImport = importWarpProfile,
+            onConnect = {
+                val attempt = startDesktopEngine(DesktopEngineOption.WARP.name)
+                attempt.whenComplete { result, failure ->
+                    SwingUtilities.invokeLater {
+                        warpConnectionSnapshot = warpConnection.snapshot()
+                        warpProfileError = when {
+                            failure != null ->
+                                failure.message
+                                    ?: "Не удалось безопасно подключить WARP."
+                            result is DesktopEngineStartOutcome.Started -> null
+                            result == DesktopEngineStartOutcome.Cancelled -> null
+                            result is DesktopEngineStartOutcome.Failed -> result.message
+                            result == DesktopEngineStartOutcome.Rejected ->
+                                "Другое переключение уже выполняется."
+                            else -> "Не удалось подключить WARP."
+                        }
+                    }
+                }
+            },
+            onDisconnect = {
+                cancelDesktopIpMetadataLookup()
+                if (proxyConnectionSnapshot.engineId == "warp") {
+                    policyRuntime.disconnect()
+                } else {
+                    warpConnection.disconnect()
+                }
+            },
+            onCreateCopy = createWarpProfileCopy,
+            onSelect = saveWarpProfileSelection,
+            onRename = renameWarpProfile,
+            onEdit = editWarpProfile,
+            onDelete = deleteWarpProfile,
+        ),
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
+    DesktopAutoModeSettingsScreen(
+        modifier = modifier,
+        priority = userPreferences.engineAutoPriority,
+        manualEngineId = userPreferences.manualEngineId,
+        urNetworkTermsAccepted = userPreferences.urNetworkTermsAccepted,
+        onEnableUrNetworkAuto = if (
+            desktopEngineSupported(DesktopEngineOption.URNETWORK.name) &&
+            !autoConnectPending &&
+            activeEngineId == null
+        ) {
+            {
+                val priority = userPreferences.engineAutoPriority
+                val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+                val fallback = DesktopEngineOption.URNETWORK.name
+                val updated = userPreferences.copy(
+                    manualEngineId = null,
+                    urNetworkTermsAccepted = true,
+                    engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
+                        priority.toMutableList().apply { add(warpIndex + 1, fallback) }
+                    } else {
+                        priority
+                    },
+                )
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess { userPreferences = updated }
+                    .isSuccess
+            }
+        } else {
+            null
+        },
+        proxyChainEnabled = userPreferences.desktopProxyChainEnabled,
+        onProxyChainEnabledChange = { enabled ->
+            val updated = userPreferences.copy(desktopProxyChainEnabled = enabled)
+            runCatching { preferencesStore.save(updated) }
+                .onSuccess { userPreferences = updated }
+                .onFailure { profileSaveError = "Не удалось сохранить настройку цепочки." }
+        },
+        onMove = { engineId, delta ->
+            val current = userPreferences.engineAutoPriority
+            val index = current.indexOf(engineId)
+            val target = index + delta
+            if (index >= 0 && target in current.indices) {
+                val reordered = current.toMutableList().apply {
+                    add(target, removeAt(index))
+                }
+                val updatedPreferences = userPreferences.copy(engineAutoPriority = reordered)
+                runCatching { preferencesStore.save(updatedPreferences) }
+                    .onSuccess { userPreferences = updatedPreferences }
+                    .onFailure {
+                        profileSaveError = "Не удалось сохранить порядок Auto-режима."
+                    }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
+    DesktopOperaSettingsScreen(
+        modifier = modifier,
+        scrollState = operaSettingsScrollState,
+        region = userPreferences.operaRegion,
+        selection = userPreferences.operaSelection,
+        serverAddress = userPreferences.operaServerAddress,
+        serverList = operaServerList,
+        autoEnabled = DesktopEngineOption.OPERA.name in userPreferences.engineAutoPriority,
+        saveError = profileSaveError,
+        onCheckServers = checkOperaServers,
+        onAutoEnabledChange = { enabled ->
+            val priority = if (enabled) {
+                (userPreferences.engineAutoPriority + DesktopEngineOption.OPERA.name).distinct()
+            } else {
+                userPreferences.engineAutoPriority
+                    .filterNot { it == DesktopEngineOption.OPERA.name }
+                    .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
+            }
+            val updatedPreferences = userPreferences.copy(engineAutoPriority = priority)
+            runCatching { preferencesStore.save(updatedPreferences) }
+                .onSuccess { userPreferences = updatedPreferences }
+                .onFailure { profileSaveError = "Не удалось сохранить Auto-приоритет Opera." }
+        },
+        onSave = { region, selection, address ->
+            val updatedPreferences = userPreferences.copy(
+                operaRegion = region,
+                operaSelection = selection,
+                operaServerAddress = address,
+            )
+            val save = runCatching { preferencesStore.save(updatedPreferences) }
+            if (save.isSuccess) {
+                userPreferences = updatedPreferences
+                profileSaveError = null
+                true
+            } else {
+                profileSaveError = "Не удалось сохранить настройки Opera Proxy."
+                false
+            }
+        },
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
+    DesktopWarpTransportToggle(
+        selected = DesktopWarpTransport.MASQUE,
+        onSelect = { transport ->
+            settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
+            val engineId =
+                desktopWarpTransportManualEngine(userPreferences.manualEngineId, transport)
+            if (engineId != userPreferences.manualEngineId) {
+                val updated = userPreferences.copy(manualEngineId = engineId)
+                runCatching { preferencesStore.save(updated) }
+                    .onSuccess { userPreferences = updated }
+                    .onFailure {
+                        profileSaveError =
+                            "Не удалось сохранить выбранный движок в настройках ПК."
+                    }
+            }
+        },
+    )
+    DesktopMasqueSettingsScreen(
+        modifier = modifier,
+        scrollState = masqueSettingsScrollState,
+        registered = masqueSettings.profile != null,
+        transport = masqueSettings.transport,
+        autoEnabled = DesktopEngineOption.MASQUE.name in userPreferences.engineAutoPriority,
+        canClear = masqueSettings.profile != null || masqueError != null,
+        active = proxyConnectionSnapshot.state != DesktopVpnController.State.STOPPED ||
+            proxyConnectionSnapshot.operationPending,
+        busy = masqueBusy,
+        error = masqueError,
+        onRegister = registerMasqueProfile,
+        onClear = clearMasqueProfile,
+        onTransport = saveMasqueTransport,
+        onAutoEnabled = setMasqueAutoEnabled,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
+    DesktopGfVpnSettingsScreen(
+        modifier = modifier,
+        scrollState = gfVpnSettingsScrollState,
+        settings = gfVpnSettings,
+        nodes = gfVpnNodes,
+        latencies = gfVpnLatencies,
+        autoEnabled = DesktopEngineOption.GFVPN.name in userPreferences.engineAutoPriority,
+        message = gfVpnMessage ?: GfVpnV2Runtime.UNSUPPORTED_MESSAGE
+            .takeUnless { gfVpnController.supported },
+        error = gfVpnError ?: proxyConnectionSnapshot.errorMessage
+            .takeIf { gfVpnSessionActive },
+        busy = gfVpnBusy,
+        state = gfVpnConnectionState,
+        operationPending = gfVpnOperationPending,
+        actions = DesktopGfVpnActions(
+            onSave = saveGfVpnSettings,
+            onRefresh = refreshGfVpn,
+            onMeasure = measureGfVpn,
+            onSelect = selectGfVpnNode,
+            onAutoEnabled = setGfVpnAutoEnabled,
+            onConnect = connectGfVpn,
+            onDisconnect = disconnectMasterDns,
+        ),
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsMasterDns(modifier: Modifier) {
+    DesktopMasterDnsSettingsScreen(
+        modifier = modifier,
+        scrollState = masterDnsSettingsScrollState,
+        configToml = masterDnsConfig.configToml,
+        resolvers = masterDnsConfig.resolvers,
+        autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
+        error = masterDnsError ?: proxyConnectionSnapshot.errorMessage
+            .takeIf { masterDnsSessionActive },
+        state = masterDnsConnectionState,
+        operationPending = masterDnsOperationPending,
+        onSave = saveMasterDnsConfig,
+        onAutoEnabled = setMasterDnsAutoEnabled,
+        onConnect = connectMasterDns,
+        onDisconnect = disconnectMasterDns,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsLogs(modifier: Modifier) {
+    DesktopLogsScreen(
+        modifier = modifier,
+        entries = desktopLogEntries,
+        error = desktopLogError,
+        actionMessage = desktopLogActionMessage,
+        logLocation = desktopLogStore.location().toString(),
+        onRefresh = refreshDesktopLogs,
+        onClear = clearDesktopLogs,
+        onCopy = { text ->
+            runCatching {
+                Toolkit.getDefaultToolkit().systemClipboard
+                    .setContents(StringSelection(text), null)
+            }.onSuccess {
+                desktopLogActionMessage = "Журнал скопирован в буфер обмена."
+            }.onFailure {
+                desktopLogActionMessage = "Не удалось скопировать журнал."
+            }
+        },
+        onExport = { text ->
+            chooseDesktopLogExportFile()?.let { target ->
+                runCatching { DesktopLogExport.write(target.toPath(), text) }
+                    .onSuccess { desktopLogActionMessage = "Файл журнала сохранён." }
+                    .onFailure {
+                        desktopLogActionMessage = "Не удалось сохранить файл журнала."
+                    }
+            }
+        },
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsTrafficStats(modifier: Modifier) {
+    DesktopTrafficStatsScreen(
+        modifier = modifier,
+        listState = trafficStatsListState,
+        sessions = desktopTrafficSessions,
+        liveEngineId = when {
+            connectionSnapshot.state ==
+                DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                connectionSnapshot.state == DesktopVpnController.State.VERIFIED -> "SINGBOX"
+            warpConnectionSnapshot.state ==
+                DesktopWarpConnection.State.ACTIVE_UNVERIFIED ||
+                warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED -> "WARP"
+            proxyConnectionSnapshot.state ==
+                DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                proxyConnectionSnapshot.state == DesktopVpnController.State.VERIFIED ->
+                proxyConnectionSnapshot.engineId ?: "PROXY"
+            byeDpiState == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                byeDpiState == DesktopVpnController.State.VERIFIED -> "BYEDPI"
+            fptnSnapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED ||
+                fptnSnapshot.state == DesktopVpnController.State.VERIFIED -> "FPTN"
+            else -> null
+        },
+        liveWarpSnapshot = warpConnectionSnapshot,
+        error = desktopTrafficStatsError,
+        onDeleteSession = deleteDesktopTrafficSession,
+        onClearSessions = clearDesktopTrafficSessions,
+    )
+}
+
+@Composable
+private fun DesktopAppState.AppSettingsUrnetwork(modifier: Modifier) {
+    UrnetworkDesktopSettingsScreen(
+        modifier = modifier,
+        termsAccepted = userPreferences.urNetworkTermsAccepted,
+        connection = urNetworkSnapshot,
+        runtimeSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
+        onAcceptTerms = {
+            val updated = userPreferences.copy(urNetworkTermsAccepted = true)
+            runCatching { preferencesStore.save(updated) }
+                .map {
+                    userPreferences = updated
+                    true
+                }
+                .getOrDefault(false)
+        },
+    )
 }
