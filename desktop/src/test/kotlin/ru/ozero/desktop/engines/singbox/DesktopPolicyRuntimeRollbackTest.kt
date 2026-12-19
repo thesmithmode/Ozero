@@ -1,0 +1,152 @@
+package ru.ozero.desktop.engines.singbox
+
+import java.io.IOException
+import java.nio.file.Path
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+
+class DesktopPolicyRuntimeRollbackTest {
+    @TempDir
+    lateinit var directory: Path
+    private val events = mutableListOf<String>()
+    private val engine = object : DesktopProxyEngine {
+        override val id = "singbox"
+        override fun start(configJson: String): ProxyEngineSession {
+            events += "engine:start"
+            return ProxyEngineSession("127.0.0.1", 24001) { events += "engine:close" }
+        }
+    }
+
+    private fun runtime(owner: AutoCloseable) = DesktopPolicyRuntime(
+        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        runnerFactory = {
+            SingboxPolicyTunRunner(
+                process = DesktopPolicyRuntimeFakeProcess(events),
+                deviceFactory = PolicyTunDeviceLeaseFactory { error("device rejected") },
+                routeFactory = PolicyTunRouteLeaseFactory { _, _ -> error("Unexpected routing") },
+                privateDataDirectory = directory,
+                interfaceProbe = PolicyTunInterfaceProbe { true },
+                runtimeOwner = owner,
+            )
+        },
+    )
+
+    private fun DesktopPolicyRuntime.start(useEngine: Boolean): DesktopProxyConnection.StartOutcome {
+        val attempt = if (useEngine) {
+            connectWithOutcome(engine, "{}", listOf("192.0.2.1"), false)
+        } else {
+            startTargets(listOf(DesktopPolicyRuntimeTestTarget("masque", 24001, events)), false)
+        }
+        return attempt.get(5, TimeUnit.SECONDS)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `runtime disposal failure retains ownership after startup has released the target`(useEngine: Boolean) {
+        val removal = IOException("runtime busy")
+        var attempts = 0
+        val owner = AutoCloseable {
+            if (++attempts < 4) throw removal
+        }
+
+        runtime(owner).use { runtime ->
+            val start = runtime.start(useEngine) as DesktopProxyConnection.StartOutcome.Failed
+            val primary = checkNotNull(start.failure)
+            assertFalse(start.cleanupComplete)
+            assertEquals("device rejected", primary.message)
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertNull(runtime.snapshot().activeProxyEndpoint)
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.start(useEngine))
+            repeat(2) {
+                assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
+                assertSame(primary, runtime.snapshot().diagnosticFailure)
+                assertSame(removal, primary.suppressed.single())
+            }
+
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(4, attempts)
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            assertEquals(1, events.count { it == if (useEngine) "engine:close" else "target:masque" })
+        }
+    }
+
+    @Test
+    fun `failure before handoff retains the runtime and preserves both diagnostics`() {
+        val cleanup = IOException("runtime removal failed")
+        var attempts = 0
+        val owner = AutoCloseable { if (++attempts == 1) throw cleanup }
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        runtime(owner).use { runtime ->
+            val result = runtime.startTargets(listOf(target), false, dnsServerAddress = "invalid")
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+
+            assertFalse(result.cleanupComplete)
+            assertTrue(result.failure is IllegalArgumentException)
+            assertSame(cleanup, checkNotNull(result.failure).suppressed.single())
+            assertEquals(1, target.closeCount.get())
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, attempts)
+            assertEquals(1, target.closeCount.get())
+        }
+    }
+
+    @Test
+    fun `failed proxy release blocks replacement and preserves the original device failure`() {
+        var releases = 0
+        val proxy = object : DesktopProxyEngine {
+            override val id = "singbox"
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 24002) {
+                if (++releases == 1) error("busy")
+            }
+        }
+        runtime(AutoCloseable { events += "runtime:close" }).use { runtime ->
+            val failed = runtime.connectWithOutcome(proxy, "{}", listOf("192.0.2.2"), false)
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            val failure = checkNotNull(failed.failure)
+            assertEquals("device rejected", failure.message)
+            assertEquals("busy", failure.suppressed.single().cause?.message)
+            assertFalse(failed.cleanupComplete)
+            assertNull(runtime.currentPolicySession)
+            assertFalse(runtime.markVerified())
+            assertTrue(events.none { it == "runtime:close" })
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, releases)
+            assertEquals(1, events.count { it == "runtime:close" })
+        }
+    }
+
+    @Test
+    fun `unexpected owner error during disconnect leaves a retryable sanitized failure`() {
+        var releases = 0
+        val failure = AssertionError("token=private-value")
+        val owner = AutoCloseable { if (++releases == 1) throw failure }
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events, owner) },
+        )
+        runtime.use {
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, runtime.start(false))
+            assertTrue(runtime.markVerified(checkNotNull(runtime.currentPolicySession)))
+            assertFalse(runtime.stopAndClose())
+            assertSame(failure, runtime.snapshot().diagnosticFailure)
+            assertFalse(runtime.snapshot().errorMessage.orEmpty().contains("private-value"))
+            assertFalse(runtime.snapshot().operationPending)
+            assertTrue(runtime.stopAndClose())
+            assertEquals(2, releases)
+            assertEquals(1, events.count { it == "target:masque" })
+        }
+    }
+}
