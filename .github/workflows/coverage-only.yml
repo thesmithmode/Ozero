@@ -441,9 +441,9 @@ jobs:
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      max-parallel: 7
+      max-parallel: 10
       matrix:
-        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
+        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, remaining-tests-4, remaining-tests-5, remaining-tests-6, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -534,7 +534,7 @@ jobs:
         run: python3 desktop/scripts/native/singbox/stage.py --target linux-x86_64
       - name: Run Linux Desktop and shared routing UI tests
         run: |
-          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace \
+          xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
             test :shared-routing-ui:jvmTest
       - name: Record coverage run and commit
         if: always()

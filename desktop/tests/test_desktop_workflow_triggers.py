@@ -488,7 +488,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
         self.assertIn("fail-fast: false", tests)
         for shard in ("desktop-app", "warp-profile-settings", "home-error-card", "singbox-profile-settings",
-                      "remaining-tests-1", "remaining-tests-2", "remaining-tests-3"):
+                      "remaining-tests-1", "remaining-tests-2", "remaining-tests-3",
+                      "remaining-tests-4", "remaining-tests-5", "remaining-tests-6"):
             self.assertIn(shard, tests)
         self.assertIn("--init-script', '../.github/scripts/windows-coverage.init.gradle", tests)
         self.assertIn("WINDOWS_SHARD: ${{ matrix.shard }}", tests)

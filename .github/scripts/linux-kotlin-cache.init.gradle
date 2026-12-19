@@ -1,0 +1,24 @@
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.api.tasks.testing.Test
+
+gradle.rootProject { root ->
+    root.allprojects { project ->
+        project.tasks.configureEach { task ->
+            def type = task.class
+            boolean kotlinCompile = false
+            while (type != null) {
+                if (type.name == 'org.jetbrains.kotlin.gradle.tasks.KotlinCompile') {
+                    kotlinCompile = true
+                    break
+                }
+                type = type.superclass
+            }
+            if (task instanceof Test) {
+                task.outputs.upToDateWhen { false }
+                task.outputs.doNotCacheIf('Require fresh test execution') { true }
+            } else if (!(task instanceof JavaCompile) && !kotlinCompile) {
+                task.outputs.doNotCacheIf('Cache only compilation') { true }
+            }
+        }
+    }
+}
