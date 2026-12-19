@@ -6,6 +6,8 @@ from pathlib import Path
 
 import yaml
 
+from scripts.coverage.android_shards import SHARDS, tasks
+
 
 WORKFLOW = Path(__file__).resolve().parents[2] / ".github" / "workflows" / "ci.yml"
 
@@ -22,7 +24,7 @@ class CoverageGateContractTest(unittest.TestCase):
         self.assertIn("!cancelled()", gate["if"])
         self.assertIn("outputs.run_ci == 'true'", gate["if"])
 
-        step = gate["steps"][-1]
+        step = gate["steps"][0]
         self.assertEqual("${{ toJSON(needs) }}", step["env"]["NEEDS"])
         results = {job: {"result": "success"} for job in expected}
 
@@ -53,17 +55,26 @@ class CoverageGateContractTest(unittest.TestCase):
 
     def test_android_coverage_keeps_checks_fresh_with_compilation_cache(self):
         workflow = yaml.safe_load(WORKFLOW.with_name("coverage-only.yml").read_text(encoding="utf-8"))
+        self.assertEqual(list(SHARDS), workflow["jobs"]["android"]["strategy"]["matrix"]["shard"])
         for job in ("android", "gfvpn"):
+            scope = " || matrix.shard != 'app'" if job == "android" else ""
             steps = workflow["jobs"][job]["steps"]
             setup = next(step for step in steps if "setup-gradle" in step.get("uses", ""))
             self.assertEqual(
-                "${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}",
+                "${{ github.event_name != 'push' || github.ref != 'refs/heads/PC'" + scope + " }}",
                 setup["with"]["cache-read-only"],
             )
             command = next(step["run"] for step in steps if "./gradlew" in step.get("run", ""))
             self.assertIn("--build-cache --init-script .github/scripts/android-coverage.init.gradle", command)
             self.assertNotIn("--no-build-cache", command)
-            self.assertIn(":jacocoTestCoverageVerification", command)
+            if job == "android":
+                self.assertIn('tasks=$(python3 -m scripts.coverage.android_shards "$ANDROID_SHARD")', command)
+                self.assertIn("android-coverage.init.gradle $tasks", command)
+                for shard, modules in SHARDS.items():
+                    for module in modules:
+                        self.assertIn(f":{module}:jacocoTestCoverageVerification", tasks(shard))
+            else:
+                self.assertIn(":engine-gfvpn:jacocoTestCoverageVerification", command)
 
 
 if __name__ == "__main__":

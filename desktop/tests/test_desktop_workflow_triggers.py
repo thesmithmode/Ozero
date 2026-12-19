@@ -408,6 +408,24 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn("needs: desktop-linux-helper-tests", linux_native)
         self.assertNotIn("needs: desktop-linux-helper-tests", windows_native)
 
+    def test_fptn_survives_overlapping_pc_pushes_and_retains_finished_dependencies(self):
+        path = ".github/workflows/desktop.yml"
+        top = (REPOSITORY_ROOT / path).read_text(encoding="utf-8").split("\non:", 1)[0]
+        self.assertIn("github.ref == 'refs/heads/PC' && github.run_id", top)
+        for platform in ("linux", "windows"):
+            block = job_block(path, f"native-{platform}-fptn")
+            self.assertIn(f"group: desktop-fptn-{platform}-", block)
+            self.assertIn("cancel-in-progress: false", block)
+            save = block.split("Save FPTN Conan dependency cache", 1)[1].split("uses:", 1)[0]
+            self.assertIn("!cancelled()", save)
+
+    def test_invalid_windows_runtime_cache_falls_back_to_rebuild(self):
+        for job in ("native-windows", "native-windows-fptn"):
+            block = job_block(".github/workflows/desktop.yml", job)
+            validation = block.split("id: native-cache-validation", 1)[1].split("      - name:", 1)[0]
+            self.assertIn("$valid = $LASTEXITCODE -eq 0", validation)
+            self.assertTrue(validation.strip().endswith("exit 0"))
+
     def test_fptn_conan_cache_is_separate_exact_and_trusted(self):
         for job, target in (("native-linux-fptn", "linux-x86_64"), ("native-windows-fptn", "windows-x86_64")):
             block = job_block(".github/workflows/desktop.yml", job)

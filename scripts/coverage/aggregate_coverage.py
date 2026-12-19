@@ -424,7 +424,10 @@ def class_roots(root: Path) -> list[Path]:
     )
     found: set[Path] = set()
     for pattern in patterns:
-        found.update(path for path in root.glob(pattern) if path.is_dir())
+        found.update(
+            path for path in root.glob(pattern)
+            if not path.relative_to(root).parts[0].startswith("coverage-android-") and path.is_dir()
+        )
     return sorted(found, key=lambda path: ("coverage-desktop" in path.parts, str(path)))
 
 

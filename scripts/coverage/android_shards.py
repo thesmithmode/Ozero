@@ -3,11 +3,6 @@ from pathlib import Path
 import shutil
 import sys
 
-if __package__:
-    from .aggregate_coverage import ANDROID_MODULES
-else:
-    from aggregate_coverage import ANDROID_MODULES
-
 SHARDS = {
     "app": ("app",),
     "modules-1": ("buildSrc", "common-vpn", "engine-warp", "engine-urnetwork", "engine-byedpi", "engine-fptn", "engine-opera"),
@@ -31,12 +26,14 @@ def assemble(root: Path, expected: tuple[str, str], missing: list[str]) -> None:
         source = root / f"coverage-android-{shard}"
         marker = source / "coverage-origin.txt"
         try:
-            origin = marker.read_text().strip().split()
+            origin = marker.read_bytes().strip()
         except OSError:
-            origin = []
-        if tuple(origin) != expected or not all(expected):
+            origin = b""
+        if origin != " ".join(expected).encode() or not all(expected):
             missing.append(f"Android {shard}: missing or mismatched run/SHA")
             continue
+        if shard == "app":
+            modules = (*modules, "engine-gfvpn")
         for module in modules:
             path = source / module
             if not path.is_dir():

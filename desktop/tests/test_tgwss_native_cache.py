@@ -16,8 +16,8 @@ RELAY = ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/vpn/windows/WindowsTele
 class TgwssNativeCacheTest(unittest.TestCase):
     def test_source_pin_and_key_cover_helper(self):
         digest = hashlib.sha256(SOURCE.read_bytes()).hexdigest()
-        self.assertIn(digest, RELAY.read_text())
-        keys = [line for line in WORKFLOW.read_text().splitlines()
+        self.assertIn(digest, RELAY.read_text(encoding="utf-8"))
+        keys = [line for line in WORKFLOW.read_text(encoding="utf-8").splitlines()
                 if 'key: ozero-native-' in line and 'matrix.component' in line]
         self.assertTrue(any("desktop/windows/tgwss-underlay/main_windows.go" in key for key in keys))
 
