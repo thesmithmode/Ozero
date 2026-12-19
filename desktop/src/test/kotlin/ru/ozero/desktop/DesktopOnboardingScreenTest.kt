@@ -8,6 +8,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -22,6 +23,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -162,6 +165,34 @@ class DesktopOnboardingScreenTest {
             "If you have an Ozero backup, choose the file to restore available settings.",
         ).assertIsDisplayed()
         onNodeWithText("Import settings").performScrollTo().performClick()
+        runOnIdle { assertEquals(1, imports) }
+    }
+
+    @ParameterizedTest(name = "{0} backup page")
+    @CsvSource(
+        "zh-CN, 从备份恢复, 导入设置",
+        "es, Restaurar desde una copia, Importar ajustes",
+        "ar, الاستعادة من نسخة احتياطية, استيراد الإعدادات",
+        "fr, Restaurer une sauvegarde, Importer les paramètres",
+        "hi, बैकअप से पुनर्स्थापित करें, सेटिंग्स आयात करें",
+        "pt, Restaurar de backup, Importar ajustes",
+        "de, Aus Sicherung wiederherstellen, Einstellungen importieren",
+        "ja, バックアップから復元, 設定をインポート",
+    )
+    fun `backup page follows the selected language`(tag: String, title: String, label: String) = runComposeUiTest {
+        val language = mutableStateOf("ru")
+        var imports = 0
+        setContent {
+            OzeroDesktopTheme(languageTag = language.value) {
+                DesktopOnboardingScreen(false, null, { imports++ }) { true }
+            }
+        }
+        repeat(2) { onNodeWithTag("onboarding_next").performClick() }
+        onNodeWithText("Загрузка из резервной копии").assertIsDisplayed()
+        runOnIdle { language.value = tag }
+        onNodeWithText(title).performScrollTo().assertIsDisplayed()
+        onNodeWithTag("onboarding_backup_description").assertTextContains("Ozero", substring = true)
+        onNodeWithText(label).performScrollTo().assertIsDisplayed().performClick()
         runOnIdle { assertEquals(1, imports) }
     }
 
