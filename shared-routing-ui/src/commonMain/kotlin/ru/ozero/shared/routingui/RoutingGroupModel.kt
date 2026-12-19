@@ -165,6 +165,10 @@ data class RoutingConfig(
     init {
         require(groups.size <= RoutingModelRules.MAX_GROUPS) { "Too many routing groups" }
         require(groups.map(RoutingGroup::id).distinct().size == groups.size) { "Routing group IDs must be unique" }
+        val remoteRuleSets = groups.flatMap { it.sources.remoteRuleSets }
+        require(remoteRuleSets.groupBy(RemoteRuleSet::id).values.all { definitions -> definitions.distinct().size == 1 }) {
+            "A remote rule-set identifier cannot refer to different definitions"
+        }
     }
 
     val enabledGroups: List<RoutingGroup> get() = groups.filter(RoutingGroup::enabled)
