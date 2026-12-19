@@ -143,6 +143,18 @@ class DesktopVpnApiTest {
     }
 
     @Test
+    fun `exit observers see a stopped proxy even before other callbacks run`() {
+        val exit = CompletableFuture<Int>()
+        val session = ProxyEngineSession("127.0.0.1", 1080, exit) {}
+        val observedAlive = session.onExit!!.thenApply { session.isAlive() }
+
+        exit.complete(0)
+
+        assertFalse(observedAlive.toCompletableFuture().join())
+        assertTrue(ProxyEngineSession("localhost", 1081) {}.isAlive())
+    }
+
+    @Test
     fun `proxy session validates host and port bounds`() {
         assertThrows(IllegalArgumentException::class.java) { ProxyEngineSession("", 1080) {} }
         assertThrows(IllegalArgumentException::class.java) { ProxyEngineSession("127.0.0.1", 0) {} }
