@@ -166,7 +166,7 @@ class DesktopWarpConnection internal constructor(
             receivedBytes = trafficSample?.receivedBytes,
             sentBytes = trafficSample?.sentBytes,
             diagnosticFailure = diagnosticFailure,
-            sessionPresent = session != null || routedSocksServer != null || activeEgressTarget != null,
+            sessionPresent = hasSessionResources(),
         )
     }
 
@@ -192,13 +192,15 @@ class DesktopWarpConnection internal constructor(
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
+    private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
+
+    private fun hasSessionResources(): Boolean = session != null || routedSocksServer != null || activeEgressTarget != null
+
     fun clearRecoverableFailure() = synchronized(lock) {
         if (closed ||
             operation != null ||
             state != State.FAILED ||
-            session != null ||
-            routedSocksServer != null ||
-            activeEgressTarget != null
+            hasSessionResources()
         ) {
             return@synchronized
         }
@@ -269,7 +271,7 @@ class DesktopWarpConnection internal constructor(
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             val cleanFailureCanRetry =
-                state == State.FAILED && session == null && routedSocksServer == null && activeEgressTarget == null
+                state == State.FAILED && !hasSessionResources()
             if (closed || operation != null || (state != State.STOPPED && !cleanFailureCanRetry) || session != null) {
                 return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
             }
@@ -302,8 +304,7 @@ class DesktopWarpConnection internal constructor(
                         startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
                     }
                     val cancelPublication = synchronized(lock) {
-                        val currentAttempt = generation == sessionGeneration &&
-                            operation == Operation.CONNECT &&
+                        val currentAttempt = ownsConnect(sessionGeneration) &&
                             !connectPublicationStarted
                         if (currentAttempt && !cancelConnectRequested) {
                             connectPublicationStarted = true
@@ -319,7 +320,7 @@ class DesktopWarpConnection internal constructor(
                             runCatching { resource.close() }.exceptionOrNull()
                         }
                         synchronized(lock) {
-                            if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                            if (ownsConnect(sessionGeneration)) {
                                 routedSocksAllowed = false
                                 peerHandshakeConfirmed = false
                                 activeEgressTarget = null
@@ -344,7 +345,7 @@ class DesktopWarpConnection internal constructor(
                         when (val outcome = startupOutcome) {
                             is StartupOutcome.Started -> {
                                 synchronized(lock) {
-                                    if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                                    if (ownsConnect(sessionGeneration)) {
                                         session = outcome.session
                                         routedSocksAllowed = outcome.routedSocksAllowed
                                         peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
@@ -385,7 +386,7 @@ class DesktopWarpConnection internal constructor(
                             }
                             is StartupOutcome.Failed -> {
                                 synchronized(lock) {
-                                    if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                                    if (ownsConnect(sessionGeneration)) {
                                         routedSocksAllowed = false
                                         peerHandshakeConfirmed = false
                                         activeEgressTarget = null
@@ -410,7 +411,7 @@ class DesktopWarpConnection internal constructor(
                     }
                 } catch (failure: Throwable) {
                     val uncommittedSession = synchronized(lock) {
-                        if (generation != sessionGeneration || operation != Operation.CONNECT) {
+                        if (!ownsConnect(sessionGeneration)) {
                             null
                         } else {
                             session.also { session = null }
@@ -418,7 +419,7 @@ class DesktopWarpConnection internal constructor(
                     }
                     val cleaned = uncommittedSession != null && runCatching { uncommittedSession.close() }.isSuccess
                     synchronized(lock) {
-                        if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                        if (ownsConnect(sessionGeneration)) {
                             diagnosticFailure = failure
                             routedSocksAllowed = false
                             peerHandshakeConfirmed = false
@@ -439,7 +440,7 @@ class DesktopWarpConnection internal constructor(
                     }
                 } finally {
                     synchronized(lock) {
-                        if (generation == sessionGeneration && operation == Operation.CONNECT) {
+                        if (ownsConnect(sessionGeneration)) {
                             operation = null
                             cancelConnectRequested = false
                             connectPublicationStarted = false
@@ -562,9 +563,7 @@ class DesktopWarpConnection internal constructor(
             closed = true
             if (operation == null &&
                 state == State.STOPPED &&
-                session == null &&
-                routedSocksServer == null &&
-                activeEgressTarget == null
+                !hasSessionResources()
             ) {
                 clearTrafficSample()
                 peerHandshakeConfirmed = false
