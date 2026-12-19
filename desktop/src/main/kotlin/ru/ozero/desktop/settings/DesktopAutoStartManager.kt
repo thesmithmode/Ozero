@@ -105,7 +105,9 @@ internal class DesktopAutoStartManager(
     private fun removeXdgDesktopEntry() {
         val target = xdgDesktopEntryPath()
         if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return
-        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !Files.readString(target).contains(MANAGED_MARKER)) {
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.readString(target).contains(MANAGED_MARKER)
+        ) {
             throw IOException("The XDG autostart entry for Ozero is not managed by this application.")
         }
         Files.delete(target)
