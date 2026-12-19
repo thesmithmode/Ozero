@@ -76,7 +76,7 @@ class TunnelStartupTest(unittest.TestCase):
                 helper.cleanup_warp_state(state)
                 self.assertFalse(state["dnsApplied"])
                 self.assertEqual(calls["revert_warp_dns"].call_args_list,
-                                 [mock.call("tun0")] if applied and present else [])
+                                 [mock.call("tun0", None)] if applied and present else [])
                 calls["remove_state"].assert_called_once_with(LEASE_ID)
 
 

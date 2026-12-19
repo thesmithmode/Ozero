@@ -26,7 +26,7 @@ class WarpRouteJournalTest(unittest.TestCase):
         def persist(current):
             events.append(("persist", list(current["applied"])))
 
-        def apply(operation, plan):
+        def apply(operation, plan, backend):
             events.append(("apply", operation))
 
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
@@ -78,7 +78,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, plan)
 
-        revert.assert_called_once_with("ozero123456789")
+        revert.assert_called_once_with("ozero123456789", None)
 
     def test_cleanup_replays_journaled_backend_then_removes_state(self):
         state = {
