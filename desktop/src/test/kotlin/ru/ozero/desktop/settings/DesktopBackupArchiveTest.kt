@@ -67,7 +67,6 @@ class DesktopBackupArchiveTest {
                 operaSelection = "RANDOM",
                 operaServerAddress = "vpn.example,198.51.100.8:443",
                 colorMode = DesktopColorMode.LIGHT,
-                appMode = DesktopAppMode.EXPERT,
             ),
             warpProfiles = listOf(warpSlot()),
             singboxProfileJson = selectedSubscriptionProfile.profileJson,
@@ -88,7 +87,7 @@ class DesktopBackupArchiveTest {
         val restored = DesktopBackupArchive.decrypt(archive, password)
 
         assertTrue(archive.isNotEmpty())
-        assertEquals(6, archive[4].toInt() and 0xff)
+        assertEquals(7, archive[4].toInt() and 0xff)
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(PRIVATE_KEY))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains(SINGBOX_UUID))
         assertFalse(archive.toString(Charsets.ISO_8859_1).contains("masque-secret-token"))
@@ -106,7 +105,6 @@ class DesktopBackupArchiveTest {
         assertEquals(data.preferences, restored.preferences)
         assertEquals(data.warpProfiles.single().id, restored.warpProfiles.single().id)
         assertEquals(data.warpProfiles.single().name, restored.warpProfiles.single().name)
-        assertEquals(data.preferences.appMode, restored.preferences.appMode)
         assertEquals(data.singboxProfileJson, restored.singboxProfileJson)
         assertEquals(data.masqueProfileJson, restored.masqueProfileJson)
         assertEquals(data.masqueTransport, restored.masqueTransport)
@@ -397,6 +395,19 @@ class DesktopBackupArchiveTest {
         assertTrue(restoredV3Fptn.subscriptionGroups.isEmpty())
         assertTrue(restoredV3MasterDns.subscriptionGroups.isEmpty())
         assertTrue(restoredV4.subscriptionGroups.isEmpty())
+    }
+
+    @Test
+    fun `legacy interface choices restore identical preferences`() {
+        val password = "correct horse battery staple".toCharArray()
+        for (mode in listOf("SIMPLE", "EXPERT")) {
+            val document = versionSixDocument().put("appMode", mode)
+            val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+            val expected = DesktopBackupArchive.decrypt(
+                legacyArchive(versionSixDocument().toString(), 6, password), password,
+            )
+            assertEquals(expected, restored)
+        }
     }
 
     @Test

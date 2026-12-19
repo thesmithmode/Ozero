@@ -390,7 +390,6 @@ internal val DesktopAppState.importDesktopBackup get() = {
                             byeDpiSettings = backup.byeDpiSettings
                             byeDpiSettingsError = null
                             userPreferences = preferences
-                            appMode = preferences.appMode
                             profile = restoredSingboxProfile
                             profileError = null
                             profileSaveError = null

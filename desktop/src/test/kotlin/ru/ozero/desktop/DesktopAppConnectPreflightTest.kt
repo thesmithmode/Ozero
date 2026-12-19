@@ -19,7 +19,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -78,7 +77,6 @@ class DesktopAppConnectPreflightTest {
         )
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 lastEngineId = "singbox",
                 manualEngineId = "SINGBOX",
                 selectedServerId = "sb-${profile.id}",

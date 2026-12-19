@@ -38,7 +38,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRegistrationTransport
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -112,7 +111,6 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
         session(ready = false, first = true) { fixture ->
             click(onNodeWithTag("onboarding_skip"))
             val store = DesktopPreferencesStore()
-            assertEquals(DesktopAppMode.SIMPLE, store.load().appMode)
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState { fixture.logStore.readRecent().any { "offline helper" in it } }
             settle()
@@ -141,15 +139,13 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         val leaseFailure = "Linux URnetwork requires the privileged TUN lease helper"
         session(ready, first = true) { fixture ->
-            repeat(4) {
+            repeat(3) {
                 awaitState { onAllNodes(hasTestTag("onboarding_next") and isEnabled()).fetchSemanticsNodes().size == 1 }
                 click(onNodeWithTag("onboarding_next"))
             }
             awaitState { onAllNodes(hasTestTag("onboarding_finish") and isEnabled()).fetchSemanticsNodes().size == 1 }
-            click(onNodeWithTag("onboarding_mode_expert"))
             click(onNodeWithTag("onboarding_finish"))
             val before = preferences.load()
-            assertEquals(DesktopAppMode.EXPERT, before.appMode)
             assertNull(before.manualEngineId)
             assertEquals(listOf("WARP", "URNETWORK"), before.engineAutoPriority.take(2))
             assertFalse(before.urNetworkTermsAccepted)

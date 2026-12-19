@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -49,7 +48,7 @@ class DesktopAppRoutingPolicySaveFailureTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `routing policy save failure is visible and a later successful edit clears it`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val policyFile = home.resolve("policy-store").resolve("routing-policy.json")
         val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
         val initialConfig = routingPolicyStore.loadConfig().copy(finalAction = RoutingGroupAction.Auto)

@@ -27,7 +27,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -58,7 +57,7 @@ class DesktopAppSubscriptionRefreshTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `failed auto refresh reports the failure and preserves cached profile`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val requests = AtomicInteger()
         val attempted = CountDownLatch(1)
         val server = localSubscriptionServer(503, requests, attempted)
@@ -102,7 +101,7 @@ class DesktopAppSubscriptionRefreshTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `disabled auto refresh keeps the cached profile without a request`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val requests = AtomicInteger()
         val unexpectedRequest = CountDownLatch(1)
         val server = localSubscriptionServer(503, requests, unexpectedRequest)
@@ -143,7 +142,7 @@ class DesktopAppSubscriptionRefreshTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `manual refresh remains available with auto update disabled and retains cached profile`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val requests = AtomicInteger()
         val attempted = CountDownLatch(1)
         val server = localSubscriptionServer(503, requests, attempted)

@@ -221,7 +221,6 @@ internal object DesktopBackupArchive {
             .put("hosts", JSONArray(DesktopByeDpiSettings.validateHosts(data.byeDpiSettings.hosts)))
         return JSONObject()
             .put("version", FORMAT_VERSION)
-            .put("appMode", preferences.appMode.name)
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
@@ -253,13 +252,13 @@ internal object DesktopBackupArchive {
             PREVIOUS_FORMAT_VERSION -> ROOT_FIELDS
             SUBSCRIPTION_FORMAT_VERSION -> SUBSCRIPTION_ROOT_FIELDS
             BYEDPI_FORMAT_VERSION -> BYEDPI_ROOT_FIELDS
+            FORMAT_VERSION -> BYEDPI_ROOT_FIELDS - "appMode"
             else -> emptySet()
         }
         if (rootFields != expectedRootFields ||
             version != archiveVersion ||
             root.opt("version") !is Number ||
-            root.opt("appMode") !is String ||
-            root.optString("appMode") !in APP_MODES
+            (version < FORMAT_VERSION && (root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES))
         ) {
             throw IOException("Backup data format is not supported")
         }
@@ -327,7 +326,6 @@ internal object DesktopBackupArchive {
                 } else {
                     DesktopColorMode.DARK
                 },
-                appMode = DesktopAppMode.valueOf(root.getString("appMode")),
             )
         } catch (_: IllegalArgumentException) {
             throw IOException("Backup preferences are invalid")
@@ -662,7 +660,7 @@ internal object DesktopBackupArchive {
     private const val PREVIOUS_FORMAT_VERSION = 4
     private const val SUBSCRIPTION_FORMAT_VERSION = 5
     private const val BYEDPI_FORMAT_VERSION = 6
-    private const val FORMAT_VERSION = BYEDPI_FORMAT_VERSION
+    private const val FORMAT_VERSION = 7
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -670,6 +668,7 @@ internal object DesktopBackupArchive {
             EXTENDED_FORMAT_VERSION,
             PREVIOUS_FORMAT_VERSION,
             SUBSCRIPTION_FORMAT_VERSION,
+            BYEDPI_FORMAT_VERSION,
             FORMAT_VERSION,
         )
     private const val SALT_BYTES = 16
