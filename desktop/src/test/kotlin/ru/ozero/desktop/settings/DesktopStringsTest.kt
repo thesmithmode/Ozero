@@ -47,6 +47,8 @@ class DesktopStringsTest {
 
     @Test
     fun `stored preference and system locale resolve like Android LocaleApplier`() {
+        assertEquals("ru", DesktopStrings.resolveTag(null, Locale.ROOT))
+        assertEquals("ru", DesktopStrings.resolveTag("und", Locale.US))
         assertEquals("en", DesktopStrings.resolveTag(null, Locale.US))
         assertEquals("en", DesktopStrings.resolveTag("", Locale.forLanguageTag("en-GB")))
         assertEquals("ru", DesktopStrings.resolveTag(null, Locale.forLanguageTag("ru-RU")))

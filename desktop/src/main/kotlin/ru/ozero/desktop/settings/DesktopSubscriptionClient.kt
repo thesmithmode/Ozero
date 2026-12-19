@@ -75,7 +75,7 @@ class DesktopSubscriptionClient(
             val message = if (errorCode == ERROR_NO_PROFILES) {
                 "Subscription response could not be read."
             } else {
-                messageFor(failure)
+                messageFor(errorCode)
             }
             throw DesktopSubscriptionRefreshException(errorCode, message, failure)
         }
@@ -186,7 +186,9 @@ class DesktopSubscriptionClient(
     }
 
     private fun classify(error: Throwable): String {
-        val causes = generateSequence(error) { it.cause }.toList()
+        val causes = java.util.Collections.newSetFromMap(java.util.IdentityHashMap<Throwable, Boolean>())
+        var current: Throwable? = error
+        while (current != null && causes.add(current)) current = current.cause
         return when {
             causes.any { it is javax.net.ssl.SSLException } -> ERROR_TLS_CERTIFICATE
             causes.any { it is SocketTimeoutException } -> ERROR_TIMEOUT
@@ -196,7 +198,7 @@ class DesktopSubscriptionClient(
         }
     }
 
-    private fun messageFor(error: Throwable): String = when (classify(error)) {
+    private fun messageFor(errorCode: String): String = when (errorCode) {
         ERROR_TLS_CERTIFICATE -> "Subscription certificate validation failed. Verify the source before retrying."
         ERROR_TIMEOUT -> "Subscription refresh timed out."
         ERROR_DNS -> "Subscription host could not be resolved."
