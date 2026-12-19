@@ -268,30 +268,6 @@ class DesktopRoutingPolicyStore(
         }
     }
 
-    private fun posixView(path: Path): PosixFileAttributeView =
-        Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-            ?: throw IOException("Filesystem does not support private routing policy permissions")
-
-    private fun setOwnerOnlyAcl(path: Path) {
-        val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
-            ?: throw IOException("Filesystem does not support private routing policy ACLs")
-        val owner = try {
-            Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)
-        } catch (failure: IOException) {
-            throw IOException("Routing policy owner could not be verified", failure)
-        }
-        val ownerEntry = AclEntry.newBuilder()
-            .setType(AclEntryType.ALLOW)
-            .setPrincipal(owner)
-            .setPermissions(EnumSet.allOf(AclEntryPermission::class.java))
-            .build()
-        try {
-            view.setAcl(listOf(ownerEntry))
-        } catch (failure: IOException) {
-            throw IOException("Routing policy owner-only permissions could not be set", failure)
-        }
-    }
-
     private fun supportsPosixPermissions(): Boolean =
         "posix" in policyFile.fileSystem.supportedFileAttributeViews()
 
@@ -317,5 +293,29 @@ class DesktopRoutingPolicyStore(
             defaultAction = DesktopRoutingAction.ENGINE,
             rules = emptyList(),
         )
+    }
+}
+
+private fun posixView(path: Path): PosixFileAttributeView =
+    Files.getFileAttributeView(path, PosixFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        ?: throw IOException("Filesystem does not support private routing policy permissions")
+
+private fun setOwnerOnlyAcl(path: Path) {
+    val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        ?: throw IOException("Filesystem does not support private routing policy ACLs")
+    val owner = try {
+        Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)
+    } catch (failure: IOException) {
+        throw IOException("Routing policy owner could not be verified", failure)
+    }
+    val ownerEntry = AclEntry.newBuilder()
+        .setType(AclEntryType.ALLOW)
+        .setPrincipal(owner)
+        .setPermissions(EnumSet.allOf(AclEntryPermission::class.java))
+        .build()
+    try {
+        view.setAcl(listOf(ownerEntry))
+    } catch (failure: IOException) {
+        throw IOException("Routing policy owner-only permissions could not be set", failure)
     }
 }
