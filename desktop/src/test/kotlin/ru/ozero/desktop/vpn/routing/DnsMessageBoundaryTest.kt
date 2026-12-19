@@ -67,6 +67,10 @@ class DnsMessageBoundaryTest {
                 this[7] = 1
             },
             "mismatched question name" to validResponse.copyOf().apply { this[13] = 'x'.code.toByte() },
+            "single label containing a literal dot" to validResponse.copyOf().apply {
+                this[DNS_HEADER_SIZE] = HOSTNAME.length.toByte()
+                this[DNS_HEADER_SIZE + 1 + HOSTNAME.indexOf('.')] = '.'.code.toByte()
+            },
             "truncated question label" to validResponse.copyOf().apply { this[12] = 63 },
             "unsupported question label type" to validResponse.copyOf().apply { this[12] = 0x40 },
             "question pointer loop" to validResponse.copyOf().apply {
@@ -107,6 +111,17 @@ class DnsMessageBoundaryTest {
         assertThrows(IllegalArgumentException::class.java, {
             DnsMessage.addresses(validResponse, HOSTNAME, A_TYPE, TRANSACTION_ID + 1)
         }, "expected transaction ID must match the response")
+    }
+
+    @Test
+    fun `IPv4 mapped AAAA records cannot contribute IPv4 bypass addresses`() {
+        val query = DnsMessage.query(HOSTNAME, AAAA_TYPE, TRANSACTION_ID)
+        val mapped = ByteArray(10) + byteArrayOf(-1, -1, 192.toByte(), 0, 2, 7)
+        val packet = response(query, AAAA_TYPE, mapped)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            DnsMessage.addresses(packet, HOSTNAME, AAAA_TYPE, TRANSACTION_ID)
+        }
     }
 
     @Test
