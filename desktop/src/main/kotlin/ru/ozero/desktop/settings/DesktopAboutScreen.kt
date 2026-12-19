@@ -36,8 +36,7 @@ import ru.ozero.desktop.OzeroDesktopPalette
 @Composable
 internal fun DesktopAboutScreen(
     modifier: Modifier = Modifier,
-    canOpenLinks: Boolean = Desktop.isDesktopSupported() &&
-        runCatching { Desktop.getDesktop().isSupported(Desktop.Action.BROWSE) }.getOrDefault(false),
+    canOpenLinks: Boolean = desktopCanBrowse(),
     openLink: (URI) -> Unit = { Desktop.getDesktop().browse(it) },
     appVersionName: String = desktopAppVersionName(),
 ) {
@@ -72,33 +71,17 @@ internal fun DesktopAboutScreen(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        Button(
-            onClick = {
-                runCatching {
-                    openLink(URI(PROJECT_URL))
-                }
-            },
-            enabled = canOpenLinks,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = linkButtonColors,
-            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
-        ) {
-            Text("Открыть страницу проекта")
-        }
-        Button(
-            onClick = {
-                runCatching {
-                    openLink(URI(RELEASES_URL))
-                }
-            },
-            enabled = canOpenLinks,
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = linkButtonColors,
-            border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
-        ) {
-            Text("Версии и обновления")
+        for ((label, url) in PROJECT_LINKS) {
+            Button(
+                onClick = { runCatching { openLink(url) } },
+                enabled = canOpenLinks,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(20.dp),
+                colors = linkButtonColors,
+                border = if (canOpenLinks) null else BorderStroke(1.dp, buttonColors.disabledBorderColor),
+            ) {
+                Text(label)
+            }
         }
         Text(
             text = "Новые версии нужно проверять и устанавливать вручную. " +
@@ -163,3 +146,12 @@ private object DesktopAboutBuildInfo
 private const val PROJECT_URL = "https://github.com/thesmithmode/Ozero"
 private const val RELEASES_URL = "https://github.com/thesmithmode/Ozero/releases"
 private const val TELEGRAM_URL = "https://t.me/vpn_ozero"
+
+private val PROJECT_LINKS = listOf(
+    "Открыть страницу проекта" to URI(PROJECT_URL),
+    "Версии и обновления" to URI(RELEASES_URL),
+)
+
+internal fun desktopCanBrowse(): Boolean = runCatching {
+    Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)
+}.getOrDefault(false)
