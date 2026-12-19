@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -39,7 +38,7 @@ class DesktopOnboardingScreenTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(width.value, 640.dp)) {
-                    DesktopOnboardingScreen(DesktopAppMode.SIMPLE, false, null, {}) { true }
+                    DesktopOnboardingScreen(false, null, {}) { true }
                 }
             }
         }
@@ -80,7 +79,7 @@ class DesktopOnboardingScreenTest {
     fun `interrupted restore resumes setup until the user finishes`() {
         val paths = DesktopPaths("Linux", home, emptyMap())
         val store = DesktopPreferencesStore(paths.preferences())
-        val restored = DesktopUserPreferences(ipv6Enabled = true, appMode = DesktopAppMode.EXPERT)
+        val restored = DesktopUserPreferences(ipv6Enabled = true)
         store.save(restored, onboardingPending = true)
         assertTrue(shouldShowDesktopOnboarding(paths) { false })
         assertEquals(restored, store.load())
@@ -89,7 +88,7 @@ class DesktopOnboardingScreenTest {
     }
 
     @Test
-    fun `expert selection persists and setup does not repeat on restart`() = runComposeUiTest {
+    fun `finishing setup persists preferences and does not repeat on restart`() = runComposeUiTest {
         val paths = DesktopPaths("Linux", home, emptyMap())
         val store = DesktopPreferencesStore(paths.preferences())
         val busy = mutableStateOf(false)
@@ -97,12 +96,11 @@ class DesktopOnboardingScreenTest {
             OzeroDesktopTheme {
                 Box(Modifier.size(340.dp, 520.dp)) {
                     DesktopOnboardingScreen(
-                        initialMode = DesktopAppMode.SIMPLE,
                         importBusy = busy.value,
                         importMessage = null,
                         onImport = { busy.value = true },
                         onComplete = {
-                            store.save(DesktopUserPreferences(appMode = it))
+                            store.save(DesktopUserPreferences())
                             true
                         },
                     )
@@ -118,35 +116,31 @@ class DesktopOnboardingScreenTest {
         onNodeWithTag("onboarding_next").performClick()
         onNodeWithText("Запрос необходимых разрешений").assertIsDisplayed()
         onNodeWithText(DESKTOP_ONBOARDING_PERMISSIONS_BODY).assertIsDisplayed()
-        onNodeWithTag("onboarding_next").performClick()
-        onNodeWithText("Выберите режим").assertIsDisplayed()
-        onNodeWithText("Автоматический выбор маршрутов").assertIsDisplayed()
-        onNodeWithTag("onboarding_mode_simple").assertIsSelected()
-        onNodeWithTag("onboarding_mode_expert").performScrollTo().performClick()
-        onNodeWithTag("onboarding_mode_expert").assertIsSelected()
+        onNodeWithTag("onboarding_mode_simple").assertDoesNotExist()
+        onNodeWithTag("onboarding_mode_expert").assertDoesNotExist()
         assertTrue(shouldShowDesktopOnboarding(paths) { false })
         onNodeWithTag("onboarding_finish").performClick()
         runOnIdle {
-            assertEquals(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT), store.load())
+            assertEquals(DesktopUserPreferences(), store.load())
             assertFalse(shouldShowDesktopOnboarding(paths) { false })
         }
     }
 
     @Test
-    fun `skip keeps the current mode and a failed save can be retried`() = runComposeUiTest {
-        val calls = mutableListOf<DesktopAppMode>()
+    fun `skip can be retried after a failed save`() = runComposeUiTest {
+        var calls = 0
         setContent {
             OzeroDesktopTheme {
-                DesktopOnboardingScreen(DesktopAppMode.SIMPLE, false, null, {}) {
-                    calls.add(it)
-                    calls.size > 1
+                DesktopOnboardingScreen(false, null, {}) {
+                    calls++
+                    calls > 1
                 }
             }
         }
         onNodeWithTag("onboarding_skip").performClick()
-        onNodeWithText("Не удалось сохранить режим", substring = true).assertIsDisplayed()
+        onNodeWithText("Не удалось сохранить настройки", substring = true).assertIsDisplayed()
         onNodeWithTag("onboarding_skip").performClick()
-        runOnIdle { assertEquals(listOf(DesktopAppMode.SIMPLE, DesktopAppMode.SIMPLE), calls) }
+        runOnIdle { assertEquals(2, calls) }
     }
 
     @Test
@@ -157,7 +151,6 @@ class DesktopOnboardingScreenTest {
             // System language resolution is covered by DesktopStringsTest; here "system" renders Russian.
             OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(tag.value ?: "ru")) {
                 DesktopOnboardingScreen(
-                    initialMode = DesktopAppMode.SIMPLE,
                     importBusy = false,
                     importMessage = null,
                     onImport = {},
