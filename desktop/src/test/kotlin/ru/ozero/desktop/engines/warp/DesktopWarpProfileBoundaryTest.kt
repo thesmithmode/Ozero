@@ -4,8 +4,35 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class DesktopWarpProfileBoundaryTest {
+    @Test
+    fun `platform detection recognizes x64 aliases and handles a missing system name`() {
+        val originalName = System.getProperty("os.name")
+        val originalArchitecture = System.getProperty("os.arch")
+        try {
+            System.setProperty("os.arch", "X64")
+            System.clearProperty("os.name")
+            assertEquals(DesktopWarpPlatform.UNSUPPORTED, DesktopWarpSupport.currentPlatform())
+            System.setProperty("os.name", "windows 11")
+            assertEquals(DesktopWarpPlatform.WINDOWS_X64, DesktopWarpSupport.currentPlatform())
+            System.setProperty("os.arch", "AMD64")
+            System.setProperty("os.name", "LINUX")
+            val support = DesktopWarpSupport.current()
+            assertEquals(DesktopWarpPlatform.LINUX_X64, support.platform)
+            assertTrue(support.canImportProfiles)
+            assertEquals(support.missingRequirements.isEmpty(), support.canConnect)
+            assertEquals(support.missingRequirements.joinToString("; "), support.connectionUnavailableReason)
+            assertTrue(support.missingRequirements.all { it.isNotBlank() })
+        } finally {
+            originalName?.let { System.setProperty("os.name", it) } ?: System.clearProperty("os.name")
+            originalArchitecture?.let { System.setProperty("os.arch", it) } ?: System.clearProperty("os.arch")
+        }
+    }
+
     @Test
     fun `Linux DNS runtime accepts either resolved or nftables backend`() {
         assertTrue(DesktopWarpSupport.hasDnsBackend(resolvedExecutable = true, nftablesExecutable = false))
@@ -80,6 +107,9 @@ class DesktopWarpProfileBoundaryTest {
         )
         val importOnly = ready.copy(state = DesktopWarpRuntimeState.PROFILE_IMPORT_ONLY)
 
+        val checking = ready.copy(state = DesktopWarpRuntimeState.CHECKING)
+        assertFalse(checking.runtimeAvailable)
+        assertFalse(checking.canConnect)
         assertTrue(ready.canImportProfiles)
         assertTrue(ready.runtimeAvailable)
         assertTrue(ready.canConnect)

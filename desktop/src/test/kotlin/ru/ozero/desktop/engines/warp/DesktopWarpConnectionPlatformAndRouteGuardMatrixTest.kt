@@ -1,6 +1,10 @@
 package ru.ozero.desktop.engines.warp
 
+import java.io.IOException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -9,7 +13,12 @@ import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
+import ru.ozero.desktop.vpn.linux.LinuxHelperDependency
 
+@ResourceLock(Resources.SYSTEM_PROPERTIES)
 class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
     @Test
     fun `unsupported host reports a safe startup failure without platform runtime access`() {
@@ -146,6 +155,151 @@ class DesktopWarpConnectionPlatformAndRouteGuardMatrixTest {
             restoreProperty("os.name", originalOsName)
         }
         assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `nested helper failures expose actionable text without leaking diagnostics`() {
+        val failures = listOf(
+            LinuxHelperBrokerException("private detail", missingDependency = LinuxHelperDependency.NETWORK_MANAGER) to
+                "network-manager",
+            LinuxHelperBrokerException("private detail", errorCode = "ROUTING_POLICY_UNVERIFIED") to
+                "раннее правило маршрутизации",
+            IOException("An earlier routing policy rule can bypass the Ozero tunnel: private detail") to
+                "другого VPN",
+        )
+        for ((failure, hint) in failures) {
+            val cause = IOException().apply { initCause(failure) }
+            DesktopWarpConnection(
+                startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Failed(cause) },
+            ).use { connection ->
+                val result = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete, result)
+                val snapshot = connection.snapshot()
+                assertEquals(cause, snapshot.diagnosticFailure)
+                val message = checkNotNull(snapshot.errorMessage)
+                assertTrue(hint in message)
+                assertFalse("private detail" in message)
+            }
+        }
+    }
+
+    @Test
+    fun `cyclic causes without a platform name fall back to the supported platform guidance`() {
+        val cause = IOException()
+        cause.initCause(IOException("private detail", cause))
+        val original = System.clearProperty("os.name")
+        try {
+            DesktopWarpConnection(
+                startupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Failed(cause) },
+            ).use { connection ->
+                val result = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete, result)
+                val message = connection.snapshot().errorMessage
+                assertEquals("WARP доступен только на Linux x64 и Windows x64.", message)
+            }
+        } finally {
+            restoreProperty("os.name", original)
+        }
+    }
+
+    @Test
+    fun `disconnect while egress cleanup is blocked cannot double close or reset the lease`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val closes = AtomicInteger()
+        val lease = AutoCloseable {
+            closes.incrementAndGet()
+            entered.countDown()
+            check(release.await(10, TimeUnit.SECONDS))
+        }
+        DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(lease, interfaceName = "ozeroWarp1")
+            },
+        ).use { connection ->
+            connection.disconnect()
+            connection.closeEgressSession()
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            val attempt = connection.connectEgressOnly(profile(), "Local").get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
+            connection.disconnect()
+            try {
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                val stopping = connection.observedState.value
+                assertEquals(DesktopWarpConnection.State.STOPPING, stopping.snapshot.state)
+                assertTrue(stopping.snapshot.sessionPresent)
+                connection.clearRecoverableFailure()
+                connection.disconnect()
+                assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
+                assertEquals(stopping, connection.observedState.value)
+            } finally {
+                release.countDown()
+            }
+            assertTrue(connection.stopAndClose())
+            connection.disconnect()
+            assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().sessionPresent)
+            assertEquals(1, closes.get())
+        }
+    }
+
+    @Test
+    fun `runtime exit revokes the active relay and keeps session ownership until cleanup`() {
+        val exit = CompletableFuture<Int>()
+        val original = System.setProperty("os.name", "Linux")
+        val session = RecordingSession()
+        try {
+            DesktopWarpConnection(
+                startupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(session, onExit = exit, routedSocksAllowed = true)
+                },
+            ).use { connection ->
+                val attempt = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
+                val config = JSONObject(connection.createTelegramWssEngineConfig("{}"))
+                assertTrue(config.getInt("warpSocksPort") in 1..65_535)
+                val field = DesktopWarpConnection::class.java.getDeclaredField("routedSocksServer")
+                field.isAccessible = true
+                val server = field.get(connection) as WarpRoutedSocksServer
+                assertFalse(server.isClosed())
+                exit.complete(1)
+                assertTrue(server.isClosed())
+                assertEquals(DesktopWarpConnection.State.FAILED, connection.snapshot().state)
+                assertTrue(connection.snapshot().sessionPresent)
+                assertThrows(IllegalStateException::class.java) { connection.createTelegramWssEngineConfig("{}") }
+            }
+        } finally {
+            restoreProperty("os.name", original)
+        }
+        assertEquals(1, session.closeCalls)
+    }
+
+    @Test
+    fun `pending cleanup keeps platform guidance and does not expose the startup failure`() {
+        val original = System.getProperty("os.name")
+        val architecture = System.setProperty("os.arch", "amd64")
+        try {
+            for ((name, hint) in listOf("Windows 11" to "сетевые правила Windows", "Unknown" to "очистку WARP")) {
+                System.setProperty("os.name", name)
+                val session = RecordingSession()
+                DesktopWarpConnection(
+                    startupOutcomeProvider = { _, _ ->
+                        DesktopWarpConnection.StartupOutcome.Failed(IOException("private detail"), session)
+                    },
+                ).use { connection ->
+                    val result = connection.connect(profile(), "Local").get(5, TimeUnit.SECONDS)
+                    assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, result)
+                    val message = checkNotNull(connection.snapshot().errorMessage)
+                    assertTrue(hint in message)
+                    assertFalse("private detail" in message)
+                    assertTrue(connection.snapshot().sessionPresent)
+                }
+                assertEquals(1, session.closeCalls)
+            }
+        } finally {
+            restoreProperty("os.name", original)
+            restoreProperty("os.arch", architecture)
+        }
     }
 
     private fun profile(): DesktopWarpProfile = when (

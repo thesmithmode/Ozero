@@ -16,6 +16,8 @@ class WarpRoutedSocksControlRequestMatrixTest {
         )
         val endpoint = server.start()
         val cases = listOf(
+            RequestCase("wrong request version", byteArrayOf(4), null),
+            RequestCase("absolute domain", domainRequest("relay.example."), 8),
             RequestCase("unsupported command", byteArrayOf(5, 2, 0, 1, 127, 0, 0, 1, 0, 80), 7),
             RequestCase("unsupported address type", byteArrayOf(5, 1, 0, 9), 8),
             RequestCase("empty domain", byteArrayOf(5, 1, 0, 3, 0), 8),
