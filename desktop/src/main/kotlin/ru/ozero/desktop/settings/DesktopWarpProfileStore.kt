@@ -8,14 +8,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 
 internal class DesktopWarpProfileStore(
@@ -106,9 +103,9 @@ internal class DesktopWarpProfileStore(
 
         synchronized(FILE_LOCK) {
             Files.createDirectories(directory)
-            setPrivateDirectoryPermissions(directory)
+            DesktopPrivateFiles.restrictDirectory(directory)
             validateRegularFile()
-            val temporary = createPrivateTempFile()
+            val temporary = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
             try {
                 FileChannel.open(temporary, StandardOpenOption.WRITE).use { channel ->
                     val buffer = ByteBuffer.wrap(bytes)
@@ -125,7 +122,7 @@ internal class DesktopWarpProfileStore(
                 } catch (unsupported: AtomicMoveNotSupportedException) {
                     throw IOException("Filesystem does not support atomic WARP profile replacement", unsupported)
                 }
-                setPrivateFilePermissions(profileFile)
+                DesktopPrivateFiles.restrictFile(profileFile)
             } finally {
                 Files.deleteIfExists(temporary)
             }
@@ -139,28 +136,6 @@ internal class DesktopWarpProfileStore(
             throw IOException("Desktop WARP profile path is not a regular file")
         }
     }
-
-    private fun createPrivateTempFile(): Path = if (supportsPosixPermissions()) {
-        Files.createTempFile(
-            directory,
-            TEMP_FILE_PREFIX,
-            TEMP_FILE_SUFFIX,
-            PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
-        )
-    } else {
-        Files.createTempFile(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
-    }
-
-    private fun setPrivateFilePermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
-    }
-
-    private fun supportsPosixPermissions(): Boolean =
-        FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
 
     private fun isUuid(value: String): Boolean = runCatching {
         UUID.fromString(value).toString() == value
@@ -179,11 +154,5 @@ internal class DesktopWarpProfileStore(
         private val FILE_LOCK = Any()
         private val ROOT_FIELDS = setOf("version", "profiles")
         private val PROFILE_FIELDS = setOf("id", "name", "config")
-        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        private val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
     }
 }

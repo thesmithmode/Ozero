@@ -2,14 +2,11 @@ package ru.ozero.desktop.settings
 
 import org.json.JSONException
 import java.io.IOException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
 import java.net.URI
 import java.time.Clock
@@ -34,12 +31,12 @@ class DesktopLogStore(
 
         synchronized(FILE_LOCK) {
             Files.createDirectories(directory)
-            setPrivateDirectoryPermissions(directory)
+            DesktopPrivateFiles.restrictDirectory(directory)
             validateRegularFile(logFile)
             validateRegularFile(backupFile)
             rotateIfNeeded(line.size.toLong())
-            if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) createPrivateLogFile()
-            setPrivateFilePermissions(logFile)
+            if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) DesktopPrivateFiles.create(logFile)
+            DesktopPrivateFiles.restrictFile(logFile)
             Files.newOutputStream(
                 logFile,
                 StandardOpenOption.WRITE,
@@ -110,7 +107,7 @@ class DesktopLogStore(
         if (!Files.exists(logFile, LinkOption.NOFOLLOW_LINKS)) return
         val currentSize = Files.size(logFile)
         if (currentSize + incomingBytes <= MAX_FILE_SIZE_BYTES) return
-        setPrivateFilePermissions(logFile)
+        DesktopPrivateFiles.restrictFile(logFile)
         Files.deleteIfExists(backupFile)
         if (currentSize == 0L) {
             Files.deleteIfExists(logFile)
@@ -124,22 +121,6 @@ class DesktopLogStore(
             !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
         ) {
             throw IOException("Desktop log path is not a regular file")
-        }
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
-    }
-
-    private fun setPrivateFilePermissions(path: Path) {
-        if (supportsPosixPermissions()) Files.setPosixFilePermissions(path, FILE_PERMISSIONS)
-    }
-
-    private fun createPrivateLogFile() {
-        if (supportsPosixPermissions()) {
-            Files.createFile(logFile, PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS))
-        } else {
-            Files.createFile(logFile)
         }
     }
 
@@ -182,12 +163,6 @@ class DesktopLogStore(
                 "(\\bat )([A-Za-z_$][A-Za-z0-9_$]*(?:\\.[A-Za-z_$][A-Za-z0-9_$]*)*)" +
                     "\\.([^()]+)(\\()",
             )
-        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        private val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
 
         internal fun sanitizeForDisplay(value: String): String {
             val safe = value
@@ -242,8 +217,5 @@ class DesktopLogStore(
             val scheme = parsed.scheme?.lowercase() ?: "url"
             return "$scheme ${stableIdentifier("srv", host)}"
         }
-
-        private fun supportsPosixPermissions(): Boolean =
-            FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
     }
 }

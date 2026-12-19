@@ -6,14 +6,11 @@ import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
 import java.nio.file.AtomicMoveNotSupportedException
-import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import java.nio.file.attribute.PosixFilePermission
-import java.nio.file.attribute.PosixFilePermissions
 import java.util.Properties
 import java.util.prefs.Preferences
 import org.json.JSONObject
@@ -273,7 +270,7 @@ class DesktopPreferencesStore(
 
     internal fun save(preferences: DesktopUserPreferences, onboardingPending: Boolean) {
         Files.createDirectories(directory)
-        setPrivateDirectoryPermissions(directory)
+        DesktopPrivateFiles.restrictDirectory(directory)
 
         val properties = Properties().apply {
             preferences.languageTag?.let { setProperty(KEY_LANGUAGE_TAG, it) }
@@ -308,7 +305,7 @@ class DesktopPreferencesStore(
             throw IOException("Desktop preferences file exceeds the size limit")
         }
 
-        val temporaryFile = createPrivateTempFile(directory)
+        val temporaryFile = DesktopPrivateFiles.temporary(directory, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
         try {
             FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(contents)
@@ -365,7 +362,7 @@ class DesktopPreferencesStore(
 
         val parent = destination.parent ?: throw IOException("Backup file must have a parent directory")
         Files.createDirectories(parent)
-        val temporaryFile = createPrivateTempFile(parent)
+        val temporaryFile = DesktopPrivateFiles.temporary(parent, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
         try {
             FileChannel.open(temporaryFile, StandardOpenOption.WRITE).use { channel ->
                 val buffer = ByteBuffer.wrap(contents)
@@ -501,26 +498,6 @@ class DesktopPreferencesStore(
         return preferences
     }
 
-    private fun createPrivateTempFile(parent: Path): Path {
-        return if (supportsPosixPermissions()) {
-            Files.createTempFile(
-                parent,
-                TEMP_FILE_PREFIX,
-                TEMP_FILE_SUFFIX,
-                PosixFilePermissions.asFileAttribute(FILE_PERMISSIONS),
-            )
-        } else {
-            // On Windows, files inherit the user's profile ACL; POSIX modes are unavailable.
-            Files.createTempFile(parent, TEMP_FILE_PREFIX, TEMP_FILE_SUFFIX)
-        }
-    }
-
-    private fun setPrivateDirectoryPermissions(path: Path) {
-        if (supportsPosixPermissions()) {
-            Files.setPosixFilePermissions(path, DIRECTORY_PERMISSIONS)
-        }
-    }
-
     companion object {
         internal fun hasLegacyAppMode(): Boolean =
             Preferences.userRoot().node(LEGACY_PREFERENCES_NODE).get(LEGACY_APP_MODE_KEY, null) != null
@@ -557,15 +534,5 @@ class DesktopPreferencesStore(
         private const val MAX_FILE_SIZE_BYTES = 16 * 1024L
         private const val TEMP_FILE_PREFIX = ".ozero-preferences-"
         private const val TEMP_FILE_SUFFIX = ".tmp"
-
-        private val FILE_PERMISSIONS = setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-        private val DIRECTORY_PERMISSIONS = setOf(
-            PosixFilePermission.OWNER_READ,
-            PosixFilePermission.OWNER_WRITE,
-            PosixFilePermission.OWNER_EXECUTE,
-        )
-
-        private fun supportsPosixPermissions(): Boolean =
-            FileSystems.getDefault().supportedFileAttributeViews().contains("posix")
     }
 }
