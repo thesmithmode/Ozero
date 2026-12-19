@@ -23,6 +23,8 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 
 internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
+    protected open val capabilities = ByeDpiDesktopCapabilities(false, false, false, "Offline ByeDPI")
+
     private val state = lazy {
         val policy = DesktopRoutingPolicyStore()
         DesktopAppState(
@@ -38,7 +40,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             DesktopLogStore(),
             DesktopAppNavigationState(),
             initialOnboarding = true,
-            byeDpiCapabilities = ByeDpiDesktopCapabilities(false, false, false, "Offline ByeDPI"),
+            byeDpiCapabilities = capabilities,
         ).apply {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)

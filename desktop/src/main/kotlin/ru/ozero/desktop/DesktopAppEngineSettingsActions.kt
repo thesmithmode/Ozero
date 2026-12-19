@@ -26,7 +26,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
 internal val DesktopAppState.importFptnToken: () -> Unit get() = {
-    val file = chooseFptnTokenFile()
+    val file = ui.chooseFptnTokenFile()
     if (file != null) {
         try {
             require(file.length() <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
