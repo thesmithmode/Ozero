@@ -16,6 +16,7 @@ internal object BoundedProcessOutput {
         startProcess: () -> Process,
         timeoutMillis: Long,
         maximumOutputBytes: Int,
+        nanoTime: () -> Long = System::nanoTime,
     ): String {
         require(timeoutMillis > 0) { "Process timeout must be positive" }
         require(maximumOutputBytes >= 0) { "Maximum process output must not be negative" }
@@ -42,7 +43,7 @@ internal object BoundedProcessOutput {
         try {
             if (!process.waitFor(timeoutMillis, TimeUnit.MILLISECONDS)) {
                 val failure = IOException("Windows system command timed out.")
-                if (!terminate(process)) {
+                if (!terminate(process, nanoTime)) {
                     failure.addSuppressed(
                         IOException("Timed-out Windows command is still running."),
                     )
@@ -56,7 +57,7 @@ internal object BoundedProcessOutput {
                     "Windows system command output did not close after process exit.",
                     failure,
                 )
-                if (!terminate(process)) {
+                if (!terminate(process, nanoTime)) {
                     outputFailure.addSuppressed(IOException("Windows system command could not be terminated."))
                 }
                 throw outputFailure
@@ -67,7 +68,7 @@ internal object BoundedProcessOutput {
             if (exitCode != 0) throw IOException("A Windows system command failed with exit code $exitCode.")
             return String(captured.toByteArray(), StandardCharsets.UTF_8)
         } catch (interrupted: InterruptedException) {
-            if (!terminate(process)) {
+            if (!terminate(process, nanoTime)) {
                 interrupted.addSuppressed(
                     IOException("Interrupted Windows command is still running."),
                 )
@@ -75,7 +76,7 @@ internal object BoundedProcessOutput {
             Thread.currentThread().interrupt()
             throw IOException("Interrupted while waiting for a Windows system command.", interrupted)
         } finally {
-            if (process.isAlive) terminate(process)
+            if (process.isAlive) terminate(process, nanoTime)
             reader.shutdownNow()
             try {
                 reader.awaitTermination(OUTPUT_DRAIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
@@ -85,14 +86,14 @@ internal object BoundedProcessOutput {
         }
     }
 
-    private fun terminate(process: Process): Boolean {
+    private fun terminate(process: Process, nanoTime: () -> Long): Boolean {
         var interrupted = Thread.interrupted()
         runCatching { process.toHandle().descendants().forEach { it.destroyForcibly() } }
         runCatching { process.destroyForcibly() }
-        val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(OUTPUT_DRAIN_TIMEOUT_MILLIS)
+        val deadline = nanoTime() + TimeUnit.MILLISECONDS.toNanos(OUTPUT_DRAIN_TIMEOUT_MILLIS)
         try {
             while (process.isAlive) {
-                val remaining = deadline - System.nanoTime()
+                val remaining = deadline - nanoTime()
                 if (remaining <= 0) break
                 try {
                     process.waitFor(remaining, TimeUnit.NANOSECONDS)

@@ -64,9 +64,40 @@ class WindowsPowerShellProcessTest {
         assertFalse(process.isAlive)
     }
 
+    @Test
+    fun `command exiting during output cancellation needs no forced termination`() {
+        val process = FakeProcess(retriesBeforeExit = 0)
+        val failure = assertThrows(RouteConfigurationException::class.java) {
+            WindowsPowerShellProcess.awaitCompletion(process, 1, TimeUnit.MILLISECONDS) {
+                assertTrue(process.waitFor(1, TimeUnit.MILLISECONDS))
+            }
+        }
+        assertEquals("Windows route command timed out", failure.message)
+        assertEquals(0, process.forcefulShutdowns)
+    }
+
+    @Test
+    fun `failed forced stop still confirms exit and preserves only an actual interruption`() {
+        for (error in listOf(InterruptedException(), IllegalStateException())) {
+            val process = FakeProcess(retriesBeforeExit = 2, destroyError = error)
+            try {
+                val failure = assertThrows(RouteConfigurationException::class.java) {
+                    WindowsPowerShellProcess.awaitCompletion(process, 1, TimeUnit.MILLISECONDS) {}
+                }
+                assertEquals("Windows route command timed out", failure.message)
+                assertEquals(2, process.forcefulShutdowns)
+                assertFalse(process.isAlive)
+                assertEquals(error is InterruptedException, Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
     private class FakeProcess(
         private val retriesBeforeExit: Int,
         private val interruptFirstWait: Boolean = false,
+        private val destroyError: Exception? = null,
     ) : Process() {
         private var alive = true
         private var firstWait = true
@@ -83,6 +114,7 @@ class WindowsPowerShellProcessTest {
         override fun isAlive(): Boolean = alive
         override fun destroyForcibly(): Process {
             forcefulShutdowns++
+            if (forcefulShutdowns == 1 && destroyError != null) throw destroyError
             return this
         }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {

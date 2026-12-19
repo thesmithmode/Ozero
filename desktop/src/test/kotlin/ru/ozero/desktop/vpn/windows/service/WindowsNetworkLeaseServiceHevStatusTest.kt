@@ -65,11 +65,40 @@ class WindowsNetworkLeaseServiceHevStatusTest {
         assertEquals(listOf("process-close", "routes-close", "journal-clear"), events.takeLast(3))
     }
 
+    @Test
+    fun `nested HEV startup is rejected and exit remains observable without a diagnostic journal`() {
+        val events = mutableListOf<String>()
+        val request = startRequest()
+        lateinit var service: WindowsNetworkLeaseService
+        val journal = object : WindowsNetworkLeaseJournal {
+            override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                events += "pending"
+                assertThrows(IllegalStateException::class.java) { service.startHev(caller, startRequest()) }
+            }
+            override fun markActive(leaseId: UUID) {
+                events += "active"
+            }
+            override fun clear(leaseId: UUID) {
+                assertEquals(request.leaseId, leaseId)
+                events += "clear"
+            }
+        }
+        service = service(events, 71, { "exit" }, journalOverride = journal)
+        service.startHev(caller, request)
+        assertEquals(71, service.hevExitCode(caller, request.leaseId))
+        service.stopForServiceShutdown()
+        assertEquals(
+            listOf("pending", "process-start", "routes-active", "active", "process-close", "routes-close", "clear"),
+            events,
+        )
+    }
+
     private fun service(
         events: MutableList<String>,
         exitCode: Int?,
         diagnostic: () -> String,
         failureRecorder: (String, Throwable) -> Unit = { _, _ -> },
+        journalOverride: WindowsNetworkLeaseJournal? = null,
     ) = WindowsNetworkLeaseService(
         configurator = object : RouteConfigurator {
             override fun activate(plan: RoutePlan): AutoCloseable {
@@ -77,7 +106,7 @@ class WindowsNetworkLeaseServiceHevStatusTest {
                 return AutoCloseable { events += "routes-close" }
             }
         },
-        journal = object : WindowsNetworkLeaseJournal, WindowsFailureJournal {
+        journal = journalOverride ?: object : WindowsNetworkLeaseJournal, WindowsFailureJournal {
             override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
                 events += "journal-pending"
             }

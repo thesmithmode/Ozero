@@ -224,29 +224,30 @@ class WintunAdapterLease private constructor(
     }
 }
 
-private class WintunAdapterMutex private constructor(
-    private val kernel32: NativeLibrary,
+internal class WintunAdapterMutex private constructor(
+    private val kernel32: WindowsLibraryCalls,
     private val handle: Pointer,
 ) : AutoCloseable {
     override fun close() {
-        runCatching { kernel32.getFunction("ReleaseMutex", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
-        runCatching { kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle)) }
+        runCatching { kernel32.int("ReleaseMutex", handle) }
+        runCatching { kernel32.int("CloseHandle", handle) }
     }
 
     companion object {
-        fun acquire(): WintunAdapterMutex {
-            val kernel32 = WindowsSystemLibraries.kernel32
-            val create = kernel32.getFunction("CreateMutexW", Function.ALT_CONVENTION)
-            val wait = kernel32.getFunction("WaitForSingleObject", Function.ALT_CONVENTION)
-            val handle =
-                create.invokePointer(arrayOf(Pointer.NULL, 0, WString("Local\\Ozero.PolicyTun.Singbox.v1")))
-                    ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
-            when (wait.invokeInt(arrayOf(handle, 0))) {
-                WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
-                else -> {
-                    kernel32.getFunction("CloseHandle", Function.ALT_CONVENTION).invokeInt(arrayOf(handle))
-                    throw IllegalStateException("Another Ozero policy TUN session owns the Wintun adapter.")
+        fun acquire(
+            kernel32: WindowsLibraryCalls = JnaWindowsLibrary(WindowsSystemLibraries.kernel32),
+        ): WintunAdapterMutex {
+            val name = WString("Local\\Ozero.PolicyTun.Singbox.v1")
+            val handle = kernel32.pointer("CreateMutexW", Pointer.NULL, 0, name)
+                ?: throw IllegalStateException("Could not create the Ozero policy TUN ownership mutex.")
+            try {
+                when (kernel32.int("WaitForSingleObject", handle, 0)) {
+                    WAIT_OBJECT_0, WAIT_ABANDONED -> return WintunAdapterMutex(kernel32, handle)
+                    else -> throw IllegalStateException("Another Ozero policy TUN session owns the Wintun adapter.")
                 }
+            } catch (failure: Throwable) {
+                runCatching { kernel32.int("CloseHandle", handle) }.onFailure(failure::addSuppressed)
+                throw failure
             }
         }
 

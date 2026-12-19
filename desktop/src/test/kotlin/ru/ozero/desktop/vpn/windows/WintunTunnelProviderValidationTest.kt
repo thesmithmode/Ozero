@@ -8,6 +8,17 @@ import ru.ozero.desktop.vpn.core.TunnelOptions
 
 class WintunTunnelProviderValidationTest {
     @Test
+    fun `native name validation runs before loading either default or configured tunnel`() {
+        val invalid = TunnelOptions(name = "ozero" + "x".repeat(124))
+        val configured = invalid.copy(dnsServers = listOf("192.0.2.1"))
+        for ((options, configurator) in listOf(invalid to null, configured to NoOpConfigurator)) {
+            val provider = WintunTunnelProvider(Path.of("missing-wintun.dll"), configurator)
+            val failure = assertThrows(IllegalArgumentException::class.java) { provider.open(options) }
+            assertEquals("Adapter name must contain 1 to 128 non-NUL characters", failure.message)
+        }
+    }
+
+    @Test
     fun `nondefault network settings require an injected configurator before device loading`() {
         val options = listOf(
             TunnelOptions(mtu = 1420),

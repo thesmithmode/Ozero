@@ -6,12 +6,44 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class BoundedProcessOutputTest {
+    @Test
+    fun `bounded termination reports an unconfirmed exit and retries cleanup before returning`() {
+        for (interrupt in listOf(false, true)) {
+            var attempts = 0
+            var now = 0L
+            val process = object : CompletedProcess(byteArrayOf(), exitCode = 1) {
+                override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                    check(attempts == 0)
+                    if (interrupt) throw InterruptedException()
+                    return false
+                }
+                override fun destroyForcibly(): Process = apply { attempts++ }
+                override fun isAlive() = attempts < 2
+            }
+            try {
+                val failure = assertThrows(IOException::class.java) {
+                    BoundedProcessOutput.run({ process }, 100, 1) {
+                        now.also { now += TimeUnit.SECONDS.toNanos(3) }
+                    }
+                }
+                val cause = if (interrupt) requireNotNull(failure.cause) else failure
+                val prefix = if (interrupt) "Interrupted" else "Timed-out"
+                assertEquals("$prefix Windows command is still running.", cause.suppressed.single().message)
+                assertEquals(2, attempts)
+                assertEquals(interrupt, Thread.currentThread().isInterrupted)
+            } finally {
+                Thread.interrupted()
+            }
+        }
+    }
+
     @Test
     fun `captured output is bounded while the full stream is drained`() {
         val process = CompletedProcess("0123456789".toByteArray(), exitCode = 0)

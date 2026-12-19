@@ -206,6 +206,7 @@ class DesktopRoutingProxyTargetTest {
         val hosts = listOf(
             "", " ", " a.example", "a.example ", "a b.example", "a\u0000b.example",
             "a".repeat(254), "a.localhost", "bad_host.example", "a..example",
+            "bücher.".repeat(20) + "example", "edge.example。", "gateway.local",
             "127。0。0。1", "169。254。1。2", "0.1.2.3", "224.0.0.1", "255.255.255.255",
             "::", "ff02::1", "fe80::2", "fe80::2%1", "2001:db8:::2",
         )
