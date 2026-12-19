@@ -40,30 +40,42 @@ internal data class DesktopRoutingGroupDraft(
         val trimmedName = name.trim()
         if (trimmedName.isEmpty()) throw RoutingDraftFailure("Введите название группы.")
         val action = when (actionKind) {
-            RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(engineId ?: throw RoutingDraftFailure("Выберите движок."))
+            RoutingGroupActionKind.ENGINE -> RoutingGroupAction.engine(
+                engineId ?: throw RoutingDraftFailure("Выберите движок."),
+            )
             RoutingGroupActionKind.AUTO -> RoutingGroupAction.Auto
             RoutingGroupActionKind.DIRECT -> RoutingGroupAction.Direct
             RoutingGroupActionKind.BLOCK -> RoutingGroupAction.Block
         }
         val portLines = RoutingGroupOps.lines(ports)
         val singlePorts = portLines.filter { ':' !in it }.map { line ->
-            line.toIntOrNull()?.takeIf { it in 1..65535 } ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
+            line.toIntOrNull()?.takeIf { it in 1..65535 }
+                ?: throw RoutingDraftFailure("Проверьте порт. Допустимы значения от 1 до 65535.")
         }
         val sources = original.sources.copy(
             ruleSets =
             original.sources.ruleSets.filter { it in ruleSets } +
                 (ruleSets - original.sources.ruleSets.toSet()).sorted(),
             domains = canonical(domains, "домен", DesktopRoutingConfigJson::canonicalDomain),
-            domainSuffixes = canonical(domainSuffixes, "суффикс домена", DesktopRoutingConfigJson::canonicalDomain),
+            domainSuffixes = canonical(
+                domainSuffixes,
+                "суффикс домена",
+                DesktopRoutingConfigJson::canonicalDomain,
+            ),
             domainKeywords = RoutingGroupOps.lines(domainKeywords).distinct(),
             domainRegexes = RoutingGroupOps.lines(domainRegexes).distinct(),
-            ipCidrs = canonical(ipCidrs, "IP-адрес или подсеть", DesktopRoutingConfigJson::canonicalCidr),
+            ipCidrs = canonical(
+                ipCidrs,
+                "IP-адрес или подсеть",
+                DesktopRoutingConfigJson::canonicalCidr,
+            ),
             ports = singlePorts.distinct(),
             portRanges = portLines.filter { ':' in it }.distinct(),
             processNames = RoutingGroupOps.lines(processNames).distinct(),
             processPaths = RoutingGroupOps.lines(processPaths).distinct(),
             userIds = RoutingGroupOps.lines(userIds).map { line ->
-                line.toIntOrNull()?.takeIf { it >= 0 } ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
+                line.toIntOrNull()?.takeIf { it >= 0 }
+                    ?: throw RoutingDraftFailure("Проверьте UID пользователя.")
             }.distinct(),
         )
         val group = RoutingGroup(
