@@ -15,9 +15,14 @@ import io.mockk.mockkConstructor
 import io.mockk.slot
 import io.mockk.verify
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
+import ru.ozero.enginescore.PersistentLogger
+import ru.ozero.enginescore.PersistentLoggers
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginesingbox.ISingboxEngineProcess
@@ -29,7 +34,10 @@ import ru.ozero.singboxfmt.KryoSerializer
 import ru.ozero.singboxfmt.VLESSBean
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.entity.ProxyProfile
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.intrinsics.suspendCoroutineUninterceptedOrReturn
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertFailsWith
 import kotlin.test.assertTrue
 
@@ -70,20 +78,38 @@ class SingboxProbeBinderTest {
         }
     }
 
+    private val runtimeProbe by lazy {
+        service.javaClass.getDeclaredField("profileProbe").apply { isAccessible = true }
+            .get(service) as SingboxProfileProbe
+    }
+    private val settings = SingboxProfileProbeSettings(3_000, listOf("1.1.1.1"), ipv6Enabled = true)
+
+    private fun candidate(id: Int) = VLESSBean().apply {
+        uuid = "12345678-1234-1234-1234-123456789abc"
+        serverAddress = "192.0.2.$id"
+        serverPort = 443
+        type = "tcp"
+    }
+
+    private suspend fun batch(
+        targets: List<SingboxProfileProbeTarget>,
+        timeoutMs: Int = settings.timeoutMs,
+        started: (Long) -> Unit = {},
+        completed: suspend (Long, SingboxProbeOutcome) -> Unit = { _, _ -> },
+    ) = (runtimeProbe as SingboxBatchProfileProbe).probeBatch(
+        targets,
+        settings.copy(timeoutMs = timeoutMs),
+        started,
+        completed,
+    )
+
     private fun probe(count: Int = 1) = runBlocking {
         val profiles = (1..count).map { id ->
             ProxyProfile(
                 id = id.toLong(),
                 groupId = 1L,
                 name = "probe-$id",
-                beanBlob = KryoSerializer.serialize(
-                    VLESSBean().apply {
-                        uuid = "12345678-1234-1234-1234-123456789abc"
-                        serverAddress = "192.0.2.$id"
-                        serverPort = 443
-                        type = "tcp"
-                    },
-                ),
+                beanBlob = KryoSerializer.serialize(candidate(id)),
                 protocolType = SingboxEngine.PROTOCOL_VLESS,
             )
         }
@@ -108,6 +134,219 @@ class SingboxProbeBinderTest {
             verify(exactly = 1) { process.stopAndWait(owner.captured, 3_000L) }
         } else {
             verify(exactly = 0) { process.stopAndWait(any(), any()) }
+        }
+    }
+
+    @Test
+    fun terminalCallbacksBeforeConnectionReleaseBindingWithoutWaitingForTimeout() {
+        val logger = mockk<PersistentLogger>(relaxUnitFun = true)
+        val previous = PersistentLoggers.instance
+        PersistentLoggers.instance = logger
+        try {
+            val callbacks = listOf<(ServiceConnection) -> Unit>(
+                { it.onNullBinding(component) },
+                { it.onBindingDied(component) },
+                { it.onServiceDisconnected(component) },
+            )
+            for (callback in callbacks) {
+                every { context.bindService(any(), capture(connection), flags) } answers {
+                    callback(connection.captured)
+                    true
+                }
+                probe()
+                verify(exactly = 1) { context.unbindService(connection.captured) }
+            }
+            assertEquals(List(callbacks.size) { 1L }, completed)
+            assertEquals(
+                List(callbacks.size) { SingboxProbeService.LATENCY_FAILED to SingboxProbeService.PROBE_ERROR_FAILED },
+                results.toList(),
+            )
+            verify(exactly = 0) { logger.warn(any(), match { it.contains("bind_timeout") }, null) }
+            verify(exactly = 0) { process.startProxyModeIfIdle(any(), any(), any()) }
+        } finally {
+            PersistentLoggers.instance = previous
+        }
+    }
+
+    @Test
+    fun acceptedBindWithoutAnyCallbackTimesOutAndReleasesTheConnection() {
+        every { context.bindService(any(), capture(connection), flags) } returns true
+        probe()
+        assertFailure(SingboxProbeService.PROBE_ERROR_FAILED)
+        verify(exactly = 1) { context.unbindService(connection.captured) }
+        verify(exactly = 0) { binder.linkToDeath(any(), any()) }
+    }
+
+    @Test
+    fun deathDuringFailedStartPreventsBatchSplittingAndRetry() {
+        every { process.startProxyModeIfIdle(any(), any(), any()) } answers {
+            recipient.captured.binderDied()
+            throw IllegalStateException("disconnected")
+        }
+        probe(count = 2)
+        assertEquals(listOf(1L, 2L), completed)
+        assertEquals(
+            List(2) { SingboxProbeService.LATENCY_FAILED to SingboxProbeService.PROBE_ERROR_PROCESS_DIED },
+            results.toList(),
+        )
+        assertCleanup(false)
+    }
+
+    @Test
+    fun cancellationDuringStartReleasesBindingWithoutStoppingUnownedRuntime() {
+        every { process.startProxyModeIfIdle(any(), any(), any()) } throws CancellationException("cancel start")
+        assertFailsWith<CancellationException> { probe() }
+        assertFailure(SingboxProbeService.PROBE_ERROR_CANCELLED)
+        assertCleanup(false)
+    }
+
+    @Test
+    fun deathDuringReadinessWinsOverPositiveRuntimeReply() {
+        every { process.runtimeRunning() } answers {
+            recipient.captured.binderDied()
+            true
+        }
+        probe()
+        assertFailure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED)
+        assertEquals(listOf(false), testing)
+        assertCleanup(true)
+    }
+
+    @Test
+    fun routedCertificateFailureBeforeDeadlineRetainsTlsCategory() {
+        every { process.runtimeRunning() } returns true
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                RoutedProbeResult.Failure(RoutedProbeResult.Reason.TLS_CERTIFICATE)
+            probe()
+        }
+        assertFailure(SingboxProbeService.PROBE_ERROR_TLS)
+        assertCleanup(true)
+    }
+
+    @Test
+    fun emptyBatchAndUnsupportedTransportDoNotAcquireRuntime() = runBlocking {
+        assertTrue(batch(emptyList()).isEmpty())
+        val unsupported = candidate(1).apply { type = "kcp" }
+        assertEquals(SingboxProbeService.LATENCY_FAILED, runtimeProbe.probeLatencyMs(unsupported, settings))
+        verify(exactly = 0) { context.bindService(any(), any(), any<Int>()) }
+    }
+
+    @Test
+    fun singleProfileDistinguishesBusyRuntimeFromFailedLatency() = runBlocking {
+        every { process.startProxyModeIfIdle(any(), any(), any()) } returns false
+        assertEquals(LATENCY_SKIPPED_ACTIVE_RUNTIME, runtimeProbe.probeLatencyMs(candidate(1), settings))
+        assertCleanup(false)
+    }
+
+    @Test
+    fun singleProfileReturnsMeasuredLatencyAndStopsItsRuntime() {
+        every { process.runtimeRunning() } returns true
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } returns
+                RoutedProbeResult.Success(37)
+            val latency = runBlocking { runtimeProbe.probeLatencyMs(candidate(1), settings) }
+            assertEquals(37, latency)
+        }
+        assertCleanup(true)
+    }
+
+    @Test
+    fun oversizedConfigurationIsIsolatedBeforeBindingForItsHealthyNeighbour() = runBlocking {
+        val oversized = candidate(1).apply {
+            type = "ws"
+            path = "/" + "x".repeat(256 * 1024)
+        }
+        every { process.startProxyModeIfIdle(any(), any(), any()) } returns false
+
+        val results = batch(
+            listOf(SingboxProfileProbeTarget(1, oversized), SingboxProfileProbeTarget(2, candidate(2))),
+        )
+
+        assertEquals(SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_CONFIG_TOO_LARGE), results[1L])
+        assertEquals(SingboxProbeOutcome.SkippedActiveRuntime, results[2L])
+        verify(exactly = 1) { context.bindService(any(), any(), flags) }
+        assertCleanup(false)
+    }
+
+    @Test
+    fun expiredTargetIsCompletedWithoutOpeningARoute() {
+        every { process.runtimeRunning() } returns true
+        val target = SingboxProfileProbeTarget(5L, candidate(5))
+        val expected = SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_TIMEOUT)
+        val callbacks = mutableMapOf<Long, SingboxProbeOutcome>()
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            val outcomes = runBlocking {
+                batch(listOf(target), timeoutMs = 0, completed = { id, outcome -> callbacks[id] = outcome })
+            }
+            assertEquals(mapOf(5L to expected), outcomes)
+            assertEquals(outcomes, callbacks)
+            verify(exactly = 0) { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) }
+        }
+        assertCleanup(true)
+    }
+
+    @Test
+    fun routeFailureAfterDeadlineIsReportedAsTimeout() {
+        every { process.runtimeRunning() } returns true
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            every { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) } answers {
+                TimeUnit.NANOSECONDS.sleep(secondArg<Long>() - System.nanoTime())
+                RoutedProbeResult.Failure(RoutedProbeResult.Reason.CONNECT)
+            }
+            val outcomes = runBlocking {
+                batch(listOf(SingboxProfileProbeTarget(8L, candidate(8))), timeoutMs = 200)
+            }
+            assertEquals(SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_TIMEOUT), outcomes[8L])
+        }
+        assertCleanup(true)
+    }
+
+    @Test
+    fun processDeathAtTargetStartCompletesRowWithoutAttemptingHttp() {
+        every { process.runtimeRunning() } returns true
+        val target = SingboxProfileProbeTarget(7L, candidate(7))
+        val callbacks = mutableMapOf<Long, SingboxProbeOutcome>()
+        mockkConstructor(SingboxHttp204RoutedProbe::class) {
+            val outcomes = runBlocking {
+                batch(
+                    listOf(target),
+                    started = { recipient.captured.binderDied() },
+                    completed = { id, outcome -> callbacks[id] = outcome },
+                )
+            }
+            assertEquals(SingboxProbeOutcome.Failure(SingboxProbeService.PROBE_ERROR_PROCESS_DIED), callbacks[7L])
+            assertEquals(callbacks, outcomes)
+            verify(exactly = 0) { anyConstructed<SingboxHttp204RoutedProbe>().probeUntil(any(), any(), any()) }
+        }
+        assertCleanup(true)
+    }
+
+    @Test
+    fun deathWakesReadinessWaitAndRejectsFutureChecksOnTheSameBinding() = runTest {
+        val methods = runtimeProbe.javaClass.declaredMethods
+        val bind = methods.single { it.name == "bindProcess" }.apply { isAccessible = true }
+        val binding = checkNotNull(bind.invoke(runtimeProbe))
+        val wait = methods.single { it.name == "waitWhileProcessAlive" }.apply { isAccessible = true }
+        suspend fun aliveAfter(delayMs: Long): Boolean = suspendCoroutineUninterceptedOrReturn { continuation ->
+            wait.invoke(runtimeProbe, binding, delayMs, continuation)
+        }
+        try {
+            assertTrue(aliveAfter(0L))
+            val ready = methods.single { it.name == "isProbeRuntimeReady" }.apply { isAccessible = true }
+            val readiness = async(start = CoroutineStart.UNDISPATCHED) {
+                suspendCoroutineUninterceptedOrReturn<Boolean> { continuation ->
+                    ready.invoke(runtimeProbe, binding, continuation)
+                }
+            }
+            assertFalse(readiness.isCompleted)
+            recipient.captured.binderDied()
+            assertFalse(readiness.await())
+            assertFalse(aliveAfter(0L))
+            verify(exactly = 0) { process.runtimeRunning() }
+        } finally {
+            binder.unlinkToDeath(recipient.captured, 0)
+            context.unbindService(connection.captured)
         }
     }
 

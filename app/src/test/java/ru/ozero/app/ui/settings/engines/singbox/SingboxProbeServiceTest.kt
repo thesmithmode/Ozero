@@ -9,6 +9,7 @@ import androidx.datastore.preferences.core.mutablePreferencesOf
 import androidx.datastore.preferences.core.stringSetPreferencesKey
 import io.mockk.every
 import io.mockk.mockk
+import io.mockk.verify
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
@@ -19,6 +20,7 @@ import kotlinx.coroutines.test.runTest
 import org.junit.jupiter.api.Test
 import ru.ozero.enginesingbox.RoutedProbeResult
 import ru.ozero.enginesingbox.SingboxEngine
+import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.VpnSocketProtector
 import ru.ozero.enginescore.VpnSocketProtectorHolder
@@ -120,6 +122,37 @@ class SingboxProbeServiceTest {
         } finally {
             VpnSocketProtectorHolder.unbind(rejecting)
         }
+    }
+
+    @Test
+    fun `a rejected socket does not suppress later protection attempts and every descriptor is closed`() {
+        val attempts = mutableListOf<Int>()
+        val vpn = VpnSocketProtector { fd ->
+            attempts += fd
+            fd == 13
+        }
+        val protector = ProfileProbeProtector()
+        val sockets = (11..13).map(::protectorSocket)
+        VpnSocketProtectorHolder.bind(vpn)
+        try {
+            assertEquals(listOf(false, false, true), sockets.map { protector.protect(it) })
+            assertEquals(listOf(11, 12, 13), attempts)
+            sockets.forEach { socket -> verify(exactly = 1) { socket.close() } }
+        } finally {
+            VpnSocketProtectorHolder.unbind(vpn)
+        }
+    }
+
+    @Test
+    fun `empty DNS preference falls back to default resolvers without overwriting preferences`() = runTest {
+        val prefs = MutableStateFlow<Preferences>(mutablePreferencesOf(dnsServersKey to emptySet()))
+        val probe = SettingsRecordingProfileProbe()
+        val service = SingboxProbeService(FakeProxyProfileDao(), flowDataStore(prefs), probe)
+
+        service.probeAndAutoSelect(listOf(makeProfile(58L, "dns.example", 443)), updateManualSelection = false)
+
+        assertEquals(EngineConfig.Singbox.DEFAULT_DNS_SERVERS, probe.settings.single().dnsServers)
+        assertEquals(emptySet(), prefs.value[dnsServersKey])
     }
 
     private fun protectorSocket(fd: Int): ParcelFileDescriptor {

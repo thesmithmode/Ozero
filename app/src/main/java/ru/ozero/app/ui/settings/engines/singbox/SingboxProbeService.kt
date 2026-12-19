@@ -784,14 +784,20 @@ private class SingboxServiceProfileProbe(
                 latch.countDown()
             }
 
+            override fun onNullBinding(name: ComponentName) {
+                latch.countDown()
+            }
+
             override fun onServiceDisconnected(name: ComponentName) {
                 process = null
                 markProcessDied("onServiceDisconnected")
+                latch.countDown()
             }
 
             override fun onBindingDied(name: ComponentName?) {
                 process = null
                 markProcessDied("onBindingDied")
+                latch.countDown()
             }
         }
         val component = ComponentName(context, "ru.ozero.singboxprocess.SingboxProbeEngineService")
