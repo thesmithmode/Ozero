@@ -1117,7 +1117,7 @@ Link 7 (vpn0)
         removed = []
         saved_state = []
 
-        def add_operation(operation, _plan):
+        def add_operation(operation, _plan, _backend=None):
             attempted.append(operation)
             if operation["kind"] == "tunnel_rule":
                 raise helper.HelperError("simulated tunnel rule setup failure")
@@ -1169,11 +1169,11 @@ Link 7 (vpn0)
             if not saved_state:
                 saved_state.append(state)
 
-        def add_operation(operation, _plan):
+        def add_operation(operation, _plan, _backend=None):
             if operation["kind"] == "tunnel_rule":
                 raise helper.HelperError("simulated tunnel rule setup failure")
 
-        def failed_cleanup(operation, _plan):
+        def failed_cleanup(operation, _plan, _backend=None):
             cleanup_calls.append(operation)
             raise helper.HelperError("simulated route rollback failure")
 
