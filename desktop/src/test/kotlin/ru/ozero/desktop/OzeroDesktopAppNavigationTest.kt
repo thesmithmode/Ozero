@@ -157,7 +157,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
-                // Auto-mode row is shown only in expert mode, as on Android.
                 clickDock("Настройки")
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
