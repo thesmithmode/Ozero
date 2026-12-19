@@ -142,54 +142,11 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                 }
             }
             DesktopEngineOption.BYEDPI.name -> {
-                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                    val selected = profile
-                    if (!shouldUseByeDpiSingboxChain(selected != null, userPreferences.desktopProxyChainEnabled)) {
-                        startStandaloneByeDpi(
-                            capabilities = byeDpiCapabilities,
-                            settings = byeDpiSettings,
-                            bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                            connectRuntime = { id, config, bypassLan, ipv6Enabled ->
-                                byeDpiRuntime.connect(id, config, bypassLan, ipv6Enabled)
-                            },
-                            startupCleanupComplete = { byeDpiRuntime.startupCleanupComplete },
-                            failure = { byeDpiRuntime.failure },
-                            ipv6Enabled = userPreferences.ipv6Enabled,
-                        )
-                    } else {
-                        val chainProfile = checkNotNull(selected)
-                        runCatching { byeDpiSettings.runtimeConfig() }.fold(
-                            onSuccess = { byeDpiConfig ->
-                                runCatching {
-                                    configuredProxyTargetFactories(
-                                        requiredPolicyEngineIds("byedpi-singbox"),
-                                        setOf("byedpi-singbox"),
-                                        userPreferences.ipv6Enabled,
-                                    )
-                                }.fold(
-                                    onSuccess = { additionalTargets ->
-                                        startByeDpiSingboxChainWithOutcome(
-                                            chainProfile,
-                                            policyRuntime,
-                                            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                            byeDpiConfig,
-                                            additionalTargets,
-                                            consentHandover,
-                                            userPreferences.ipv6Enabled,
-                                            policyDnsServerAddress,
-                                        )
-                                    },
-                                    onFailure = { failure ->
-                                        val message = failure.message ?: "Правила требуют недоступный target."
-                                        failedBeforeStart(message)
-                                    },
-                                )
-                            },
-                            onFailure = {
-                                failedBeforeStart("Параметры ByeDPI некорректны.")
-                            },
-                        )
-                    }
+                val selected = profile
+                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+                    shouldUseByeDpiSingboxChain(selected != null, userPreferences.desktopProxyChainEnabled)
+                ) {
+                    startConfiguredByeDpiChain(checkNotNull(selected), consentHandover)
                 } else {
                     startStandaloneByeDpi(
                         capabilities = byeDpiCapabilities,
@@ -204,103 +161,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                     )
                 }
             }
-            DesktopEngineOption.SINGBOX.name -> profile?.let { singboxProfile ->
-                val wrapperIds = if (selectedSubscriptionProfileId == null) {
-                    emptyList()
-                } else {
-                    userPreferences.singboxChainProfileIds.filterNot { it == selectedSubscriptionProfileId }
-                }
-                val wrappers = subscriptionGroups.asSequence()
-                    .flatMap { it.profiles.asSequence() }
-                    .filter { it.id in wrapperIds }
-                    .associateBy(DesktopSubscriptionProfile::id)
-                if (wrappers.size != wrapperIds.size) {
-                    failedBeforeStart("Обновите подписку: один из узлов цепочки больше недоступен.")
-                } else {
-                    runCatching {
-                        wrapperIds.map { wrapperId ->
-                            SingboxDesktopProfile.parse(wrappers.getValue(wrapperId).profileJson)
-                        }
-                    }.fold(
-                        onSuccess = { chainProfiles ->
-                            val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
-                            if (userPreferences.desktopProxyChainEnabled) {
-                                val composedProfile = runCatching {
-                                    SingboxDesktopProfile.parse(
-                                        DesktopSingboxChainConfig.build(
-                                            singboxProfile.sourceJson,
-                                            chainProfiles.map(SingboxDesktopProfile::sourceJson),
-                                        ),
-                                    )
-                                }.getOrElse {
-                                    return@fold failedBeforeStart(
-                                        "Не удалось собрать цепочку sing-box из выбранных профилей.",
-                                    )
-                                }
-                                val byeDpiConfig = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
-                                    return@fold failedBeforeStart("Параметры ByeDPI некорректны.")
-                                }
-                                val additionalTargets = runCatching {
-                                    configuredProxyTargetFactories(
-                                        requiredPolicyEngineIds("byedpi-singbox"),
-                                        setOf("byedpi-singbox"),
-                                        userPreferences.ipv6Enabled,
-                                    )
-                                }.getOrElse {
-                                    return@fold failedBeforeStart(
-                                        it.message ?: "Правила требуют недоступный target."
-                                    )
-                                }
-                                startByeDpiSingboxChainWithOutcome(
-                                    composedProfile,
-                                    policyRuntime,
-                                    bypassLan,
-                                    byeDpiConfig,
-                                    additionalTargets,
-                                    consentHandover,
-                                    userPreferences.ipv6Enabled,
-                                    policyDnsServerAddress,
-                                )
-                            } else {
-                                val profileWithChain = if (chainProfiles.isEmpty()) {
-                                    singboxProfile
-                                } else {
-                                    runCatching {
-                                        SingboxDesktopProfile.parse(
-                                            DesktopSingboxChainConfig.build(
-                                                singboxProfile.sourceJson,
-                                                chainProfiles.map(SingboxDesktopProfile::sourceJson),
-                                            ),
-                                        )
-                                    }.getOrElse {
-                                        return@fold failedBeforeStart(
-                                            "Не удалось собрать цепочку sing-box из выбранных профилей.",
-                                        )
-                                    }
-                                }
-                                runCatching {
-                                    val runtime = BundledSingboxRuntime.extract()
-                                    val ownedEngine = OwnedSingboxProxyEngine(runtime, profileWithChain)
-                                    connectPolicyProxyEngine(
-                                        ownedEngine,
-                                        profileWithChain.sourceJson,
-                                        profileWithChain.upstreamHosts,
-                                        bypassLan,
-                                        "singbox",
-                                        consentHandover,
-                                        userPreferences.ipv6Enabled,
-                                    )
-                                }.getOrElse {
-                                    failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
-                                }
-                            }
-                        },
-                        onFailure = {
-                            failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
-                        },
-                    )
-                }
-            } ?: failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
+            DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
             DesktopEngineOption.FPTN.name -> {
                 val token = fptnToken
                 val server = selectedFptnServer
@@ -429,6 +290,79 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
             )
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
+    }
+}
+
+private fun DesktopAppState.startConfiguredByeDpiChain(
+    selected: SingboxDesktopProfile,
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
+        return failedBeforeStart("Параметры ByeDPI некорректны.")
+    }
+    val additionalTargets = runCatching {
+        configuredProxyTargetFactories(
+            requiredPolicyEngineIds("byedpi-singbox"),
+            setOf("byedpi-singbox"),
+            userPreferences.ipv6Enabled,
+        )
+    }.getOrElse {
+        return failedBeforeStart(it.message ?: "Правила требуют недоступный target.")
+    }
+    return startByeDpiSingboxChainWithOutcome(
+        selected,
+        policyRuntime,
+        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        config,
+        additionalTargets,
+        consentHandover,
+        userPreferences.ipv6Enabled,
+        policyDnsServerAddress,
+    )
+}
+
+private fun DesktopAppState.startConfiguredSingbox(
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val selected = profile ?: return failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
+    val selectedId = selectedSubscriptionProfileId
+    val wrapperIds = if (selectedId == null) emptyList() else userPreferences.singboxChainProfileIds.filterNot {
+        it == selectedId
+    }
+    val wrappers = subscriptionGroups.asSequence()
+        .flatMap { it.profiles.asSequence() }
+        .filter { it.id in wrapperIds }
+        .associateBy(DesktopSubscriptionProfile::id)
+    if (wrappers.size != wrapperIds.size) {
+        return failedBeforeStart("Обновите подписку: один из узлов цепочки больше недоступен.")
+    }
+
+    val useByeDpi = userPreferences.desktopProxyChainEnabled
+    val composed = if (useByeDpi || wrapperIds.isNotEmpty()) {
+        runCatching {
+            val sources = wrapperIds.map { SingboxDesktopProfile.parse(wrappers.getValue(it).profileJson).sourceJson }
+            SingboxDesktopProfile.parse(DesktopSingboxChainConfig.build(selected.sourceJson, sources))
+        }.getOrElse {
+            return failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
+        }
+    } else {
+        selected
+    }
+    if (useByeDpi) return startConfiguredByeDpiChain(composed, consentHandover)
+    return runCatching {
+        val runtime = BundledSingboxRuntime.extract()
+        val ownedEngine = OwnedSingboxProxyEngine(runtime, composed)
+        connectPolicyProxyEngine(
+            ownedEngine,
+            composed.sourceJson,
+            composed.upstreamHosts,
+            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+            "singbox",
+            consentHandover,
+            userPreferences.ipv6Enabled,
+        )
+    }.getOrElse {
+        failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
     }
 }
 
