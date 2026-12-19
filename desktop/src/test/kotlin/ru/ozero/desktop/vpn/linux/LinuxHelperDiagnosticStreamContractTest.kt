@@ -10,6 +10,28 @@ import org.junit.jupiter.api.Test
 
 class LinuxHelperDiagnosticStreamContractTest {
     @Test
+    fun `diagnostic stream skips concatenated objects and invalid UTF8 inside messages`() {
+        val remote = frame()
+        val log = JSONObject().put("event", "engine_log").put("version", 1)
+            .put("component", "Warp").put("level", "WARN").put("message", "retry")
+        val prefix = "$remote$log\n$log$remote\n".toByteArray()
+        val malformed = log.toString().replace("retry", "@").toByteArray().apply {
+            this[indexOf('@'.code.toByte())] = 0xff.toByte()
+        }
+        val stream = prefix + malformed + "\n$log \t\n$remote\r\n".toByteArray()
+        val failures = mutableListOf<Throwable>()
+        val messages = mutableListOf<String>()
+        drainLinuxHelperDiagnostics(
+            stream.inputStream(),
+            { _, failure -> failures += failure },
+            { _, _, message -> messages += message },
+        )
+
+        assertEquals(listOf("retry"), messages)
+        assertTrue(failures.single().message.orEmpty().contains("Remote helper start"))
+    }
+
+    @Test
     fun `invalid UTF8 expansion and oversized lines cannot obscure the next valid diagnostic`() {
         val invalid = ByteArray(3_000) { 0xff.toByte() }
         val tail = "\n\n${"x".repeat(9_000)}\n${frame()}\r\n".toByteArray()

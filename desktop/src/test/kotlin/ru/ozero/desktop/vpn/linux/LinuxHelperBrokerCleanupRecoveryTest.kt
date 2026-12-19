@@ -21,6 +21,26 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 @Timeout(15)
 class LinuxHelperBrokerCleanupRecoveryTest {
     @Test
+    fun `invalid stop deadlines cannot start recovery or forget an orphaned lease`() {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val id = nextId()
+        registry.track(id)
+        registry.brokerFailed(true)
+        for (timeout in listOf(0L, -1L)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                registry.stop(id, timeout, null) { error("unexpected replacement broker") }
+            }
+            assertEquals(listOf(id), registry.orphanedInCleanupOrder())
+        }
+        val process = FakeBrokerProcess()
+        client(process).use { broker ->
+            registry.stop(id, 2_000, null) { broker }
+            assertEquals(1, process.requestCount.get())
+            assertFalse(registry.contains(id))
+        }
+    }
+
+    @Test
     fun `failed startup preserves the cleanup failure and allows a later explicit retry`() {
         val process = FakeBrokerProcess(startError = "rejected", stopFailureCount = 1)
         val stopped = mutableListOf<String>()
@@ -113,6 +133,8 @@ class LinuxHelperBrokerCleanupRecoveryTest {
     fun `malformed frames before authorization terminate the process without writing a request`() {
         val frames = listOf(
             "not JSON" to "invalid protocol frame",
+            """{"event":"authorized","version":1,"uid":1000}{}""" to "invalid protocol frame",
+            ("""{"event":"authorized","version":1,"uid":1000}""" + "\u0000") to "invalid protocol frame",
             """{"event":"unexpected"}""" to "unknown protocol event",
             """{"requestId":"${nextId()}","ok":true,"result":{}}""" to "response before readiness",
         )

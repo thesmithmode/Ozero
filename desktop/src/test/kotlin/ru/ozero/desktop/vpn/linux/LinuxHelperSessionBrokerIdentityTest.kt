@@ -125,15 +125,15 @@ class LinuxHelperSessionBrokerIdentityTest {
     @Test
     fun `identity events accept long uid values and verify both startup stages`() {
         val process = FakeBrokerProcess(
-            authorizationEvent = JSONObject().put("event", "authorized").put("version", 1).put("uid", 1000L),
-            readyEventOverride = JSONObject().put("event", "ready").put("version", 1).put("uid", 1000L),
+            authorizationEvent = JSONObject().put("event", "authorized").put("version", 1).put("uid", 4_294_967_294L),
+            readyEventOverride = JSONObject().put("event", "ready").put("version", 1).put("uid", 4_294_967_294L),
         )
         val lookups = AtomicInteger()
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { process },
             expectedUid = {
                 lookups.incrementAndGet()
-                1000L
+                4_294_967_294L
             },
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
