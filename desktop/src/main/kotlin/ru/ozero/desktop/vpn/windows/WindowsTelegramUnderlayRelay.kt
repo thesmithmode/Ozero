@@ -34,19 +34,28 @@ import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 class WindowsTelegramUnderlayRelay internal constructor(
     private val currentUnderlayInterfaceIndex: () -> Int,
     private val installFlowPermit: (WindowsEgressGuard.UnderlayFlow) -> AutoCloseable,
+    private val isWindowsHost: () -> Boolean = {
+        System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    },
+    private val openResource: (String) -> InputStream? = WindowsTelegramUnderlayRelay::class.java::getResourceAsStream,
+    private val prepareDirectory: (Path) -> Unit = { directory ->
+        val permissions = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
+        runCatching { Files.setPosixFilePermissions(directory, permissions) }
+    },
+    private val startHelper: (Path) -> Process = { runtime ->
+        ProcessBuilder(runtime.toAbsolutePath().toString(), "run").redirectErrorStream(false).start()
+    },
 ) {
     constructor() : this(WindowsEgressGuard::underlayInterfaceIndex, WindowsEgressGuard::permitUnderlayFlow)
 
     fun start(): Session {
-        require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        require(isWindowsHost()) {
             "TGWSS underlay relay is available on Windows only"
         }
         val interfaceIndex = currentUnderlayInterfaceIndex()
         val runtime = extractRuntime()
         val process = try {
-            ProcessBuilder(runtime.toAbsolutePath().toString(), "run")
-                .redirectErrorStream(false)
-                .start()
+            startHelper(runtime)
         } catch (failure: Throwable) {
             runCatching { Files.deleteIfExists(runtime) }.onFailure(failure::addSuppressed)
             runCatching { runtime.parent?.let(::deleteTree) }.onFailure(failure::addSuppressed)
@@ -79,8 +88,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
         require(sha256(bytes) == expectedBinarySha256) { "Windows TGWSS helper SHA-256 verification failed" }
         val directory = Files.createTempDirectory("ozero-tgwss-windows-")
         return try {
-            val permissions = EnumSet.of(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE)
-            runCatching { Files.setPosixFilePermissions(directory, permissions) }
+            prepareDirectory(directory)
             val helper = directory.resolve(HELPER_FILE)
             Files.write(helper, bytes)
             helper
@@ -91,7 +99,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
     }
 
     private fun readResource(name: String, maximumBytes: Int): ByteArray {
-        val input = javaClass.getResourceAsStream(name)
+        val input = openResource(name)
             ?: throw IOException("A required Windows TGWSS helper resource is missing")
         return input.use { stream ->
             val output = java.io.ByteArrayOutputStream()

@@ -30,6 +30,15 @@ internal class WindowsHevTunnelServiceBackend(
         WindowsHevJobProcess.start(executable, config, directory)
     },
     private val treeDeleter: ((Path) -> Unit)? = null,
+    private val environment: (String) -> String? = System::getenv,
+    private val processes: () -> java.util.stream.Stream<ProcessHandle> = ProcessHandle::allProcesses,
+    private val directoryAttributes: (Path) -> Int = { path ->
+        WindowsSystemLibraries.kernel32.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
+            .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+    },
+    private val executeAcl: (List<String>) -> WindowsCommandResult = { command ->
+        awaitWindowsCommand(ProcessBuilder(command).redirectErrorStream(true).start(), 10_000)
+    },
 ) : WindowsHevTunnelBackend {
     override fun recoverBeforeNetworkRestoration() {
         check(isWindowsHost()) {
@@ -53,7 +62,7 @@ internal class WindowsHevTunnelServiceBackend(
                     }
                 }
                 val executablePath = executable.toAbsolutePath().normalize().toString()
-                val orphaned = ProcessHandle.allProcesses().filter { candidate ->
+                val orphaned = processes().filter { candidate ->
                     candidate.info().command().orElse("").let { command ->
                         command.isNotEmpty() && command.equals(executablePath, ignoreCase = true)
                     }
@@ -178,7 +187,7 @@ internal class WindowsHevTunnelServiceBackend(
     private fun yamlQuote(value: String): String = "'${value.replace("'", "''")}'"
 
     private fun serviceRuntimeRoot(create: Boolean): Path {
-        val programData = Path.of(System.getenv("ProgramData") ?: throw IOException("ProgramData is unavailable."))
+        val programData = Path.of(environment("ProgramData") ?: throw IOException("ProgramData is unavailable."))
             .toAbsolutePath().normalize()
         val appRoot = programData.resolve("Ozero")
         val root = appRoot.resolve("HevRuntime")
@@ -203,7 +212,7 @@ internal class WindowsHevTunnelServiceBackend(
 
     private fun restrictDirectoryAcl(directory: Path) {
         requireSecureDirectory(directory)
-        val systemRoot = System.getenv("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
+        val systemRoot = environment("SystemRoot") ?: throw IOException("SystemRoot is unavailable.")
         val icacls = Path.of(systemRoot, "System32", "icacls.exe")
         runIcacls(icacls, directory, "Could not reset HEV service runtime ACL", "/reset")
         runIcacls(
@@ -219,10 +228,7 @@ internal class WindowsHevTunnelServiceBackend(
     }
 
     private fun runIcacls(icacls: Path, directory: Path, failureMessage: String, vararg arguments: String) {
-        val process = ProcessBuilder(
-            icacls.toString(), directory.toAbsolutePath().toString(), *arguments,
-        ).redirectErrorStream(true).start()
-        val result = awaitWindowsCommand(process, 10_000)
+        val result = executeAcl(listOf(icacls.toString(), directory.toAbsolutePath().toString(), *arguments))
         check(result.completed && result.terminated && result.exitCode == 0) {
             when {
                 !result.terminated -> "$failureMessage: process remained alive after forced termination"
@@ -236,9 +242,7 @@ internal class WindowsHevTunnelServiceBackend(
         require(!Files.isSymbolicLink(path) && Files.isDirectory(path, LinkOption.NOFOLLOW_LINKS)) {
             "HEV service runtime path is not a plain directory"
         }
-        val kernel = WindowsSystemLibraries.kernel32
-        val attributes = kernel.getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-            .invokeInt(arrayOf(WString(path.toAbsolutePath().normalize().toString())))
+        val attributes = directoryAttributes(path)
         require(attributes != INVALID_FILE_ATTRIBUTES && attributes and FILE_ATTRIBUTE_REPARSE_POINT == 0) {
             "HEV service runtime path is a reparse point or unavailable"
         }

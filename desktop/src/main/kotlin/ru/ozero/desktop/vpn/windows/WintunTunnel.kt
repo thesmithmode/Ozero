@@ -113,15 +113,28 @@ class WintunTunnel internal constructor(
          * Open or create an adapter and start a packet session. Requires a matching, signed
          * wintun.dll beside the app or at [dllPath]. Adapter creation may require elevation.
          */
-        fun open(dllPath: Path, config: WintunConfig = WintunConfig()): WintunTunnel {
-            check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+        fun open(dllPath: Path, config: WintunConfig = WintunConfig()): WintunTunnel =
+            open(
+                dllPath,
+                config,
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+                { JnaWintunApi.load(it) },
+            )
+
+        internal fun open(
+            dllPath: Path,
+            config: WintunConfig,
+            isWindows: Boolean,
+            load: (Path) -> WintunApi,
+        ): WintunTunnel {
+            check(isWindows) {
                 "Wintun is available only on Windows"
             }
             require(Files.isRegularFile(dllPath)) {
                 "Wintun runtime not found at $dllPath. Install the signed Wintun runtime for this architecture."
             }
 
-            val api = JnaWintunApi.load(dllPath)
+            val api = load(dllPath)
             var adapter: Pointer? = null
             var session: Pointer? = null
             try {
@@ -147,7 +160,7 @@ class WintunTunnel internal constructor(
 class WintunAdapterLease private constructor(
     private val api: WintunApi,
     private val adapter: Pointer,
-    private val mutex: WintunAdapterMutex,
+    private val mutex: AutoCloseable,
 ) : AutoCloseable {
     private var closed = false
 
@@ -170,15 +183,30 @@ class WintunAdapterLease private constructor(
     companion object {
         /** Creates or opens the Ozero-owned adapter without starting a competing packet session. */
         fun openOrCreate(dllPath: Path, adapterName: String, tunnelType: String = "Ozero VPN"): WintunAdapterLease {
-            check(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
+            return openOrCreate(
+                adapterName,
+                tunnelType,
+                System.getProperty("os.name").startsWith("Windows", ignoreCase = true),
+                { WintunAdapterMutex.acquire() },
+            ) { JnaWintunApi.load(dllPath) }
+        }
+
+        internal fun openOrCreate(
+            adapterName: String,
+            tunnelType: String,
+            isWindows: Boolean,
+            acquireMutex: () -> AutoCloseable,
+            load: () -> WintunApi,
+        ): WintunAdapterLease {
+            check(isWindows) {
                 "Wintun is available only on Windows"
             }
             require(adapterName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) {
                 "Wintun adapter name must use the reserved Ozero prefix"
             }
-            val mutex = WintunAdapterMutex.acquire()
+            val mutex = acquireMutex()
             val api = try {
-                JnaWintunApi.load(dllPath)
+                load()
             } catch (failure: Throwable) {
                 mutex.close()
                 throw failure
