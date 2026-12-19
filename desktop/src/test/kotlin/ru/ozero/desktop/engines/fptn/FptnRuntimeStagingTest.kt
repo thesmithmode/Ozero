@@ -22,6 +22,21 @@ class FptnRuntimeStagingTest {
     lateinit var root: Path
 
     @Test
+    fun `native search path prepends workspace without introducing an empty directory`() {
+        val env = mutableMapOf("PATH" to "system;tools")
+        prependFptnRuntimePath(env, root, windows = false)
+        assertEquals(mapOf("PATH" to "system;tools", "LD_LIBRARY_PATH" to root.toString()), env)
+        prependFptnRuntimePath(env, root, windows = true)
+        assertEquals("$root;system;tools", env["PATH"])
+
+        env["PATH"] = ""
+        env["LD_LIBRARY_PATH"] = "/lib:/usr/lib"
+        prependFptnRuntimePath(env, root, windows = true)
+        prependFptnRuntimePath(env, root, windows = false)
+        assertEquals(mapOf("PATH" to root.toString(), "LD_LIBRARY_PATH" to "$root:/lib:/usr/lib"), env)
+    }
+
+    @Test
     fun `Windows staging requires the client library and Wintun beside the host`() {
         val files = listOf("fptn-desktop-host.exe", "fptn_desktop_host.dll", "wintun.dll")
         val workspace = Files.createDirectory(root.resolve("complete"))
