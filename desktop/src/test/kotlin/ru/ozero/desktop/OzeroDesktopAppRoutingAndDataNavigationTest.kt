@@ -143,7 +143,7 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             Files.createDirectory(path)
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
-            val message = "Routing policy path is not a regular file"
+            val message = "Не удалось сохранить правила маршрутизации."
             onNodeWithText(message).assertExists()
             Files.delete(path)
             onNodeWithTag(
