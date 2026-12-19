@@ -27,6 +27,12 @@ class DesktopCoverageReportGateTest(unittest.TestCase):
     def test_exact_line_and_branch_threshold_passes(self):
         self.assert_report(95, 5, 190, 10)
 
+    def test_rounded_percentages_cannot_hide_a_deficit(self):
+        self.assert_report(95, 5, 94999, 5001, "BRANCH coverage is below 95% .*1 more needed")
+        self.assert_report(38350, 1973, 24466, 2559, "BRANCH coverage is below 95% .*1208 more needed")
+        self.assert_report(18, 1, 19, 1, "LINE coverage is below 95% .*1 more needed")
+        self.assert_report(19, 1, 20, 1)
+
     def test_either_metric_below_threshold_fails_independently(self):
         cases = (
             (94, 6, 190, 10, "LINE coverage is below 95%"),

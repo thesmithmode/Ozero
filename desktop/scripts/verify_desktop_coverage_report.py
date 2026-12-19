@@ -5,7 +5,7 @@ import xml.etree.ElementTree as ET
 
 
 REQUIRED_COUNTERS = ("LINE", "BRANCH")
-MINIMUM_RATIO = 0.95
+MINIMUM_PERCENT = 95
 
 
 def read_coverage_counters(report_directory):
@@ -40,9 +40,13 @@ def verify_coverage(report_directory):
     for counter_type in REQUIRED_COUNTERS:
         covered, total = counters[counter_type]
         ratio = covered / total
-        print(f"{counter_type} coverage: {covered}/{total} ({ratio:.2%})")
-        if ratio < MINIMUM_RATIO:
-            failures.append(f"{counter_type} coverage is below 95%")
+        required = (MINIMUM_PERCENT * total + 99) // 100
+        print(f"{counter_type} coverage: {covered}/{total} ({ratio:.5%})")
+        if covered < required:
+            failures.append(
+                f"{counter_type} coverage is below {MINIMUM_PERCENT}% "
+                f"({required - covered} more needed at current total)"
+            )
     if failures:
         raise ValueError("; ".join(failures))
 
