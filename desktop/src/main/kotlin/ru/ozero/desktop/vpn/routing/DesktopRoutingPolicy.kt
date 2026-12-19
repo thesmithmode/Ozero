@@ -373,7 +373,8 @@ object DesktopRoutingPolicySingboxCompiler {
             blockOutboundTag,
         )
         val hasBridgeTarget = ruleTargets.any { it.isBridge } || defaultTarget.isBridge
-        val expandedRuleCount = ordered.sumOf { selectorRules(it.value).size }
+        val selectors = ordered.map { selectorRules(it.value) }
+        val expandedRuleCount = selectors.sumOf { it.size }
         require(expandedRuleCount <= 1_020) {
             "Routing groups expand beyond the Linux policy router rule limit"
         }
@@ -388,9 +389,8 @@ object DesktopRoutingPolicySingboxCompiler {
             if (hasBridgeTarget) {
                 put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
             }
-            ordered.forEachIndexed { index, indexed ->
-                val rule = indexed.value
-                selectorRules(rule).forEach { selector ->
+            selectors.forEachIndexed { index, rules ->
+                rules.forEach { selector ->
                     val compiled = selector
                         .put("action", "route")
                         .put("outbound", ruleTargets[index].tag)
@@ -416,6 +416,7 @@ object DesktopRoutingPolicySingboxCompiler {
             }?.let { add("domain_suffix" to it.map { suffix -> ".$suffix" }) }
             rule.ipCidrs.takeIf { it.isNotEmpty() }?.let { add("ip_cidr" to it) }
         }
+        require(predicates.isNotEmpty()) { "A routing rule must contain at least one selector" }
         return when (rule.matchMode) {
             DesktopRoutingMatchMode.ALL -> listOf(
                 JSONObject().apply {

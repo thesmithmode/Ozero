@@ -99,13 +99,14 @@ object RoutingConfigSingboxCompiler {
             compiledGroups.any { it.target.isBridge } ||
                 finalTarget.isBridge ||
                 (probeHosts.isNotEmpty() && activeEngine.isBridge)
-        require(!bridgeUsed || resolveServerTag != null) {
-            "Bridge routing requires an upstream DNS server tag that resolves FakeIP addresses to real records"
-        }
-
         val routeRules = JSONArray()
         if (bridgeUsed) {
-            routeRules.put(JSONObject().put("action", "resolve").put("server", requireNotNull(resolveServerTag)))
+            require(
+                resolveServerTag != null && DesktopRoutingPolicySingboxCompiler.isValidOutboundTag(resolveServerTag)
+            ) {
+                "Bridge routing requires a valid DNS server tag that resolves FakeIP addresses to real records"
+            }
+            routeRules.put(JSONObject().put("action", "resolve").put("server", resolveServerTag))
         }
         if (probeHosts.isNotEmpty()) {
             routeRules.put(route(JSONObject().put("domain", JSONArray(probeHosts)), activeEngine))
@@ -202,7 +203,7 @@ object RoutingConfigSingboxCompiler {
 
     private data class CompiledGroup(
         val group: RoutingGroup,
-        val predicates: List<Pair<String, Any>>,
+        val predicates: List<Pair<String, JSONArray>>,
         val target: DesktopRoutingEngineOutbound,
     )
 
@@ -225,17 +226,17 @@ object RoutingConfigSingboxCompiler {
             )
         }
         compiledGroups.forEach { compiled ->
-            val domainPredicates = compiled.predicates.filter { (key, value) ->
-                key in DOMAIN_FIELDS || key == "rule_set" && (value as JSONArray).length() > 0
-            }.map { (key, value) ->
-                if (key == "rule_set") {
-                    val domainTags = (0 until (value as JSONArray).length()).map(value::getString)
-                        .filter { ruleSetKinds[it] == RuleSetKind.DOMAIN }
-                    key to JSONArray(domainTags)
-                } else {
-                    key to value
+            val domainPredicates = compiled.predicates.mapNotNull { (key, value) ->
+                when (key) {
+                    in DOMAIN_FIELDS -> key to value
+                    "rule_set" -> {
+                        val tags = (0 until value.length()).map(value::getString)
+                            .filter { ruleSetKinds[it] == RuleSetKind.DOMAIN }
+                        if (tags.isEmpty()) null else key to JSONArray(tags)
+                    }
+                    else -> null
                 }
-            }.filter { (_, value) -> value !is JSONArray || value.length() > 0 }
+            }
             // An AND group can be decided by DNS only when every predicate is a domain predicate.
             val decidable = domainPredicates.isNotEmpty() &&
                 (!compiled.group.matchAll || domainPredicates.size == compiled.predicates.size)
@@ -275,7 +276,7 @@ object RoutingConfigSingboxCompiler {
     }
 
     /** One (sing-box field, value) pair per non-empty matcher kind of the group. */
-    private fun predicates(group: RoutingGroup, ruleSetTags: List<String>): List<Pair<String, Any>> {
+    private fun predicates(group: RoutingGroup, ruleSetTags: List<String>): List<Pair<String, JSONArray>> {
         val s = group.sources
         return buildList {
             if (ruleSetTags.isNotEmpty()) add("rule_set" to JSONArray(ruleSetTags))
