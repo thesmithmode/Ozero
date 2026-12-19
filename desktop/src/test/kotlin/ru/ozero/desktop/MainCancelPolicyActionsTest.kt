@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,12 +11,44 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.PolicyTunTargetFactory
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainCancelPolicyActionsTest : MainDesktopActionFixture() {
     override val capabilities = ByeDpiDesktopCapabilities(true, true, true, "")
+
+    @ParameterizedTest
+    @ValueSource(strings = ["SINGBOX", "OPERA", "URNETWORK", "BYEDPI", "FPTN"])
+    fun `a pending policy is cancelled and releases its target before engine activation`(id: String) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val owner = if (id == "BYEDPI") "byedpi-singbox" else id.lowercase()
+        val target = DesktopPolicyRuntimeTestTarget(owner, 24001, mutableListOf())
+        val factory = PolicyTunTargetFactory(owner) {
+            entered.countDown()
+            try {
+                check(release.await(10, TimeUnit.SECONDS))
+            } catch (_: InterruptedException) {
+                check(release.await(10, TimeUnit.SECONDS))
+            }
+            target
+        }
+        val attempt = desktop.policyRuntime.startTargets(emptyList(), false, listOf(factory))
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(desktop.cancelEngineStart(id))
+        } finally {
+            release.countDown()
+        }
+        assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+        assertEquals(1, target.closeCount.get())
+        assertNull(desktop.policyRuntime.currentPolicySession)
+        assertFalse(desktop.cancelEngineStart(id))
+    }
 
     @ParameterizedTest
     @ValueSource(strings = ["SINGBOX", "OPERA", "URNETWORK", "BYEDPI", "FPTN", "WARP"])
