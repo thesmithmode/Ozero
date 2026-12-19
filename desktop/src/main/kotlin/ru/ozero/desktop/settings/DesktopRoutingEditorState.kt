@@ -90,7 +90,7 @@ internal class DesktopRoutingEditorState(
      */
     private fun commit(change: () -> RoutingConfig): Boolean {
         val next = runCatching { change().also(::checkPlatform) }.getOrElse {
-            error = message(it)
+            error = routingFailureMessage(it, INVALID_CHANGE)
             return false
         }
         config = next
@@ -102,7 +102,7 @@ internal class DesktopRoutingEditorState(
             },
             onFailure = {
                 valid = false
-                error = it.message?.takeIf(String::isNotBlank) ?: SAVE_FAILED
+                error = routingFailureMessage(it, SAVE_FAILED)
                 false
             },
         )
@@ -115,12 +115,6 @@ internal class DesktopRoutingEditorState(
         require(!direct) { RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE }
     }
 
-    private fun message(failure: Throwable): String = when (failure.message) {
-        RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DIRECT_UNAVAILABLE_MESSAGE
-        null, "" -> INVALID_CHANGE
-        else -> failure.message.orEmpty()
-    }
-
     companion object {
         const val LOAD_FAILED = "Не удалось загрузить правила маршрутизации."
         const val SAVE_FAILED = "Не удалось сохранить правила маршрутизации."
@@ -129,5 +123,14 @@ internal class DesktopRoutingEditorState(
             "Добавьте в группу хотя бы один список, домен, адрес или процесс, чтобы включить её."
         const val DIRECT_UNAVAILABLE_MESSAGE =
             "На Windows прямой маршрут недоступен: kill switch пропускает трафик только через VPN."
+    }
+}
+
+internal fun routingFailureMessage(failure: Throwable, fallback: String): String {
+    val detail = failure.message.orEmpty()
+    return when {
+        detail.isBlank() -> fallback
+        detail == RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE -> DesktopRoutingEditorState.DIRECT_UNAVAILABLE_MESSAGE
+        else -> detail
     }
 }

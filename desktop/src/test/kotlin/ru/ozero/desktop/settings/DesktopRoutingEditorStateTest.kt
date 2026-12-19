@@ -28,6 +28,16 @@ class DesktopRoutingEditorStateTest {
     )
 
     @Test
+    fun `blank routing diagnostics use the specific action fallback`() {
+        for (fallback in listOf(DesktopRoutingEditorState.INVALID_CHANGE, DesktopRoutingEditorState.SAVE_FAILED)) {
+            for (detail in listOf(null, "", "  ")) {
+                assertEquals(fallback, routingFailureMessage(IllegalStateException(detail), fallback))
+            }
+            assertEquals("invalid host", routingFailureMessage(IllegalArgumentException("invalid host"), fallback))
+        }
+    }
+
+    @Test
     fun `missing file shows the platform default and nothing is written until an edit`() {
         val linux = DesktopRoutingEditorState(store(), "Linux")
         assertEquals(RoutingPresets.russia(), linux.config)
