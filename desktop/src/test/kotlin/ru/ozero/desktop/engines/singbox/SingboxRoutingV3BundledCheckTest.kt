@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Tag
@@ -28,7 +29,7 @@ import ru.ozero.shared.routingui.RuleSetKind
  */
 class SingboxRoutingV3BundledCheckTest {
     @Test
-    fun `v3 build without rule-set files still yields a parseable config`() {
+    fun `v3 build without rule-set files still yields a parseable config`() = withRoutingHost("Linux") {
         val json = SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget(), probeHosts = listOf("ipapi.co"))
         val root = JSONObject(json)
         assertFalse(root.getJSONObject("route").has("rule_set"))
@@ -43,6 +44,14 @@ class SingboxRoutingV3BundledCheckTest {
         assertEquals(SingboxPolicyTunConfig.DIRECT_DNS_TAG, direct.getString("domain_resolver"))
         assertEquals("direct", root.getJSONObject("route").getString("final"))
         SingboxPolicyTunConfig.parse(json, socksTarget())
+    }
+
+    @Test
+    fun `Windows kill switch rejects v3 Direct routing`() = withRoutingHost("Windows 11") {
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SingboxPolicyTunConfig.build(RoutingPresets.russia(), socksTarget())
+        }
+        assertTrue(failure.message.orEmpty().contains("Direct routing is unavailable on Windows"))
     }
 
     @Test

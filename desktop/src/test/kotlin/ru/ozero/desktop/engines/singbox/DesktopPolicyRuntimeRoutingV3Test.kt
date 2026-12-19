@@ -42,7 +42,7 @@ class DesktopPolicyRuntimeRoutingV3Test {
     }
 
     @Test
-    fun `stored v3 routing compiles into split dns with rule sets and probe hosts pinned to the engine`() {
+    fun `stored v3 split dns pins probe hosts to the engine and uses rule sets`() = withRoutingHost("Linux") {
         val directory = java.nio.file.Files.createTempDirectory("ozero-policy-runtime-v3-")
         val process = CapturingProcess()
         val store = DesktopRoutingPolicyStore(directory.resolve("routing.json"))
@@ -88,5 +88,14 @@ class DesktopPolicyRuntimeRoutingV3Test {
             runtime.close()
             directory.toFile().deleteRecursively()
         }
+    }
+}
+
+internal fun withRoutingHost(name: String, block: () -> Unit) {
+    val previous = System.setProperty("os.name", name)
+    try {
+        block()
+    } finally {
+        if (previous == null) System.clearProperty("os.name") else System.setProperty("os.name", previous)
     }
 }
