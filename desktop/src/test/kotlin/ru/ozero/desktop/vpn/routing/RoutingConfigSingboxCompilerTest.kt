@@ -48,6 +48,74 @@ class RoutingConfigSingboxCompilerTest {
     private fun JSONArray.objects() = (0 until length()).map { getJSONObject(it) }
 
     @Test
+    fun `only the connectivity probe uses the bridge with a direct default`() {
+        val config = RoutingConfig(finalAction = RoutingGroupAction.Direct, privateDirect = false)
+        val out = compile(config, active = bridge, probe = listOf("probe.example"))
+        val rules = out.routeRules.objects()
+        assertEquals(listOf("resolve", "route", "route"), rules.map { it.getString("action") })
+        assertEquals("resolve", rules.first().getString("server"))
+        assertEquals(listOf("engine"), rules[1].getJSONArray("preferred_by").toList())
+        assertEquals("direct", rules.last().getString("outbound"))
+        assertEquals(listOf("fake", "direct-dns"), out.dnsRules.objects().map { it.getString("server") })
+        assertFalse(out.finalIsBridge)
+
+        for (invalid in listOf(null, "", "bad tag")) {
+            assertThrows(IllegalArgumentException::class.java) {
+                RoutingConfigSingboxCompiler.compile(
+                    config,
+                    bridge,
+                    fakeipServerTag = "fake",
+                    directDnsServerTag = "direct",
+                    resolveServerTag = invalid,
+                    probeHosts = listOf("probe.example"),
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `missing remote AND predicate skips direct group and an IP list never decides DNS`() {
+        val remote = RemoteRuleSet("mine", "https://e.com/m.srs", RuleSetKind.IP)
+        val group = RoutingGroup(
+            "remote",
+            "Remote",
+            true,
+            RoutingGroupAction.Direct,
+            RoutingGroupSources(remoteRuleSets = listOf(remote), domains = listOf("edge.example")),
+            matchAll = true,
+        )
+        val config = RoutingConfig(listOf(group), privateDirect = false)
+        val missing = compile(config, files = RoutingRuleSetFiles.None)
+        assertEquals(listOf(remote.url), missing.missingRuleSets)
+        assertEquals(listOf(group.id), missing.skippedGroups)
+        assertEquals(1, missing.routeRules.length())
+        assertFalse(missing.usesDirectDns)
+
+        val available = compile(config)
+        assertTrue(available.skippedGroups.isEmpty())
+        assertEquals(listOf(remote.tag), available.routeRules.getJSONObject(0).getJSONArray("rule_set").toList())
+        assertFalse(available.usesDirectDns)
+    }
+
+    @Test
+    fun `kill switch suppresses explicitly requested direct DNS on an engine group`() {
+        val group = RoutingGroup(
+            "tunnel",
+            "Tunnel",
+            true,
+            RoutingGroupAction.Auto,
+            RoutingGroupSources(domains = listOf("edge.example")),
+            RoutingDnsMode.DIRECT,
+        )
+        val config = RoutingConfig(listOf(group), privateDirect = false)
+        assertTrue(compile(config).usesDirectDns)
+        val restricted = compile(config, directAllowed = false)
+        assertFalse(restricted.usesDirectDns)
+        assertEquals("fake", restricted.dnsRules.objects().single().getString("server"))
+        assertEquals("engine", restricted.routeRules.getJSONObject(0).getString("outbound"))
+    }
+
+    @Test
     fun `russia preset routes blocked lists through the engine and the rest direct with direct DNS`() {
         val out = compile(RoutingPresets.russia(), probe = listOf("ipapi.co"))
         val rules = out.routeRules.objects()

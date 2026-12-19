@@ -6,6 +6,27 @@ import org.junit.jupiter.api.Test
 
 class DesktopRoutingPolicyCompilerMatrixTest {
     @Test
+    fun `clearing selectors after validation cannot turn a direct rule into a catch all`() {
+        for (mode in DesktopRoutingMatchMode.entries) {
+            val names = mutableListOf("browser")
+            val rule = DesktopRoutingRule(
+                id = "browser",
+                priority = 1,
+                enabled = true,
+                processNames = names,
+                action = DesktopRoutingAction.DIRECT,
+                matchMode = mode,
+            )
+            val policy = DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, listOf(rule))
+            names.clear()
+
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopRoutingPolicySingboxCompiler.compile(policy, DesktopRoutingEngineOutbound("engine"))
+            }
+        }
+    }
+
+    @Test
     fun `ALL and ANY selector modes compile every selector family with bridge resolution`() {
         val selectors = mapOf(
             "process_name" to listOf("browser.exe"),
