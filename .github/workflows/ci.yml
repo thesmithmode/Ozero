@@ -240,32 +240,24 @@ jobs:
 
     steps:
       - name: Confirm coverage and Android test build gates passed
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          test "${{ needs.kotlin-style.result }}" = "success"
-          test "${{ needs.test-singbox.result }}" = "success"
-          test "${{ needs.extra-checks.result }}" = "success"
-          test "${{ needs.test-buildsrc.result }}" = "success"
-          test "${{ needs.assemble-debug.result }}" = "success"
-          test "${{ needs.test-app.result }}" = "success"
-          test "${{ needs.test-common-vpn.result }}" = "success"
-          test "${{ needs.test-engine-warp.result }}" = "success"
-          test "${{ needs.test-engine-urnetwork.result }}" = "success"
-          test "${{ needs.test-engine-byedpi.result }}" = "success"
-          test "${{ needs.test-engine-fptn.result }}" = "success"
-          test "${{ needs.test-engines-urnetwork-byedpi.result }}" = "success"
-          test "${{ needs.test-core-modules.result }}" = "success"
-          test "${{ needs.test-engine-masterdns.result }}" = "success"
-          test "${{ needs.test-engine-singbox.result }}" = "success"
-          test "${{ needs.test-singbox-process.result }}" = "success"
-          test "${{ needs.test-singbox-core.result }}" = "success"
-          test "${{ needs.test-singbox-fmt.result }}" = "success"
-          test "${{ needs.test-singbox-config.result }}" = "success"
-          test "${{ needs.test-singbox-room.result }}" = "success"
-          test "${{ needs.test-singbox-subscription.result }}" = "success"
-          test "${{ needs.test-shared-warp-settings.result }}" = "success"
-          test "${{ needs.test-engine-masque.result }}" = "success"
-          test "${{ needs.test-singbox-and-extra-modules.result }}" = "success"
+          python3 - <<'PYTHON'
+          import json
+          import os
+
+          needs = json.loads(os.environ["NEEDS"])
+          if not needs:
+              raise SystemExit("Missing CI results")
+          failed = False
+          for job, dependency in needs.items():
+              result = dependency.get("result", "missing")
+              if result != "success":
+                  print(f"::error::{job} returned {result}")
+                  failed = True
+          raise SystemExit(int(failed))
+          PYTHON
 
   test-buildsrc:
     name: Tests — buildSrc (supply-chain SHA256)

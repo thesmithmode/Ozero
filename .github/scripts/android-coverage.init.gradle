@@ -21,7 +21,10 @@ gradle.projectsEvaluated {
             dependency != tests.name && dependency != tests &&
                 !(dependency instanceof TaskProvider && dependency.name == tests.name)
         })
-        tests.outputs.upToDateWhen { false }
+        [tests, report, gate.get()].each { task ->
+            task.outputs.upToDateWhen { false }
+            task.outputs.doNotCacheIf('Require fresh coverage for this run') { true }
+        }
         report.mustRunAfter(tests)
         report.executionData.setFrom(exec)
         gate.configure { verification -> verification.executionData.setFrom(exec) }

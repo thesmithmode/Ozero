@@ -165,6 +165,8 @@ jobs:
         with:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
       - name: Cache Sing-box libraries
@@ -199,7 +201,7 @@ jobs:
       - name: Run Android modules and enforce JaCoCo thresholds
         run: |
           xvfb-run -a ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
-            --no-build-cache --init-script .github/scripts/android-coverage.init.gradle \
+            --build-cache --init-script .github/scripts/android-coverage.init.gradle \
             :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification \
             :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification \
             :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification \
@@ -315,10 +317,12 @@ jobs:
         with:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Run gfVPN tests and enforce JaCoCo thresholds
         run: |
           ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
-            --no-build-cache --init-script .github/scripts/android-coverage.init.gradle \
+            --build-cache --init-script .github/scripts/android-coverage.init.gradle \
             -Pozero.gfvpn.unitTestsOnly=true \
             :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification
       - name: Print GFVPN line and branch percentages from JaCoCo XML
