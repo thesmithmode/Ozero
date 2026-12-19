@@ -16,6 +16,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
@@ -84,6 +85,49 @@ class DesktopEngineChipsRowMatrixTest {
         waitForIdle()
         assertTrue(page.value > 0)
     }
+
+    @Test
+    fun `selected engine is revealed on entry and change without moving the page or overriding manual scroll`() =
+        runComposeUiTest {
+            val chips = ScrollState(0)
+            val page = ScrollState(0)
+            var selected by mutableStateOf<String?>("OPERA")
+            setContent {
+                OzeroDesktopTheme {
+                    Column(Modifier.width(340.dp).height(240.dp).verticalScroll(page)) {
+                        Spacer(Modifier.height(24.dp))
+                        DesktopEngineChipsRow(
+                            selectedEngineId = selected,
+                            engineOrder = listOf("WARP", "SINGBOX", "FPTN", "OPERA"),
+                            onSelect = { selected = it },
+                            scrollState = chips,
+                        )
+                        Spacer(Modifier.height(600.dp))
+                    }
+                }
+            }
+
+            val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+            fun assertRevealed() {
+                val viewport = row.getUnclippedBoundsInRoot()
+                val chip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA").getUnclippedBoundsInRoot()
+                assertTrue(chip.left >= viewport.left && chip.right <= viewport.right)
+                assertEquals(0, page.value)
+                assertTrue(chips.value > 0)
+            }
+
+            assertRevealed()
+            row.performMouseInput { scroll(-100f) }
+            waitForIdle()
+            assertEquals(0, chips.value)
+            waitForIdle()
+            assertEquals(0, chips.value)
+            runOnIdle { selected = null }
+            waitForIdle()
+            runOnIdle { selected = "OPERA" }
+            waitForIdle()
+            assertRevealed()
+        }
 
     @Test
     fun `every visible chip remains actionable and returns only its stable engine id`() = runComposeUiTest {
