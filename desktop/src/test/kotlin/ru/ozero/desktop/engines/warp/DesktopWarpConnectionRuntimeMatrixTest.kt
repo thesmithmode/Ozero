@@ -212,6 +212,97 @@ class DesktopWarpConnectionRuntimeMatrixTest {
         }
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `disconnect during helper exit keeps ownership until relay and parent are released`() {
+        val exit = CompletableFuture<Int>()
+        val relayStopping = CountDownLatch(1)
+        val continueStop = CountDownLatch(1)
+        val parentReleased = CountDownLatch(1)
+        val lease = LinuxHelperSessionLease(
+            "12345678-1234-4234-8234-123456789abc",
+            LinuxHelperReady(ready = "READY"),
+            CompletableFuture(),
+        ) { parentReleased.countDown() }
+        val connector = object : WarpTargetSocketConnector {
+            override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection =
+                error("No upstream expected")
+
+            override fun close() {
+                relayStopping.countDown()
+                check(continueStop.await(5, TimeUnit.SECONDS))
+            }
+        }
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = LinuxWarpSessionProvider.LinuxWarpSession(lease),
+                    interfaceName = "ozero-warp0",
+                    upstreamHosts = listOf("198.51.100.1"),
+                    onExit = exit,
+                )
+            },
+            linuxTelegramConnectorFactory = { _, _ -> connector },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+            )
+            it.createTelegramWssEngineConfig("{}")
+            val exited = CompletableFuture.runAsync { exit.complete(1) }
+            try {
+                assertTrue(relayStopping.await(3, TimeUnit.SECONDS))
+                it.disconnect()
+                assertEquals(DesktopWarpConnection.State.STOPPING, it.snapshot().state)
+                assertTrue(it.snapshot().sessionPresent)
+                assertEquals(1L, parentReleased.count)
+                assertThrows(IllegalStateException::class.java) { connection.closeEgressSession() }
+            } finally {
+                continueStop.countDown()
+            }
+            exited.get(3, TimeUnit.SECONDS)
+            assertTrue(parentReleased.await(3, TimeUnit.SECONDS))
+            assertTrue(it.stopAndClose())
+            val stopped = it.snapshot()
+            assertEquals(DesktopWarpConnection.State.STOPPED, stopped.state)
+            assertNull(stopped.errorMessage)
+            assertNull(stopped.diagnosticFailure)
+            assertFalse(stopped.sessionPresent)
+        }
+    }
+
+    @Test
+    fun `exception before session acquisition leaves no cleanup and allows immediate retry`() {
+        val attempts = AtomicInteger()
+        val failure = IOException("private startup detail")
+        val session = RecordingSession()
+        DesktopWarpConnection(
+            startupOutcomeProvider = { _, _ ->
+                if (attempts.incrementAndGet() == 1) throw failure
+                DesktopWarpConnection.StartupOutcome.Started(session)
+            },
+        ).use { connection ->
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                connection.connect(profile(), "First").get(3, TimeUnit.SECONDS),
+            )
+            val snapshot = connection.snapshot()
+            assertEquals(DesktopWarpConnection.State.STOPPED, snapshot.state)
+            assertFalse(snapshot.operationPending)
+            assertFalse(snapshot.sessionPresent)
+            assertNull(snapshot.activeProfileName)
+            assertEquals(failure, snapshot.diagnosticFailure)
+            assertFalse(snapshot.errorMessage.orEmpty().contains("private startup detail"))
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                connection.connect(profile(), "Retry").get(3, TimeUnit.SECONDS),
+            )
+            assertNull(connection.snapshot().diagnosticFailure)
+        }
+        assertEquals(1, session.closeCalls.get())
+    }
+
     private fun profile(): DesktopWarpProfile = when (
         val parsed = DesktopWarpProfile.parse(
             """
