@@ -439,10 +439,18 @@ internal class DesktopPolicyRuntime(
 
     fun disconnect(): CompletableFuture<Boolean> = disconnectSession(null)
 
-    fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> {
+    fun disconnectSession(expected: PolicySession?): CompletableFuture<Boolean> =
+        checkNotNull(beginDisconnect(expected, null))
+
+    // A settings screen can still show the previous monitor tick. Decide ownership and claim
+    // cleanup under the same lock. Only a non-owner should disconnect its standalone engine.
+    fun disconnectIfOwnedBy(owner: String): CompletableFuture<Boolean>? = beginDisconnect(null, owner)
+
+    private fun beginDisconnect(expected: PolicySession?, owner: String?): CompletableFuture<Boolean>? {
         val result = CompletableFuture<Boolean>()
         val pendingProbe: Job?
         synchronized(lock) {
+            if (owner != null && engineId != owner) return null
             if (operationPending || (expected != null && expected !== policySession)) {
                 result.complete(false)
                 return result
