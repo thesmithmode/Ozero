@@ -239,6 +239,107 @@ class SingboxRefreshOverlapTest {
     }
 
     @Test
+    fun persistedErrorCodeTakesPrecedenceOverExceptionTextWhenDecidingTlsConsent() = runTest(dispatcher) {
+        coEvery { groups.getById(first.id) } returnsMany listOf(first, first.copy(lastRefreshErrorCode = certificate))
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException("transport failed"))
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+
+        val failure = "HTTP_503"
+        coEvery { groups.getById(first.id) } returnsMany listOf(first, first.copy(lastRefreshErrorCode = failure))
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertEquals(failure, state.groupRefreshErrors[first.id])
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 0) { updater.refresh(first, true) }
+    }
+
+    @Test
+    fun refreshingAnotherGroupDoesNotDropEarlierQueuedRetry() = runTest(dispatcher) {
+        val third = first.copy(id = 3, name = "third", subscriptionUrl = "https://third.test")
+        coEvery { groups.getById(third.id) } returns third
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        val release = CompletableDeferred<Unit>()
+        coEvery { updater.refresh(first, true) } coAnswers {
+            release.await()
+            Result.success(1)
+        }
+        coEvery { updater.refresh(second, true) } returns Result.success(1)
+        model.onRefresh()
+        advanceUntilIdle()
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+
+        model.onRefresh(third.id)
+        advanceUntilIdle()
+        assertEquals(third.id, state.pendingInsecureRefreshGroupId)
+        coVerify(exactly = 0) { updater.refresh(second, true) }
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { updater.refresh(second, true) }
+        coVerify(exactly = 0) { updater.refresh(third, true) }
+        assertEquals(mapOf(third.id to certificate), state.groupRefreshErrors)
+        assertEquals(third.id, state.pendingInsecureRefreshGroupId)
+    }
+
+    private fun takePendingConfirmation(): () -> Unit {
+        val consume = model.javaClass.getDeclaredMethod("consumePendingInsecureRefresh")
+        consume.isAccessible = true
+        val consent = checkNotNull(consume.invoke(model))
+        val confirm = model.javaClass.getDeclaredMethod("enqueueConfirmedInsecureRefresh", consent.javaClass)
+        confirm.isAccessible = true
+        return { confirm.invoke(model, consent) }
+    }
+
+    @Test
+    fun newerSecureRefreshInvalidatesConsentBetweenPromptDismissalAndRetrySubmission() = runTest(dispatcher) {
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        val confirmPreviousAttempt = takePendingConfirmation()
+
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        confirmPreviousAttempt()
+        advanceUntilIdle()
+
+        coVerify(exactly = 0) { updater.refresh(first, true) }
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+        coEvery { updater.refresh(first, true) } returns Result.success(2)
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { updater.refresh(first, true) }
+        assertTrue(state.groupRefreshErrors.isEmpty())
+    }
+
+    @Test
+    fun replayedConfirmationCannotQueueMultipleInsecureRequests() = runTest(dispatcher) {
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))
+        coEvery { updater.refresh(first, true) } returns Result.success(1)
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+        val confirm = takePendingConfirmation()
+
+        confirm()
+        confirm()
+        advanceUntilIdle()
+
+        coVerify(exactly = 1) { updater.refresh(first, true) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertTrue(state.groupRefreshErrors.isEmpty())
+        assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
     fun missingGroupDuringErrorLookupFallsBackToFailureThenSecureRetryClearsPrompt() = runTest(dispatcher) {
         coEvery { groups.getById(first.id) } returnsMany listOf(first, null, first)
         coEvery { updater.refresh(first, false) } returns Result.failure(IOException(certificate))

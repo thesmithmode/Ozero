@@ -124,6 +124,27 @@ class SingboxProbeGenerationTest {
     }
 
     @Test
+    fun pendingProfileMovedToAnotherGroupKeepsItsProbeOrderingUntilCancellation() = runTest(dispatcher) {
+        val destination = group.copy(id = 6, name = "destination")
+        val pending = row.copy(groupId = destination.id, name = "Alpha", latencyMs = 1)
+        val measured = pending.copy(id = 22, name = "Zulu", latencyMs = 50)
+        every { profiles.getByGroupIdLimitedFlow(destination.id, any()) } returns flowOf(listOf(pending, measured))
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers { awaitCancellation() }
+
+        vm.onPing(group.id)
+        advanceUntilIdle()
+        vm.onGroupExpand(destination.id)
+        advanceUntilIdle()
+
+        assertEquals(setOf(group.id), vm.state.value.isPinging)
+        assertEquals(setOf(row.id), vm.state.value.pendingProfileIds)
+        assertEquals(listOf(measured, pending), vm.state.value.groupProfiles[destination.id])
+        vm.onCancel(ping = true)
+        advanceUntilIdle()
+        assertEquals(listOf(pending, measured), vm.state.value.groupProfiles[destination.id])
+    }
+
+    @Test
     fun liveResultsSortMeasuredRowsBeforeTestingThenUntestedAndFailedRows() = runTest(dispatcher) {
         val displayed = listOf(
             row,

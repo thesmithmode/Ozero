@@ -366,6 +366,26 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `manual import preserves named servers and numbers unnamed entries in display order`() = runTest {
+        val harness = Harness(initialPreferences = mutablePreferencesOf(sortOrderKey to -1))
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        val base = "vless://12345678-1234-1234-1234-123456789abc@"
+        harness.viewModel.onManualLinksFieldChanged(
+            groupName = "  Local  ",
+            input = "${base}first.example:443?type=tcp#East\n${base}second.example:443?type=tcp",
+        )
+
+        harness.viewModel.onConfirmManualLinks()
+        advanceUntilIdle()
+
+        assertEquals("Local", harness.insertedGroups.single().name)
+        assertEquals(listOf("East", "Server 2"), harness.profileDao.insertedProfiles.map { it.name })
+        assertEquals(SortOrder.BY_LATENCY, harness.viewModel.state.value.sortOrder)
+        assertEquals(-1, harness.prefsFlow.value[sortOrderKey])
+    }
+
+    @Test
     fun `chain profile ids keep profiles outside visible state`() = runTest {
         val harness = Harness(
             initialProfiles = listOf(
