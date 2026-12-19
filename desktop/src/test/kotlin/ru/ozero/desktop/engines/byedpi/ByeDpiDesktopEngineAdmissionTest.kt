@@ -182,6 +182,8 @@ class ByeDpiDesktopEngineAdmissionTest {
             """{"socksPort":-1}""",
             """{"socksPort":4294967296}""",
             """{"socksPort":9223372036854775808}""",
+            """{"socksPort":1e-500}""",
+            """{"socksPort":12345.00000000000000000001}""",
         )
         invalid.forEach { config ->
             assertThrows(IllegalArgumentException::class.java) { engine.start(config) }
@@ -208,7 +210,8 @@ class ByeDpiDesktopEngineAdmissionTest {
         val desktop = ByeDpiDesktopEngine(binary)
         val admitted = ByeDpiDesktopEngine.forTesting(
             binary,
-            processLauncher = ByeDpiProcessLauncher { _, _, _ -> error("Unexpected launch") },
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> error("fixture launch") },
+            portAllocator = { 24_001 },
             availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "available") },
         )
         try {
@@ -228,6 +231,10 @@ class ByeDpiDesktopEngineAdmissionTest {
             assertEquals("ByeDPI executable is not executable", permissions.message)
 
             System.setProperty("os.name", "Windows 11")
+            val launchFailure = assertThrows(IllegalStateException::class.java) {
+                admitted.start("""{"socksPort":0}""")
+            }
+            assertEquals("fixture launch", launchFailure.cause?.message)
             val windows = desktop.availability()
             assertTrue(windows.runtimePlatformSupported)
             assertTrue(windows.localSocksSupported)

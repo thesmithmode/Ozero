@@ -119,8 +119,10 @@ class ByeDpiDesktopEngine private constructor(
 
         val config = parseConfig(configJson)
         ensureRuntimeAvailable()
-        check(activeProcess?.isAlive() != true) { "ByeDPI is already running" }
-        clearExitedProcess()
+        activeProcess?.let { previous ->
+            check(!previous.isAlive()) { "ByeDPI is already running" }
+            stopProcess(previous)
+        }
 
         val port = if (config.socksPort == AUTO_PORT) {
             portAllocator()
@@ -221,12 +223,12 @@ class ByeDpiDesktopEngine private constructor(
 
     private fun readPort(value: Any?): Int {
         if (value == null) return DEFAULT_PORT
-        val port = when (value) {
-            is Int -> value
-            is Long -> value.toInt().takeIf { it.toLong() == value }
-            is Number -> value.toDouble().takeIf { it % 1.0 == 0.0 }?.toInt()
-            else -> null
-        } ?: throw IllegalArgumentException("ByeDPI socksPort must be an integer")
+        require(value is Number) { "ByeDPI socksPort must be an integer" }
+        val port = try {
+            value.toString().toBigDecimal().intValueExact()
+        } catch (_: ArithmeticException) {
+            throw IllegalArgumentException("ByeDPI socksPort must be an integer")
+        }
         require(port in AUTO_PORT..MAX_PORT) { "ByeDPI socksPort is out of range" }
         return port
     }
@@ -238,7 +240,7 @@ class ByeDpiDesktopEngine private constructor(
         return (0 until array.length()).map { index ->
             val host = array.opt(index) as? String ?: throw IllegalArgumentException("Invalid ByeDPI host entry")
             val normalized = host.trim()
-            require(isValidHost(normalized)) { "Invalid ByeDPI host entry" }
+            require(ByeDpiDesktopArguments.isDomain(normalized)) { "Invalid ByeDPI host entry" }
             normalized
         }.distinct()
     }
@@ -349,21 +351,6 @@ class ByeDpiDesktopEngine private constructor(
     }
 
     private fun terminate(process: ByeDpiManagedProcess): Boolean = process.terminate(shutdownTimeoutMillis)
-
-    private fun clearExitedProcess() {
-        val exited = activeProcess?.takeIf { !it.isAlive() } ?: return
-        stopProcess(exited)
-    }
-
-    private fun isValidHost(host: String): Boolean {
-        if (host.length !in 1..253 || host.startsWith('.') || host.endsWith('.')) return false
-        return host.split('.').all { label ->
-            label.length in 1..63 &&
-                !label.startsWith('-') &&
-                !label.endsWith('-') &&
-                label.all { it in 'a'..'z' || it in 'A'..'Z' || it in '0'..'9' || it == '-' }
-        }
-    }
 
     private fun defaultProcessLauncher(): ByeDpiProcessLauncher {
         val osName = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
