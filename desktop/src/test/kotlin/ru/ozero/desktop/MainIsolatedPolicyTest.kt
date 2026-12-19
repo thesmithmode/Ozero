@@ -78,8 +78,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
-                    val provider = data.rememberedObjects()
-                        .filterIsInstance<DesktopIpInfoProvider>().distinct().single()
+                    val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
                     field.set(provider, client)
@@ -167,8 +166,7 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
-                    val provider = data.rememberedObjects()
-                        .filterIsInstance<DesktopIpInfoProvider>().distinct().single()
+                    val provider = data.rememberedAppState().desktopIpInfoProvider
                     val field = DesktopIpInfoProvider::class.java.getDeclaredField("client")
                     field.isAccessible = true
                     val client = OkHttpClient.Builder().addInterceptor {

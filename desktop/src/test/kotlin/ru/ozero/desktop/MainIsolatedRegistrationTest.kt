@@ -64,7 +64,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
                 // OzeroDesktopApp remembers its own registration client. Replace only
                 // the transport on this composition before the first button action.
                 runOnIdle {
-                    val config = data.rememberedObjects().filterIsInstance<DesktopWarpAutoConfig>().distinct().single()
+                    val config = data.rememberedAppState().warpAutoConfig
                     val offline = DesktopWarpRegistrationTransport { _, _, _ -> response() }
                     val field = DesktopWarpAutoConfig::class.java.getDeclaredField("transport")
                     field.isAccessible = true
@@ -215,7 +215,10 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
     }
 }
 
-internal fun CompositionData.rememberedObjects(): Sequence<Any?> = sequence {
+internal fun CompositionData.rememberedAppState(): DesktopAppState =
+    rememberedObjects().filterIsInstance<DesktopAppState>().distinct().single()
+
+private fun CompositionData.rememberedObjects(): Sequence<Any?> = sequence {
     for (group in compositionGroups) {
         yieldAll(group.data)
         yieldAll(group.rememberedObjects())

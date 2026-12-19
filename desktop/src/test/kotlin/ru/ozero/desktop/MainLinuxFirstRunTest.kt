@@ -92,7 +92,7 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
                 }
                 settle()
                 runOnIdle {
-                    val config = data.rememberedObjects().filterIsInstance<DesktopWarpAutoConfig>().distinct().single()
+                    val config = data.rememberedAppState().warpAutoConfig
                     val offline = DesktopWarpRegistrationTransport { _, _, _ ->
                         registrations.incrementAndGet()
                         Result.failure(IOException("offline"))
