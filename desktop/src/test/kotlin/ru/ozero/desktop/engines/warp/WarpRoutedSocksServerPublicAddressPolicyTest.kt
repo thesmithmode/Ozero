@@ -9,6 +9,7 @@ class WarpRoutedSocksServerPublicAddressPolicyTest {
     @Test
     fun `public address policy blocks private reserved and non-unicast IPv4 ranges`() {
         val blocked = listOf(
+            "0.0.0.0",
             "0.1.2.3",
             "10.20.30.40",
             "100.64.0.1",

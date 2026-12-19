@@ -199,6 +199,86 @@ class WarpRoutedSocksHandshakeFailureMatrixTest {
         assertEquals(2, attempts)
     }
 
+    @Test
+    fun `revocation before negotiation closes silently and never reaches a connector`() {
+        val server = revokeClientLeaseOnProbe(1)
+        server.use {
+            val endpoint = it.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                assertEquals(-1, client.getInputStream().read())
+            }
+            assertFalse(server.isClosed())
+        }
+    }
+
+    @Test
+    fun `revocation after authentication or before resolution denies the request without opening a flow`() {
+        verifyRevokedRequest(2, 1)
+        verifyRevokedRequest(3, 1)
+        verifyRevokedRequest(3, 3)
+    }
+
+    private fun verifyRevokedRequest(probe: Int, command: Byte) {
+        revokeClientLeaseOnProbe(probe).use { server ->
+            val endpoint = server.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                authenticate(input, output, endpoint)
+                output.write(byteArrayOf(5, command, 0, 1, 127, 0, 0, 1, 0, 80))
+                assertEquals(listOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10).map { it.toInt() })
+                assertEquals(-1, input.read())
+            }
+            assertFalse(server.isClosed())
+        }
+    }
+
+    private fun revokeClientLeaseOnProbe(probe: Int): WarpRoutedSocksServer {
+        val owner = Thread.currentThread()
+        val checks = ThreadLocal.withInitial { 0 }
+        return WarpRoutedSocksServer(
+            routeActive = {
+                val caller = Thread.currentThread()
+                if (caller === owner || caller.name == "ozero-warp-routed-socks") {
+                    true
+                } else {
+                    checks.set(checks.get() + 1)
+                    checks.get() < probe
+                }
+            },
+            warpTargetSocketConnector = WarpTargetSocketConnector { _, _ -> error("Revoked flow") },
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+    }
+
+    @Test
+    fun `an upstream with unavailable streams releases its scoped route and closes the client`() {
+        val released = AtomicBoolean()
+        val connector = WarpTargetSocketConnector { target, _ ->
+            WarpTargetSocketConnection(target, Socket()) { released.set(true) }
+        }
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            warpTargetSocketConnector = connector,
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+        server.use {
+            val endpoint = it.start()
+            Socket(endpoint.host, endpoint.port).use { client ->
+                client.soTimeout = 2_000
+                val input = DataInputStream(client.getInputStream())
+                val output = client.getOutputStream()
+                authenticate(input, output, endpoint)
+                output.write(byteArrayOf(5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
+                assertEquals(listOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), input.readNBytes(10).map { it.toInt() })
+                assertEquals(-1, input.read())
+            }
+        }
+        assertTrue(released.get())
+    }
+
     private fun authenticate(
         input: DataInputStream,
         output: java.io.OutputStream,
