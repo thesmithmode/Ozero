@@ -26,6 +26,18 @@ class LinuxRouteConfiguratorBrokerTest {
             )
             assertFalse(configurator.cancelPendingStart())
             assertThrows(IllegalArgumentException::class.java) {
+                configurator.activate(plan.copy(interfaceName = "eth0")).close()
+            }
+            for (id in listOf("invalid", "12345678-1234-4234-8234-123456789ABC")) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    configurator.createSingboxPolicyTunLease(
+                        RoutePlan.SINGBOX_TUN_ADDRESSES,
+                        RoutePlan.SINGBOX_TUN_MTU,
+                        parentLeaseId = id,
+                    ).close()
+                }
+            }
+            assertThrows(IllegalArgumentException::class.java) {
                 configurator.activate(plan.copy(fwmark = RoutePlan.MARKED_PROXY_FWMARK + 1))
             }
             assertTrue(requests(process).isEmpty())

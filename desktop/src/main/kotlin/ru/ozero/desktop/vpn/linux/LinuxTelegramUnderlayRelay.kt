@@ -210,7 +210,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
             parentLeaseId: String?,
             interfaceName: String?,
         ): JSONObject {
-            require(ownerUid > 0)
+            require(ownerUid in 1..MAX_LINUX_UID)
             val request = JSONObject()
                 .put("version", 1)
                 .put("mode", mode)
@@ -223,7 +223,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
                 "tgwss-warp-egress" -> {
                     require(socketMark == WARP_EGRESS_SOCKET_MARK)
                     require(parentLeaseId?.matches(UUID_PATTERN) == true)
-                    require(interfaceName?.matches(INTERFACE_NAME_PATTERN) == true)
+                    validateLinuxHelperInterfaceName(requireNotNull(interfaceName))
                     request.put("parentLeaseId", parentLeaseId)
                     request.put("interfaceName", interfaceName)
                 }
@@ -233,8 +233,7 @@ class LinuxTelegramUnderlayRelay internal constructor(
         }
 
         private val UUID_PATTERN =
-            Regex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[1-8][0-9a-fA-F]{3}-[89aAbB][0-9a-fA-F]{3}-[0-9a-fA-F]{12}")
-        private val INTERFACE_NAME_PATTERN = Regex("[A-Za-z0-9_.-]{1,15}")
+            Regex("[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}")
 
         internal fun parseReady(line: ByteArray): Pair<Int, ByteArray> {
             try {

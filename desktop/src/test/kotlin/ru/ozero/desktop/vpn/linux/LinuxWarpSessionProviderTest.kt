@@ -68,6 +68,13 @@ class LinuxWarpSessionProviderTest {
         val installed = LinuxHelperSessionBroker.installClientForPackageSmoke(client)
         try {
             val provider = LinuxWarpSessionProvider()
+            assertFalse(provider.cancelPendingStart())
+            assertThrows(IllegalArgumentException::class.java) {
+                provider.start(profile, plan().copy(fwmark = 439), dnsServers)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                provider.start(profile, plan().copy(interfaceName = "eth0"), dnsServers)
+            }
             assertThrows(IllegalArgumentException::class.java) {
                 provider.start(profile, plan().copy(fwmark = null), dnsServers)
             }

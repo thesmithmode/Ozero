@@ -1431,9 +1431,6 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
         val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
 
-        fun isLeaseId(value: String): Boolean =
-            runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
-
         fun readBoundedLine(input: InputStream, maxBytes: Int): String {
             val bytes = ByteArrayOutputStream()
             while (true) {
@@ -1688,8 +1685,17 @@ internal object LinuxHelperSessionBroker {
     }
 }
 
+private val LINUX_HELPER_INTERFACE = Regex("(?i:ozero)[A-Za-z0-9_.-]{0,10}")
+
+internal fun validateLinuxHelperInterfaceName(name: String) {
+    require(LINUX_HELPER_INTERFACE.matches(name)) { "Invalid Linux interface name" }
+}
+
+private fun isLeaseId(value: String): Boolean =
+    runCatching { UUID.fromString(value).toString() == value }.getOrDefault(false)
+
 internal fun validateLinuxHelperLeaseId(leaseId: String) {
-    require(runCatching { UUID.fromString(leaseId).toString() == leaseId }.getOrDefault(false)) {
+    require(isLeaseId(leaseId)) {
         "Invalid Linux helper lease identifier"
     }
 }

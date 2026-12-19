@@ -6,6 +6,8 @@ import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.validateLinuxHelperInterfaceName
+import ru.ozero.desktop.vpn.linux.validateLinuxHelperLeaseId
 
 /**
  * Delegates privileged TUN and route ownership to the versioned, lease-based root helper.
@@ -34,7 +36,10 @@ class LinuxRouteConfigurator : RouteConfigurator {
             append("{\"version\":1,\"mode\":\"singbox-tun\",\"interfaceName\":\"ozero-sbox\",\"addresses\":")
             append(jsonArray(addresses))
             append(",\"mtu\":").append(mtu)
-            parentLeaseId?.let { append(",\"parentLeaseId\":\"").append(it).append('"') }
+            parentLeaseId?.let {
+                validateLinuxHelperLeaseId(it)
+                append(",\"parentLeaseId\":").append(jsonString(it))
+            }
             append('}')
         }
         return activateLinuxRouteLease(
@@ -85,9 +90,7 @@ class LinuxRouteConfigurator : RouteConfigurator {
         require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
             "Linux route configurator can only run on Linux"
         }
-        require(plan.interfaceName.matches(Regex("[A-Za-z0-9_.-]{1,15}"))) {
-            "Invalid Linux interface name"
-        }
+        validateLinuxHelperInterfaceName(plan.interfaceName)
         require(plan.fwmark == REQUIRED_FWMARK) {
             "Linux route plans must use fwmark $REQUIRED_FWMARK"
         }
