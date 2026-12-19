@@ -47,7 +47,7 @@ private object LinuxParentBoundProcessLauncher {
             return request.await()
         } catch (interrupted: InterruptedException) {
             try {
-                request.cancelOrWaitForStart()?.let(::stop)
+                request.cancelOrWaitForStart()?.let(::stopCancelledLaunch)
             } finally {
                 Thread.currentThread().interrupt()
             }
@@ -68,19 +68,6 @@ private object LinuxParentBoundProcessLauncher {
             } catch (failure: Throwable) {
                 request.complete(null, failure)
             }
-        }
-    }
-
-    private fun stop(process: Process) {
-        if (!process.isAlive) return
-        process.destroy()
-        try {
-            if (!process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
-                process.destroyForcibly().waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)
-            }
-        } catch (_: InterruptedException) {
-            process.destroyForcibly()
-            Thread.currentThread().interrupt()
         }
     }
 
@@ -116,29 +103,39 @@ private object LinuxParentBoundProcessLauncher {
         }
 
         fun cancelOrWaitForStart(): Process? {
-            val waitForLaunch = synchronized(lock) {
+            synchronized(lock) {
                 if (!started) {
                     cancelled = true
                     completed.countDown()
                     return null
                 }
-                true
             }
-            if (waitForLaunch) {
-                var interrupted = false
-                while (true) {
-                    try {
-                        completed.await()
-                        break
-                    } catch (_: InterruptedException) {
-                        interrupted = true
-                    }
+            var interrupted = false
+            while (true) {
+                try {
+                    completed.await()
+                    break
+                } catch (_: InterruptedException) {
+                    interrupted = true
                 }
-                if (interrupted) Thread.currentThread().interrupt()
             }
+            if (interrupted) Thread.currentThread().interrupt()
             return process
         }
     }
-
-    private const val STOP_GRACE_MILLIS = 500L
 }
+
+internal fun stopCancelledLaunch(process: Process) {
+    if (!process.isAlive) return
+    process.destroy()
+    try {
+        if (!process.waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
+            process.destroyForcibly().waitFor(STOP_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+        }
+    } catch (_: InterruptedException) {
+        process.destroyForcibly()
+        Thread.currentThread().interrupt()
+    }
+}
+
+private const val STOP_GRACE_MILLIS = 500L
