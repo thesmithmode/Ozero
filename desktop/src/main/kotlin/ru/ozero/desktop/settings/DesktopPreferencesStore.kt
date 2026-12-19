@@ -134,11 +134,18 @@ class DesktopPreferencesStore(
     }
 
     @Throws(IOException::class)
-    fun loadMigratingLegacySetup(): DesktopUserPreferences {
+    internal fun loadMigratingLegacySetup(
+        readLegacyMarker: () -> Boolean = { hasLegacySetupMarker() },
+    ): DesktopUserPreferences {
         val properties = readSettingsProperties()
         val preferences = preferencesFrom(properties)
         if (properties == null && Files.exists(settingsFile, LinkOption.NOFOLLOW_LINKS)) return preferences
-        if (!hasLegacySetupMarker()) return preferences
+        val legacyExists = try {
+            readLegacyMarker()
+        } catch (_: Exception) {
+            return preferences
+        }
+        if (!legacyExists) return preferences
         if (properties == null) {
             try {
                 save(preferences)
@@ -414,7 +421,8 @@ class DesktopPreferencesStore(
         if (backupVersion == BACKUP_SCHEMA_VERSION && properties.containsKey(KEY_APP_MODE)) {
             throw IOException("Desktop preferences backup contains unsupported fields")
         }
-        if (properties.containsKey(KEY_APP_MODE) && properties.getProperty(KEY_APP_MODE) !in setOf("SIMPLE", "EXPERT")) {
+        val legacyMode = properties.getProperty(KEY_APP_MODE)
+        if (legacyMode != null && legacyMode !in setOf("SIMPLE", "EXPERT")) {
             throw IOException("Desktop preferences backup has an invalid app mode")
         }
         val autoConnect = when (properties.getProperty(KEY_AUTO_CONNECT)) {
@@ -492,7 +500,11 @@ class DesktopPreferencesStore(
         private const val LEGACY_BACKUP_SCHEMA_VERSION = "1"
         private const val PREVIOUS_BACKUP_SCHEMA_VERSION = "2"
         private const val BACKUP_SCHEMA_VERSION = "3"
-        private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(LEGACY_BACKUP_SCHEMA_VERSION, PREVIOUS_BACKUP_SCHEMA_VERSION, BACKUP_SCHEMA_VERSION)
+        private val SUPPORTED_BACKUP_SCHEMA_VERSIONS = setOf(
+            LEGACY_BACKUP_SCHEMA_VERSION,
+            PREVIOUS_BACKUP_SCHEMA_VERSION,
+            BACKUP_SCHEMA_VERSION,
+        )
         private const val KEY_MANUAL_ENGINE_ID = "manualEngineId"
         private const val KEY_SINGBOX_CHAIN_PROFILE_IDS = "singboxChainProfileIds"
         private const val KEY_ENGINE_AUTO_PRIORITY = "engineAutoPriority"
