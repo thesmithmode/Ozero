@@ -204,6 +204,52 @@ class DesktopPolicyRuntimeEngineLifecycleTest {
         }
     }
 
+    @Test
+    fun `additional engine factories release acquired targets and block restart until cleanup succeeds`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-factories-")
+        val events = mutableListOf<String>()
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        )
+        val engine = RecordingProxyEngine("MASQUE", events)
+        val extra = DesktopPolicyRuntimeTestTarget("opera", 25002, events, failFirstClose = true)
+        val factory = PolicyTunTargetFactory("opera") { extra }
+
+        fun connect(vararg factories: PolicyTunTargetFactory) = runtime.connectWithOutcome(
+            engine, "{}", listOf("api.example"), false, additionalTargetFactories = factories.toList(),
+        ).get(5, TimeUnit.SECONDS)
+
+        try {
+            val duplicate = connect(factory, factory) as DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(duplicate.failure is IllegalArgumentException)
+            assertFalse(duplicate.cleanupComplete)
+            assertEquals(1, extra.closeCount.get())
+            assertEquals(1, engine.sessionCloseCount)
+            assertEquals(1, engine.engineCloseCount)
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, connect())
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, extra.closeCount.get())
+
+            val mismatch = connect(
+                PolicyTunTargetFactory("warp") {
+                    extra
+                }
+            ) as DesktopProxyConnection.StartOutcome.Failed
+            assertTrue(mismatch.failure is IllegalArgumentException)
+            assertTrue(mismatch.cleanupComplete)
+            assertEquals(3, extra.closeCount.get())
+            assertEquals(2, engine.sessionCloseCount)
+            assertEquals(2, engine.engineCloseCount)
+            assertFalse(events.contains("process:start"))
+            assertTrue(runtime.stopAndClose())
+            assertEquals(DesktopProxyConnection.StartOutcome.Rejected, connect())
+        } finally {
+            runtime.close()
+            deleteDesktopPolicyRuntimeTree(directory)
+        }
+    }
+
     private class RecordingProxyEngine(
         override val id: String,
         private val events: MutableList<String>,

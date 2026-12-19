@@ -4,7 +4,10 @@ import java.net.UnknownHostException
 import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
@@ -105,6 +108,69 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
         } finally {
             broker.close()
+        }
+    }
+
+    @Test
+    fun `prepared egress owns the connection until disconnect releases the helper lease`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val events = mutableListOf<String>()
+            val connection = UrnetworkDesktopConnection(adapter(events))
+            try {
+                val target = connection.prepareEgressTarget(true)
+                assertEquals(UrnetworkDesktopConnection.State.STARTING, connection.snapshot().state)
+                assertTrue(connection.snapshot().cleanupPending)
+                assertSame(target.exitSignal(), connection.exitSignal())
+                assertFalse(connection.markVerified())
+                assertThrows(IllegalStateException::class.java) { connection.connect(true) }
+                assertThrows(IllegalStateException::class.java) { connection.prepareEgressTarget(true) }
+                assertEquals(listOf("start"), requests(process).map { it.getString("operation") })
+
+                connection.disconnect()
+                assertEquals(UrnetworkDesktopEgressTarget.State.STOPPED, target.currentState)
+                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+                assertFalse(connection.snapshot().cleanupPending)
+                assertNull(connection.exitSignal())
+                assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
+                assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+            } finally {
+                connection.disconnect()
+            }
+        }
+    }
+
+    @Test
+    fun `partial tunnel allocation retries cleanup and reports the original failure in both modes`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val failure = IllegalStateException()
+            var retries = 0
+            val adapter = UrnetworkDesktopHostAdapter(
+                storageDirectory = Path.of("."),
+                appVersion = "test",
+                tunnelFactory = UrnetworkTunnelFactory {
+                    throw UrnetworkStartupCleanupException(failure, AutoCloseable { retries++ })
+                },
+            )
+            val connection = UrnetworkDesktopConnection(adapter)
+
+            assertSame(failure, assertThrows(IllegalStateException::class.java) { connection.connect(true) })
+            assertEquals("URnetwork could not connect", connection.snapshot().failure)
+            assertEquals(1, retries)
+            assertSame(
+                failure,
+                assertThrows(IllegalStateException::class.java) {
+                    connection.prepareEgressTarget(true)
+                }
+            )
+            assertEquals("URnetwork egress preparation failed", connection.snapshot().failure)
+            assertEquals(2, retries)
+            assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+            assertFalse(connection.snapshot().cleanupPending)
+            assertEquals(listOf("start", "stop", "start", "stop"), requests(process).map { it.getString("operation") })
         }
     }
 

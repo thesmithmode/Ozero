@@ -6,12 +6,15 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -156,6 +159,51 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
     }
 
+    @Test
+    fun `checker returned after stop is terminated without launching the runtime`() {
+        val child = Running()
+        val directory = Files.createDirectory(temp.resolve("private"))
+        lateinit var runtime: DesktopSingboxProcess
+        val commands = mutableListOf<String>()
+        runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            commands += builder.command().single { it == "check" || it == "run" }
+            runtime.stop()
+            child
+        })
+
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.start("{}", directory))
+        assertEquals(listOf("check"), commands)
+        assertFalse(child.isAlive)
+        assertNull(runtime.runningExitSignal())
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `losing the exit observer fails the signal and removes the private configuration`() {
+        val observer = CompletableFuture<Process>()
+        val child = Running(observer)
+        val directory = Files.createDirectory(temp.resolve("private"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if (builder.command().contains("check")) Exited(0) else child
+        })
+        runtime.use {
+            val result = runtime.start("{}", directory, readinessProbe = { true })
+            assertTrue(result is DesktopSingboxProcess.State.ProcessRunning)
+            val signal = checkNotNull(runtime.runningExitSignal()).toCompletableFuture()
+            child.destroy()
+            assertNull(runtime.runningExitSignal())
+            assertFalse(signal.isDone)
+            val failure = IllegalStateException("observer failed")
+            observer.completeExceptionally(failure)
+
+            assertEquals(failure, assertThrows(CompletionException::class.java) { signal.join() }.cause)
+            val failed = runtime.state() as DesktopSingboxProcess.State.Failed
+            assertTrue(failed.message.contains("exit could not be observed"))
+            assertNull(runtime.exitSignal())
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+        }
+    }
+
     private fun executable(): Path = Files.writeString(temp.resolve("sing-box-${System.nanoTime()}"), "binary")
         .also { it.toFile().setExecutable(true) }
 
@@ -171,7 +219,9 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         override fun isAlive(): Boolean = false
     }
 
-    private class Running : Process() {
+    private class Running(private val observer: CompletableFuture<Process>? = null) : Process() {
+        override fun onExit(): CompletableFuture<Process> = observer ?: super.onExit()
+
         private val done = CountDownLatch(1)
 
         @Volatile private var alive = true
