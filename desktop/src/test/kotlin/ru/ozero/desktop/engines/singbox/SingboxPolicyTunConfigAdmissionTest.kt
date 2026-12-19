@@ -40,6 +40,32 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
+    fun `signed and non ASCII DNS octets are not canonical IPv4 addresses`() {
+        val target = socks("masque")
+        for (invalid in listOf("+1.1.1.1", "-0.1.1.1", "１.1.1.1")) {
+            assertThrows(IllegalArgumentException::class.java) { build(target, dnsServerAddress = invalid) }
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxPolicyTunConfig.build(RoutingPresets.russia(), target, directDnsAddress = invalid)
+            }
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `active bridge substitution cannot bypass the Linux single bridge limit`() {
+        val primary = DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1"))
+        val secondary = DesktopPolicyTunBridgeTarget("fptn", "ozeroFptn1", listOf("192.0.2.2"))
+        val registered = listOf(socks(primary.engineId), secondary)
+        val os = System.setProperty("os.name", "Linux")
+        try {
+            val failure = assertThrows(IllegalArgumentException::class.java) { build(primary, registered) }
+            assertEquals("Linux supports one helper-owned bridge egress target at a time.", failure.message)
+        } finally {
+            System.setProperty("os.name", os)
+        }
+    }
+
+    @Test
     fun `bridge admission bounds interface names engine identifiers and bypass lists`() {
         val hosts = List(128) { "proxy-$it.example" }
         val bridge = DesktopPolicyTunBridgeTarget("a".repeat(128), "ozero1234567890", hosts)
@@ -330,6 +356,23 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
+    fun `policy binding requires exact numeric MTU and endpoint ports`() {
+        val target = socks("masque")
+        val json = JSONObject(build(target))
+        val fields = listOf(
+            json.getJSONArray("inbounds").getJSONObject(0) to "mtu",
+            json.getJSONArray("outbounds").getJSONObject(0) to "server_port",
+            json.getJSONObject("dns").getJSONArray("servers").getJSONObject(1) to "server_port",
+        )
+        for ((entry, key) in fields) {
+            val number = entry.getInt(key)
+            entry.put(key, "$number.00000000000000000001".toBigDecimal())
+            assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(json.toString(), target) }
+            entry.put(key, number)
+        }
+    }
+
+    @Test
     fun `bridge target parsing validates interface route reservations resolver binding and IPv6 matrix`() {
         val bridge = DesktopPolicyTunBridgeTarget(
             engineId = "warp",
@@ -344,6 +387,15 @@ class SingboxPolicyTunConfigAdmissionTest {
         assertEquals(listOf(SingboxPolicyTunConfig.BRIDGE_TABLE_INDEX_BASE), valid.bridgeRouteTables)
 
         val badBridgeConfigs = listOf(
+            mutate(json) { getJSONArray("outbounds").getJSONObject(0).put("type", "socks") },
+            mutate(json) {
+                val outbound = getJSONArray("outbounds").getJSONObject(0)
+                outbound.put("iproute2_table_index", outbound.getInt("iproute2_table_index") + 0.5)
+            },
+            mutate(json) {
+                val outbound = getJSONArray("outbounds").getJSONObject(0)
+                outbound.put("iproute2_rule_index", outbound.getInt("iproute2_rule_index") + 4294967296L)
+            },
             mutate(json) { getJSONArray("outbounds").getJSONObject(0).put("interface", "eth0") },
             mutate(json) { getJSONArray("outbounds").getJSONObject(0).put("iproute2_table_index", 100) },
             mutate(json) { getJSONArray("outbounds").getJSONObject(0).remove("iproute2_rule_index") },

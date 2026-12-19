@@ -8,6 +8,13 @@ import java.util.ArrayDeque
 import java.util.LinkedHashSet
 import java.util.Locale
 
+/** Compare JSON numbers before conversion can round a fraction or wrap a large integer. */
+internal fun Number.exactSingboxInt(): Int = try {
+    toString().toBigDecimal().intValueExact()
+} catch (_: ArithmeticException) {
+    throw IllegalArgumentException("Expected an exact integer in the sing-box configuration.")
+}
+
 data class SingboxDesktopConfigInspection(
     val sourceJson: String,
     val socksHost: String,
@@ -71,11 +78,11 @@ object SingboxDesktopConfigInspector {
     private fun parsePort(value: Any?): Int {
         val number = value as? Number
             ?: throw IllegalArgumentException("SOCKS listen_port must be an integer")
-        val numeric = number.toDouble()
-        require(numeric.isFinite() && numeric % 1.0 == 0.0 && numeric in 1.0..65_535.0) {
+        val numeric = number.exactSingboxInt()
+        require(numeric in 1..65_535) {
             "SOCKS listen_port must be between 1 and 65535"
         }
-        return numeric.toInt()
+        return numeric
     }
 
     private fun normalizeLoopbackListen(value: Any?): String {
@@ -165,17 +172,12 @@ object SingboxDesktopConfigInspector {
         return parseIpv4(value)?.joinToString(".")
     }
 
-    private fun parseIpv4(value: String): List<Int>? {
+    internal fun parseIpv4(value: String): List<Int>? {
         if (value.count { it == '.' } != 3) return null
-        val octets = value.split('.')
-        if (octets.size != 4) return null
-        val numbers = octets.map { octet ->
-            if (!octet.matches(Regex("0|[1-9][0-9]{0,2}"))) return null
-            val number = octet.toIntOrNull() ?: return null
-            if (number !in 0..255) return null
-            number
+        return value.split('.').map { octet ->
+            if (!IPV4_OCTET.matches(octet)) return null
+            octet.toInt().takeIf { it <= 255 } ?: return null
         }
-        return numbers
     }
 
     private fun parseIpv6(value: String): List<Int>? {
@@ -221,5 +223,6 @@ object SingboxDesktopConfigInspector {
         return groups
     }
 
+    private val IPV4_OCTET = Regex("0|[1-9][0-9]{0,2}")
     private val LOOPBACK_IPV6_GROUPS = listOf(0, 0, 0, 0, 0, 0, 0, 1)
 }
