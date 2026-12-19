@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import java.lang.reflect.InvocationTargetException
 import java.net.ProtocolException
 import java.nio.file.Path
 import java.util.concurrent.atomic.AtomicReference
@@ -118,20 +117,17 @@ class InstalledPackageSmokeDiagnosticsTest {
 
     @Test
     fun `UI smoke result paths require a directory and restrict the marker names`() {
-        val path = Class.forName("ru.ozero.desktop.DesktopByeDpiPackageUiSmokeKt")
-            .getDeclaredMethod("uiSmokeResultPath", String::class.java)
-            .apply { isAccessible = true }
-        val directory = System.getenv("OZERO_BYEDPI_UI_SMOKE_RESULT_DIR")
-        for (marker in listOf("rendered", "compose-failed", "other", "../rendered", "")) {
-            if (directory == null) {
-                val failure = assertThrows(InvocationTargetException::class.java) { path.invoke(null, marker) }
-                assertEquals("The ByeDPI package UI smoke result directory is unavailable.", failure.cause?.message)
-            } else if (marker == "rendered" || marker == "compose-failed") {
-                assertEquals(Path.of(directory).resolve(marker), path.invoke(null, marker))
-            } else {
-                val failure = assertThrows(InvocationTargetException::class.java) { path.invoke(null, marker) }
-                assertTrue(failure.cause is IllegalArgumentException)
-            }
+        for (directory in listOf(null, "", " ")) {
+            val smoke = ByeDpiPackageUiSmoke(directory)
+            val failure = assertThrows(IllegalStateException::class.java) { smoke.uiSmokeResultPath("rendered") }
+            assertEquals("The ByeDPI package UI smoke result directory is unavailable.", failure.message)
+        }
+        val smoke = ByeDpiPackageUiSmoke("results")
+        for (marker in listOf("rendered", "compose-failed")) {
+            assertEquals(Path.of("results", marker), smoke.uiSmokeResultPath(marker))
+        }
+        for (marker in listOf("other", "../rendered", "")) {
+            assertThrows(IllegalArgumentException::class.java) { smoke.uiSmokeResultPath(marker) }
         }
     }
 
