@@ -66,7 +66,7 @@ internal class DesktopAutoStartManager(
         isWindows() -> windowsRunRegistry.contains(APP_VALUE_NAME)
         isLinux() -> {
             val file = xdgDesktopEntryPath()
-            Files.isRegularFile(file) && Files.readString(file).contains(MANAGED_MARKER)
+            Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.readString(file).contains(MANAGED_MARKER)
         }
         else -> false
     }
@@ -104,8 +104,8 @@ internal class DesktopAutoStartManager(
 
     private fun removeXdgDesktopEntry() {
         val target = xdgDesktopEntryPath()
-        if (!Files.exists(target)) return
-        if (!Files.isRegularFile(target) || !Files.readString(target).contains(MANAGED_MARKER)) {
+        if (!Files.exists(target, LinkOption.NOFOLLOW_LINKS)) return
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !Files.readString(target).contains(MANAGED_MARKER)) {
             throw IOException("The XDG autostart entry for Ozero is not managed by this application.")
         }
         Files.delete(target)
@@ -128,12 +128,18 @@ internal class DesktopAutoStartManager(
     private fun isExecutable(path: Path): Boolean =
         Files.isRegularFile(path) && Files.isExecutable(path)
 
-    private companion object {
-        fun defaultPackagedLauncher(osName: String): Path? {
-            val runtimeHome = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize()
-            val applicationRoot = runtimeHome.parent?.parent ?: return null
-            val launcherName = if (osName.startsWith("Windows", ignoreCase = true)) WINDOWS_LAUNCHER else LINUX_LAUNCHER
-            val candidate = applicationRoot.resolve("bin").resolve(launcherName)
+    internal companion object {
+        fun defaultPackagedLauncher(
+            osName: String,
+            runtimeHome: Path = Path.of(System.getProperty("java.home")).toAbsolutePath().normalize(),
+        ): Path? {
+            // jpackage places the Windows launcher beside runtime/ and the Linux one in bin/ beside lib/.
+            val parent = runtimeHome.parent ?: return null
+            val candidate = when {
+                osName.startsWith("Windows", ignoreCase = true) -> parent.resolve(WINDOWS_LAUNCHER)
+                osName.startsWith("Linux", ignoreCase = true) -> parent.parent?.resolve("bin")?.resolve(LINUX_LAUNCHER)
+                else -> null
+            } ?: return null
             return candidate.takeIf { Files.isRegularFile(it) && Files.isExecutable(it) }
         }
 
