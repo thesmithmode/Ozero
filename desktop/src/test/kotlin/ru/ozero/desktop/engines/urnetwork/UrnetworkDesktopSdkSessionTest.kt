@@ -27,6 +27,8 @@ class UrnetworkDesktopSdkSessionTest {
         val session = newSession(api, bootstrap, bridge, calls)
 
         assertTrue(session.isReady())
+        bridge.stopPumping()
+        assertFalse(session.isReady())
         session.close()
         session.close()
 
@@ -259,6 +261,7 @@ class UrnetworkDesktopSdkSessionTest {
     @Test
     fun `native packet port bounds callback memory and isolates a failing subscriber`() {
         var handle = 0L
+        var releaseAttempts = 0
         var callback: UrnetworkNativeApi.PacketBatchCallback? = null
         val calls = mutableListOf<String>()
         val bytes = byteArrayOf(9, 0, -1, 5)
@@ -279,7 +282,7 @@ class UrnetworkDesktopSdkSessionTest {
                 }
                 "urnet_release" -> {
                     calls += "release:${args[0]}"
-                    0.toByte()
+                    if (++releaseAttempts == 1) 0.toByte() else 1.toByte()
                 }
                 else -> error(name)
             }
@@ -311,5 +314,8 @@ class UrnetworkDesktopSdkSessionTest {
         val error = assertThrows(IllegalStateException::class.java) { subscription.close() }
         assertEquals("URnetwork packet callback cleanup failed", error.message)
         assertEquals(listOf("close:99", "release:99"), calls)
+        subscription.close()
+        subscription.close()
+        assertEquals(listOf("close:99", "release:99", "release:99"), calls)
     }
 }

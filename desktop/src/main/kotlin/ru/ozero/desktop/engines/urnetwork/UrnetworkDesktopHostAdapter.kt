@@ -27,9 +27,7 @@ import ru.ozero.desktop.vpn.linux.LinuxTunDevice
 internal class UrnetworkDesktopHostAdapter(
     private val storageDirectory: Path,
     private val appVersion: String,
-    private val routeConfigurator: RouteConfigurator = if (
-        System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
-    ) {
+    private val routeConfigurator: RouteConfigurator = if (isLinux()) {
         LinuxRouteConfigurator()
     } else {
         PlatformRouteConfigurator()
@@ -40,7 +38,7 @@ internal class UrnetworkDesktopHostAdapter(
 ) {
     fun start(termsAccepted: Boolean): UrnetworkDesktopSdkSession {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
-        val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+        val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
         var routeLease: AutoCloseable? = null
@@ -48,7 +46,7 @@ internal class UrnetworkDesktopHostAdapter(
             if (linux) {
                 val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
                     ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
-                tunLease = linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
+                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
             }
             tunnel = tunnelFactory.open()
             routeLease = routeConfigurator.activate(routePlanFactory(tunnel.name, linux))
@@ -76,14 +74,14 @@ internal class UrnetworkDesktopHostAdapter(
 
     fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
-        val linux = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+        val linux = isLinux()
         var tunLease: AutoCloseable? = null
         var tunnel: ManagedUrnetworkTunnel? = null
         try {
             if (linux) {
                 val linuxRoutes = routeConfigurator as? LinuxRouteConfigurator
                     ?: throw RouteConfigurationException("Linux URnetwork requires the privileged TUN lease helper")
-                tunLease = linuxRoutes.createUrnetworkTunLease(TUN_ADDRESSES, MTU)
+                tunLease = linuxRoutes.createUrnetworkTunLease(URNETWORK_TUN_ADDRESSES, URNETWORK_MTU)
             }
             val activeTunnel = tunnelFactory.open()
             tunnel = activeTunnel
@@ -120,7 +118,6 @@ internal class UrnetworkDesktopHostAdapter(
     }
 
     companion object {
-        private const val MTU = 1500
         private val REQUIRED_CONTROL_PLANE_HOSTS = listOf(
             "api.bringyour.com",
             "connect.bringyour.com",
@@ -144,8 +141,6 @@ internal class UrnetworkDesktopHostAdapter(
             "bringyour.com",
         )
 
-        private val TUN_ADDRESSES = listOf("10.88.0.2/32", "fd88::2/128")
-
         internal fun secureEndpointResolver(
             lookup: (String) -> Array<java.net.InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
         ): (String) -> List<String> = { hostname ->
@@ -159,6 +154,8 @@ internal class UrnetworkDesktopHostAdapter(
         private fun isNumericIpLiteral(hostname: String): Boolean =
             hostname.contains(':') || hostname.all { it.isDigit() || it == '.' }
 
+        private fun isLinux(): Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", ignoreCase = true)
+
         fun isSupportedPlatform(): Boolean {
             val os = System.getProperty("os.name").orEmpty().lowercase(Locale.ROOT)
             val arch = System.getProperty("os.arch").orEmpty().lowercase(Locale.ROOT)
@@ -167,7 +164,7 @@ internal class UrnetworkDesktopHostAdapter(
 
         fun createRoutePlan(
             interfaceName: String,
-            linux: Boolean = System.getProperty("os.name").orEmpty().startsWith("Linux", true),
+            linux: Boolean = isLinux(),
         ): RoutePlan = createRoutePlan(interfaceName, linux, UpstreamBypassResolver())
 
         internal fun createRoutePlan(
@@ -178,8 +175,8 @@ internal class UrnetworkDesktopHostAdapter(
             val bypassRoutes = resolver.resolve(REQUIRED_CONTROL_PLANE_HOSTS, OPTIONAL_CONTROL_PLANE_HOSTS)
             return RoutePlan(
                 interfaceName = interfaceName,
-                addresses = TUN_ADDRESSES,
-                mtu = MTU,
+                addresses = URNETWORK_TUN_ADDRESSES,
+                mtu = URNETWORK_MTU,
                 fwmark = if (linux) 438 else null,
                 tunnelRoutes = listOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"),
                 bypassRoutes = bypassRoutes,
@@ -193,8 +190,8 @@ internal class UrnetworkDesktopHostAdapter(
             parentHelperLeaseId: String? = null,
         ): UrnetworkDesktopEgressMetadata = UrnetworkDesktopEgressMetadata(
             interfaceName = interfaceName,
-            addresses = TUN_ADDRESSES,
-            mtu = MTU,
+            addresses = URNETWORK_TUN_ADDRESSES,
+            mtu = URNETWORK_MTU,
             controlPlaneEndpoints = controlPlaneEndpoints,
             parentHelperLeaseId = parentHelperLeaseId,
         )
@@ -244,7 +241,11 @@ internal class UrnetworkDesktopHostAdapter(
                 copyRuntime("/native/warp/windows-x86_64/wintun.dll", wintun)
                 val tunnel = openTunnel(
                     wintun,
-                    TunnelOptions(name = WINDOWS_INTERFACE_NAME, mtu = MTU, addresses = TUN_ADDRESSES),
+                    TunnelOptions(
+                        name = WINDOWS_INTERFACE_NAME,
+                        mtu = URNETWORK_MTU,
+                        addresses = URNETWORK_TUN_ADDRESSES,
+                    ),
                 )
                 return ManagedUrnetworkTunnel(
                     tunnel = tunnel,
@@ -299,32 +300,20 @@ internal class UrnetworkDesktopHostAdapter(
 }
 
 private class CompositeRouteLease(
-    private val routeLease: AutoCloseable?,
-    private val tunLease: AutoCloseable?,
+    private var routeLease: AutoCloseable?,
+    private var tunLease: AutoCloseable?,
 ) : AutoCloseable {
-    private var routeClosed = routeLease == null
-    private var tunClosed = tunLease == null
-
     @Synchronized
     override fun close() {
-        var failure: Throwable? = null
-        if (!routeClosed) {
-            try {
-                routeLease?.close()
-                routeClosed = true
-            } catch (error: Throwable) {
-                failure = error
-            }
+        try {
+            // Keep the TUN lease until all routes have been removed, including across retries.
+            routeLease?.close()
+            routeLease = null
+            tunLease?.close()
+            tunLease = null
+        } catch (failure: Throwable) {
+            throw IllegalStateException("URnetwork route cleanup failed", failure)
         }
-        if (routeClosed && !tunClosed) {
-            try {
-                tunLease?.close()
-                tunClosed = true
-            } catch (error: Throwable) {
-                if (failure == null) failure = error else failure?.addSuppressed(error)
-            }
-        }
-        failure?.let { throw IllegalStateException("URnetwork route cleanup failed", it) }
     }
 }
 
