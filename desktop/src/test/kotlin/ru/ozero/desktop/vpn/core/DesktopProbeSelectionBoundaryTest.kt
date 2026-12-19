@@ -29,7 +29,8 @@ class DesktopProbeSelectionBoundaryTest {
             action = DesktopRoutingAction.DIRECT,
             domainSuffixes = listOf("probe.example"),
         )
-        fun allowed(rule: DesktopRoutingRule, host: String) = policy.copy(rules = listOf(rule)).allowsProbe(host, "warp")
+        fun allowed(rule: DesktopRoutingRule, host: String) =
+            policy.copy(rules = listOf(rule)).allowsProbe(host, "warp")
         assertFalse(allowed(direct, "probe.example"))
         assertFalse(allowed(direct, "api.probe.example"))
         assertTrue(allowed(direct, "otherprobe.example"))

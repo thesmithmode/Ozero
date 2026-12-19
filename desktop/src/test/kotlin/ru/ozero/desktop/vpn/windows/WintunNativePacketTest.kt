@@ -14,12 +14,24 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WintunNativePacketTest {
-    private fun interface Receive : Callback { fun invoke(session: Pointer, size: Pointer): Pointer? }
-    private fun interface Consume : Callback { fun invoke(session: Pointer, packet: Pointer) }
-    private fun interface Allocate : Callback { fun invoke(session: Pointer, size: Int): Pointer? }
-    private fun interface Event : Callback { fun invoke(session: Pointer): Pointer? }
-    private fun interface Wait : Callback { fun invoke(event: Pointer, timeout: Int): Int }
-    private fun interface LastError : Callback { fun invoke(): Int }
+    private fun interface Receive : Callback {
+        fun invoke(session: Pointer, size: Pointer): Pointer?
+    }
+    private fun interface Consume : Callback {
+        fun invoke(session: Pointer, packet: Pointer)
+    }
+    private fun interface Allocate : Callback {
+        fun invoke(session: Pointer, size: Int): Pointer?
+    }
+    private fun interface Event : Callback {
+        fun invoke(session: Pointer): Pointer?
+    }
+    private fun interface Wait : Callback {
+        fun invoke(event: Pointer, timeout: Int): Int
+    }
+    private fun interface LastError : Callback {
+        fun invoke(): Int
+    }
 
     private class Driver : AutoCloseable {
         val session: Pointer = Pointer.createConstant(42)

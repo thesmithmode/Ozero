@@ -95,8 +95,11 @@ class DesktopAutoConnectCancellationBoundaryTest {
             assertTrue(coordinator.cancel())
             assertFalse(coordinator.cancel())
         } finally {
-            if (outcome == null) pending.completeExceptionally(IllegalStateException("private"))
-            else pending.complete(outcome)
+            if (outcome == null) {
+                pending.completeExceptionally(IllegalStateException("private"))
+            } else {
+                pending.complete(outcome)
+            }
         }
         assertEquals(expected, attempt.get(5, TimeUnit.SECONDS))
         assertEquals(listOf("WARP"), starts)
