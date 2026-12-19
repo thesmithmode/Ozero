@@ -30,11 +30,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
+      proof: ${{ steps.android-inputs.outputs.proof }}
+      reuse_android: ${{ steps.android-inputs.outcome == 'success' && steps.android-inputs.outputs.reuse == 'true' }}
       skip_push: ${{ steps.detect-open-pr.outputs.skip_push }}
       run_ci: ${{ steps.detect-open-pr.outputs.run_ci }}
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     steps:
       - name: Check open PR to protected base for current SHA
         id: detect-open-pr
@@ -101,6 +104,19 @@ jobs:
             core.setOutput('skip_push', skipPush ? 'true' : 'false');
             core.setOutput('run_ci', runCi ? 'true' : 'false');
 
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        id: android-checkout
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC'
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts
+      - name: Find a successful full PC run for unchanged Android inputs
+        id: android-inputs
+        if: steps.android-checkout.outcome == 'success'
+        continue-on-error: true
+        run: python3 .github/scripts/android-ci-reuse.py >> "$GITHUB_OUTPUT"
+
   kotlin-style:
     name: ktlint + detekt
     runs-on: ubuntu-latest
@@ -148,12 +164,35 @@ jobs:
       contents: read
 
     steps:
-      - name: Confirm split Sing-box test suites passed
+      - &check-results
+        name: Require successful checks or verified duplicates
+        env:
+          NEEDS: ${{ toJSON(needs) }}
         run: |
-          set -euo pipefail
-          test "${{ needs.test-engine-singbox.result }}" = "success"
-          test "${{ needs.test-singbox-config.result }}" = "success"
-          test "${{ needs.test-singbox-process.result }}" = "success"
+          python3 - <<'PYTHON'
+          import json
+          import os
+
+          needs = json.loads(os.environ["NEEDS"])
+          if not needs:
+              raise SystemExit("Missing CI results")
+          reuse = needs["detect-open-pr-for-same-sha"].get("outputs", {}).get("reuse_android") == "true"
+          duplicates = {
+              "test-buildsrc", "test-common-vpn", "test-engine-warp",
+              "test-engine-urnetwork", "test-core-modules", "test-engine-masterdns",
+              "test-engine-singbox", "test-singbox-process", "test-singbox-core",
+              "test-singbox-fmt", "test-singbox-config", "test-singbox-room",
+              "test-singbox-subscription", "test-shared-warp-settings",
+          }
+          failed = False
+          for job, dependency in needs.items():
+              result = dependency.get("result", "missing")
+              expected = "skipped" if reuse and job in duplicates else "success"
+              if result != expected:
+                  print(f"::error::{job} returned {result}")
+                  failed = True
+          raise SystemExit(int(failed))
+          PYTHON
 
   extra-checks:
     name: Python + shell + Dockerfile
@@ -239,32 +278,28 @@ jobs:
       contents: read
 
     steps:
-      - name: Confirm coverage and Android test build gates passed
-        env:
-          NEEDS: ${{ toJSON(needs) }}
-        run: |
-          python3 - <<'PYTHON'
-          import json
-          import os
-
-          needs = json.loads(os.environ["NEEDS"])
-          if not needs:
-              raise SystemExit("Missing CI results")
-          failed = False
-          for job, dependency in needs.items():
-              result = dependency.get("result", "missing")
-              if result != "success":
-                  print(f"::error::{job} returned {result}")
-                  failed = True
-          raise SystemExit(int(failed))
-          PYTHON
+      - *check-results
+      - name: Record full Android CI pass
+        if: &record-proof >-
+          github.event_name == 'push' && github.ref == 'refs/heads/PC' &&
+          needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' &&
+          needs.detect-open-pr-for-same-sha.outputs.proof != ''
+        run: echo "$GITHUB_SHA" > android-ci-pass.txt
+      - name: Publish full Android CI pass
+        if: *record-proof
+        continue-on-error: true
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: ${{ needs.detect-open-pr-for-same-sha.outputs.proof }}
+          path: android-ci-pass.txt
+          retention-days: 1
 
   test-buildsrc:
     name: Tests — buildSrc (supply-chain SHA256)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -591,7 +626,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -647,7 +682,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -703,7 +738,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -897,19 +932,14 @@ jobs:
       contents: read
 
     steps:
-      - name: Verify split engine checks
-        run: |
-          set -euo pipefail
-          test "${{ needs.test-engine-urnetwork.result }}" = "success"
-          test "${{ needs.test-engine-byedpi.result }}" = "success"
-          test "${{ needs.test-engine-fptn.result }}" = "success"
+      - *check-results
 
   test-core-modules:
     name: Tests — core + common modules
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -995,7 +1025,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1051,7 +1081,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1145,7 +1175,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1239,7 +1269,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1333,7 +1363,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1424,7 +1454,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1515,7 +1545,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1609,7 +1639,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1700,7 +1730,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
     permissions:
       contents: read
 
@@ -1802,16 +1832,4 @@ jobs:
       contents: read
 
     steps:
-      - name: Verify split singbox checks
-        run: |
-          set -euo pipefail
-          test "${{ needs.test-engine-masterdns.result }}" = "success"
-          test "${{ needs.test-engine-masque.result }}" = "success"
-          test "${{ needs.test-engine-singbox.result }}" = "success"
-          test "${{ needs.test-singbox-process.result }}" = "success"
-          test "${{ needs.test-singbox-core.result }}" = "success"
-          test "${{ needs.test-singbox-fmt.result }}" = "success"
-          test "${{ needs.test-singbox-config.result }}" = "success"
-          test "${{ needs.test-singbox-room.result }}" = "success"
-          test "${{ needs.test-singbox-subscription.result }}" = "success"
-          test "${{ needs.test-shared-warp-settings.result }}" = "success"
+      - *check-results

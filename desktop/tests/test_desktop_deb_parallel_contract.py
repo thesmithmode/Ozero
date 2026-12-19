@@ -7,7 +7,7 @@ WORKFLOW = Path(__file__).resolve().parents[2] / ".github/workflows/desktop.yml"
 
 class DebianParallelContract(unittest.TestCase):
     def test_consumers_share_verified_build(self):
-        workflow = WORKFLOW.read_text()
+        workflow = WORKFLOW.read_text(encoding="utf-8")
         def job(name):
             return re.split(r"\n  [^ \n]", workflow.split(f"\n  {name}:\n", 1)[1], maxsplit=1)[0]
         build = job("linux-deb-build")
@@ -21,3 +21,9 @@ class DebianParallelContract(unittest.TestCase):
                 self.assertIn("merge-multiple: true", consumer)
                 self.assertIn("sha256sum", consumer)
         self.assertIn("linux-deb-build", job("desktop-final-gate"))
+
+    def test_install_runs_after_skipped_optional_native_reuse(self):
+        consumer = WORKFLOW.read_text(encoding="utf-8").split("\n  linux-deb:\n", 1)[1].split("\n  linux-deb-replay:", 1)[0]
+        self.assertIn("always() && !cancelled() && needs.linux-deb-build.result == 'success'", consumer)
+        self.assertIn("actions/setup-python@", consumer)
+        self.assertLess(consumer.index("sudo apt-get update"), consumer.index("sudo apt-get install"))

@@ -2,7 +2,8 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from scripts.coverage.android_shards import ANDROID_MODULES, SHARDS, assemble, tasks
+from scripts.coverage.aggregate_coverage import ANDROID_MODULES, class_roots
+from scripts.coverage.android_shards import SHARDS, assemble, tasks
 
 
 class AndroidShardsTest(unittest.TestCase):
@@ -40,12 +41,15 @@ class AndroidShardsTest(unittest.TestCase):
                 source = root / f"coverage-android-{shard}"
                 source.mkdir()
                 (source / "coverage-origin.txt").write_text("124 abc")
-                for module in (*modules, "dependency"):
-                    (source / module).mkdir()
+                for module in (*modules, "dependency", "engine-gfvpn"):
+                    (source / module / "build/tmp/kotlin-classes/debug").mkdir(parents=True)
+                    (source / module / "origin").write_text(shard)
             missing = []
             assemble(root, ("124", "abc"), missing)
             self.assertEqual(missing, [])
             self.assertFalse((root / "coverage-android/dependency").exists())
+            self.assertEqual("app", (root / "coverage-android/engine-gfvpn/origin").read_text())
+            self.assertEqual(len(ANDROID_MODULES) + 2, len(class_roots(root)))
             self.assertEqual((root / "coverage-android/coverage-origin.txt").read_text(), "124 abc")
 
     def test_workflow_uses_partition_and_assembly(self):
