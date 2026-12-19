@@ -126,9 +126,12 @@ class LinuxHelperBrokerTransportBoundaryTest {
             process.resume.countDown()
             val failure = attempt.get(3, TimeUnit.SECONDS).exceptionOrNull() as LinuxHelperBrokerException
             assertEquals("Linux helper session broker closed", failure.message)
-            assertSame(failure, assertThrows(LinuxHelperBrokerException::class.java) {
-                client.start(uuid(), payload("warp"))
-            })
+            assertSame(
+                failure,
+                assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(uuid(), payload("warp"))
+                }
+            )
             assertEquals(0, process.broker.requestCount.get())
             assertFalse(process.broker.isAlive)
         } finally {
