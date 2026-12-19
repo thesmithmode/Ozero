@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.future.await
 import kotlinx.coroutines.runInterruptible
+import kotlinx.coroutines.sync.Mutex
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopCapabilities
 import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopSupport
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
@@ -253,6 +254,7 @@ internal class DesktopAppState(
     val coroutineExceptionHandler = run {
         DesktopApplicationExceptionLogging.coroutineExceptionHandler(desktopLogStore)
     }
+    val diagnosticOperations = Mutex()
     var desktopLogEntries by run {
         mutableStateOf(runCatching { desktopLogStore.readRecent() }.getOrDefault(emptyList()))
     }
