@@ -18,6 +18,7 @@ import java.util.concurrent.TimeoutException
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONObject
+import org.json.JSONTokener
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 
@@ -363,55 +364,82 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
     return null
 }
 
-internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatching {
+private fun parseHelperFrame(line: String): JSONObject {
+    require('\u0000' !in line)
+    val parser = JSONTokener(line)
+    val frame = JSONObject(parser)
+    require(parser.nextClean() == '\u0000')
+    return frame
+}
+
+private fun JSONObject.integer(key: String): Long? = when (val value = opt(key)) {
+    is Int -> value.toLong()
+    is Long -> value
+    else -> null
+}
+
+private fun diagnosticFrame(line: String): JSONObject? = runCatching {
     if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES) return null
     if (line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES) return null
-    val frame = JSONObject(line)
+    parseHelperFrame(line)
+}.getOrNull()
+
+internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? =
+    diagnosticFrame(line)?.let(::parseLinuxHelperDiagnosticFrame)
+
+private fun parseLinuxHelperDiagnosticFrame(frame: JSONObject): Throwable? = runCatching {
     val fields = frame.keys().asSequence().toSet()
     if (!fields.containsAll(DIAGNOSTIC_REQUIRED_FIELDS) || fields.any { it !in DIAGNOSTIC_FIELDS }) return null
-    val hasRequestContext = "requestId" in fields || "mode" in fields
-    if (hasRequestContext && !("requestId" in fields && "mode" in fields)) return null
-    val version = frame.get("version") as? Number ?: return null
-    val event = frame.get("event") as? String ?: return null
-    if (event != "diagnostic" || (version !is Int && version !is Long) || version.toLong() != 1L) {
-        return null
-    }
+    if (frame.opt("event") != "diagnostic" || frame.integer("version") != 1L) return null
     val operation = frame.get("operation") as? String ?: return null
     if (operation !in setOf("start", "stop", "request")) return null
+    val requestContext = diagnosticContext(frame) ?: return null
+    val type = frame.get("type") as? String ?: return null
+    if (type.length !in 1..MAX_DIAGNOSTIC_TYPE_LENGTH || !DIAGNOSTIC_TYPE.matches(type)) return null
+    val rawMessage = frame.get("message") as? String ?: return null
+    if (rawMessage.length > MAX_DIAGNOSTIC_MESSAGE_LENGTH) return null
+    val message = DesktopLogStore.sanitizeForDisplay(rawMessage).take(MAX_DIAGNOSTIC_MESSAGE_LENGTH)
+    val remoteStack = diagnosticStack(frame) ?: return null
+    IOException("Remote helper $operation$requestContext failed: $type: $message")
+        .apply { stackTrace = remoteStack }
+}.getOrNull()
+
+private fun diagnosticContext(frame: JSONObject): String? {
+    if (!frame.has("requestId") && !frame.has("mode")) return ""
+    if (!frame.has("requestId") || !frame.has("mode")) return null
     val requestIdValue = frame.opt("requestId")
-    val requestId = if ("requestId" !in fields || requestIdValue == JSONObject.NULL) {
+    val requestId = if (requestIdValue == JSONObject.NULL) {
         null
     } else {
         requestIdValue as? String ?: return null
     }
     if (requestId != null && !DIAGNOSTIC_REQUEST_ID.matches(requestId)) return null
     val modeValue = frame.opt("mode")
-    val mode = if ("mode" !in fields || modeValue == JSONObject.NULL) {
+    val mode = if (modeValue == JSONObject.NULL) {
         null
     } else {
         modeValue as? String ?: return null
     }
     if (mode != null && mode !in DIAGNOSTIC_MODES) return null
-    val type = frame.get("type") as? String ?: return null
-    if (type.length !in 1..MAX_DIAGNOSTIC_TYPE_LENGTH || !DIAGNOSTIC_TYPE.matches(type)) return null
-    val rawMessage = frame.get("message") as? String ?: return null
-    if (rawMessage.length > MAX_DIAGNOSTIC_MESSAGE_LENGTH) return null
-    val message = DesktopLogStore.sanitizeForDisplay(rawMessage).take(MAX_DIAGNOSTIC_MESSAGE_LENGTH)
-    val rawStack = frame.get("stack") as? org.json.JSONArray ?: return null
+    return buildString {
+        if (mode != null) append(" mode=$mode")
+        if (requestId != null) append(" requestId=$requestId")
+    }
+}
+
+private fun diagnosticStack(frame: JSONObject): Array<StackTraceElement>? {
+    val rawStack = frame.getJSONArray("stack")
     if (rawStack.length() > MAX_DIAGNOSTIC_STACK_FRAMES) return null
-    val remoteStack = ArrayList<StackTraceElement>(rawStack.length())
-    for (index in 0 until rawStack.length()) {
-        val item = rawStack.get(index) as? JSONObject ?: return null
+    return Array(rawStack.length()) { index ->
+        val item = rawStack.getJSONObject(index)
         if (item.keys().asSequence().toSet() != DIAGNOSTIC_STACK_FIELDS) return null
-        val rawFile = item.get("file") as? String ?: return null
-        val rawFunction = item.get("function") as? String ?: return null
-        val rawLine = item.get("line") as? Number ?: return null
-        if (rawFile.length > MAX_DIAGNOSTIC_FILE_LENGTH ||
-            rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH ||
+        val rawFile = item.getString("file")
+        val rawFunction = item.getString("function")
+        val rawLine = item.integer("line") ?: return null
+        if (rawFile.length > MAX_DIAGNOSTIC_FILE_LENGTH) return null
+        if (rawFunction.length !in 1..MAX_DIAGNOSTIC_FUNCTION_LENGTH ||
             !DIAGNOSTIC_FUNCTION.matches(rawFunction) ||
-            (rawLine !is Int && rawLine !is Long) ||
-            rawLine.toDouble() != rawLine.toLong().toDouble() ||
-            rawLine.toLong() !in 0..MAX_DIAGNOSTIC_LINE_NUMBER
+            rawLine !in 0..MAX_DIAGNOSTIC_LINE_NUMBER
         ) {
             return null
         }
@@ -419,15 +447,9 @@ internal fun parseLinuxHelperDiagnosticFrame(line: String): Throwable? = runCatc
             .replace('\\', '/').substringAfterLast('/')
             .takeIf { it.isNotBlank() && DIAGNOSTIC_BASENAME.matches(it) }
             ?: return null
-        remoteStack.add(StackTraceElement("ozero.helper", rawFunction, basename, rawLine.toInt()))
+        StackTraceElement("ozero.helper", rawFunction, basename, rawLine.toInt())
     }
-    val requestContext = listOfNotNull(
-        mode?.let { "mode=$it" },
-        requestId?.let { "requestId=$it" },
-    ).joinToString(" ").takeIf { it.isNotBlank() }?.let { " $it" }.orEmpty()
-    IOException("Remote helper $operation$requestContext failed: $type: $message")
-        .apply { stackTrace = remoteStack.toTypedArray() }
-}.getOrNull()
+}
 
 private data class LinuxHelperEngineLog(
     val level: DesktopLogStore.Level,
@@ -435,13 +457,7 @@ private data class LinuxHelperEngineLog(
     val message: String,
 )
 
-private fun parseLinuxHelperEngineLogFrame(line: String): LinuxHelperEngineLog? = runCatching {
-    if (line.length > MAX_DIAGNOSTIC_FRAME_BYTES ||
-        line.toByteArray(Charsets.UTF_8).size > MAX_DIAGNOSTIC_FRAME_BYTES
-    ) {
-        return null
-    }
-    val frame = JSONObject(line)
+private fun parseLinuxHelperEngineLogFrame(frame: JSONObject): LinuxHelperEngineLog? = runCatching {
     if (frame.keys().asSequence().toSet() != ENGINE_LOG_FIELDS ||
         frame.opt("event") != "engine_log" ||
         frame.opt("version") != 1
@@ -472,12 +488,13 @@ internal fun drainLinuxHelperDiagnostics(
     try {
         while (true) {
             val line = readLinuxHelperDiagnosticLine(input) ?: return
-            val engineLog = parseLinuxHelperEngineLogFrame(line)
+            val frame = diagnosticFrame(line) ?: continue
+            val engineLog = parseLinuxHelperEngineLogFrame(frame)
             if (engineLog != null) {
                 runCatching { recordEngineLog(engineLog.level, engineLog.component, engineLog.message) }
                 continue
             }
-            val remoteFailure = parseLinuxHelperDiagnosticFrame(line) ?: continue
+            val remoteFailure = parseLinuxHelperDiagnosticFrame(frame) ?: continue
             runCatching { recordFailure("Linux helper reported a failed operation", remoteFailure) }
         }
     } catch (readFailure: IOException) {
@@ -507,7 +524,11 @@ private fun readLinuxHelperDiagnosticLine(input: InputStream): String? {
     if (oversized) return ""
     val data = bytes.toByteArray()
     val length = if (data.lastOrNull() == '\r'.code.toByte()) data.size - 1 else data.size
-    return String(data, 0, length, Charsets.UTF_8)
+    return try {
+        data.decodeToString(endIndex = length, throwOnInvalidSequence = true)
+    } catch (_: java.nio.charset.CharacterCodingException) {
+        ""
+    }
 }
 
 private val HELPER_ERROR_CODES = setOf(
@@ -703,6 +724,7 @@ internal class LinuxHelperSessionBrokerClient(
 
     fun stop(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
         validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
         val stopState = synchronized(stateLock) {
             val leaseState = leases[leaseId]
             if (leaseState == null) {
@@ -776,16 +798,14 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
-        require(modes.isNotEmpty())
-        val cancellation = markPendingStartsCancelled(modes)
+        val cancellation = markPendingStartsCancelled(modes, timeoutMillis)
         if (!cancellation.accepted) return false
         finishPendingStartCancellation(cancellation, timeoutMillis)
         return true
     }
 
     fun cancelPendingStartsAsync(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
-        require(modes.isNotEmpty())
-        val cancellation = markPendingStartsCancelled(modes)
+        val cancellation = markPendingStartsCancelled(modes, timeoutMillis)
         if (!cancellation.accepted) return false
         if (cancellation.startupFailure == null && cancellation.leasesToStop.isEmpty()) return true
         Thread(
@@ -798,7 +818,9 @@ internal class LinuxHelperSessionBrokerClient(
         return true
     }
 
-    private fun markPendingStartsCancelled(modes: Set<String>): PendingStartCancellation {
+    private fun markPendingStartsCancelled(modes: Set<String>, timeoutMillis: Long): PendingStartCancellation {
+        require(modes.isNotEmpty())
+        require(timeoutMillis > 0)
         var signalsToComplete: List<LeaseState> = emptyList()
         val cancellation = synchronized(stateLock) {
             val candidates = leases.entries.filter { (_, state) ->
@@ -1095,7 +1117,7 @@ internal class LinuxHelperSessionBrokerClient(
             while (true) {
                 val line = readBoundedLine(launched.inputStream, MAX_FRAME_BYTES)
                 val frame = try {
-                    JSONObject(line)
+                    parseHelperFrame(line)
                 } catch (invalid: Throwable) {
                     throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
                 }
@@ -1159,14 +1181,10 @@ internal class LinuxHelperSessionBrokerClient(
     }
 
     private fun validateIdentityEvent(frame: JSONObject, eventName: String, metadataName: String) {
-        val version = frame.opt("version")
-        val uid = frame.opt("uid")
-        if (!hasExactFields(frame, setOf("event", "version", "uid")) ||
-            frame.optString("event") != eventName ||
-            version !is Int ||
-            version != PROTOCOL_VERSION ||
-            (uid !is Int && uid !is Long)
-        ) {
+        val uid = frame.integer("uid")
+        val expectedEvent = hasExactFields(frame, setOf("event", "version", "uid")) &&
+            frame.opt("event") == eventName
+        if (!expectedEvent || frame.opt("version") != PROTOCOL_VERSION || uid == null) {
             throw LinuxHelperBrokerException("Linux helper returned invalid $metadataName metadata")
         }
         val expected = try {
@@ -1174,7 +1192,7 @@ internal class LinuxHelperSessionBrokerClient(
         } catch (uidFailure: Throwable) {
             throw LinuxHelperBrokerException("Could not verify the Linux helper caller identity", uidFailure)
         }
-        if (uid.toLong() != expected) {
+        if (uid != expected) {
             throw LinuxHelperBrokerException("Linux helper caller identity did not match the desktop user")
         }
     }
@@ -1247,22 +1265,14 @@ internal class LinuxHelperSessionBrokerClient(
             null
         }
         val pid = if (result.has("pid")) {
-            (result.opt("pid") as? Number)?.let { number ->
-                if (number !is Int && number !is Long) null else number.toLong()
-            } ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
+            result.integer("pid")?.takeIf { it > 0 }
+                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
         } else {
             null
         }
         val port = if (result.has("port")) {
-            (result.opt("port") as? Number)?.let { number ->
-                if (number !is Int &&
-                    number !is Long
-                ) {
-                    null
-                } else {
-                    number.toInt().takeIf { it.toLong() == number.toLong() }
-                }
-            } ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
+            result.integer("port")?.takeIf { it in 1L..MAX_PORT }?.toInt()
+                ?: throw LinuxHelperBrokerException("Linux helper returned an invalid port")
         } else {
             null
         }
@@ -1271,16 +1281,6 @@ internal class LinuxHelperSessionBrokerClient(
                 ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
         } else {
             null
-        }
-        if (pid != null &&
-            pid <= 0L
-        ) {
-            throw LinuxHelperBrokerException("Linux helper returned an invalid process identity")
-        }
-        if (port != null &&
-            port !in 1..MAX_PORT
-        ) {
-            throw LinuxHelperBrokerException("Linux helper returned an invalid port")
         }
         val token = encodedToken?.let {
             LinuxHelperRelayToken.decodeAndClear(it.toByteArray(Charsets.US_ASCII))
@@ -1442,7 +1442,11 @@ internal class LinuxHelperSessionBrokerClient(
                 if (value == '\n'.code) {
                     val line = bytes.toByteArray()
                     val length = if (line.lastOrNull() == '\r'.code.toByte()) line.size - 1 else line.size
-                    return String(line, 0, length, Charsets.UTF_8)
+                    return try {
+                        line.decodeToString(endIndex = length, throwOnInvalidSequence = true)
+                    } catch (invalid: java.nio.charset.CharacterCodingException) {
+                        throw LinuxHelperBrokerException("Linux helper returned an invalid protocol frame", invalid)
+                    }
                 }
                 if (bytes.size() >= maxBytes) {
                     throw LinuxHelperBrokerException("Linux helper frame exceeded its size limit")
@@ -1477,6 +1481,7 @@ internal class LinuxHelperLeaseRecoveryRegistry {
         active: LinuxHelperSessionBrokerClient?,
         replacement: () -> LinuxHelperSessionBrokerClient,
     ) {
+        require(timeoutMillis > 0)
         // A replacement's local lease map cannot confirm cleanup for the previous broker.
         val orphaned = synchronized(lock) { leaseId in orphanedLeaseIds }
         if (active == null || orphaned) {

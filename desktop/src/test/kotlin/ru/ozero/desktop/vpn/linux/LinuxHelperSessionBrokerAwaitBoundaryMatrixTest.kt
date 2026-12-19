@@ -183,6 +183,14 @@ class LinuxHelperSessionBrokerAwaitBoundaryMatrixTest {
         @JvmStatic
         fun boundedLineCases(): Stream<Arguments> = Stream.of(
             Arguments.of(BoundedLineCase("ordinary line", "frame\n".toByteArray(), 5, "frame")),
+            Arguments.of(
+                BoundedLineCase(
+                    "malformed UTF-8 is rejected",
+                    byteArrayOf(0xc3.toByte(), 0x28, 10),
+                    2,
+                    expectedFailure = LinuxHelperBrokerException::class.java,
+                ),
+            ),
             Arguments.of(BoundedLineCase("empty line at zero limit", "\n".toByteArray(), 0, "")),
             Arguments.of(BoundedLineCase("exact byte limit", "1234\n".toByteArray(), 4, "1234")),
             Arguments.of(BoundedLineCase("UTF-8 byte limit", "é\n".toByteArray(), 2, "é")),

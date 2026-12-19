@@ -55,6 +55,15 @@ class LinuxHelperSessionBrokerCancellationBoundaryMatrixTest {
                 }
             }
 
+            for (timeout in listOf(0L, -1L)) {
+                assertThrows(IllegalArgumentException::class.java) {
+                    if (asynchronous) {
+                        client.cancelPendingStartsAsync(setOf("hev"), timeout)
+                    } else {
+                        client.cancelPendingStarts(setOf("hev"), timeout)
+                    }
+                }
+            }
             assertFalse(cancel(setOf("warp")))
             assertEquals(1, process.requestCount.get())
             assertTrue(start.isAlive)
