@@ -258,6 +258,50 @@ class RoutingConfigSingboxCompilerTest {
     }
 
     @Test
+    fun `match all group with unavailable rule set is skipped without direct DNS broadening`() {
+        val group = RoutingGroup(
+            "google",
+            "Google",
+            true,
+            RoutingGroupAction.Direct,
+            RoutingGroupSources(ruleSets = listOf("geosite:google"), domains = listOf("example.com")),
+            matchAll = true,
+        )
+        val config = RoutingConfig(listOf(group), RoutingGroupAction.Auto, false)
+
+        val out = compile(config, files = RoutingRuleSetFiles.None)
+
+        assertEquals(listOf("google"), out.skippedGroups)
+        assertEquals(listOf("geosite:google"), out.missingRuleSets)
+        assertTrue(out.routeRules.objects().none { it.has("rule_set") || it.has("domain") })
+        assertFalse(out.usesDirectDns)
+        assertTrue(out.dnsRules.objects().none { it.optString("server") == "direct-dns" })
+    }
+
+    @Test
+    fun `non match all group retains domain when rule set is unavailable`() {
+        val group = RoutingGroup(
+            "google",
+            "Google",
+            true,
+            RoutingGroupAction.Direct,
+            RoutingGroupSources(
+                ruleSets = listOf("geosite:google"),
+                domains = listOf("example.com"),
+            ),
+            matchAll = false,
+        )
+        val out = compile(
+            RoutingConfig(listOf(group), RoutingGroupAction.Auto, false),
+            files = RoutingRuleSetFiles.None,
+        )
+
+        assertTrue(out.skippedGroups.isEmpty())
+        assertEquals(listOf("geosite:google"), out.missingRuleSets)
+        assertTrue(out.routeRules.objects().any { it.optJSONArray("domain")?.toList() == listOf("example.com") })
+    }
+
+    @Test
     fun `missing rule-set files skip only what is unavailable`() {
         val config = RoutingConfig(
             groups = listOf(
