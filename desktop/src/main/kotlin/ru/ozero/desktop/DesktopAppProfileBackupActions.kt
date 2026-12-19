@@ -5,7 +5,9 @@ import java.nio.ByteBuffer
 import java.nio.charset.CharacterCodingException
 import java.nio.charset.CodingErrorAction
 import java.util.Arrays
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
@@ -175,6 +177,13 @@ internal val DesktopAppState.deleteWarpProfile: (String) -> Unit get() = { id ->
     }
 }
 
+internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspend () -> Unit): Job =
+    launch(Dispatchers.IO) {
+        block()
+    }.also { job ->
+        job.invokeOnCompletion { Arrays.fill(password, '\u0000') }
+    }
+
 internal val DesktopAppState.exportDesktopBackup get() = {
     if (loadedSubscriptionGroups.isFailure) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
@@ -197,7 +206,7 @@ internal val DesktopAppState.exportDesktopBackup get() = {
                 )
                 desktopBackupBusy = true
                 desktopBackupMessage = null
-                coroutineScope.launch(Dispatchers.IO) {
+                coroutineScope.launchWithPassword(password) {
                     val saved = runCatching {
                         DesktopBackupArchive.write(target.toPath(), backup, password)
                     }.isSuccess
@@ -250,7 +259,7 @@ internal val DesktopAppState.importDesktopBackup get() = {
                 val originalByeDpiSettings = byeDpiSettings
                 desktopBackupBusy = true
                 desktopBackupMessage = null
-                coroutineScope.launch(Dispatchers.IO) {
+                coroutineScope.launchWithPassword(password) {
                     val restored = runCatching {
                         val backup = DesktopBackupArchive.read(source.toPath(), password)
                         val restoredSingboxProfile = backup.singboxProfileJson
