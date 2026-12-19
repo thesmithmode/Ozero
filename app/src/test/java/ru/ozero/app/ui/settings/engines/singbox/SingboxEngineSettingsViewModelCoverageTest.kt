@@ -706,6 +706,30 @@ class SingboxEngineSettingsViewModelCoverageTest {
     }
 
     @Test
+    fun `import appends after the highest order and numbers unnamed supported profiles only`() = runTest {
+        val harness = Harness(
+            initialGroups = listOf(group(id = 7L, userOrder = 8), group(id = 8L, userOrder = 2)),
+        )
+        harness.startStateCollection(backgroundScope)
+        advanceUntilIdle()
+        val base = "vless://12345678-1234-1234-1234-123456789abc@"
+        val links = listOf(
+            "${base}first.example:443?type=tcp#First",
+            "${base}unsupported.example:443?type=kcp",
+            "${base}last.example:443?type=tcp",
+        )
+
+        harness.viewModel.onImportFromFile(links.joinToString("\n"), "Region.list.txt")
+        advanceUntilIdle()
+
+        val inserted = harness.insertedGroups.single()
+        assertEquals(9, inserted.userOrder)
+        assertEquals("Region.list", inserted.name)
+        assertEquals(listOf("First", "Server 2"), harness.profileDao.insertedProfiles.map { it.name })
+        assertEquals(listOf(0, 1), harness.profileDao.insertedProfiles.map { it.userOrder })
+    }
+
+    @Test
     fun `import from file caps profiles inserted from huge input`() = runTest {
         val harness = Harness()
         val links = (1..2_001).joinToString("\n") { index ->

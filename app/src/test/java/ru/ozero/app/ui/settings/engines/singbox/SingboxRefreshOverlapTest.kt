@@ -17,6 +17,7 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -30,6 +31,7 @@ import ru.ozero.enginescore.EngineConfig
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.GroupSeeder
 import ru.ozero.singboxsubscription.RawUpdater
@@ -79,6 +81,22 @@ class SingboxRefreshOverlapTest {
     fun cleanup() {
         model.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun switchingGroupsDuringDeliveryIgnoresThePreviousObserversLateSnapshot() = runTest(dispatcher) {
+        val old = ProxyProfile(1L, first.id, "Old", byteArrayOf(1), 0)
+        val current = ProxyProfile(2L, second.id, "Current", byteArrayOf(2), 0)
+        every { profiles.getByGroupIdLimitedFlow(first.id, any()) } returns
+            flowOf(listOf(old)).onEach { model.onGroupExpand(second.id) }
+        every { profiles.getByGroupIdLimitedFlow(second.id, any()) } returns flowOf(listOf(current))
+
+        model.onGroupExpand(first.id)
+        advanceUntilIdle()
+
+        assertEquals(second.id, state.expandedGroupId)
+        assertEquals(mapOf(second.id to listOf(current)), state.groupProfiles)
+        coVerify(exactly = 0) { updater.refresh(any(), any()) }
     }
 
     @Test
@@ -140,6 +158,64 @@ class SingboxRefreshOverlapTest {
         assertNull(state.pendingInsecureRefreshGroupId)
         assertEquals(mapOf(first.id to "refresh failed"), state.groupRefreshErrors)
         assertTrue(state.isRefreshing.isEmpty())
+    }
+
+    @Test
+    fun cancellingAnActiveRetryDropsQueuedConsentAndRequiresFreshConfirmation() = runTest(dispatcher) {
+        val third = first.copy(id = 3, name = "third", subscriptionUrl = "https://third.test")
+        coEvery { groups.getAll() } returns listOf(first, second, third)
+        coEvery { groups.getById(third.id) } returns third
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        val release = CompletableDeferred<Unit>()
+        coEvery { updater.refresh(first, true) } coAnswers {
+            release.await()
+            Result.success(1)
+        }
+        coEvery { updater.refresh(second, true) } returns Result.success(1)
+        model.onRefresh()
+        advanceUntilIdle()
+        for (group in listOf(first, second, third)) {
+            assertEquals(group.id, state.pendingInsecureRefreshGroupId)
+            model.onConfirmInsecureRefresh(true)
+            advanceUntilIdle()
+        }
+        assertEquals(setOf(first.id), state.isRefreshing)
+        assertNull(state.pendingInsecureRefreshGroupId)
+
+        model.onCancel(refresh = true)
+        release.complete(Unit)
+        advanceUntilIdle()
+        assertTrue(state.isRefreshing.isEmpty())
+        model.onRefresh(second.id)
+        advanceUntilIdle()
+        assertEquals(second.id, state.pendingInsecureRefreshGroupId)
+        coVerify(exactly = 0) { updater.refresh(second, true) }
+
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+        coVerify(exactly = 1) { updater.refresh(second, true) }
+        coVerify(exactly = 0) { updater.refresh(third, true) }
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertFalse(second.id in state.groupRefreshErrors)
+    }
+
+    @Test
+    fun refreshingTheFirstPendingGroupAdvancesThePromptAndPreservesTheOtherError() = runTest(dispatcher) {
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        model.onRefresh()
+        advanceUntilIdle()
+        assertEquals(first.id, state.pendingInsecureRefreshGroupId)
+
+        coEvery { updater.refresh(first, false) } returns Result.failure(IOException())
+        model.onRefresh(first.id)
+        advanceUntilIdle()
+
+        assertEquals(second.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(mapOf(first.id to "refresh failed", second.id to certificate), state.groupRefreshErrors)
+        model.onConfirmInsecureRefresh(false)
+        advanceUntilIdle()
+        assertNull(state.pendingInsecureRefreshGroupId)
+        coVerify(exactly = 0) { updater.refresh(any(), true) }
     }
 
     @Test

@@ -67,6 +67,24 @@ class StrategyScanRecoveryPathsTest {
     }
 
     @Test
+    fun stoppingBeforeStartReleasesTheServiceAndAllowsTheNextScan() = runTest(dispatcher) {
+        advanceUntilIdle()
+        vm.onStop()
+        advanceUntilIdle()
+        assertFalse(vm.isRunning.value)
+        verify(exactly = 1) { context.stopService(any()) }
+        verify(exactly = 0) { results.save(any()) }
+
+        coEvery { engine.start(any(), any()) } returns StartResult.Failure("busy")
+        vm.onStart()
+        advanceUntilIdle()
+
+        assertEquals(2, vm.strategies.value.size)
+        assertTrue(vm.strategies.value.all { it.isCompleted })
+        verify(exactly = 1) { results.save(vm.strategies.value) }
+    }
+
+    @Test
     fun timeoutAndRejectionCompleteEachCommandEvenWhenStopFails() = runTest(dispatcher) {
         advanceUntilIdle()
         var calls = 0

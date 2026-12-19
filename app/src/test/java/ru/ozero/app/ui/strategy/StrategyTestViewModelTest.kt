@@ -694,6 +694,127 @@ class StrategyTestViewModelTest {
         assertEquals("Мой VPN", usageStore.recorded.last().second)
     }
 
+    @Test
+    fun `blank custom strategies fall back to assets and zero delay completes immediately`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(
+            useCustomStrategies = true,
+            customStrategies = "  \n\t",
+            delayBetweenMs = 0L,
+            evolutionMode = false,
+        )
+        assets = FakeAssetSource(listOf("-K", "-Ku"), defaultSites())
+        val vm = newVm()
+        runCurrent()
+
+        vm.onStart()
+        runCurrent()
+
+        assertFalse(vm.isRunning.value)
+        assertEquals(2, engine.startCount)
+        assertEquals(setOf("-K", "-Ku"), vm.strategies.value.map { it.command }.toSet())
+        assertTrue(vm.strategies.value.all { it.isCompleted && it.successCount == 2 })
+    }
+
+    @Test
+    fun `failed favorite mutations reload the latest persisted snapshot`() = runTest(dispatcher) {
+        val original = SavedStrategy("one", "-K")
+        savedStore.save(listOf(original))
+        val vm = newVm()
+        advanceUntilIdle()
+        val mutations = listOf<() -> Unit>(
+            { vm.onToggleSave("-Ku") },
+            { vm.onAddManual("Other", "-Ku") },
+            { vm.onEdit(original.id, "Edited", "-Ku") },
+            { vm.onPinSaved(original.id, true) },
+            { vm.onDeleteSaved(original.id) },
+        )
+
+        mutations.forEachIndexed { index, mutate ->
+            val snapshot = listOf(original.copy(name = "Stored $index"))
+            savedStore.save(snapshot)
+            savedStore.failWrites = true
+            mutate()
+            advanceUntilIdle()
+            assertEquals(snapshot, vm.savedStrategies.value)
+            savedStore.failWrites = false
+        }
+        assertEquals(mutations.size, savedStore.failedWrites)
+    }
+
+    @Test
+    fun `history write failure keeps earlier history and still applies the new command`() = runTest(dispatcher) {
+        usageStore.record("-K", "Previous")
+        savedStore.save(listOf(SavedStrategy("one", "-K", "Previous")))
+        val vm = newVm()
+        advanceUntilIdle()
+        val previous = vm.usageHistory.value
+        usageStore.failWrites = true
+
+        vm.onApply("-Ku")
+        advanceUntilIdle()
+
+        assertEquals("-Ku", repo.byedpiUpdates.single())
+        assertEquals("-K", previous.single().command)
+        assertEquals(previous, vm.usageHistory.value)
+        usageStore.failWrites = false
+        vm.onApply("-Ku")
+        advanceUntilIdle()
+        assertEquals(listOf("-Ku", "-K"), vm.usageHistory.value.map { it.command })
+    }
+
+    @Test
+    fun `unreachable sites run both generations without marking a network winner`() = runTest(dispatcher) {
+        assets = FakeAssetSource(listOf("-K"), defaultSites())
+        settingsStore.stored = StrategyTestSettings(
+            evolutionMode = true,
+            evolutionMaxGenerations = 2,
+            evolutionPopulationSize = 3,
+            evolutionEliteCount = 1,
+        )
+        probe.successFor = { _, _ -> false }
+        val vm = newVm()
+        advanceUntilIdle()
+        savedStore.failWrites = true
+
+        vm.onStart()
+        advanceUntilIdle()
+
+        val state = assertNotNull(vm.evolutionState.value)
+        assertEquals(2, state.generation)
+        assertEquals(0.0, state.bestFitness)
+        assertEquals(EvolutionUiPhase.Finished, state.phase)
+        assertEquals(1, savedStore.failedWrites)
+        assertEquals("", vm.runSummary.value)
+        assertFalse(vm.isRunning.value)
+    }
+
+    @Test
+    fun `successful evolution survives failed verification and network winner writes`() = runTest(dispatcher) {
+        assets = FakeAssetSource(listOf("-K"), defaultSites())
+        settingsStore.stored = StrategyTestSettings(
+            evolutionMode = true,
+            evolutionMaxGenerations = 1,
+            evolutionPopulationSize = 3,
+            evolutionEliteCount = 1,
+        )
+        val saved = listOf(SavedStrategy("one", "-K", isPinned = true))
+        savedStore.save(saved)
+        val vm = newVm()
+        advanceUntilIdle()
+        savedStore.failWrites = true
+
+        vm.onStart()
+        advanceUntilIdle()
+
+        val state = assertNotNull(vm.evolutionState.value)
+        assertEquals(EvolutionUiPhase.Finished, state.phase)
+        assertEquals(1.0, state.bestSuccessRate)
+        assertEquals(2, savedStore.failedWrites)
+        assertEquals(saved, vm.savedStrategies.value)
+        assertEquals("", vm.runSummary.value)
+        assertFalse(vm.isRunning.value)
+    }
+
     private companion object {
         val STRATEGIES_74: List<String> = (1..74).map { "-strategy$it" }
     }
@@ -771,16 +892,25 @@ class StrategyTestViewModelTest {
 
     private class FakeSavedStrategyStore : SavedStrategyStore {
         private var data: List<SavedStrategy> = emptyList()
+        var failWrites = false
+        var failedWrites = 0
+            private set
         override fun load(): List<SavedStrategy> = data
         override fun save(strategies: List<SavedStrategy>) {
+            if (failWrites) {
+                failedWrites++
+                error("Favorites unavailable")
+            }
             data = strategies
         }
     }
 
     private class FakeUsageHistoryStore : UsageHistoryStore {
+        var failWrites = false
         val recorded = mutableListOf<Pair<String, String?>>()
         override fun load(): List<UsageEntry> = recorded.map { (cmd, name) -> UsageEntry(cmd, name = name) }
         override fun record(command: String, name: String?): List<UsageEntry> {
+            check(!failWrites) { "History unavailable" }
             recorded.add(0, command to name)
             return load()
         }

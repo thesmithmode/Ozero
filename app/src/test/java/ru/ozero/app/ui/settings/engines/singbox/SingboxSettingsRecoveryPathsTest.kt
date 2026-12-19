@@ -97,6 +97,47 @@ class SingboxSettingsRecoveryPathsTest {
     }
 
     @Test
+    fun deletingAnotherGroupPreservesTheSelectedProfileAndItsSerializedBean() = runTest(dispatcher) {
+        val bean = byteArrayOf(1, 2)
+        store.edit {
+            it[SingboxProbeService.SELECTED_PROFILE_KEY] = 9L
+            it[SingboxProbeService.BEAN_KEY] = bean
+        }
+        coEvery { profiles.getIdsByGroupId(group.id) } returns listOf(4L, 7L)
+        coEvery { chain.getAll() } returns emptyList()
+
+        vm.onDeleteGroup(group)
+        advanceUntilIdle()
+
+        assertEquals(9L, vm.state.value.selectedProfileId)
+        assertTrue(bean.contentEquals(store.data.value[SingboxProbeService.BEAN_KEY]))
+        coVerify(exactly = 1) { groups.delete(group) }
+    }
+
+    @Test
+    fun unsupportedImportsKeepTheDraftWhenTheInsertedGroupHasAlreadyDisappeared() = runTest(dispatcher) {
+        val link = "vless://12345678-1234-1234-1234-123456789abc@example.org:443?type=kcp"
+        coEvery { groups.getAll() } returns listOf(group)
+        coEvery { groups.insert(any()) } returns 9L
+        coEvery { groups.getById(9L) } returns null
+
+        vm.onManualLinksFieldChanged(input = link, groupName = "  Local  ")
+        vm.onConfirmManualLinks()
+        advanceUntilIdle()
+        assertEquals("unsupported", vm.state.value.manualLinksError)
+        assertEquals(link, vm.state.value.manualLinksInput)
+        coVerify { groups.insert(match { it.name == "Local" }) }
+
+        vm.onManualLinksFieldChanged(input = "")
+        vm.onImportFromFile(link, "Import.txt")
+        advanceUntilIdle()
+        assertEquals("unsupported", vm.state.value.manualLinksError)
+        coVerify { groups.insert(match { it.name == "Import" }) }
+        coVerify(exactly = 0) { groups.delete(any()) }
+        coVerify(exactly = 0) { profiles.insertAll(any()) }
+    }
+
+    @Test
     fun unknownDnsAndPresetDoNotOverwriteCustomResolversThenValidPresetPersists() = runTest(dispatcher) {
         store.edit { it[dnsKey] = setOf("192.0.2.1") }
         advanceUntilIdle()
