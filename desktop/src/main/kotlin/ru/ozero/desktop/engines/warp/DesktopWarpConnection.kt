@@ -194,16 +194,13 @@ class DesktopWarpConnection internal constructor(
 
     private fun ownsConnect(attempt: Long): Boolean = generation == attempt && operation == Operation.CONNECT
 
-    private fun hasSessionResources(): Boolean = session != null || routedSocksServer != null || activeEgressTarget != null
+    private fun hasSessionResources(): Boolean =
+        session != null || routedSocksServer != null || activeEgressTarget != null
+
+    private fun canRetryFailure(): Boolean = state == State.FAILED && !hasSessionResources()
 
     fun clearRecoverableFailure() = synchronized(lock) {
-        if (closed ||
-            operation != null ||
-            state != State.FAILED ||
-            hasSessionResources()
-        ) {
-            return@synchronized
-        }
+        if (closed || operation != null || !canRetryFailure()) return@synchronized
         state = State.STOPPED
         errorMessage = null
         diagnosticFailure = null
@@ -270,8 +267,7 @@ class DesktopWarpConnection internal constructor(
         consentHandover: Boolean = false,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
-            val cleanFailureCanRetry =
-                state == State.FAILED && !hasSessionResources()
+            val cleanFailureCanRetry = canRetryFailure()
             if (closed || operation != null || (state != State.STOPPED && !cleanFailureCanRetry) || session != null) {
                 return CompletableFuture.completedFuture(StartupAttemptResult.NotStarted)
             }
