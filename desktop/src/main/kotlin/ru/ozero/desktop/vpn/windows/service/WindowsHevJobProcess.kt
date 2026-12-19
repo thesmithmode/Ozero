@@ -151,7 +151,8 @@ internal class WindowsHevJobProcess private constructor(
             try {
                 job = nativeCalls.invokePointer("CreateJobObjectW", arrayOf(Pointer.NULL, Pointer.NULL))
                 check(validHandle(job)) { "Could not create HEV child-process job" }
-                val limits = Memory(if (Native.POINTER_SIZE == 8) 144 else 112)
+                val layout = WindowsProcessLayout(Native.POINTER_SIZE)
+                val limits = Memory(layout.jobLimitsSize)
                 limits.clear()
                 limits.setInt(16, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE)
                 check(
@@ -161,10 +162,10 @@ internal class WindowsHevJobProcess private constructor(
                     ) != 0,
                 ) { "Could not configure HEV job cleanup policy" }
 
-                val security = Memory(if (Native.POINTER_SIZE == 8) 24 else 12)
+                val security = Memory(layout.securitySize)
                 security.clear()
                 security.setInt(0, security.size().toInt())
-                security.setInt(if (Native.POINTER_SIZE == 8) 16 else 8, 1)
+                security.setInt(layout.inheritOffset, 1)
                 val readOut = Memory(Native.POINTER_SIZE.toLong())
                 val writeOut = Memory(Native.POINTER_SIZE.toLong())
                 check(nativeCalls.invokeInt("CreatePipe", arrayOf(readOut, writeOut, security, 0)) != 0) {
@@ -184,15 +185,13 @@ internal class WindowsHevJobProcess private constructor(
                 )
                 check(validHandle(inputNull)) { "Could not create HEV input handle" }
 
-                val startup = Memory(if (Native.POINTER_SIZE == 8) 104 else 68)
+                val startup = Memory(layout.startupSize)
                 startup.clear()
                 startup.setInt(0, startup.size().toInt())
-                val flagsOffset = if (Native.POINTER_SIZE == 8) 60 else 44
-                val stdinOffset = if (Native.POINTER_SIZE == 8) 80 else 56
-                startup.setInt(flagsOffset.toLong(), STARTF_USESTDHANDLES)
-                startup.setPointer(stdinOffset.toLong(), inputNull)
-                startup.setPointer((stdinOffset + Native.POINTER_SIZE).toLong(), outputWrite)
-                startup.setPointer((stdinOffset + Native.POINTER_SIZE * 2).toLong(), outputWrite)
+                startup.setInt(layout.flagsOffset, STARTF_USESTDHANDLES)
+                startup.setPointer(layout.stdinOffset, inputNull)
+                startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE, outputWrite)
+                startup.setPointer(layout.stdinOffset + Native.POINTER_SIZE * 2, outputWrite)
                 val processInfo = Memory(Native.POINTER_SIZE * 2L + 8L)
                 processInfo.clear()
                 val commandLineSize =

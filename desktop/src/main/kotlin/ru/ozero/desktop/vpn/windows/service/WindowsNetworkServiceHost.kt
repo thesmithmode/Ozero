@@ -328,10 +328,12 @@ internal object WindowsNetworkServiceHost {
                     "Could not create the local interactive pipe security descriptor"
                 }
                 val descriptor = descriptorOut.getPointer(0)
-                val attributes = Memory(if (Native.POINTER_SIZE == 8) 24 else 12)
+                val layout = WindowsProcessLayout(Native.POINTER_SIZE)
+                val attributes = Memory(layout.securitySize)
+                attributes.clear()
                 attributes.setInt(0, attributes.size().toInt())
-                attributes.setPointer(if (Native.POINTER_SIZE == 8) 8 else 4, descriptor)
-                attributes.setInt(if (Native.POINTER_SIZE == 8) 16 else 8, 0)
+                attributes.setPointer(layout.descriptorOffset, descriptor)
+                attributes.setInt(layout.inheritOffset, 0)
                 return createPipe(descriptor, attributes)
             }
             override fun awaitClient(pipe: Pointer) = awaitPipeClient(pipe)
