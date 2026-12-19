@@ -122,11 +122,10 @@ internal class DesktopAppState(
     var userPreferences by run {
         mutableStateOf(
             runCatching {
-                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacyAppMode()
+                if (initialOnboarding) preferencesStore.load() else preferencesStore.loadMigratingLegacySetup()
             }.getOrDefault(DesktopUserPreferences()),
         )
     }
-    var appMode by run { mutableStateOf(userPreferences.appMode) }
     var settingsDestination by navigationState.settingsDestinationState
     var profile by run { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by run { mutableStateOf<String?>(null) }

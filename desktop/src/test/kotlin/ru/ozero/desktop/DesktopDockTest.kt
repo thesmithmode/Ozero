@@ -22,7 +22,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertPositionInRootIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -37,7 +36,6 @@ import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopAppMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopDockTest {
@@ -50,7 +48,7 @@ class DesktopDockTest {
             CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
                 OzeroDesktopTheme {
                     Box(Modifier.size(width.value, 640.dp)) {
-                        DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Home, selected::add)
+                        DesktopDock(DesktopTab.Home, selected::add)
                     }
                 }
             }
@@ -85,7 +83,7 @@ class DesktopDockTest {
             CompositionLocalProvider(LocalDensity provides Density(LocalDensity.current.density, scale.value)) {
                 OzeroDesktopTheme {
                     Box(Modifier.size(width.value, 640.dp)) {
-                        DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Servers, selected::add)
+                        DesktopDock(DesktopTab.Servers, selected::add)
                     }
                 }
             }
@@ -146,34 +144,11 @@ class DesktopDockTest {
     }
 
     @Test
-    fun `simple mode shows the three simple tabs and reports selected tab`() = runComposeUiTest {
-        val selected = mutableListOf<DesktopTab>()
-        setContent {
-            OzeroDesktopTheme {
-                Box(Modifier.size(460.dp, 120.dp)) {
-                    DesktopDock(DesktopAppMode.SIMPLE, DesktopTab.Home, selected::add)
-                }
-            }
-        }
-
-        onNodeWithTag("bottom_dock").assertIsDisplayed().assertPositionInRootIsEqualTo(16.dp, 4.dp)
-        onNodeWithTag("bottom_dock_tab_home").assertIsSelected()
-        onNodeWithTag("bottom_dock_tab_split_tunnel").assertIsDisplayed()
-        onNodeWithTag("bottom_dock_tab_settings").assertIsDisplayed()
-        onNodeWithTag("bottom_dock_tab_servers").assertDoesNotExist()
-        onNodeWithText("Главная").assertIsDisplayed().assertIsSelected()
-        onNodeWithText("Раздельное").assertIsDisplayed()
-        onNodeWithText("Настройки").assertIsDisplayed().performClick()
-        assertTrue(onAllNodesWithText("Параметры").fetchSemanticsNodes().isEmpty())
-        runOnIdle { assertEquals(listOf(DesktopTab.Settings), selected) }
-    }
-
-    @Test
-    fun `expert mode shows the full tab set`() = runComposeUiTest {
+    fun `dock shows the full tab set`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(460.dp, 800.dp)) {
-                    DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Servers) {}
+                    DesktopDock(DesktopTab.Servers) {}
                 }
             }
         }
@@ -188,12 +163,11 @@ class DesktopDockTest {
 
     @Test
     fun `dock and headers use Android strings in the chosen UI language`() = runComposeUiTest {
-        val mode = mutableStateOf(DesktopAppMode.SIMPLE)
         val titles = mutableMapOf<String, String>()
         setContent {
             OzeroDesktopTheme(languageTag = "en") {
                 Box(Modifier.size(340.dp, 640.dp)) {
-                    DesktopDock(mode.value, DesktopTab.Home) {}
+                    DesktopDock(DesktopTab.Home) {}
                 }
                 titles["home"] = desktopScreenTitle(DesktopTab.Home, null)
                 titles["settings"] = desktopScreenTitle(DesktopTab.Settings, null)
@@ -203,9 +177,6 @@ class DesktopDockTest {
             }
         }
         val en = { key: String -> ru.ozero.desktop.settings.DesktopStrings.get(key, "en") }
-        listOf("tab_main", "tab_split_tunnel", "tab_settings").forEach { onNodeWithText(en(it)).assertIsDisplayed() }
-        onNodeWithText(en("tab_servers")).assertDoesNotExist()
-        mode.value = DesktopAppMode.EXPERT
         listOf("tab_main", "tab_servers", "tab_tunneling", "tab_settings").forEach {
             onNodeWithText(en(it)).assertExists()
         }

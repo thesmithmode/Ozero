@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -51,7 +50,7 @@ class DesktopHomeParametersNavigationMatrixTest {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
                 manualEngineId = DesktopEngineOption.WARP.name,
-                appMode = DesktopAppMode.EXPERT,
+
             ),
         )
         DesktopAppTestFixture(home).use { fixture ->

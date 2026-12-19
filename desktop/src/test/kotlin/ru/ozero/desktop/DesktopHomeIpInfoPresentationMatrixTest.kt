@@ -13,7 +13,6 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
@@ -104,7 +103,6 @@ class DesktopHomeIpInfoPresentationMatrixTest {
             liveTraffic = DesktopLiveTraffic.EMPTY,
         ),
         controls = DesktopHomePageControls(
-            appMode = DesktopAppMode.SIMPLE,
             manualEngineId = null,
             engineAutoPriority = emptyList(),
             supportedEngineIds = emptySet(),

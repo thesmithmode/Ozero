@@ -23,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -55,7 +54,6 @@ class DesktopAppIpv6PreferenceTest {
     fun `unsupported engine IPv6 preference persists on success and stays unchanged on save failure`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = DesktopEngineOption.OPERA.name,
                 ipv6Enabled = true,
             ),

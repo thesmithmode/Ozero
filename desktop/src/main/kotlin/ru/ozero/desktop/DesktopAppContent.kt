@@ -171,21 +171,23 @@ private fun DesktopAppState.selectWarpTransport(transport: DesktopWarpTransport)
     if (engineId != userPreferences.manualEngineId) saveManualEngine(engineId)
 }
 
+private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
+    val saved = saveManualEngine(engineId)
+    if (saved) {
+        warpConnection.clearRecoverableFailure()
+        profileError = null
+        warpProfileError = null
+    }
+    return saved
+}
+
 private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = DesktopHomePageActions(
     onAutoConnectHandled = { autoConnectStartupHandled = true },
     onAutoConnectUnavailable = {
         autoStartError =
             "Автоподключение не выполнено: настройте выбранный движок и его профиль."
     },
-    onManualEngineSelect = { engineId ->
-        val saved = saveManualEngine(engineId)
-        if (saved) {
-            warpConnection.clearRecoverableFailure()
-            profileError = null
-            warpProfileError = null
-        }
-        saved
-    },
+    onManualEngineSelect = { selectManualEngine(it) },
     onCancelConnect = { cancelHomeConnect(access) },
     onConnect = connectDesktopEngine,
     onDisconnect = {
@@ -223,7 +225,6 @@ private fun DesktopAppState.AppHome(
                 access = access,
             ),
             controls = DesktopHomePageControls(
-                appMode = appMode,
                 manualEngineId = userPreferences.manualEngineId,
                 engineAutoPriority = userPreferences.engineAutoPriority,
                 supportedEngineIds = supportedEngineIds,
@@ -276,18 +277,12 @@ internal fun DesktopAppState.DesktopAppContent() {
         ) {
             if (onboarding) {
                 DesktopOnboardingScreen(
-                    initialMode = appMode,
                     importBusy = desktopBackupBusy,
                     importMessage = desktopBackupMessage,
                     onImport = importDesktopBackup,
-                    onComplete = { mode ->
-                        val updated = userPreferences.copy(appMode = mode)
-                        runCatching { preferencesStore.save(updated) }
-                            .onSuccess {
-                                userPreferences = updated
-                                appMode = mode
-                                onboarding = false
-                            }.isSuccess
+                    onComplete = {
+                        runCatching { preferencesStore.save(userPreferences) }
+                            .onSuccess { onboarding = false }.isSuccess
                     },
                     languageTag = userPreferences.languageTag,
                     onLanguageSelect = { tag ->
@@ -339,7 +334,6 @@ internal fun DesktopAppState.DesktopAppContent() {
                     }
                     if (selectedTab == DesktopTab.Home) {
                         DesktopDock(
-                            mode = appMode,
                             selectedTab = selectedTab,
                             onSelected = { navigationState.selectDockTab(it, userPreferences.manualEngineId) },
                         )
@@ -418,15 +412,10 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
         scrollState = settingsScrollState,
         modifier = modifier,
         appearance = DesktopSettingsAppearance(
-            appMode = appMode,
-            onAppModeSelected = { selectedMode ->
-                val updated = userPreferences.copy(appMode = selectedMode)
-                if (savePreferenceChange(updated, "Не удалось сохранить режим интерфейса.")) appMode = selectedMode
-            },
             languageTag = userPreferences.languageTag,
         ),
         manualEngineId = userPreferences.manualEngineId,
-        onManualEngineSelect = { saveManualEngine(it) },
+        onManualEngineSelect = { selectManualEngine(it) },
         autoStartEnabled = userPreferences.autoConnect,
         autoStartUnavailableReason = autoStartManager.availabilityError(),
         autoStartError = autoStartError,

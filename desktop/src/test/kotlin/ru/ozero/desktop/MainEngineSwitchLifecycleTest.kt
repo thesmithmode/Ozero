@@ -16,7 +16,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -64,7 +63,7 @@ internal class MainEngineSwitchLifecycleTest : MainOrchestrationFixture() {
     fun `home cancellation releases pending FPTN startup and a new attempt has independent errors`() {
         saveLocalFptnToken()
         DesktopPreferencesStore().save(
-            DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "FPTN"),
+            DesktopUserPreferences(manualEngineId = "FPTN"),
         )
         val release = CountDownLatch(1)
         val starts = AtomicInteger()

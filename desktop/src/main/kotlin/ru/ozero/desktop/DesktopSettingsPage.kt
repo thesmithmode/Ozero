@@ -8,7 +8,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
@@ -27,7 +26,6 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopWarpTransport
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
@@ -59,10 +57,7 @@ internal fun SettingsPage(
             .testTag(DesktopSettingsNavTestTags.SCROLL_CONTAINER)
             .padding(vertical = 8.dp),
     ) {
-        DesktopAppModeSection(appearance.appMode, appearance.onAppModeSelected)
-        SettingsDivider()
         SettingsConnectionSection(
-            appMode = appearance.appMode,
             manualEngineId = manualEngineId,
             onManualEngineSelect = onManualEngineSelect,
             onOpenServers = onOpenServers,
@@ -100,7 +95,6 @@ internal const val DESKTOP_PROXY_MODE_UNAVAILABLE =
 
 @Composable
 private fun SettingsConnectionSection(
-    appMode: DesktopAppMode,
     manualEngineId: String?,
     onManualEngineSelect: (String?) -> Unit,
     onOpenServers: () -> Unit,
@@ -156,13 +150,11 @@ private fun SettingsConnectionSection(
         desktopString("settings_servers_summary"),
         onClick = onOpenServers,
     )
-    if (appMode == DesktopAppMode.EXPERT) {
-        SettingsNavRow(
-            desktopString("settings_auto_mode_open_title"),
-            desktopString("settings_auto_mode_open_summary"),
-            onClick = { onNavigate(SettingsDestination.AutoMode) },
-        )
-    }
+    SettingsNavRow(
+        desktopString("settings_auto_mode_open_title"),
+        desktopString("settings_auto_mode_open_summary"),
+        onClick = { onNavigate(SettingsDestination.AutoMode) },
+    )
 }
 
 /** Short reason under an engine row whose desktop runtime is missing; null when the engine works. */
@@ -439,29 +431,6 @@ internal fun SettingsNavRow(
         )
         if (note != null) {
             Text(text = note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.error)
-        }
-    }
-}
-
-@Composable
-private fun DesktopAppModeSection(
-    currentMode: DesktopAppMode,
-    onSelect: (DesktopAppMode) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectableGroup(),
-    ) {
-        SettingsSectionHeader(desktopString("settings_app_mode_title"))
-        DesktopAppMode.entries.forEach { mode ->
-            val key = if (mode == DesktopAppMode.SIMPLE) "settings_app_mode_simple" else "settings_app_mode_expert"
-            SettingsRadioRow(
-                selected = currentMode == mode,
-                label = desktopString(key),
-                hint = desktopString(key + "_hint"),
-                onClick = { onSelect(mode) },
-            )
         }
     }
 }

@@ -23,7 +23,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -61,7 +60,6 @@ class DesktopAppGfVpnSelectionTest {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 lastEngineId = "gfvpn",
                 selectedServerId = savedOption.id,
             ),

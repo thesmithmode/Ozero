@@ -43,7 +43,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
@@ -59,7 +58,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     fun `slow WARP probe leaves settings responsive and runs once across navigation`() {
         val preferences = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "SINGBOX",
             engineAutoPriority = listOf("WARP", "SINGBOX"),
         )
@@ -123,7 +121,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     @Test
     fun `available WARP service allows selecting the engine from home`() {
         DesktopPreferencesStore().save(
-            DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX"),
+            DesktopUserPreferences(manualEngineId = "SINGBOX"),
         )
         withApp(warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)) {
             onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP").assertIsEnabled().performClick()
@@ -164,9 +162,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 assertTrue(onAllNodesWithText("Внешний вид").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Тема оформления").fetchSemanticsNodes().isEmpty())
                 assertTrue(onAllNodesWithText("Язык").fetchSemanticsNodes().isNotEmpty())
-                onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
-                    .performSemanticsAction(SemanticsActions.OnClick)
-                settle()
+                assertTrue(onAllNodesWithText("Режим интерфейса").fetchSemanticsNodes().isEmpty())
                 back()
                 for (destination in destinations) {
                     println("navigation: $destination at ${System.currentTimeMillis()}")
@@ -231,7 +227,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     fun `manual singbox connect without a profile is blocked with an actionable message`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = "SINGBOX",
             ),
         )
@@ -256,7 +251,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     fun `manual FPTN connect without a token is blocked with its setup guidance`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = "FPTN",
             ),
         )
@@ -280,23 +274,13 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
-    fun `app mode change persists when the root is reopened`() {
-        withApp {
-            clickDock("Настройки")
-            onAllNodesWithText("Экспертный").filterToOne(hasClickAction())
-                .performSemanticsAction(SemanticsActions.OnClick)
-            settle()
-            back()
-            clickDock("Настройки")
-            assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
-        }
-
-        assertEquals(DesktopAppMode.EXPERT, DesktopPreferencesStore().load().appMode)
-
-        withApp {
-            clickDock("Настройки")
-            assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
-            assertTrue(onAllNodesWithText("Экспертный").fetchSemanticsNodes().isNotEmpty())
+    fun `settings retain full navigation when reopened`() {
+        repeat(2) {
+            withApp {
+                clickDock("Настройки")
+                assertTrue(onAllNodesWithText("Auto-режим").fetchSemanticsNodes().isNotEmpty())
+                assertTrue(onAllNodesWithText("Режим интерфейса").fetchSemanticsNodes().isEmpty())
+            }
         }
     }
 
@@ -368,7 +352,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     fun `home engine chip switches from Auto to Sing-box and persists the selection`() {
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = null,
                 engineAutoPriority = listOf(DesktopEngineOption.SINGBOX.name, DesktopEngineOption.WARP.name),
             ),
@@ -396,7 +379,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         )
         DesktopPreferencesStore().save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = DesktopEngineOption.SINGBOX.name,
                 engineAutoPriority = initialPriority,
             ),
@@ -486,7 +468,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         for ((manualEngineId, destinationTitle) in dockDestinations) {
             DesktopPreferencesStore().save(
                 DesktopUserPreferences(
-                    appMode = DesktopAppMode.EXPERT,
                     manualEngineId = manualEngineId,
                 ),
             )
@@ -507,7 +488,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         val unavailable = listOf(
             Triple(DesktopEngineOption.TGWSS.name, "Telegram WSS", DESKTOP_TGWSS_BLOCKER_UI),
         )
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         DesktopAppTestFixture(home).use { fixture ->
             runComposeUiTest {
                 mainClock.autoAdvance = false
@@ -515,7 +496,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                 settle()
                 for ((engineId, title, notice) in unavailable) {
                     assertThrows(IllegalArgumentException::class.java) {
-                        DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = engineId)
+                        DesktopUserPreferences(manualEngineId = engineId)
                     }
                     runOnIdle { fixture.navigationState.selectDockTab(DesktopTab.Servers, engineId) }
                     settle()

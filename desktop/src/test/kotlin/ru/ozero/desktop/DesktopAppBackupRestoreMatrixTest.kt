@@ -6,7 +6,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isDisplayed
 import androidx.compose.ui.test.isEnabled
@@ -27,7 +26,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -58,10 +56,10 @@ class DesktopAppBackupRestoreMatrixTest {
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
     fun `valid archive restores preferences and clears supplied password`() {
         val archive = home.resolve("restore.ozbk")
-        val expected = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, autoConnect = true)
+        val expected = DesktopUserPreferences(autoConnect = true)
         DesktopBackupArchive.write(archive, DesktopBackupData(expected, emptyList()), PASSWORD.toCharArray())
         val launcher = FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.SIMPLE))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
 
         openBackupScreen(launcher) {
             confirmBackupImport()
@@ -80,10 +78,10 @@ class DesktopAppBackupRestoreMatrixTest {
         val archive = home.resolve("restore.ozbk")
         DesktopBackupArchive.write(
             archive,
-            DesktopBackupData(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT), emptyList()),
+            DesktopBackupData(DesktopUserPreferences(), emptyList()),
             PASSWORD.toCharArray(),
         )
-        val current = DesktopUserPreferences(appMode = DesktopAppMode.SIMPLE, autoConnect = true)
+        val current = DesktopUserPreferences(autoConnect = true)
         DesktopPreferencesStore().save(current)
         val launcher = FakeBackupDialogLauncher(archive, WRONG_PASSWORD.toCharArray())
 
@@ -99,7 +97,7 @@ class DesktopAppBackupRestoreMatrixTest {
     @Test
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
     fun `file and password cancellation leave settings untouched`() {
-        val current = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT)
+        val current = DesktopUserPreferences()
         DesktopPreferencesStore().save(current)
         val cancelledFile = FakeBackupDialogLauncher(file = null, password = PASSWORD.toCharArray())
         openBackupScreen(cancelledFile) {
@@ -125,7 +123,7 @@ class DesktopAppBackupRestoreMatrixTest {
     fun `malformed archive reports failure and keeps settings`() {
         val malformed = home.resolve("malformed.ozbk")
         Files.write(malformed, byteArrayOf(1, 2, 3))
-        val current = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT)
+        val current = DesktopUserPreferences()
         DesktopPreferencesStore().save(current)
 
         openBackupScreen(FakeBackupDialogLauncher(malformed, PASSWORD.toCharArray())) {
@@ -138,10 +136,9 @@ class DesktopAppBackupRestoreMatrixTest {
 
     @Test
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
-    fun `onboarding imports the mode but requires fresh consent and no automatic start`() {
+    fun `onboarding import requires fresh consent and no automatic start`() {
         val archive = home.resolve("restore.ozbk")
         val archived = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             autoConnect = true,
             urNetworkTermsAccepted = true,
             ipv6Enabled = true,
@@ -161,9 +158,7 @@ class DesktopAppBackupRestoreMatrixTest {
                 waitForText("Резервная копия восстановлена.")
                 clickOnboardingButton("onboarding_next")
                 waitForText("Запрос необходимых разрешений")
-                clickOnboardingButton("onboarding_next")
                 val finish = waitForButton("onboarding_finish")
-                onNodeWithTag("onboarding_mode_expert").assertIsDisplayed().assertIsSelected()
                 finish.performSemanticsAction(SemanticsActions.OnClick)
                 mainClock.advanceTimeBy(500)
                 onNodeWithTag("power_disc").assertIsDisplayed()

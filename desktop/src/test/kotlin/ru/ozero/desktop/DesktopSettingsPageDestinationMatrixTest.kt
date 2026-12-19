@@ -16,7 +16,6 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopAppMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageDestinationMatrixTest {
@@ -27,7 +26,7 @@ class DesktopSettingsPageDestinationMatrixTest {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = rememberScrollState(),
-                    appearance = appearance(DesktopAppMode.EXPERT),
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = null,
                     onManualEngineSelect = {},
                     autoStartEnabled = false,
@@ -92,7 +91,7 @@ class DesktopSettingsPageDestinationMatrixTest {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = rememberScrollState(),
-                    appearance = appearance(DesktopAppMode.SIMPLE),
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = "WARP",
                     onManualEngineSelect = selectedEngines::add,
                     autoStartEnabled = false,
@@ -114,15 +113,10 @@ class DesktopSettingsPageDestinationMatrixTest {
         onNodeWithTag("desktop-settings-engine-gfvpn").performScrollTo().assertIsEnabled().performClick()
         assertEquals(listOf<String?>("GFVPN"), selectedEngines.toList())
         onNodeWithTag("desktop-settings-engine-tgwss").assertIsNotEnabled()
-        onNodeWithText("Auto-режим").assertDoesNotExist()
+        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
         onNodeWithText("Выбранный движок не маршрутизирует IPv6 через VPN", substring = true).assertExists()
         onNodeWithText("Preferences warning").performScrollTo().assertIsDisplayed()
     }
-
-    private fun appearance(mode: DesktopAppMode) = DesktopSettingsAppearance(
-        appMode = mode,
-        onAppModeSelected = {},
-    )
 
     private fun networkSettings(available: Boolean) = DesktopNetworkSettings(
         ipv6 = DesktopIpv6Settings(enabled = false, available = available, onToggle = {}),

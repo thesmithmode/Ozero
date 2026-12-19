@@ -16,7 +16,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -73,7 +72,6 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
     fun `configured manual engine cannot take ownership after classifier shutdown`(engine: String) {
         val group = cachedSource("Offline")
         val settings = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = engine,
             ipv6Enabled = true,
             selectedServerId = if (engine == "SINGBOX") "sb-${group.profiles.first().id}" else null,

@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
@@ -59,7 +58,7 @@ class DesktopAppMasqueTransportPersistenceTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `MASQUE transport failure retains HTTP3 and retry persists HTTP2`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val profile = MasqueProfile.parse(MASQUE_PROFILE_JSON)
         val profileStore = DesktopMasqueProfileStore()
         val initial = DesktopMasqueSettings(profile, MasqueTransport.H3)

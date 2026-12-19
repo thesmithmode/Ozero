@@ -97,6 +97,29 @@ class DesktopEngineReadinessTest {
     }
 
     @Test
+    fun `unavailable ByeDPI reports its prerequisite without changing availability`() {
+        val readiness = DesktopEngineReadiness(byeDpiUnavailableReason = DesktopUiText.byeDpiLinuxPrerequisite)
+        assertEquals(false, readiness.isAvailable("BYEDPI"))
+        assertEquals(
+            DesktopUiText.byeDpiLinuxPrerequisite,
+            readiness.unavailableReason(listOf("BYEDPI"), "x"),
+        )
+        assertEquals(null, readiness.copy(byeDpiSupported = true).unavailableReason(listOf("BYEDPI"), "x"))
+        assertEquals(
+            null,
+            readiness.copy(operaConfigured = true).unavailableReason(listOf("BYEDPI", "OPERA"), "x"),
+        )
+        assertEquals(
+            "Импортируйте или выберите профиль Sing-box в его настройках.",
+            readiness.unavailableReason(listOf("SINGBOX", "BYEDPI"), "x"),
+        )
+        assertEquals(
+            "Нет доступного протокола: включите или настройте хотя бы один движок в настройках.",
+            readiness.copy(byeDpiUnavailableReason = " ").unavailableReason(listOf("BYEDPI"), "x"),
+        )
+    }
+
+    @Test
     fun `unavailable reason names the first blocker of the selected engines`() {
         val none = DesktopEngineReadiness()
         assertEquals(

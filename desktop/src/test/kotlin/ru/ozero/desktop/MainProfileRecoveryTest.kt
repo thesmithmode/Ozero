@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -36,7 +35,6 @@ internal class MainProfileRecoveryTest : MainOrchestrationFixture() {
         val preferences = DesktopPreferencesStore()
         preferences.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 lastEngineId = "gfvpn",
                 selectedServerId = saved.id,
             ),

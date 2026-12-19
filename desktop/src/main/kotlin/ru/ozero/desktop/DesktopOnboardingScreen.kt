@@ -1,7 +1,5 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -11,23 +9,13 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CheckCircle
-import androidx.compose.material.icons.filled.Info
-import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Button
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
@@ -41,8 +29,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -50,7 +36,6 @@ import androidx.compose.ui.unit.dp
 import java.nio.file.Files
 import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import kotlinx.coroutines.launch
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
@@ -59,7 +44,7 @@ import ru.ozero.desktop.settings.desktopString
 
 internal fun shouldShowDesktopOnboarding(
     paths: DesktopPaths = DesktopPaths.current,
-    legacyModeExists: () -> Boolean = { DesktopPreferencesStore.hasLegacyAppMode() },
+    legacyModeExists: () -> Boolean = { DesktopPreferencesStore.hasLegacySetupMarker() },
 ): Boolean = runCatching {
     val preferences = paths.preferences()
     if (!Files.notExists(preferences, NOFOLLOW_LINKS)) {
@@ -78,8 +63,8 @@ internal fun shouldShowDesktopOnboarding(
         ).all { Files.notExists(it, NOFOLLOW_LINKS) }
 }.getOrDefault(false)
 
-/** Same pages and order as Android OnboardingContent: language, why, backup, permissions, mode. */
-private enum class SetupPage { Language, Intro, Backup, Permissions, Mode }
+/** Same pages and order as Android OnboardingContent: language, why, backup, permissions. */
+private enum class SetupPage { Language, Intro, Backup, Permissions }
 
 /**
  * Android onboarding_body_3 lists Android-only permissions (notifications, VpnService, battery);
@@ -91,17 +76,15 @@ internal const val DESKTOP_ONBOARDING_PERMISSIONS_BODY =
 
 @Composable
 internal fun DesktopOnboardingScreen(
-    initialMode: DesktopAppMode,
     importBusy: Boolean,
     importMessage: String?,
     onImport: () -> Unit,
     languageTag: String? = null,
     onLanguageSelect: (String?) -> Unit = {},
-    onComplete: (DesktopAppMode) -> Boolean,
+    onComplete: () -> Boolean,
 ) {
     val pager = rememberPagerState(pageCount = { SetupPage.entries.size })
     val scope = rememberCoroutineScope()
-    var mode by remember(initialMode) { mutableStateOf(initialMode) }
     var saveFailed by remember { mutableStateOf(false) }
     Column(
         modifier = Modifier.fillMaxSize().testTag("onboarding").padding(24.dp),
@@ -123,18 +106,17 @@ internal fun DesktopOnboardingScreen(
                     desktopString("onboarding_title_3"),
                     DESKTOP_ONBOARDING_PERMISSIONS_BODY,
                 )
-                SetupPage.Mode -> SetupMode(mode) { mode = it }
             }
         }
         if (saveFailed) {
             Text(
-                "Не удалось сохранить режим. Проверьте доступ к настройкам и повторите попытку.",
+                "Не удалось сохранить настройки. Проверьте доступ к настройкам и повторите попытку.",
                 color = MaterialTheme.colorScheme.error,
                 style = MaterialTheme.typography.bodySmall,
             )
         }
-        val finish = pager.currentPage == SetupPage.Mode.ordinal
-        val complete = { saveFailed = !onComplete(mode) }
+        val finish = pager.currentPage == SetupPage.Permissions.ordinal
+        val complete = { saveFailed = !onComplete() }
         SetupNavigation(
             finish = finish,
             enabled = !importBusy && !pager.isScrollInProgress,
@@ -210,135 +192,6 @@ private fun SetupBackup(busy: Boolean, message: String?, onImport: () -> Unit) {
         if (busy) LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
         if (message != null) {
             Text(message, modifier = Modifier.padding(top = 12.dp), style = MaterialTheme.typography.bodyMedium)
-        }
-    }
-}
-
-@Composable
-private fun SetupMode(mode: DesktopAppMode, onSelect: (DesktopAppMode) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(desktopString("onboarding_mode_title"), style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            desktopString("onboarding_mode_body"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(16.dp))
-        SetupModeCard(DesktopAppMode.SIMPLE, mode == DesktopAppMode.SIMPLE, onSelect)
-        Spacer(Modifier.height(12.dp))
-        SetupModeCard(DesktopAppMode.EXPERT, mode == DesktopAppMode.EXPERT, onSelect)
-        Spacer(Modifier.height(14.dp))
-        SetupModeHint()
-    }
-}
-
-@Composable
-private fun SetupModeCard(mode: DesktopAppMode, selected: Boolean, onSelect: (DesktopAppMode) -> Unit) {
-    val simple = mode == DesktopAppMode.SIMPLE
-    val accent = Color(0xFF63F5E4)
-    val border = if (selected) accent else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-    val bg = Brush.verticalGradient(
-        listOf(
-            MaterialTheme.colorScheme.surface.copy(alpha = if (selected) 0.9f else 0.7f),
-            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (selected) 0.5f else 0.35f),
-        ),
-    )
-    val features = if (simple) {
-        listOf(
-            desktopString("onboarding_mode_simple_feature_auto"),
-            desktopString("onboarding_mode_simple_feature_default"),
-        )
-    } else {
-        listOf(
-            desktopString("onboarding_mode_expert_feature_manual"),
-            desktopString("onboarding_mode_expert_feature_advanced"),
-        )
-    }
-    Card(
-        modifier = Modifier.fillMaxWidth()
-            .selectable(selected = selected, onClick = { onSelect(mode) }, role = Role.RadioButton)
-            .testTag(if (simple) "onboarding_mode_simple" else "onboarding_mode_expert"),
-        colors = CardDefaults.cardColors(containerColor = Color.Transparent),
-        border = BorderStroke(1.dp, border),
-    ) {
-        Column(Modifier.background(bg).padding(16.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                RadioButton(selected = selected, onClick = { onSelect(mode) })
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(
-                        desktopString(if (simple) "settings_app_mode_simple" else "settings_app_mode_expert"),
-                        style = MaterialTheme.typography.headlineSmall,
-                    )
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        desktopString(if (simple) "settings_app_mode_simple_hint" else "settings_app_mode_expert_hint"),
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
-                }
-                Icon(if (simple) Icons.Filled.Star else Icons.Filled.Settings, null, Modifier.size(22.dp))
-            }
-            Spacer(Modifier.height(12.dp))
-            HorizontalDivider(color = border.copy(alpha = 0.35f))
-            Spacer(Modifier.height(12.dp))
-            SetupModeFeatures(features, simple, accent)
-        }
-    }
-}
-
-@Composable
-private fun SetupModeFeatures(features: List<String>, simple: Boolean, accent: Color) {
-    features.forEach { feature ->
-        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-            Icon(
-                if (simple) Icons.Filled.CheckCircle else Icons.Filled.Settings,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = if (simple) accent else MaterialTheme.colorScheme.outline,
-            )
-            Spacer(Modifier.width(10.dp))
-            Text(
-                feature,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
-        }
-    }
-}
-
-@Composable
-private fun SetupModeHint() {
-    Card(
-        modifier = Modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.3f),
-        ),
-        border = BorderStroke(
-            1.dp,
-            MaterialTheme.colorScheme.outline.copy(alpha = 0.4f),
-        ),
-    ) {
-        Row(modifier = Modifier.padding(16.dp), verticalAlignment = Alignment.Top) {
-            Icon(
-                Icons.Filled.Info,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
-            )
-            Spacer(modifier = Modifier.width(12.dp))
-            Column {
-                Text(
-                    text = desktopString("onboarding_mode_hint_title"),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = desktopString("onboarding_mode_hint_body"),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
         }
     }
 }

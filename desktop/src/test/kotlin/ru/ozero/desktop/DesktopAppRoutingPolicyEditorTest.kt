@@ -23,7 +23,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DESKTOP_SPLIT_TUNNEL_SCROLL_TAG
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -54,7 +53,7 @@ class DesktopAppRoutingPolicyEditorTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `routing action saves through app root and invalid import keeps saved policy`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val policyFile = home.resolve(".config/ozero/desktop/routing-policy.json")
         val routingPolicyStore = DesktopRoutingPolicyStore(policyFile)
 
