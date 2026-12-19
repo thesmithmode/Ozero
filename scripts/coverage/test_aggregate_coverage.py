@@ -1,4 +1,5 @@
 import fnmatch
+import hashlib
 import gzip
 import json
 import os
@@ -116,9 +117,9 @@ class AggregateTest(unittest.TestCase):
             self.assertTrue(any(group in item for item in missing))
         (windows / "desktop-app/completed.txt").unlink()
         (windows / "home-error-card/completed.txt").write_text("desktop-app")
-        (windows / "remaining-tests/test.exec").write_bytes(b"")
+        (windows / "remaining-tests-1/test.exec").write_bytes(b"")
         _, missing = coverage.collect_reports(self.root)
-        for incomplete in ("desktop-app", "remaining-tests", "home-error-card"):
+        for incomplete in ("desktop-app", "remaining-tests-1", "home-error-card"):
             self.assertTrue(any(f"Windows Desktop {incomplete}:" in item for item in missing))
 
     def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
@@ -127,21 +128,42 @@ class AggregateTest(unittest.TestCase):
         shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
         self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
         groups = coverage.WINDOWS_SHARDS
-        self.assertEqual([name for name, pattern in groups.items() if not pattern], ["remaining-tests"])
+        self.assertEqual([name for name, pattern in groups.items() if not pattern], ["remaining-tests-1", "remaining-tests-2", "remaining-tests-3"])
         patterns = {name: pattern for name, pattern in groups.items() if pattern}
         samples = {
             "ru.ozero.desktop.DesktopAppMasqueTransportPersistenceTest": "desktop-app",
             "ru.ozero.desktop.DesktopAppOperaSettingsPersistenceTest": "desktop-app",
             "ru.ozero.desktop.DesktopAppSubscriptionLoadTest": "desktop-app",
-            "ru.ozero.desktop.settings.DesktopAppSettingsTest": "remaining-tests",
-            "ru.ozero.singboxfmt.ParserTest": "remaining-tests",
+            "ru.ozero.desktop.settings.DesktopAppSettingsTest": "remainder",
+            "ru.ozero.singboxfmt.ParserTest": "remainder",
             "ru.ozero.desktop.DesktopHomeErrorCardTest": "home-error-card",
             "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest": "warp-profile-settings",
             "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest": "singbox-profile-settings",
         }
         for cls, expected in samples.items():
             selected = [k for k, v in patterns.items() if fnmatch.fnmatchcase(cls, v)]
-            self.assertEqual(selected or ["remaining-tests"], [expected], cls)
+            self.assertEqual(selected or ["remainder"], [expected], cls)
+
+    def test_remainder_partition_keeps_nested_classes_with_their_owner(self):
+        shards = [name for name, pattern in coverage.WINDOWS_SHARDS.items() if not pattern]
+        def shard_for(path):
+            owner = path.removesuffix(".class").split("$", 1)[0]
+            return shards[hashlib.sha256(owner.encode()).digest()[0] % len(shards)]
+
+        assignments = set()
+        for i in range(100):
+            owner = f"ru/ozero/Example{i}Test"
+            shard = shard_for(owner + ".class")
+            self.assertEqual(shard, shard_for(owner + "$Nested.class"))
+            assignments.add(shard)
+        self.assertEqual(assignments, set(shards))
+        script = Path(".github/scripts/windows-coverage.init.gradle").read_text()
+        self.assertIn("MessageDigest.getInstance('SHA-256')", script)
+        self.assertIn("remainderIndex", script)
+        desktop = Path(".github/workflows/desktop.yml").read_text()
+        job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
+        matrix = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+        self.assertCountEqual(matrix, list(coverage.WINDOWS_SHARDS))
 
     def test_thread_dump_retains_only_stack_frames_and_states_of_gradle_test_workers(self):
         workers = (
