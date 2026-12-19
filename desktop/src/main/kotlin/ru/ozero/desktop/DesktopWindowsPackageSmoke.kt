@@ -11,6 +11,7 @@ import kotlinx.coroutines.runBlocking
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
+import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import ru.ozero.desktop.vpn.routing.DesktopWarpRoutePlanFactory
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.windows.WindowsAmneziaWarpServiceIdentity
@@ -115,7 +116,15 @@ internal object DesktopWindowsPackageSmoke {
         }
     }
 
-    private fun verifyInstalledHevTraffic(reportStage: (String) -> Unit) {
+    internal fun verifyInstalledHevTraffic(
+        reportStage: (String) -> Unit,
+        snapshot: (Set<String>) -> List<String> = { routeSnapshot(it) },
+        start: (WindowsNetworkBrokerProtocol.Request.StartHev) -> HevProcessHandle = {
+            WindowsNetworkBrokerClient.shared.startHevSession(it)
+        },
+        http: (String, Int, () -> Unit, (String) -> Unit) -> String = ::requestInstalledHttpMarker,
+        dns: (String) -> Unit = InstalledDnsProbe::verify,
+    ) {
         val destination = "203.0.113.7"
         val prefix = "$destination/32"
         val bypassPrefix = "198.51.100.2/32"
@@ -123,7 +132,7 @@ internal object DesktopWindowsPackageSmoke {
         val port = 18_080
         val marker = "OZERO_INSTALLED_WINDOWS_HEV_MARKER"
         val cycles = 2
-        val routesBefore = routeSnapshot(observedPrefixes)
+        val routesBefore = snapshot(observedPrefixes)
         check(routesBefore.isEmpty()) { "The installed HEV probe route already exists" }
         ControlledSocksUpstream(destination, port, marker, cycles) { stage ->
             runCatching { reportStage("package:hev-upstream-$stage") }
@@ -151,31 +160,31 @@ internal object DesktopWindowsPackageSmoke {
                         bypassRoutes = listOf(bypassPrefix),
                     ),
                 )
-                val hev = WindowsNetworkBrokerClient.shared.startHevSession(hevRequest)
+                val hev = start(hevRequest)
                 try {
                     check(!hev.awaitExit(100)) { "Installed HEV broker session exited during startup" }
-                    val routesDuringLease = routeSnapshot(observedPrefixes)
+                    val routesDuringLease = snapshot(observedPrefixes)
                     check(observedPrefixes.all { expected -> routesDuringLease.any { it.startsWith("$expected|") } }) {
                         "Installed HEV did not install its controlled tunnel and bypass routes"
                     }
                     reportStage("package:hev-routes-installed")
-                    val response = requestInstalledHttpMarker(
-                        destination = destination,
-                        port = port,
-                        onConnected = { reportStage("package:hev-http-connected") },
-                        reportStage = { stage -> reportStage("package:hev-$stage") },
+                    val response = http(
+                        destination,
+                        port,
+                        { reportStage("package:hev-http-connected") },
+                        { stage -> reportStage("package:hev-$stage") },
                     )
                     check(response.contains(marker)) {
                         "HTTP marker did not return through the installed Windows tunnel"
                     }
                     reportStage("package:hev-http-verified")
-                    InstalledDnsProbe.verify(destination)
+                    dns(destination)
                     reportStage("package:hev-http-dns-verified")
                 } finally {
                     hev.close()
                 }
                 check(hev.awaitExit(100)) { "Installed HEV broker session did not stop" }
-                check(routeSnapshot(observedPrefixes) == routesBefore) {
+                check(snapshot(observedPrefixes) == routesBefore) {
                     "Installed HEV did not restore its affected routes after disconnect"
                 }
                 reportStage("package:hev-route-restored")
