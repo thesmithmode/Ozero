@@ -87,6 +87,26 @@ class DesktopWarpAutoConfigLifecycleTest {
         assertEquals(2, calls)
     }
 
+    @Test
+    fun `mirror timeout frees the slot and the next valid profile alone activates cooldown`() = runTest {
+        val calls = mutableListOf<String>()
+        val transport = DesktopWarpRegistrationTransport { url, _, _ ->
+            calls += url
+            if (url == SLOW_MIRROR) awaitCancellation()
+            Result.success(VALID_CONFIG)
+        }
+        val single = auto(transport, listOf(SLOW_MIRROR), perMirrorTimeoutMs = 100)
+        assertEquals("WARP mirror request timed out", single.register().exceptionOrNull()?.message)
+        assertEquals(0L, single.remainingCooldownMs())
+
+        val fallback = auto(transport, listOf(SLOW_MIRROR, FAST_MIRROR), perMirrorTimeoutMs = 100)
+        val progress = mutableListOf<String>()
+        assertEquals(VALID_CONFIG, fallback.register(progress::add).getOrThrow().rawIni)
+        assertEquals(listOf("1/2", "2/2"), progress)
+        assertEquals(listOf(SLOW_MIRROR, SLOW_MIRROR, FAST_MIRROR), calls)
+        assertEquals(DesktopWarpAutoConfig.COOLDOWN_MS, fallback.remainingCooldownMs())
+    }
+
     private fun auto(
         transport: DesktopWarpRegistrationTransport,
         mirrors: List<String>,
