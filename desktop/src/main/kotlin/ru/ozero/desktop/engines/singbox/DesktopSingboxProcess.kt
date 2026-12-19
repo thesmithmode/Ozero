@@ -86,6 +86,8 @@ class DesktopSingboxProcess(
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
+        private fun currentStateSnapshot(): State = synchronized(lock) { currentState }
+
         fun start(
             configJson: String,
             privateDataDirectory: Path,
@@ -165,11 +167,10 @@ class DesktopSingboxProcess(
                 failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
                 return false
             }
-            if (!isCurrent(operation)) {
-                deleteConfig(config)
+            if (check == null || !isCurrent(operation)) {
+                deleteConfigUnlessRetained(config)
                 return false
             }
-            if (check == null) return false
             if (check.timedOut || check.exitCode != 0) {
                 val reason = if (check.timedOut) "validation timed out" else "config rejected (exit ${check.exitCode})"
                 failStartup(operation, "sing-box $reason.", config)
@@ -197,7 +198,6 @@ class DesktopSingboxProcess(
                 if (terminateProcess(process, config)) deleteConfig(config)
                 return null
             }
-            captureOutput(process)
             return process
         }
 
@@ -208,26 +208,22 @@ class DesktopSingboxProcess(
             readinessProbe: (() -> Boolean)?,
             readinessTimeoutMillis: Long,
         ): State {
-            val ready = try {
-                awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)
+            val pid: Long
+            val observer: CompletableFuture<Int>
+            try {
+                captureOutput(process)
+                if (!awaitReadiness(operation, process, readinessProbe, readinessTimeoutMillis)) {
+                    val exitCode = runCatching { process.exitValue() }.getOrNull()
+                    val reason = exitCode?.let { "sing-box exited during startup (exit $it)." }
+                        ?: "sing-box did not become ready before startup timed out."
+                    terminateProcess(process, config)
+                    return failStartup(operation, reason, config)
+                }
+                pid = process.pid()
+                observer = process.onExit().thenApply(Process::exitValue)
             } catch (error: Exception) {
                 terminateProcess(process, config)
-                failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
-                return currentStateSnapshot()
-            }
-            if (!ready) {
-                val exitCode = runCatching { process.exitValue() }.getOrNull()
-                terminateProcess(process, config)
-                failStartup(
-                    operation,
-                    if (exitCode != null) {
-                        "sing-box exited during startup (exit $exitCode)."
-                    } else {
-                        "sing-box did not become ready before startup timed out."
-                    },
-                    config,
-                )
-                return currentStateSnapshot()
+                return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
             }
 
             val exitSignal = CompletableFuture<Int>()
@@ -241,7 +237,7 @@ class DesktopSingboxProcess(
                     activeProcess = process
                     activeConfig = config
                     activeExitSignal = exitSignal
-                    currentState = State.ProcessRunning(process.pid())
+                    currentState = State.ProcessRunning(pid)
                     true
                 }
             }
@@ -249,7 +245,7 @@ class DesktopSingboxProcess(
                 if (terminateProcess(process, config)) deleteConfig(config)
                 return currentStateSnapshot()
             }
-            watchExit(process, exitSignal)
+            watchExit(process, observer, exitSignal)
             return currentStateSnapshot()
         }
 
@@ -331,29 +327,31 @@ class DesktopSingboxProcess(
         stop()
     }
 
-    private fun watchExit(process: Process, exitSignal: CompletableFuture<Int>) {
-        process.onExit().whenComplete { exitedProcess, exitFailure ->
-            val (wasActive, retainedConfig) = synchronized(lock) {
-                val retainedConfig = pendingProcessCleanup.remove(process)
-                if (activeProcess !== process || activeExitSignal !== exitSignal) {
-                    false to retainedConfig
-                } else {
+    private fun watchExit(
+        process: Process,
+        observer: CompletableFuture<Int>,
+        exitSignal: CompletableFuture<Int>,
+    ) {
+        observer.whenComplete { exitCode, exitFailure ->
+            val wasActive = synchronized(lock) {
+                // A failed observation does not establish that the child has exited.
+                val exited = exitFailure == null || !process.isAlive
+                if (exited) pendingProcessCleanup.remove(process)?.let(::deleteConfig)
+                if (activeProcess !== process || activeExitSignal !== exitSignal) return@synchronized false
+                if (exited) {
                     activeProcess = null
                     activeConfig?.let(::deleteConfig)
                     activeConfig = null
-                    activeExitSignal = null
-                    val exitCode = if (exitFailure == null) exitedProcess.exitValue() else null
-                    val reason = exitCode?.let { "sing-box process exited (exit $it)." }
-                        ?: "sing-box process exit could not be observed."
-                    currentState = State.Failed(reason)
-                    true to retainedConfig
                 }
+                activeExitSignal = null
+                val reason = exitCode?.let { "sing-box process exited (exit $it)." }
+                    ?: "sing-box process exit could not be observed."
+                currentState = State.Failed(reason)
+                true
             }
-            retainedConfig?.let(::deleteConfig)
-
             if (wasActive) {
                 if (exitFailure == null) {
-                    exitSignal.complete(exitedProcess.exitValue())
+                    exitSignal.complete(exitCode)
                 } else {
                     exitSignal.completeExceptionally(exitFailure)
                 }
@@ -375,11 +373,14 @@ class DesktopSingboxProcess(
             terminateProcess(process, config)
             return null
         }
-        captureOutput(process)
         val timedOut = try {
+            captureOutput(process)
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
+            terminateProcess(process, config)
+            throw error
+        } catch (error: Exception) {
             terminateProcess(process, config)
             throw error
         }
@@ -424,14 +425,14 @@ class DesktopSingboxProcess(
             }
             currentState to configToDelete
         }
-        configToDelete?.let { path ->
-            val retained = synchronized(lock) { pendingProcessCleanup.values.any { it == path } }
-            if (!retained) deleteConfig(path)
-        }
+        configToDelete?.let(::deleteConfigUnlessRetained)
         return failedState
     }
 
-    private fun currentStateSnapshot(): State = synchronized(lock) { currentState }
+    private fun deleteConfigUnlessRetained(path: Path) {
+        val retained = synchronized(lock) { pendingProcessCleanup.containsValue(path) }
+        if (!retained) deleteConfig(path)
+    }
 
     private fun terminateProcess(process: Process, config: Path? = null): Boolean {
         if (!process.isAlive) {
