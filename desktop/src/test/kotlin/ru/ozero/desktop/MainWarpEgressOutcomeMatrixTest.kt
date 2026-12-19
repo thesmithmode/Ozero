@@ -246,7 +246,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         }
         withWarp(probe = probe) { fixture ->
             click("Подключить")
-            awaitMessage("Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.")
+            awaitMessage(
+                "Подключение было остановлено до завершения запуска. Проверьте журнал и повторите подключение.",
+            )
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
             assertNull(runtime.currentPolicySession)
             assertTrue(fixture.logStore.readRecent().any { "Active VPN session verification failed" in it })

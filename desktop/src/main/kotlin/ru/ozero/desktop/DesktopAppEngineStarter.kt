@@ -326,8 +326,10 @@ private fun DesktopAppState.startConfiguredSingbox(
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val selected = profile ?: return failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
     val selectedId = selectedSubscriptionProfileId
-    val wrapperIds = if (selectedId == null) emptyList() else userPreferences.singboxChainProfileIds.filterNot {
-        it == selectedId
+    val wrapperIds = if (selectedId == null) {
+        emptyList()
+    } else {
+        userPreferences.singboxChainProfileIds.filterNot { it == selectedId }
     }
     val wrappers = subscriptionGroups.asSequence()
         .flatMap { it.profiles.asSequence() }
