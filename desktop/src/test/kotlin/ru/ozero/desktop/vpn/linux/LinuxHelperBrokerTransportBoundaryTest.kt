@@ -100,13 +100,26 @@ class LinuxHelperBrokerTransportBoundaryTest {
         val invalid = object : JSONObject() {
             override fun toString(): String = throw problem
         }.put("mode", "hev")
-        val process = FakeBrokerProcess()
-        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { client ->
+        var launches = 0
+        val process by lazy { FakeBrokerProcess() }
+        val released = mutableListOf<String>()
+        LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches++
+                process
+            },
+            expectedUid = { 1000L },
+            onLeaseStopped = released::add,
+        ).use { client ->
             assertSame(problem, assertThrows(IllegalStateException::class.java) { client.start(id, invalid) })
+            assertEquals(0, launches)
+            assertEquals(listOf(id), released)
             client.start(id, payload("hev")).stop()
+            assertEquals(1, launches)
+            assertEquals(listOf(id, id), released)
             val frames = process.requestBytes.toString(Charsets.UTF_8).lineSequence()
                 .filter(String::isNotBlank).map(::JSONObject).toList()
-            assertEquals(listOf("stop", "start", "stop"), frames.map { it.getString("operation") })
+            assertEquals(listOf("start", "stop"), frames.map { it.getString("operation") })
             assertTrue(frames.all { it.getString("leaseId") == id })
         }
     }

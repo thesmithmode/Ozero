@@ -629,14 +629,19 @@ internal class LinuxHelperSessionBrokerClient(
         onCleanupFailed: (String) -> Unit = {},
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
         val leaseState = LeaseState(payload.optString("mode"))
         synchronized(stateLock) {
             checkAvailable()
             require(leases.putIfAbsent(leaseId, leaseState) == null) { "Linux helper lease is already registered" }
         }
 
+        // Keep preparation cancellable, but never start a helper to roll back an unsent payload.
+        val prepared = runCatching { JSONObject(payload.toString()) }.onFailure {
+            if (leases.remove(leaseId, leaseState)) notifyLeaseStopped(leaseId)
+        }.getOrThrow()
         try {
-            val result = request("start", leaseId, JSONObject(payload.toString()), timeoutMillis, leaseState)
+            val result = request("start", leaseId, prepared, timeoutMillis, leaseState)
             val metadata = parseReady(result)
             synchronized(stateLock) { leaseState.startPending = false }
             if (leaseState.exitSignal.isDone) {
@@ -712,7 +717,7 @@ internal class LinuxHelperSessionBrokerClient(
                 leaseState.exitSignal.complete(0)
                 leases.remove(leaseId, leaseState)
             }
-            runCatching { onLeaseStopped?.invoke(leaseId) }
+            notifyLeaseStopped(leaseId)
             stopFuture.complete(Unit)
         } catch (stopFailure: Throwable) {
             synchronized(stateLock) {
@@ -723,7 +728,7 @@ internal class LinuxHelperSessionBrokerClient(
                     val recovery = recoverOrphanedLease
                         ?: throw LinuxHelperBrokerException("Linux helper session broker failed", stopFailure)
                     recovery(leaseId, timeoutMillis)
-                    runCatching { onLeaseStopped?.invoke(leaseId) }
+                    notifyLeaseStopped(leaseId)
                     stopFuture.complete(Unit)
                     return
                 } catch (recoveryFailure: Throwable) {
@@ -733,6 +738,10 @@ internal class LinuxHelperSessionBrokerClient(
             stopFuture.completeExceptionally(stopFailure)
             throw stopFailure
         }
+    }
+
+    private fun notifyLeaseStopped(leaseId: String) {
+        runCatching { onLeaseStopped?.invoke(leaseId) }
     }
 
     internal fun stopOrphanedLease(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
@@ -1496,6 +1505,7 @@ internal object LinuxHelperSessionBroker {
         onCleanupFailed: (String) -> Unit = {},
     ): LinuxHelperSessionLease {
         validateLinuxHelperLeaseId(leaseId)
+        require(timeoutMillis > 0)
         synchronized(recoveryLock) {
             recoverOrphanedLeases(timeoutMillis)
             recoveryRegistry.track(leaseId)
