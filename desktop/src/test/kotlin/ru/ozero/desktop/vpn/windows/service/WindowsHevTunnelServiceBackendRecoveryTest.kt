@@ -134,7 +134,9 @@ class WindowsHevTunnelServiceBackendRecoveryTest {
         for ((result, reason) in errors) {
             commands.clear()
             aclResult = result
-            val failure = assertThrows(IllegalStateException::class.java) { backend().recoverBeforeNetworkRestoration() }
+            val failure = assertThrows(IllegalStateException::class.java) {
+                backend().recoverBeforeNetworkRestoration()
+            }
             assertTrue(failure.message.orEmpty().contains(reason))
             assertEquals("/reset", commands.single().last())
             assertTrue(Files.isDirectory(lease))
