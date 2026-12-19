@@ -26,6 +26,20 @@ class WarpSocksRelayExchangeTest {
         override fun shutdownOutput() = Unit
     }
 
+    @Test
+    fun `a stopped relay reports failure once to open clients and never writes to closed clients`() {
+        val relay = WarpSocksRelay(1, "a", "b")
+        relay.close()
+        Client().use { client ->
+            relay.relay(client, DataInputStream(byteArrayOf().inputStream()), connect)
+            assertArrayEquals(byteArrayOf(5, 1, 0, 1, 0, 0, 0, 0, 0, 0), client.output.toByteArray())
+            client.output.reset()
+            client.close()
+            relay.relay(client, DataInputStream(byteArrayOf().inputStream()), connect)
+            assertEquals(0, client.output.size())
+        }
+    }
+
     private fun exchange(
         reply: ByteArray,
         request: SocksRequest = connect,

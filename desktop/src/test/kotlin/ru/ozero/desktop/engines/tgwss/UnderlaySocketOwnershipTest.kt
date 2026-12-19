@@ -103,6 +103,8 @@ class UnderlaySocketOwnershipTest {
         assertThrows(IOException::class.java) { socket.connect(endpoint) }
         assertFalse(socket.isClosed)
         socket.connect(endpoint)
+        assertFalse(socket.isBound)
+        assertFalse(socket.isConnected)
         delegate.close()
         assertTrue(socket.isClosed)
         socket.close()
@@ -116,6 +118,22 @@ class UnderlaySocketOwnershipTest {
         fresh.createSocket(host, 443, wildcard, 0).close()
         fresh.createSocket("127.0.0.1", 443, wildcard, 0).close()
         assertThrows(IOException::class.java) { fresh.createSocket(host, 443, wildcard, 1) }
+    }
+
+    @Test
+    fun closingDuringConnectorCallbackRejectsAndReleasesUnpublishedDelegate() {
+        val delegate = Delegate()
+        lateinit var socket: Socket
+        socket = TelegramUnderlaySocketFactory { _, _ ->
+            socket.close()
+            delegate
+        }.createSocket()
+        val failure = assertThrows(IOException::class.java) { socket.connect(endpoint) }
+        assertEquals("TGWSS underlay socket closed during connect", failure.message)
+        assertEquals(1, delegate.closes.get())
+        assertTrue(socket.isClosed)
+        assertFalse(socket.isConnected)
+        assertThrows(IOException::class.java) { socket.getOutputStream() }
     }
 
     private class Delegate : Socket() {

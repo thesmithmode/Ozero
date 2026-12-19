@@ -49,6 +49,13 @@ class TelegramInitSocksValidationMatrixTest {
     }
 
     @Test
+    fun `SOCKS negotiation stops at rejected methods without sending a destination reply`() {
+        val output = ByteArrayOutputStream()
+        assertNull(TelegramSocks.negotiate(input(byteArrayOf(5, 1, 2)), output))
+        assertArrayEquals(byteArrayOf(5, -1), output.toByteArray())
+    }
+
+    @Test
     fun `SOCKS negotiation accepts no-auth among multiple offered methods`() {
         val bytes = byteArrayOf(5, 3, 2, 1, 0) + connectRequest(
             address = byteArrayOf(149.toByte(), 154.toByte(), 175.toByte(), 50),
