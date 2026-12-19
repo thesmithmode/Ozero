@@ -5,6 +5,7 @@ import java.io.IOException
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.Executors
+import java.util.concurrent.Future
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 
@@ -50,20 +51,7 @@ internal object BoundedProcessOutput {
                 }
                 throw failure
             }
-            try {
-                outputDrain.get(OUTPUT_DRAIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
-            } catch (failure: TimeoutException) {
-                val outputFailure = IOException(
-                    "Windows system command output did not close after process exit.",
-                    failure,
-                )
-                if (!terminate(process, nanoTime)) {
-                    outputFailure.addSuppressed(IOException("Windows system command could not be terminated."))
-                }
-                throw outputFailure
-            } catch (failure: ExecutionException) {
-                throw IOException("Could not read Windows system command output.", failure.cause)
-            }
+            awaitOutputDrain(outputDrain, process, nanoTime)
             val exitCode = process.exitValue()
             if (exitCode != 0) throw IOException("A Windows system command failed with exit code $exitCode.")
             return String(captured.toByteArray(), StandardCharsets.UTF_8)
@@ -83,6 +71,23 @@ internal object BoundedProcessOutput {
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
             }
+        }
+    }
+
+    private fun awaitOutputDrain(outputDrain: Future<*>, process: Process, nanoTime: () -> Long) {
+        try {
+            outputDrain.get(OUTPUT_DRAIN_TIMEOUT_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (failure: TimeoutException) {
+            val outputFailure = IOException(
+                "Windows system command output did not close after process exit.",
+                failure,
+            )
+            if (!terminate(process, nanoTime)) {
+                outputFailure.addSuppressed(IOException("Windows system command could not be terminated."))
+            }
+            throw outputFailure
+        } catch (failure: ExecutionException) {
+            throw IOException("Could not read Windows system command output.", failure.cause)
         }
     }
 
