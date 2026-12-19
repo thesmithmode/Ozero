@@ -521,6 +521,7 @@ class DesktopTrafficStatsStoreTest {
                 "sessions",
                 JSONArray().put(session("not-a-uuid").put("rxBytes", 1L).put("txBytes", 2L)),
             ).toString(),
+            JSONObject().put("version", 1).put("sessions", JSONArray().put(session("-".repeat(36)))).toString(),
             JSONObject().put("version", 1).put("sessions", JSONArray().put(session()).put(session())).toString(),
             JSONObject().put("version", 1).put("sessions", JSONArray().put(session(startedAt = 2_000L))).toString(),
             JSONObject().put("version", 1).put(

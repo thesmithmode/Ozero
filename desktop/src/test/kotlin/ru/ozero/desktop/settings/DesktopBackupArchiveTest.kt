@@ -674,6 +674,7 @@ class DesktopBackupArchiveTest {
             warpEntry().put("id", false),
             warpEntry().put("name", 17),
             warpEntry().put("config", JSONArray()),
+            warpEntry(config = "not a WARP configuration"),
             warpEntry(id = "not-a-uuid"),
             warpEntry(id = first.getString("id")),
             warpEntry(name = "Я".repeat(65)),
