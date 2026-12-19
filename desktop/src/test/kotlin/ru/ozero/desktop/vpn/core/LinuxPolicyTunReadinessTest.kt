@@ -23,6 +23,25 @@ class LinuxPolicyTunReadinessTest {
     private val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
 
     @Test
+    fun `missing and unreadable probe resources never reach the launcher`() = runBlocking {
+        for (resource in listOf<() -> java.io.InputStream?>({ null }, { throw IOException("unreadable") })) {
+            val probe = LinuxPolicyTunReadiness(
+                launch = { error("Missing program must not launch") },
+                probeProgram = { loadLinuxPolicyProbe(resource) },
+            )
+            assertTrue(probe.verify(policy, "warp") is LinuxPolicyProbeResult.Unavailable)
+        }
+    }
+
+    @Test
+    fun `child wait timeout discards even valid output and kills the outstanding process`() = runBlocking {
+        val process = ProbeProcess("""{"status":"ok","ip":"1.1.1.1"}""", blocked = true, timedOut = true)
+        val probe = LinuxPolicyTunReadiness(launch = { process })
+        assertTrue(probe.verify(policy, "warp") is LinuxPolicyProbeResult.Unavailable)
+        assertTrue(process.destroyed)
+    }
+
+    @Test
     fun `probe uses the packaged program pinned tunnel resolver and existing metadata services`() = runBlocking {
         val probe = LinuxPolicyTunReadiness(launch = { command ->
             assertEquals(listOf("/usr/bin/python3", "-I", "-S", "-B", "-c"), command.take(5))
@@ -187,6 +206,7 @@ class LinuxPolicyTunReadinessTest {
         response: String,
         private val exit: Int = 0,
         blocked: Boolean = false,
+        private val timedOut: Boolean = false,
     ) : Process() {
         private val output = response.byteInputStream()
         private val release = CountDownLatch(if (blocked) 1 else 0)
@@ -203,7 +223,7 @@ class LinuxPolicyTunReadinessTest {
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
             waiting.complete(Unit)
-            return release.await(timeout, unit)
+            return !timedOut && release.await(timeout, unit)
         }
 
         override fun destroy() {

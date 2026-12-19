@@ -24,11 +24,14 @@ class SingboxRuleSetDomainMatcher(
     private val libraryDirectory: Path? = null,
     private val timeoutSeconds: Long = 10,
 ) : RuleSetDomainMatcher {
-    override fun matches(ruleSetPath: String, domain: String): Boolean {
-        val process = ProcessBuilder(executable.toString(), "rule-set", "match", "-f", "binary", ruleSetPath, domain)
+    override fun matches(ruleSetPath: String, domain: String): Boolean =
+        matches(ruleSetPath, domain, ProcessBuilder::start)
+
+    internal fun matches(ruleSetPath: String, domain: String, launch: (ProcessBuilder) -> Process): Boolean {
+        val command = ProcessBuilder(executable.toString(), "rule-set", "match", "-f", "binary", ruleSetPath, domain)
             .redirectErrorStream(true)
             .apply { libraryDirectory?.let { environment()["LD_LIBRARY_PATH"] = it.toString() } }
-            .start()
+        val process = launch(command)
         process.outputStream.close()
         val output = process.inputStream.bufferedReader().use { it.readText().take(MAX_OUTPUT) }
         check(process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {

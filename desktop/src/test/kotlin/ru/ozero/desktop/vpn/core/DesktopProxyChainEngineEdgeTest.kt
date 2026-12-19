@@ -83,8 +83,10 @@ class DesktopProxyChainEngineEdgeTest {
         assertThrows(IllegalArgumentException::class.java) {
             DesktopProxyChainEngine.withSocksUpstream("""{"outbounds":[1]}""", "127.0.0.1", 1080)
         }
-        assertThrows(IllegalArgumentException::class.java) {
-            DesktopProxyChainEngine.withSocksUpstream(original, "127.0.0.1", 0)
+        for (port in listOf(0, 65_536)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopProxyChainEngine.withSocksUpstream(original, "127.0.0.1", port)
+            }
         }
     }
 

@@ -80,6 +80,8 @@ class DesktopVpnApiTest {
         assertEquals(first, same)
         assertEquals(first.hashCode(), same.hashCode())
         assertNotEquals(first, different)
+        assertNotEquals(first, SocksCredentials("another", "secret"))
+        assertNotEquals(first, "user")
         assertEquals("SocksCredentials(<redacted>)", first.toString())
         assertFalse(first.toString().contains("secret"))
     }

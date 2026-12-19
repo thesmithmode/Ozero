@@ -86,14 +86,14 @@ class DesktopRoutingProxyTarget private constructor(
         }
 
         private fun normalizeExternalUpstreamHost(value: String): String {
-            require(value.isNotBlank() && value == value.trim() && value.length <= MAX_UPSTREAM_HOST_LENGTH) {
+            require(value.isNotBlank() && value == value.trim() && value.length <= RoutingHostname.MAX_LENGTH) {
                 "Desktop routing upstream host is invalid"
             }
             require(value.none { it.isWhitespace() || it.isISOControl() || it in "/\\?#@[]%" }) {
                 "Desktop routing upstream host is invalid"
             }
 
-            if (value.contains(':') || value.all { it.isDigit() || it == '.' }) {
+            if (RoutingHostname.isNumericCandidate(value)) {
                 val address = try {
                     RouteInputs.ip(value)
                 } catch (_: IllegalArgumentException) {
@@ -112,14 +112,10 @@ class DesktopRoutingProxyTarget private constructor(
             } catch (_: IllegalArgumentException) {
                 throw IllegalArgumentException("Desktop routing upstream hostname is invalid")
             }
-            val labels = ascii.split('.')
             require(
-                ascii.length <= MAX_UPSTREAM_HOST_LENGTH &&
-                    labels.size >= 2 &&
-                    !ascii.all { it.isDigit() || it == '.' } &&
-                    labels.all { label ->
-                        label.length in 1..63 && label.first() != '-' && label.last() != '-'
-                    }
+                RoutingHostname.isValidAscii(ascii) &&
+                    '.' in ascii &&
+                    !RoutingHostname.isNumericCandidate(ascii)
             ) { "Desktop routing upstream hostname is invalid" }
             require(ascii != "localhost" && !ascii.endsWith(".localhost") && !ascii.endsWith(".local")) {
                 "Desktop routing upstream hostname must be external"
@@ -167,6 +163,5 @@ class DesktopRoutingProxyTarget private constructor(
         }
 
         private const val MAX_UPSTREAM_HOSTS = 128
-        private const val MAX_UPSTREAM_HOST_LENGTH = 253
     }
 }
