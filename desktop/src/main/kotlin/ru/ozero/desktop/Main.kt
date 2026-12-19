@@ -525,9 +525,11 @@ private fun DesktopAppState.MonitorDesktopConnections() {
         }
     }
     LaunchedEffect(connectionMonitor) {
-        launch { connectionMonitor.collectSingboxState() }
-        launch { connectionMonitor.collectFptnState() }
-        launch { connectionMonitor.collectWarpState() }
+        // Engine publishers hold their controller locks. Dispatch collectors outside Compose to avoid
+        // lock inversion when the UI reads a snapshot during a switch.
+        launch(Dispatchers.Default) { connectionMonitor.collectSingboxState() }
+        launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
+        launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
         connectionMonitor.run { tick ->
             for (event in tick.transition.events) {
                 val failure = event.failure
