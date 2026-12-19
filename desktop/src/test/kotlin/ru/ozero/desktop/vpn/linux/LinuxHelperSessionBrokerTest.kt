@@ -44,8 +44,13 @@ class LinuxHelperSessionBrokerTest {
         )
         assertTrue(identified.contains("tailscale0"))
         assertTrue(identified.contains("tailscaled"))
-        assertTrue(identified.contains("ip link show dev tailscale0"))
-        assertTrue(identified.contains("службе, которая его создала"))
+        assertTrue(identified.contains("Отключите exit node (tailscale set --exit-node=) или выполните tailscale down"))
+        val unknownInterface = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "unrecognized0"),
+        )
+        assertTrue(unknownInterface.contains("ip link show dev unrecognized0"))
+        assertTrue(unknownInterface.contains("службе, которая его создала"))
         assertTrue(linuxHelperFailureText("HELPER_FAILED", JSONObject()).startsWith("Сетевой помощник не смог"))
         assertEquals(
             LinuxHelperDependency.NETWORK_MANAGER.installHint,
