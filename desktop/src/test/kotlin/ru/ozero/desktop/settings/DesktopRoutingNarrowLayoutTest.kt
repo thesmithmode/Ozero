@@ -6,6 +6,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasAnyAncestor
+import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onNodeWithTag
@@ -52,14 +53,17 @@ class DesktopRoutingNarrowLayoutTest {
                 }
             }
         }
-        onNodeWithText(groups.last().name).performScrollTo()
-        val name = onNodeWithText(groups.last().name).fetchSemanticsNode().boundsInRoot
+        onNodeWithText(groups.first().name).performScrollTo()
+        val name = onNodeWithText(groups.first().name).fetchSemanticsNode().boundsInRoot
         assertTrue(name.width > 100, "Group name needs usable width")
-        onNode(
-            hasText("Изменить") and hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + groups.last().id)),
-        ).performScrollTo().performClick()
+        val firstGroup = hasTestTag(DesktopRoutingScreenTags.GROUP + groups.first().id)
+        val editFirst = onNode(hasText("Изменить") and hasAnyAncestor(firstGroup))
+        editFirst.performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Группа").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
+        editFirst.performScrollTo().performClick()
+        waitForIdle()
+        onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
     }
 
     @Test
@@ -79,6 +83,6 @@ class DesktopRoutingNarrowLayoutTest {
         }
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
         waitForIdle()
-        onNodeWithText("Группа").assertIsDisplayed()
+        onNode(hasSetTextAction() and hasText("Название")).assertIsDisplayed()
     }
 }
