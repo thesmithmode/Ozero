@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
 import com.sun.jna.Memory
+import com.sun.jna.Native
 import com.sun.jna.Pointer
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -10,6 +11,109 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class WindowsNetworkServiceHostNativeBoundaryTest {
+    @Test
+    fun `handshake polling stops without probing absent or cancelled pipes`() {
+        val calls = FakeNativeCalls()
+        val host = WindowsNetworkServiceHost.WinApi(calls)
+        assertTrue(host.handshakeCancelled())
+        assertEquals(0, calls.kernelIntCalls)
+        calls.onKernelInt = { name, args ->
+            assertEquals("PeekNamedPipe", name)
+            assertEquals(pipe, args.first())
+            1
+        }
+        assertFalse(host.handshakeCancelled(pipe))
+        calls.onKernelInt = { _, _ -> 0 }
+        calls.errorCode = ERROR_BROKEN_PIPE
+        assertTrue(host.handshakeCancelled(pipe))
+        host.requestStop()
+        assertTrue(host.handshakeCancelled(pipe))
+        assertEquals(2, calls.kernelIntCalls)
+    }
+
+    @Test
+    fun `SCM dispatch reports native error only for a failed registration`() {
+        for (result in listOf(0, 1)) {
+            var errors = 0
+            val calls = FakeNativeCalls().apply {
+                onAdvapiInt = { name, args ->
+                    assertEquals("StartServiceCtrlDispatcherW", name)
+                    val table = args.single() as Pointer
+                    assertEquals("OzeroNetworkBroker", table.getPointer(0).getWideString(0))
+                    assertEquals(pipe, table.getPointer(Native.POINTER_SIZE.toLong()))
+                    result
+                }
+                onLastError = {
+                    errors++
+                    1063
+                }
+            }
+            val host = WindowsNetworkServiceHost.WinApi(calls, callbackPointer = { pipe })
+            if (result == 0) {
+                val failure = assertThrows(IllegalStateException::class.java) { host.runServiceDispatcher() }
+                assertTrue(failure.message.orEmpty().contains("1063"))
+            } else {
+                host.runServiceDispatcher()
+            }
+            assertEquals(1 - result, errors)
+        }
+    }
+
+    @Test
+    fun `service entry starts recovery only after a real control handler handle is registered`() {
+        for (handle in listOf(null, Pointer(0), Pointer(42))) {
+            val calls = FakeNativeCalls()
+            lateinit var main: WindowsNetworkServiceHost.WinApi.ServiceMain
+            lateinit var control: WindowsNetworkServiceHost.WinApi.ControlHandler
+            val states = mutableListOf<Int>()
+            calls.onAdvapiPointer = { name, args ->
+                assertEquals("RegisterServiceCtrlHandlerExW", name)
+                assertEquals("OzeroNetworkBroker", (args[0] as Pointer).getWideString(0))
+                assertEquals(Pointer(22), args[1])
+                handle
+            }
+            calls.onAdvapiInt = { name, args ->
+                when (name) {
+                    "StartServiceCtrlDispatcherW" -> 1
+                    "SetServiceStatus" -> {
+                        assertEquals(handle, args[0])
+                        val state = (args[1] as Pointer).getInt(4)
+                        states += state
+                        if (state == 2) throw StartupBoundary()
+                        1
+                    }
+                    else -> error("Unexpected call: $name")
+                }
+            }
+            val host = WindowsNetworkServiceHost.WinApi(calls, callbackPointer = {
+                when (it) {
+                    is WindowsNetworkServiceHost.WinApi.ServiceMain -> {
+                        main = it
+                        Pointer(21)
+                    }
+                    is WindowsNetworkServiceHost.WinApi.ControlHandler -> {
+                        control = it
+                        Pointer(22)
+                    }
+                    else -> error("Unexpected service callback")
+                }
+            })
+            host.runServiceDispatcher()
+            if (handle == Pointer(42)) {
+                assertThrows(StartupBoundary::class.java) { main.invoke(0, pipe) }
+                assertEquals(0, control.invoke(1, 0, null, null))
+                assertTrue(host.handshakeCancelled(pipe))
+                assertEquals(listOf(2, 3), states)
+            } else {
+                main.invoke(0, pipe)
+                assertTrue(states.isEmpty())
+            }
+            assertEquals(0, calls.kernelIntCalls)
+        }
+    }
+
+    private class StartupBoundary : RuntimeException()
+
     @Test
     fun `handshake check distinguishes disconnected broker owner from inaccessible pipe`() {
         val native = FakeNativeCalls().apply {
@@ -22,13 +126,13 @@ class WindowsNetworkServiceHostNativeBoundaryTest {
         val host = WindowsNetworkServiceHost.WinApi(native)
         for (code in listOf(ERROR_BROKEN_PIPE, 232, 233)) {
             native.errorCode = code
-            assertTrue(host.brokerClientDisconnected(pipe))
+            assertTrue(host.handshakeCancelled(pipe))
         }
         native.errorCode = ERROR_ACCESS_DENIED
-        assertFalse(host.brokerClientDisconnected(pipe))
+        assertFalse(host.handshakeCancelled(pipe))
         native.onKernelInt = { _, _ -> 1 }
         native.errorCode = ERROR_BROKEN_PIPE
-        assertFalse(host.brokerClientDisconnected(pipe))
+        assertFalse(host.handshakeCancelled(pipe))
     }
 
     @Test
@@ -180,6 +284,7 @@ class WindowsNetworkServiceHostNativeBoundaryTest {
         var advapiIntCalls = 0
         var onKernelInt: (String, Array<out Any?>) -> Int = { _, _ -> error("Unexpected kernel32 call") }
         var onAdvapiInt: (String, Array<out Any?>) -> Int = { _, _ -> error("Unexpected advapi32 call") }
+        var onAdvapiPointer: (String, Array<out Any?>) -> Pointer? = { _, _ -> error("Unexpected pointer call") }
         var onLastError: () -> Int = { errorCode }
 
         override fun kernelInt(name: String, arguments: Array<out Any?>): Int {
@@ -196,7 +301,7 @@ class WindowsNetworkServiceHostNativeBoundaryTest {
             error("Unexpected kernel32 pointer call: $name")
 
         override fun advapiPointer(name: String, arguments: Array<out Any?>): Pointer? =
-            error("Unexpected advapi32 pointer call: $name")
+            onAdvapiPointer(name, arguments)
 
         override fun wtsInt(name: String, arguments: Array<out Any?>): Int =
             error("Unexpected WTS call: $name")

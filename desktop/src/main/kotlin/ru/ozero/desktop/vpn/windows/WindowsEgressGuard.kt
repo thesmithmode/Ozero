@@ -123,12 +123,30 @@ internal object WindowsEgressGuard {
             val localInet = java.net.InetAddress.getByName(RouteInputs.ip(localAddress).literal)
             val networkInterface = java.net.NetworkInterface.getByIndex(interfaceIndex)
                 ?: throw IllegalArgumentException("Underlay flow interface does not exist")
+            requirePhysicalAdapter(
+                localInet,
+                networkInterface.isUp,
+                networkInterface::isLoopback,
+                networkInterface::isVirtual,
+                networkInterface::getHardwareAddress,
+                { networkInterface.inetAddresses.asSequence() },
+            )
+        }
+
+        internal fun requirePhysicalAdapter(
+            local: java.net.InetAddress,
+            up: Boolean,
+            loopback: () -> Boolean,
+            virtual: () -> Boolean,
+            hardwareAddress: () -> ByteArray?,
+            addresses: () -> Sequence<java.net.InetAddress>,
+        ) {
             require(
-                networkInterface.isUp &&
-                    !networkInterface.isLoopback &&
-                    !networkInterface.isVirtual &&
-                    networkInterface.hardwareAddress != null &&
-                    networkInterface.inetAddresses.asSequence().any { it == localInet }
+                up &&
+                    !loopback() &&
+                    !virtual() &&
+                    hardwareAddress() != null &&
+                    addresses().any { it == local }
             ) { "Underlay flow interface is not a verified physical interface for the local address" }
         }
     }
@@ -190,7 +208,7 @@ internal object WindowsEgressGuard {
             recoverRoute,
         )
         val lease = installPersistentGuard(request, lifecycle, { WfpEngine() }, ::interfaceLuid)
-        val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
+        val ipv4Underlay = ipv4UnderlayIndex(bypassEndpoints)
         return GuardLease(
             lease,
             tunnelInterfaceIndex,
@@ -258,6 +276,9 @@ internal object WindowsEgressGuard {
         }
     }
 
+    internal fun ipv4UnderlayIndex(endpoints: Collection<BypassEndpoint>): Int =
+        endpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
+
     /** Adds one socket-scoped underlay permit while the full-tunnel guard remains active. */
     fun permitUnderlayFlow(flow: UnderlayFlow): AutoCloseable {
         val lease = activeGuardLease
@@ -282,10 +303,13 @@ internal object WindowsEgressGuard {
 
     internal fun installDifferentialBlockForTest(remoteAddress: String): TestFlowFilterLease {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
+        return installTemporaryFilter(differentialBlockSpec(remoteAddress), WfpEngine(dynamicSession = true))
+    }
+
+    internal fun differentialBlockSpec(remoteAddress: String): FilterSpec {
         val address = RouteInputs.ip(remoteAddress)
         require(address.family == 4 && isGlobalUnicast(address.literal))
-        val engine = WfpEngine(dynamicSession = true)
-        val spec = FilterSpec(
+        return FilterSpec(
             UUID.randomUUID(),
             layerTransportOutboundV4,
             "temporary exact Telegram test block",
@@ -299,21 +323,17 @@ internal object WindowsEgressGuard {
                 protocolCondition(IPPROTO_TCP, FWP_MATCH_EQUAL),
             ),
         )
-        try {
-            engine.addFilters(listOf(spec), provider = null, subLayer = testUniversalSubLayerKey)
-            return TestFlowFilterLease(engine, spec.key.toString())
-        } catch (failure: Throwable) {
-            runCatching { engine.close() }.onFailure(failure::addSuppressed)
-            throw failure
-        }
     }
 
     internal fun permitUnderlayFlowForTest(flow: UnderlayFlow): TestFlowFilterLease {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true))
         flow.validate(tunnelInterfaceIndex = 0)
         flow.validatePhysicalInterface()
-        val engine = WfpEngine(dynamicSession = true)
         val spec = buildUnderlayFlowPermit(tunnelInterfaceIndex = 0, flow = flow)
+        return installTemporaryFilter(spec, WfpEngine(dynamicSession = true))
+    }
+
+    internal fun installTemporaryFilter(spec: FilterSpec, engine: WfpEngine): TestFlowFilterLease {
         try {
             engine.addFilters(listOf(spec), provider = null, subLayer = testUniversalSubLayerKey)
             return TestFlowFilterLease(engine, spec.key.toString())

@@ -1,6 +1,5 @@
 package ru.ozero.desktop.vpn.windows.service
 
-import com.sun.jna.Function
 import com.sun.jna.WString
 import com.sun.jna.platform.win32.Advapi32Util
 import ru.ozero.desktop.vpn.routing.RoutePlan
@@ -21,6 +20,8 @@ import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.UserPrincipal
 import java.time.Instant
 import java.util.UUID
+import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
+import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal fun assignFreshWindowsJournalFileOwner(
@@ -102,22 +103,36 @@ internal interface WindowsNetworkServiceJournalSecurity {
     fun setOwner(path: Path, owner: UserPrincipal)
 }
 
-private object NativeWindowsNetworkServiceJournalSecurity : WindowsNetworkServiceJournalSecurity {
+internal class NativeWindowsNetworkServiceJournalSecurity(
+    private val environment: (String) -> String? = System::getenv,
+    private val kernel: () -> WindowsLibraryCalls = { JnaWindowsLibrary(WindowsSystemLibraries.kernel32) },
+    private val accountBySid: (String) -> Advapi32Util.Account = Advapi32Util::getAccountBySid,
+    private val principalByName: (String) -> UserPrincipal = {
+        FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(it)
+    },
+    private val aclView: (Path) -> AclFileAttributeView? = {
+        Files.getFileAttributeView(it, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+    },
+) : WindowsNetworkServiceJournalSecurity {
+    fun serviceDirectory(): Path {
+        val programData = environment("ProgramData")
+            ?: throw IllegalStateException("ProgramData is required for the Windows network service")
+        return Path.of(programData, "Ozero", "NetworkService")
+    }
+
     override fun programDataDirectory(): Path = Path.of(
-        System.getenv("ProgramData") ?: throw IllegalStateException("ProgramData is required for recovery state"),
+        environment("ProgramData") ?: throw IllegalStateException("ProgramData is required for recovery state"),
     ).toAbsolutePath().normalize()
 
     override fun verifyNotReparsePoint(path: Path) {
-        val attributes = WindowsSystemLibraries.kernel32
-            .getFunction("GetFileAttributesW", Function.ALT_CONVENTION)
-        val value = attributes.invokeInt(arrayOf(WString(path.toString())))
+        val value = kernel().int("GetFileAttributesW", WString(path.toString()))
         requireWindowsJournalPathAttributes(value)
     }
 
     override fun owner(path: Path): UserPrincipal = Files.getOwner(path, LinkOption.NOFOLLOW_LINKS)
 
     override fun aclEntries(path: Path): List<java.nio.file.attribute.AclEntry> {
-        val view = Files.getFileAttributeView(path, AclFileAttributeView::class.java, LinkOption.NOFOLLOW_LINKS)
+        val view = aclView(path)
             ?: throw IllegalStateException("Windows service recovery ACL could not be inspected")
         return view.acl
     }
@@ -132,12 +147,12 @@ private object NativeWindowsNetworkServiceJournalSecurity : WindowsNetworkServic
     }
 
     private fun resolveWellKnownWindowsPrincipal(sid: String): UserPrincipal {
-        val account = Advapi32Util.getAccountBySid(sid)
+        val account = accountBySid(sid)
         require(account.sidString.equals(sid, ignoreCase = true)) {
             "Windows well-known principal SID lookup returned an unexpected identity"
         }
         val accountName = checkNotNull(account.fqn)
-        return FileSystems.getDefault().userPrincipalLookupService.lookupPrincipalByName(accountName)
+        return principalByName(accountName)
     }
 }
 
@@ -152,8 +167,10 @@ internal class WindowsNetworkServiceJournal private constructor(
     WindowsWarpTunnelJournal,
     WindowsFailureJournal {
 
-    constructor() : this(defaultDirectory(), true, NativeWindowsNetworkServiceJournalSecurity)
-    internal constructor(directory: Path) : this(directory, false, NativeWindowsNetworkServiceJournalSecurity)
+    constructor() : this(NativeWindowsNetworkServiceJournalSecurity())
+    private constructor(native: NativeWindowsNetworkServiceJournalSecurity) :
+        this(native.serviceDirectory(), true, native)
+    internal constructor(directory: Path) : this(directory, false, NativeWindowsNetworkServiceJournalSecurity())
     internal constructor(directory: Path, security: WindowsNetworkServiceJournalSecurity) :
         this(directory, true, security)
 
@@ -669,10 +686,5 @@ internal class WindowsNetworkServiceJournal private constructor(
         )
         private val URI_LITERAL = Regex("(?i)\\b(?:https?|socks5|wss?)://[^\\s]+")
         private val WINDOWS_PATH = Regex("(?i)\\b[A-Z]:\\\\(?:[^\\s\\\\]+\\\\)*[^\\s,;]+")
-        private fun defaultDirectory(): Path {
-            val programData = System.getenv("ProgramData")
-                ?: throw IllegalStateException("ProgramData is required for the Windows network service")
-            return Path.of(programData, "Ozero", "NetworkService")
-        }
     }
 }

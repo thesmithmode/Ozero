@@ -306,6 +306,8 @@ internal object WindowsNetworkServiceHost {
         private val nativeCalls: WindowsNetworkServiceNativeCalls = JnaWindowsNetworkServiceNativeCalls(),
         private val programFiles: () -> String? = { System.getenv("ProgramFiles") },
         private val pipeIoOverride: WindowsNetworkServicePipeIo? = null,
+        private val callbackPointer: (StdCallLibrary.StdCallCallback) -> Pointer =
+            CallbackReference::getFunctionPointer,
     ) {
         private val stopRequested = AtomicBoolean(false)
 
@@ -361,7 +363,8 @@ internal object WindowsNetworkServiceHost {
         private val controlHandler = ControlHandler(serviceControl::handle)
         internal var statusHandle: Pointer? = null
 
-        internal fun brokerClientDisconnected(pipe: Pointer): Boolean {
+        internal fun handshakeCancelled(pipe: Pointer? = activePipe): Boolean {
+            if (stopRequested.get() || pipe == null) return true
             if (nativeCalls.kernelInt("PeekNamedPipe", arrayOf(pipe, null, 0, null, null, null)) != 0) return false
             return when (nativeCalls.lastError()) {
                 ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_NOT_CONNECTED -> true
@@ -374,7 +377,7 @@ internal object WindowsNetworkServiceHost {
         }
 
         internal fun runServiceDispatcher() {
-            dispatchService(CallbackReference.getFunctionPointer(dispatcher)) { table ->
+            dispatchService(callbackPointer(dispatcher)) { table ->
                 val result = nativeCalls.advapiInt("StartServiceCtrlDispatcherW", arrayOf(table))
                 result to if (result == 0) nativeCalls.lastError() else 0
             }
@@ -387,7 +390,7 @@ internal object WindowsNetworkServiceHost {
                 registerHandler = {
                     nativeCalls.advapiPointer(
                         "RegisterServiceCtrlHandlerExW",
-                        arrayOf(name, CallbackReference.getFunctionPointer(controlHandler), Pointer.NULL),
+                        arrayOf(name, callbackPointer(controlHandler), Pointer.NULL),
                     )
                 },
                 onRegistered = { handle -> statusHandle = handle },
@@ -399,10 +402,7 @@ internal object WindowsNetworkServiceHost {
             runCatching { journal.recordStartupStage("SERVICE_STARTING") }
             val configurator = WindowsRouteConfigurator(journal)
             val warpBackend = WindowsWarpTunnelServiceBackend(
-                handshake = WindowsWarpHandshake(cancelled = {
-                    val pipe = activePipe
-                    stopRequested.get() || pipe == null || brokerClientDisconnected(pipe)
-                }),
+                handshake = WindowsWarpHandshake(cancelled = { handshakeCancelled() }),
             )
             val hevBackend = WindowsHevTunnelServiceBackend(
                 onNativeFailure = { failure -> journal.recordFailure("HEV_NATIVE", failure) },
@@ -793,11 +793,11 @@ internal object WindowsNetworkServiceHost {
             return count.getInt(0)
         }
 
-        private class ServiceMain(private val body: () -> Unit) : StdCallLibrary.StdCallCallback {
+        internal class ServiceMain(private val body: () -> Unit) : StdCallLibrary.StdCallCallback {
             fun invoke(argc: Int, argv: Pointer) = body()
         }
 
-        private class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
+        internal class ControlHandler(private val body: (Int) -> Int) : StdCallLibrary.StdCallCallback {
             fun invoke(control: Int, eventType: Int, eventData: Pointer?, context: Pointer?): Int = body(control)
         }
     }
