@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.windows
 import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.engines.tgwss.TelegramUnderlaySocketFactory
+import ru.ozero.desktop.vpn.core.withCleanupFailure
 import ru.ozero.desktop.vpn.routing.RouteInputs
 import java.io.BufferedReader
 import java.io.Closeable
@@ -388,7 +389,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
                 try {
                     releaseEntry(entry)
                 } catch (closeFailure: Throwable) {
-                    if (failure == null) failure = closeFailure else failure?.addSuppressed(closeFailure)
+                    failure = failure.withCleanupFailure(closeFailure)
                 }
             }
             failure?.let { throw IOException("Could not release all Windows TGWSS WFP leases", it) }
@@ -417,21 +418,21 @@ class WindowsTelegramUnderlayRelay internal constructor(
                 }
             } catch (closeFailure: Throwable) {
                 failure = closeFailure
-                helper.destroyForcibly()
+                runCatching { helper.destroyForcibly() }.onFailure { failure = failure.withCleanupFailure(it) }
             } finally {
                 runCatching { readerDone.get(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS) }
-                    .onFailure { if (failure == null) failure = it else failure?.addSuppressed(it) }
+                    .onFailure { failure = failure.withCleanupFailure(it) }
                 runCatching { closeAllLeases() }
-                    .onFailure { if (failure == null) failure = it else failure?.addSuppressed(it) }
-                readerFailure.get()?.let { if (failure == null) failure = it else failure?.addSuppressed(it) }
+                    .onFailure { failure = failure.withCleanupFailure(it) }
+                readerFailure.get()?.let { failure = failure.withCleanupFailure(it) }
                 token.fill(0)
                 runCatching { removeRuntime(runtimeDirectory) }
-                    .onFailure { if (failure == null) failure = it else failure?.addSuppressed(it) }
+                    .onFailure { failure = failure.withCleanupFailure(it) }
             }
             val exitCode = if (helper.isAlive) null else helper.exitValue()
             if (exitCode != null && exitCode != 0) {
                 val exitFailure = IOException("Windows TGWSS underlay helper exited with status $exitCode")
-                if (failure == null) failure = exitFailure else failure?.addSuppressed(exitFailure)
+                failure = failure.withCleanupFailure(exitFailure)
             }
             failure?.let {
                 if (synchronized(leasesLock) { leasesById.isNotEmpty() }) closed.set(false)
