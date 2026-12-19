@@ -25,6 +25,53 @@ class LinuxHelperLeasePublicationTest {
     )
 
     @Test
+    fun `WARP rejects process and relay metadata before publishing a tunnel`() {
+        for (metadata in listOf(
+            LinuxHelperReady("READY", pid = 123),
+            LinuxHelperReady("READY", port = 12345),
+            LinuxHelperReady("READY", token = ByteArray(32) { 42 }),
+        )) {
+            var stops = 0
+            val provider = LinuxWarpSessionProvider(
+                startLease = { id, _, _, _ ->
+                    LinuxHelperSessionLease(id, metadata, CompletableFuture()) {
+                        stops++
+                        metadata.token?.let { assertArrayEquals(ByteArray(32), it) }
+                    }
+                },
+                stopLease = { _, _ -> error("unexpected retry") },
+            )
+            val failure = assertThrows(IOException::class.java) { startWarp(provider) }
+            assertEquals("Linux WARP helper returned invalid readiness metadata.", failure.message)
+            assertTrue(failure.suppressed.isEmpty())
+            assertEquals(1, stops)
+            assertNull(provider.takePendingCleanupSession())
+        }
+    }
+
+    @Test
+    fun `TGWSS wipes credentials before stopping a lease with partial or conflicting metadata`() {
+        for (metadata in listOf(
+            LinuxHelperReady("WAIT", port = 12345),
+            LinuxHelperReady("READY"),
+            LinuxHelperReady("READY", pid = 123, port = 12345),
+            LinuxHelperReady("READY", port = 65536),
+        )) {
+            val token = ByteArray(32) { 42 }
+            val rollback = IOException("stop rejected")
+            val relay = LinuxTelegramUnderlayRelay({ 1000L }) { id, _, _ ->
+                LinuxHelperSessionLease(id, metadata.copy(token = token), CompletableFuture()) {
+                    assertArrayEquals(ByteArray(32), token)
+                    throw rollback
+                }
+            }
+            val failure = assertThrows(IOException::class.java) { relay.start() }
+            assertSame(rollback, failure.suppressed.single())
+            assertArrayEquals(ByteArray(32), token)
+        }
+    }
+
+    @Test
     fun `WARP exit after readiness retains the same lease across interrupted and successful cleanup`() {
         val actions = mutableListOf<String>()
         val failedStop = IOException("stop rejected")

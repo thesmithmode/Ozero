@@ -25,6 +25,10 @@ class LinuxTelegramUnderlayLifecycleTest {
             "READY  $token", "READY 123456 $token", "READY 1" + "0".repeat(44),
             "READY 12x $token", "READY 1/ $token", "READY : $token", "READY 1 ${token}A",
             "READY 1 " + "x".repeat(101),
+            "READY 1 " + "A".repeat(42) + "B",
+            "READY 1 " + "A".repeat(42) + "=",
+            "READY 1 " + "a".repeat(42) + "/",
+            "READY 1 " + "a".repeat(42) + "+",
         ) + "READY ".indices.map { index -> "READY 1 $token".replaceRange(index, index + 1, "?") }
 
         for (frame in invalid) {

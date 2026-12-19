@@ -57,7 +57,8 @@ internal class LinuxWarpSessionProvider(
                 START_TIMEOUT_SECONDS * 1_000,
                 ::retainPendingCleanup,
             )
-            if (lease.ready.ready != READY_LINE) {
+            if (!lease.ready.isPlainReady) {
+                lease.ready.token?.fill(0)
                 throw IOException("Linux WARP helper returned invalid readiness metadata.")
             }
             if (lease.exitSignal.isDone) throw IOException("Linux WARP helper exited after startup.")
@@ -146,7 +147,6 @@ internal class LinuxWarpSessionProvider(
         const val LINUX_SOURCE_COMMIT = "08fe3d33bbb116be09a6183d02609311b8b0c9e8"
         const val MAX_CONFIG_CHARS = 65_536
         const val MAX_DNS_SERVERS = 8
-        const val READY_LINE = "READY"
         const val START_TIMEOUT_SECONDS = 120L
         const val CANCEL_TIMEOUT_MILLIS = 120_000L
     }

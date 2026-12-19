@@ -6,6 +6,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import java.util.UUID
 import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletableFuture
@@ -26,9 +27,34 @@ internal data class LinuxHelperReady(
     val port: Int? = null,
     val token: ByteArray? = null,
 ) {
+    val isPlainReady: Boolean
+        get() = ready == "READY" && pid == null && port == null && token == null
+
     override fun toString(): String {
         val tokenState = if (token == null) "null" else "[redacted]"
         return "LinuxHelperReady(ready=$ready, pid=$pid, port=$port, token=$tokenState)"
+    }
+}
+
+internal object LinuxHelperRelayToken {
+    const val ENCODED_SIZE = 43
+    const val SIZE = 32
+
+    fun decodeAndClear(encoded: ByteArray): ByteArray? {
+        try {
+            if (encoded.size != ENCODED_SIZE) return null
+            val token = Base64.getUrlDecoder().decode(encoded)
+            val canonical = Base64.getUrlEncoder().withoutPadding().encode(token)
+            val valid = token.size == SIZE && canonical.contentEquals(encoded)
+            canonical.fill(0)
+            if (valid) return token
+            token.fill(0)
+            return null
+        } catch (_: IllegalArgumentException) {
+            return null
+        } finally {
+            encoded.fill(0)
+        }
     }
 }
 
@@ -1256,24 +1282,9 @@ internal class LinuxHelperSessionBrokerClient(
         ) {
             throw LinuxHelperBrokerException("Linux helper returned an invalid port")
         }
-        val token = if (encodedToken != null) {
-            if (encodedToken.length != TGWSS_TOKEN_CHARS || !encodedToken.matches(TOKEN_PATTERN)) {
-                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
-            }
-            val decoded = try {
-                java.util.Base64.getUrlDecoder().decode(encodedToken)
-            } catch (failure: IllegalArgumentException) {
-                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials", failure)
-            }
-            if (decoded.size != TGWSS_TOKEN_BYTES ||
-                java.util.Base64.getUrlEncoder().withoutPadding().encodeToString(decoded) != encodedToken
-            ) {
-                decoded.fill(0)
-                throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
-            }
-            decoded
-        } else {
-            null
+        val token = encodedToken?.let {
+            LinuxHelperRelayToken.decodeAndClear(it.toByteArray(Charsets.US_ASCII))
+                ?: throw LinuxHelperBrokerException("Linux helper returned invalid session credentials")
         }
         return LinuxHelperReady(readyValue, pid, port, token)
     }
@@ -1410,8 +1421,6 @@ internal class LinuxHelperSessionBrokerClient(
         const val PROTOCOL_VERSION = 1
         const val MAX_FRAME_BYTES = 1_048_576
         const val MAX_ERROR_CHARS = 512
-        const val TGWSS_TOKEN_CHARS = 43
-        const val TGWSS_TOKEN_BYTES = 32
         const val MAX_PORT = 65_535
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
@@ -1420,7 +1429,6 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_REQUEST_WRITE_TIMEOUT_MILLIS = 5_000L
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
-        val TOKEN_PATTERN = Regex("[A-Za-z0-9_-]+")
         val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
 
         fun isLeaseId(value: String): Boolean =
