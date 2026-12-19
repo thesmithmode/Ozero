@@ -17,6 +17,7 @@ import java.io.IOException
 import java.lang.ProcessBuilder
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -159,6 +160,85 @@ class LogcatReaderTest {
     fun outOfMemoryClearsPreviousEntriesAndDisablesReader() {
         val entries = readFailure(OutOfMemoryError())
         assertTrue(entries.isEmpty())
+    }
+
+    @Test
+    fun `reader flushes a full batch and a timed partial batch before end of stream`() {
+        BootFileLogger.init(mockContext(tmp))
+        val buffer = LogBuffer()
+        val reader = LogcatReader(buffer)
+        val readLines = LogcatReader::class.java.getDeclaredMethod(
+            "readProcessLines",
+            java.lang.Process::class.java,
+            List::class.java,
+            Long::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        val child = mockk<java.lang.Process>()
+        val pending = mutableListOf<LogEntry>()
+        val lines = (1..65).map { "04-27 10:32:18.421  1234  5678 I OzeroVpn: event-$it" }
+        every { child.inputStream } returnsMany listOf(
+            lines.take(64).joinToString("\n").byteInputStream(),
+            lines.last().byteInputStream(),
+        )
+
+        try {
+            assertEquals(64, readLines.invoke(reader, child, pending, Long.MAX_VALUE))
+            assertTrue(pending.isEmpty())
+            assertEquals(64, buffer.size())
+            assertEquals(1, readLines.invoke(reader, child, pending, 0L))
+            assertTrue(pending.isEmpty())
+            assertEquals((1..65).map { "event-$it" }, buffer.entries.value.map { it.message })
+        } finally {
+            reader.shutdown()
+        }
+    }
+
+    @Test
+    fun `reader retries after successful output without duplicate startup diagnostics and stops mid stream`() {
+        BootFileLogger.init(mockContext(tmp))
+        val buffer = LogBuffer()
+        val reader = LogcatReader(buffer)
+        val attempts = AtomicInteger()
+        val finalCleanup = CountDownLatch(1)
+        val first = mockk<java.lang.Process>()
+        val empty = mockk<java.lang.Process>()
+        val failed = mockk<java.lang.Process>()
+        val last = mockk<java.lang.Process>()
+        val line = "04-27 10:32:18.421  1234  5678 I OzeroVpn: first"
+        every { first.inputStream } returns line.byteInputStream()
+        every { empty.inputStream } returns "".byteInputStream()
+        every { failed.inputStream } throws IOException("unavailable")
+        every { last.inputStream } answers {
+            reader.shutdown()
+            line.byteInputStream()
+        }
+        justRun { first.destroy() }
+        justRun { empty.destroy() }
+        justRun { failed.destroy() }
+        every { last.destroy() } answers { finalCleanup.countDown() }
+        mockkConstructor(ProcessBuilder::class)
+        every { anyConstructed<ProcessBuilder>().start() } answers {
+            when (attempts.incrementAndGet()) {
+                1 -> first
+                2 -> empty
+                3 -> failed
+                4 -> throw IOException("offline")
+                else -> last
+            }
+        }
+
+        try {
+            reader.stop()
+            reader.start()
+            reader.start()
+            assertTrue(finalCleanup.await(10, TimeUnit.SECONDS))
+            assertEquals(5, attempts.get())
+            val entries = buffer.entries.value
+            assertEquals(listOf("LogcatReader", "OzeroVpn"), entries.map { it.tag })
+            assertEquals("first", entries.last().message)
+        } finally {
+            reader.shutdown()
+        }
     }
 
     private fun readFailure(failure: Throwable): List<LogEntry> {

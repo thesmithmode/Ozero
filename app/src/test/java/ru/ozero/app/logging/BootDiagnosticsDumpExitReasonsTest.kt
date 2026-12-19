@@ -102,6 +102,48 @@ class BootDiagnosticsDumpExitReasonsTest {
         assertFalse(log.contains("tombstone saved"))
     }
 
+    @Test
+    fun `missing activity service skips exit diagnostics without a failure`() {
+        val context = mockContext(tempDir.newFolder("no-service"))
+        every { context.getSystemService(Context.ACTIVITY_SERVICE) } returns null
+        BootFileLogger.init(context)
+
+        BootDiagnostics.dumpExitReasons(context)
+
+        val log = BootFileLogger.read()
+        assertFalse(log.contains("exitReasons count="))
+        assertFalse(log.contains("dumpExitReasons FAILED"))
+    }
+
+    @Test
+    fun `unreadable and absent traces do not hide later exit records`() {
+        val context = mockContext(tempDir.newFolder("traces"))
+        val am = mockk<ActivityManager>()
+        val native = exitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, 101, 0, 100, 1L, "native")
+        val anr = exitInfo(ApplicationExitInfo.REASON_ANR, 102, 0, 100, 2L, "anr")
+        every { native.traceInputStream } throws SecurityException("denied")
+        every { anr.traceInputStream } throws java.io.IOException("gone")
+        every { context.getSystemService(Context.ACTIVITY_SERVICE) } returns am
+        every { am.getHistoricalProcessExitReasons("ru.ozero.app", 0, 10) } returns listOf(
+            native,
+            anr,
+            exitInfo(ApplicationExitInfo.REASON_CRASH_NATIVE, 103, 0, 100, 3L, "native"),
+            exitInfo(ApplicationExitInfo.REASON_ANR, 104, 0, 100, 4L, "anr"),
+        )
+        BootFileLogger.init(context)
+
+        BootDiagnostics.dumpExitReasons(context)
+
+        val log = BootFileLogger.read()
+        assertTrue(log.contains("tombstone read failed pid=101"))
+        assertTrue(log.contains("trace read failed pid=102"))
+        assertTrue(log.contains("exit pid=103 reason=CRASH_NATIVE"))
+        assertTrue(log.contains("exit pid=104 reason=ANR"))
+        assertFalse(log.contains("tombstone pid=103"))
+        assertFalse(log.contains("trace pid=104"))
+        assertFalse(log.contains("dumpExitReasons FAILED"))
+    }
+
     private fun mockContext(filesDir: File): Context {
         val ctx = mockk<Context>(relaxed = true)
         every { ctx.filesDir } returns filesDir

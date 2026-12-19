@@ -7,7 +7,10 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import java.io.File
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class UnifiedLoggerRotationVisibilityTest {
@@ -31,6 +34,36 @@ class UnifiedLoggerRotationVisibilityTest {
         val filler = "prefill "
         target.appendText(filler.repeat((LogFileStore.MAX_BYTES / filler.length).toInt()) + "x")
         LogFileStore.rotateIfTooLarge(target)
+    }
+
+    @Test
+    fun `storage failure allows a later initialization without replaying unavailable raw logs`() {
+        val unavailable = mockk<Context>()
+        every { unavailable.filesDir } throws IllegalStateException("storage unavailable")
+
+        UnifiedLogger.init(unavailable)
+        UnifiedLogger.writeRawSync("early message")
+        assertNull(UnifiedLogger.file())
+        val target = requireNotNull(LogFileStore.init(mockContext()))
+        assertEquals(0L, LogFileStore.totalSize())
+        assertSame(target, LogFileStore.init(unavailable))
+        UnifiedLogger.writeRawSync("available")
+
+        assertEquals("available\n", target.readText())
+    }
+
+    @Test
+    fun `next rotation replaces the old archive and starts an empty active log`() {
+        val target = requireNotNull(LogFileStore.init(mockContext()))
+        val archive = requireNotNull(LogFileStore.prev())
+        archive.writeText("old")
+        java.io.RandomAccessFile(target, "rw").use { it.setLength(LogFileStore.MAX_BYTES + 1) }
+
+        LogFileStore.rotateIfTooLarge(target)
+
+        assertTrue(target.exists())
+        assertEquals(0L, target.length())
+        assertEquals(LogFileStore.MAX_BYTES + 1, archive.length())
     }
 
     @Test

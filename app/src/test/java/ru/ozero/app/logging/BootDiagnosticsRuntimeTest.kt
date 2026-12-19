@@ -82,6 +82,19 @@ class BootDiagnosticsRuntimeTest {
     }
 
     @Test
+    fun `uncaught handler without crash storage still forwards the original failure`() {
+        val failure: Throwable = IllegalStateException("failure")
+        val thread = Thread("boot")
+        val received = mutableListOf<Pair<Thread, Throwable>>()
+        Thread.setDefaultUncaughtExceptionHandler { source, cause -> received.add(source to cause) }
+        BootDiagnostics.installUncaughtHandler()
+
+        Thread.getDefaultUncaughtExceptionHandler().uncaughtException(thread, failure)
+
+        assertEquals(listOf(thread to failure), received)
+    }
+
+    @Test
     fun `installUncaughtHandler is idempotent and keeps first crash sink`() {
         val seen = AtomicInteger(0)
         BootDiagnostics.installUncaughtHandler { _, _ -> seen.addAndGet(1) }
