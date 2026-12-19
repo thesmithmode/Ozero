@@ -81,6 +81,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 internal const val HOME_ERROR_SLOT_TEST_TAG = "desktop-home-error-slot"
+internal const val HOME_STATUS_SUBTITLE_TEST_TAG = "desktop-home-status-subtitle"
 internal const val HOME_ERROR_DETAILS_TEST_TAG = "desktop-home-error-details"
 internal const val HOME_ERROR_DETAILS_MESSAGE_TEST_TAG = "desktop-home-error-details-message"
 
@@ -530,6 +531,7 @@ private fun HomeDesktopConnectionStatus(
                 if (subtitle != null) {
                     Text(
                         text = subtitle,
+                        modifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
                         textAlign = TextAlign.Center,
                         style = MaterialTheme.typography.bodySmall,
                         color = OzeroDesktopPalette.Text3,
