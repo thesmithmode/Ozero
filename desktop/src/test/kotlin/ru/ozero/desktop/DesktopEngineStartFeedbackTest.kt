@@ -1,6 +1,9 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
@@ -30,5 +33,17 @@ class DesktopEngineStartFeedbackTest {
         assertEquals("offline", engineStartError(null, IOException("offline"), "generic"))
         assertEquals("generic", engineStartError(null, IOException(), "generic"))
         assertEquals("unsafe", engineStartError(DesktopEngineStartOutcome.Started, IOException(), "generic", "unsafe"))
+    }
+
+    @Test
+    fun `only cancellation through future wrappers receives cancellation feedback`() {
+        val cancelled = CancellationException("internal reason")
+        val nested = CompletionException(ExecutionException(cancelled))
+        for (failure in listOf(cancelled, CompletionException(cancelled), nested)) {
+            assertNull(engineStartError(null, failure, "fallback"))
+            assertEquals("cancelled", engineStartError(null, failure, "fallback", cancelled = "cancelled"))
+        }
+        val failedCleanup = IOException("cleanup failed", cancelled)
+        assertEquals("cleanup failed", engineStartError(null, failedCleanup, "fallback"))
     }
 }

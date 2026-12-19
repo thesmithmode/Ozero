@@ -4,12 +4,14 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import java.io.IOException
+import java.util.concurrent.CancellationException
 import java.util.concurrent.CompletionException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.job
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
@@ -50,6 +52,29 @@ internal class MainHandoverFailureContentTest : MainAppContentFixture() {
             assertEquals(slot.id, state.preferredWarpProfileId)
             assertNull(state.warpFirstConnectCancellation.get())
             assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `cancelling cleanup keeps the retry prompt open and shows the localized cancellation message`() {
+        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        content(configure = {
+            handoverPrompt = prompt
+            switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
+                readState = { State.VERIFIED },
+                cancelStart = { error("Previous session already started") },
+                stop = { throw CancellationException("internal cancellation detail") },
+            )
+        }) { state ->
+            click("Отключить и продолжить")
+            settle()
+            onNodeWithText("Подключение отменено.").assertExists()
+            onNodeWithText("CancellationException", substring = true).assertDoesNotExist()
+            onNodeWithText("internal cancellation detail", substring = true).assertDoesNotExist()
+            onNodeWithText("Отключить и продолжить").assertIsEnabled()
+            assertEquals(prompt, state.handoverPrompt)
+            click("Оставить как есть")
+            assertNull(state.handoverPrompt)
         }
     }
 }
