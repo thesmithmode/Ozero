@@ -684,17 +684,13 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
                 attempt.whenComplete { result, failure ->
                     SwingUtilities.invokeLater {
                         warpConnectionSnapshot = warpConnection.snapshot()
-                        warpProfileError = when {
-                            failure != null ->
-                                failure.message
-                                    ?: "Не удалось безопасно подключить WARP."
-                            result is DesktopEngineStartOutcome.Started -> null
-                            result == DesktopEngineStartOutcome.Cancelled -> null
-                            result is DesktopEngineStartOutcome.Failed -> result.message
-                            result == DesktopEngineStartOutcome.Rejected ->
-                                "Другое переключение уже выполняется."
-                            else -> "Не удалось подключить WARP."
-                        }
+                        warpProfileError = engineStartError(
+                            result,
+                            failure,
+                            fallback = "Не удалось подключить WARP.",
+                            exceptionFallback = "Не удалось безопасно подключить WARP.",
+                            rejected = "Другое переключение уже выполняется.",
+                        )
                     }
                 }
             },
@@ -1050,20 +1046,14 @@ private fun DesktopAppState.HandoverPromptDialog() {
                         startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
                             SwingUtilities.invokeLater {
                                 handoverRetryInProgress = false
-                                when {
-                                    result == DesktopEngineStartOutcome.Started -> {
-                                        handoverPrompt = null
-                                        handoverRetryError = null
-                                    }
-                                    failure != null ->
-                                        handoverRetryError =
-                                            failure.message ?: "Не удалось повторить подключение."
-                                    result is DesktopEngineStartOutcome.Failed ->
-                                        handoverRetryError = result.message
-                                    result == DesktopEngineStartOutcome.Cancelled ->
-                                        handoverRetryError = "Подключение отменено."
-                                    else -> handoverRetryError = "Не удалось запустить выбранный движок."
-                                }
+                                if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
+                                handoverRetryError = engineStartError(
+                                    result,
+                                    failure,
+                                    fallback = "Не удалось запустить выбранный движок.",
+                                    exceptionFallback = "Не удалось повторить подключение.",
+                                    cancelled = "Подключение отменено.",
+                                )
                             }
                         }
                     },

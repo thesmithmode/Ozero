@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.CompletionException
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.swing.JOptionPane
 import javax.swing.SwingUtilities
@@ -251,16 +253,23 @@ internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<D
     startDesktopEngineAttempt(it, false)
 }
 
+private tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
+    is CompletionException, is ExecutionException -> isStartCancellation(failure.cause)
+    else -> failure is CancellationException
+}
+
 internal fun engineStartError(
     result: DesktopEngineStartOutcome?,
     failure: Throwable?,
     fallback: String,
     exceptionFallback: String = fallback,
     rejected: String = fallback,
+    cancelled: String? = null,
 ): String? {
-    if (failure != null) return failure.message ?: exceptionFallback
+    if (failure != null) return if (isStartCancellation(failure)) cancelled else failure.message ?: exceptionFallback
     return when (result) {
-        DesktopEngineStartOutcome.Started, DesktopEngineStartOutcome.Cancelled -> null
+        DesktopEngineStartOutcome.Started -> null
+        DesktopEngineStartOutcome.Cancelled -> cancelled
         DesktopEngineStartOutcome.Rejected -> rejected
         is DesktopEngineStartOutcome.Failed -> result.message
         null -> fallback
