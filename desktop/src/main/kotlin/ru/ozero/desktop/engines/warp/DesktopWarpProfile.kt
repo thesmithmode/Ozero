@@ -145,11 +145,24 @@ object DesktopWarpSupport {
         }
     }
 
-    fun current(): DesktopWarpRuntimeSupport {
-        val platform = currentPlatform()
+    fun current(): DesktopWarpRuntimeSupport = evaluate(
+        platform = currentPlatform(),
+        hasResource = ::hasResource,
+        isExecutable = Files::isExecutable,
+        exists = { Files.exists(it) },
+        checkWindowsService = { WindowsNetworkBrokerClient.shared.healthCheck() },
+    )
+
+    internal fun evaluate(
+        platform: DesktopWarpPlatform,
+        hasResource: (String) -> Boolean,
+        isExecutable: (Path) -> Boolean,
+        exists: (Path) -> Boolean,
+        checkWindowsService: () -> Unit,
+    ): DesktopWarpRuntimeSupport {
         val missing = when (platform) {
-            DesktopWarpPlatform.LINUX_X64 -> linuxRequirements()
-            DesktopWarpPlatform.WINDOWS_X64 -> windowsRequirements()
+            DesktopWarpPlatform.LINUX_X64 -> linuxRequirements(hasResource, isExecutable, exists)
+            DesktopWarpPlatform.WINDOWS_X64 -> windowsRequirements(hasResource, checkWindowsService)
             DesktopWarpPlatform.UNSUPPORTED -> listOf(
                 "WARP desktop runtime is not packaged for this operating system/architecture",
             )
@@ -167,39 +180,46 @@ object DesktopWarpSupport {
         )
     }
 
-    private fun linuxRequirements(): List<String> = buildList {
+    private fun linuxRequirements(
+        hasResource: (String) -> Boolean,
+        isExecutable: (Path) -> Boolean,
+        exists: (Path) -> Boolean,
+    ): List<String> = buildList {
         if (!hasResource("/native/warp/linux-x86_64/amneziawg-go") ||
             !hasResource("/native/warp/linux-x86_64/awg") ||
             !hasResource("/native/warp/linux-x86_64/source-manifest.json")
         ) {
             add(DesktopUiText.warpLinuxRuntimePrerequisite)
         }
-        if (!Files.isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
-            !Files.isExecutable(Path.of("/usr/bin/pkexec"))
+        if (!isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
+            !isExecutable(Path.of("/usr/bin/pkexec"))
         ) {
             add(DesktopUiText.warpLinuxPackagePrerequisite)
         }
         if (!hasDnsBackend(
-                resolvedExecutable = Files.isExecutable(Path.of("/usr/bin/resolvectl")),
-                nftablesExecutable = Files.isExecutable(Path.of("/usr/sbin/nft")),
+                resolvedExecutable = isExecutable(Path.of("/usr/bin/resolvectl")),
+                nftablesExecutable = isExecutable(Path.of("/usr/sbin/nft")),
             )
         ) {
             add(DesktopUiText.warpLinuxDnsPrerequisite)
         }
-        if (!Files.exists(Path.of("/dev/net/tun"))) add(DesktopUiText.warpLinuxTunPrerequisite)
+        if (!exists(Path.of("/dev/net/tun"))) add(DesktopUiText.warpLinuxTunPrerequisite)
     }
 
     internal fun hasDnsBackend(resolvedExecutable: Boolean, nftablesExecutable: Boolean): Boolean =
         resolvedExecutable || nftablesExecutable
 
-    private fun windowsRequirements(): List<String> = buildList {
+    private fun windowsRequirements(
+        hasResource: (String) -> Boolean,
+        checkWindowsService: () -> Unit,
+    ): List<String> = buildList {
         if (!hasResource("/native/warp/windows-x86_64/amneziawg.exe") ||
             !hasResource("/native/warp/windows-x86_64/wintun.dll") ||
             !hasResource("/native/warp/windows-x86_64/source-manifest.json")
         ) {
             add("Pinned official AmneziaWG Windows x64 runtime resources are missing")
         }
-        if (!runCatching { WindowsNetworkBrokerClient.shared.healthCheck() }.isSuccess) {
+        if (!runCatching(checkWindowsService).isSuccess) {
             add("The privileged Windows VPN service is not installed or unavailable")
         }
     }

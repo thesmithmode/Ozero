@@ -16,6 +16,7 @@ import ru.ozero.desktop.vpn.windows.WindowsWarpTelegramSocketConnector
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -34,6 +35,10 @@ class DesktopWarpConnection internal constructor(
         ::LinuxWarpSessionProvider,
     private val windowsWarpSessionStarter:
     ((String, Boolean, Boolean, (String) -> Unit) -> WindowsNetworkBrokerClient.WindowsWarpBrokerSession)? = null,
+    private val trafficSampler: DesktopWarpTrafficSampler = DesktopWarpTrafficSampler(),
+    private val trafficExecutor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
+        Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }
+    },
 ) : AutoCloseable {
     constructor() : this(
         startupOutcomeProvider = null,
@@ -97,10 +102,6 @@ class DesktopWarpConnection internal constructor(
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-warp").apply { isDaemon = true }
     }
-    private val trafficExecutor = Executors.newSingleThreadScheduledExecutor { task ->
-        Thread(task, "ozero-desktop-warp-stats").apply { isDaemon = true }
-    }
-    private val trafficSampler = DesktopWarpTrafficSampler()
 
     @Volatile
     private var state = State.STOPPED

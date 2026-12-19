@@ -51,6 +51,16 @@ class DesktopWarpProfileParsingMatrixTest {
         assertEquals("DesktopWarpProfile(redacted)", result.profile.toString())
     }
 
+    @Test
+    fun `absolute and relative peer names share the same 253 character limit`() {
+        val longest = (List(3) { "a".repeat(63) } + "b".repeat(61)).joinToString(".")
+        fun parse(host: String) = DesktopWarpProfile.parse(validConfig.replace("engage.cloudflareclient.com", host))
+        for (suffix in listOf("", ".")) {
+            assertTrue(parse(longest + suffix) is DesktopWarpProfileResult.Parsed)
+            assertEquals(DesktopWarpProfileResult.InvalidProfile, parse(longest + "x" + suffix))
+        }
+    }
+
     private companion object {
         val validConfig = """
             [Interface]

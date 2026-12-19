@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.windows
 
 import java.io.IOException
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -35,7 +36,19 @@ internal fun requireWindowsWarpTelegramRouteSelection(
 
 internal class WindowsWarpTelegramSocketConnector(
     private val interfaceName: String,
+    private val findAdapter: (String) -> Adapter? = { name ->
+        NetworkInterface.getByName(name)?.let { Adapter(it.name, it.index, it.inetAddresses.asSequence()) }
+    },
+    private val routeVerifier: () -> (String, String) -> UpstreamRoute = {
+        WindowsRouteConfigurator()::verifyWarpTelegramRoute
+    },
+    private val createSocket: () -> Socket = { Socket() },
+    private val permitFlow: (WindowsEgressGuard.WarpTelegramFlow) -> AutoCloseable = {
+        WindowsNetworkBrokerClient.shared.permitWarpTelegramFlow(it)
+    },
 ) : WarpTargetSocketConnector {
+    internal class Adapter(val name: String, val index: Int, val addresses: Sequence<InetAddress>)
+
     override fun connect(target: InetSocketAddress, timeoutMillis: Int): WarpTargetSocketConnection {
         val remote = target.address ?: throw IOException("WARP Telegram target must be resolved")
         val remoteAddress = remote.hostAddress.substringBefore('%')
@@ -46,9 +59,9 @@ internal class WindowsWarpTelegramSocketConnector(
             throw IOException("WARP socket connector only permits allowlisted Telegram IPv4 TCP/443")
         }
 
-        val networkInterface = NetworkInterface.getByName(interfaceName)
+        val networkInterface = findAdapter(interfaceName)
             ?: throw IOException("The planned WARP adapter is unavailable")
-        val localAddress = networkInterface.inetAddresses.asSequence()
+        val localAddress = networkInterface.addresses
             .filterIsInstance<Inet4Address>()
             .firstOrNull { address ->
                 !address.isAnyLocalAddress &&
@@ -57,10 +70,10 @@ internal class WindowsWarpTelegramSocketConnector(
                     !address.isMulticastAddress
             } ?: throw IOException("The planned WARP adapter has no usable IPv4 address")
 
-        val routeConfigurator = WindowsRouteConfigurator()
-        val selectedBeforeConnect = routeConfigurator.verifyWarpTelegramRoute(interfaceName, remoteAddress)
+        val verifyRoute = routeVerifier()
+        val selectedBeforeConnect = verifyRoute(interfaceName, remoteAddress)
         requireWindowsWarpTelegramRouteSelection(interfaceName, remoteAddress, selectedBeforeConnect)
-        val socket = Socket()
+        val socket = createSocket()
         var flowLease: AutoCloseable? = null
         try {
             // On Windows SO_REUSEADDR=false maps to an exclusive local bind; the WFP tuple
@@ -73,10 +86,10 @@ internal class WindowsWarpTelegramSocketConnector(
                 localPort = socket.localPort,
                 remoteAddress = remoteAddress,
             )
-            val activeFlowLease = WindowsNetworkBrokerClient.shared.permitWarpTelegramFlow(flow)
+            val activeFlowLease = permitFlow(flow)
             flowLease = activeFlowLease
             socket.connect(target, timeoutMillis)
-            val selectedAfterConnect = routeConfigurator.verifyWarpTelegramRoute(interfaceName, remoteAddress)
+            val selectedAfterConnect = verifyRoute(interfaceName, remoteAddress)
             requireWindowsWarpTelegramRouteSelection(interfaceName, remoteAddress, selectedAfterConnect)
             return WarpTargetSocketConnection(target, socket, activeFlowLease).also { flowLease = null }
         } catch (failure: Throwable) {
