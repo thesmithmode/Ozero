@@ -789,7 +789,11 @@ jobs:
           go-version: '1.25.14'
       - name: Verify Windows TGWSS helper endpoint and socket setup contracts
         if: matrix.component == 'tgwss-underlay'
-        run: python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
+        shell: pwsh
+        run: |
+          python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m unittest discover -s desktop/tests -p 'test_tgwss_native_cache.py'
       - name: Fingerprint Windows build tools
         id: toolchain
         shell: pwsh
@@ -830,7 +834,7 @@ jobs:
           path: |
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
-          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py') }}
+          key: ozero-native-${{ runner.os }}-${{ runner.arch }}-${{ matrix.component }}-${{ matrix.toolchain }}-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', matrix.component), format('desktop/scripts/native/stage-{0}.py', matrix.component), 'desktop/scripts/native/cache-integrity.py', matrix.component == 'opera' && 'engine-opera/LICENSE.upstream' || 'desktop/scripts/native/cache-integrity.py', matrix.component == 'tgwss-underlay' && 'desktop/windows/tgwss-underlay/main_windows.go' || 'desktop/scripts/native/cache-integrity.py') }}
       - name: Verify native runtime cache
         id: native-cache-validation
         shell: pwsh
@@ -839,6 +843,10 @@ jobs:
           if ('${{ steps.native-cache.outputs.cache-hit }}' -eq 'true') {
             python desktop/scripts/native/cache-integrity.py verify --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
             $valid = $LASTEXITCODE -eq 0
+            if ($valid -and '${{ matrix.component }}' -eq 'tgwss-underlay') {
+              python desktop/scripts/native/tgwss-underlay/verify.py --source desktop/windows/tgwss-underlay/main_windows.go --directory desktop/src/main/resources/native/tgwss-underlay/windows-x86_64
+              $valid = $LASTEXITCODE -eq 0
+            }
           }
           if (-not $valid) {
             Remove-Item -Recurse -Force desktop/src/main/resources/native -ErrorAction SilentlyContinue
@@ -875,6 +883,9 @@ jobs:
       - name: Build URnetwork Windows SDK
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'urnetwork-sdk'
         run: python desktop/scripts/native/urnetwork-sdk/stage.py --target windows-x86_64
+      - name: Verify Windows TGWSS helper manifest
+        if: matrix.component == 'tgwss-underlay'
+        run: python desktop/scripts/native/tgwss-underlay/verify.py --source desktop/windows/tgwss-underlay/main_windows.go --directory desktop/src/main/resources/native/tgwss-underlay/windows-x86_64
       - name: Create native runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
