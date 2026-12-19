@@ -1,0 +1,154 @@
+package ru.ozero.desktop
+
+import java.nio.file.Files
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
+import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopMasterDnsConfig
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopSplitTunnelMode
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.shared.routingui.RoutingGroupAction
+
+internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
+    private val unmanaged = object : DesktopProxyEngine {
+        override val id = "singbox"
+        override fun start(configJson: String): Nothing = error("Unexpected proxy startup")
+    }
+
+    private fun unmanagedOutcome() = desktop.connectPolicyProxyEngine(
+        unmanaged, "{}", emptyList(), false, unmanaged.id,
+    ).get(5, TimeUnit.SECONDS)
+
+    @Test
+    fun `invalid routing rejects an unmanaged proxy without assuming close support`() {
+        val path = DesktopPaths.current.routingPolicy()
+        Files.createDirectories(path.parent)
+        Files.writeString(path, "{broken")
+        assertFalse(desktop.routingEditor.valid)
+        val message = "Исправьте ошибки правил маршрутизации перед подключением."
+        assertEquals(DesktopEngineStartOutcome.Failed(true, message), unmanagedOutcome())
+        assertNull(desktop.policyRuntime.currentPolicySession)
+    }
+
+    @Test
+    fun `unavailable targets release prepared engines and retain failed cleanup for retry`() {
+        with(desktop) {
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            val missing = unmanagedOutcome() as DesktopEngineStartOutcome.Failed
+            assertTrue(missing.message.contains("unavailable live targets: warp"))
+            assertTrue(missing.cleanupComplete)
+            val events = mutableListOf<String>()
+            val first = DesktopPolicyRuntimeTestTarget("fptn", 25001, events, failFirstClose = true)
+            val second = DesktopPolicyRuntimeTestTarget("opera", 25002, events)
+            val failed = startPolicyTargets(listOf(first, second), false).get(5, TimeUnit.SECONDS)
+            assertEquals(missing.copy(cleanupComplete = false), failed)
+            assertEquals(listOf("target:opera", "target:fptn"), events)
+            first.close()
+            assertEquals(2, first.closeCount.get())
+            assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `closed runtime rejects an unmanaged engine and unknown proxy IDs fail before launch`() {
+        with(desktop) {
+            assertTrue(policyRuntime.stopAndClose())
+            assertEquals(DesktopEngineStartOutcome.Rejected, unmanagedOutcome())
+            val result = connectProxyEngine("unknown", "{}", emptyList(), false).get(5, TimeUnit.SECONDS)
+            assertTrue(result is DesktopEngineStartOutcome.Failed)
+            assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+            assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `a targetless start cannot launch a classifier or consume a configured engine`() {
+        saveLocalMasqueProfile()
+        with(desktop) {
+            profile = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
+            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+            val prepared = setOf("masque", "opera")
+            val targets = configuredProxyTargetFactories(prepared + "singbox", prepared, true)
+            assertEquals(listOf("singbox"), targets.map { it.engineId })
+            assertTrue("masque" in configuredProxyEngineIds())
+            val result = startPolicyTargets(emptyList(), false).get(5, TimeUnit.SECONDS)
+            assertTrue(result is DesktopEngineStartOutcome.Failed)
+            assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+            assertNull(policyRuntime.currentPolicySession)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(DesktopSplitTunnelMode::class)
+    fun `an unwrapped sing-box profile validates chain settings and targets before extraction`(
+        mode: DesktopSplitTunnelMode,
+    ) {
+        with(desktop) {
+            profile = SingboxDesktopProfile.parse(
+                """
+                {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+                 "outbounds":[{"type":"socks","tag":"proxy","server":"node.example","server_port":443}],
+                 "route":{"final":"proxy"}}
+                """.trimIndent(),
+            )
+            userPreferences = userPreferences.copy(
+                splitTunnelMode = mode,
+                desktopProxyChainEnabled = true,
+                singboxChainProfileIds = listOf("stale"),
+            )
+            assertNull(selectedSubscriptionProfileId)
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            byeDpiSettings = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.WHITELIST)
+            assertEquals("Параметры ByeDPI некорректны.", setupFailure("SINGBOX"))
+            byeDpiSettings = DesktopByeDpiSettings()
+            assertTrue(setupFailure("SINGBOX").contains("unavailable live targets: warp"))
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("singbox")))
+            assertTrue(setupFailure("SINGBOX").contains("share a fixed local SOCKS port"))
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(DesktopSplitTunnelMode::class)
+    fun `configured proxy engines honor unavailable routing targets before session startup`(
+        mode: DesktopSplitTunnelMode,
+    ) {
+        saveLocalMasqueProfile()
+        with(desktop) {
+            assertTrue(routingEditor.setFinal(RoutingGroupAction.engine("warp")))
+            userPreferences = userPreferences.copy(
+                operaServerAddress = "node.example,192.0.2.1:443",
+                splitTunnelMode = mode,
+            )
+            masterDnsConfig = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
+            for (id in listOf("OPERA", "MASQUE", "MASTERDNS")) {
+                val reason = setupFailure(id)
+                assertTrue(
+                    reason.contains("unavailable live targets: warp") ||
+                        reason == "A required desktop proxy runtime is missing from the package." ||
+                        reason == "Desktop proxy runtimes are available on x64 only." ||
+                        reason == "Desktop proxy runtimes support Windows and Linux only.",
+                    "$id: $reason",
+                )
+            }
+        }
+    }
+
+    private fun setupFailure(id: String): String {
+        val result = desktop.startIdleDesktopEngine(id, false, null).get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed, id)
+        assertTrue((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+        assertNull(desktop.policyRuntime.currentPolicySession)
+        return result.message
+    }
+}

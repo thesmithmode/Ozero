@@ -163,7 +163,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                 runCatching {
                                     configuredProxyTargetFactories(
                                         requiredPolicyEngineIds("byedpi-singbox"),
-                                        setOf("byedpi-singbox", "singbox"),
+                                        setOf("byedpi-singbox"),
                                         userPreferences.ipv6Enabled,
                                     )
                                 }.fold(
@@ -243,7 +243,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                 val additionalTargets = runCatching {
                                     configuredProxyTargetFactories(
                                         requiredPolicyEngineIds("byedpi-singbox"),
-                                        setOf("byedpi-singbox", "singbox"),
+                                        setOf("byedpi-singbox"),
                                         userPreferences.ipv6Enabled,
                                     )
                                 }.getOrElse {
