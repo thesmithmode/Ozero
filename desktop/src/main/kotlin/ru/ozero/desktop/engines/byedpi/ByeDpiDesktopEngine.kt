@@ -148,10 +148,10 @@ class ByeDpiDesktopEngine private constructor(
         activeProcess = launched
         activeExitSignal = exitSignal
         currentState = State.Starting(port)
-        launched.drainOutputWithoutLogging()
-        watchExit(launched, exitSignal)
 
         try {
+            launched.drainOutputWithoutLogging()
+            watchExit(launched, exitSignal)
             awaitSocksReady(launched, port)
         } catch (interrupted: InterruptedException) {
             cleanupFailedStart(launched, exitSignal)

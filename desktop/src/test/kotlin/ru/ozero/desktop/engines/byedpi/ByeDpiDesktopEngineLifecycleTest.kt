@@ -92,6 +92,22 @@ class ByeDpiDesktopEngineLifecycleTest {
         }
 
     @Test
+    fun `output drain failure terminates launched process and allows restart`() = withExecutable { executable ->
+        val first = FakeManagedProcess(terminateResults = listOf(true), drainFailure = IllegalStateException("drain failed"))
+        val second = FakeManagedProcess(terminateResults = listOf(true))
+        val launched = ArrayDeque(listOf(first, second))
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> launched.removeFirst() })
+
+        assertThrows(IllegalStateException::class.java) { engine.start("{\"socksPort\":0}") }
+        assertEquals(1, first.terminateCalls)
+        assertEquals(ByeDpiDesktopEngine.State.Failed("ByeDPI failed during startup"), engine.state())
+        val session = engine.start("{\"socksPort\":0}")
+        assertEquals(ByeDpiDesktopEngine.State.Running(second.pid, session.port), engine.state())
+        session.close()
+        assertEquals(1, second.terminateCalls)
+    }
+
+    @Test
     fun `launcher failure has a stable failed state`() = withExecutable { executable ->
         val engine = engine(
             executable,
@@ -320,6 +336,7 @@ class ByeDpiDesktopEngineLifecycleTest {
     private class FakeManagedProcess(
         private val terminateResults: List<Boolean>,
         private val signalOnTerminate: Boolean = true,
+        private val drainFailure: Throwable? = null,
     ) : ByeDpiManagedProcess {
         override val pid: Long = 42
         override val exitSignal = CompletableFuture<Int>()
@@ -328,7 +345,9 @@ class ByeDpiDesktopEngineLifecycleTest {
             private set
 
         override fun isAlive(): Boolean = alive
-        override fun drainOutputWithoutLogging() = Unit
+        override fun drainOutputWithoutLogging() {
+            drainFailure?.let { throw it }
+        }
 
         fun exitUnexpectedly(exitCode: Int) {
             alive = false

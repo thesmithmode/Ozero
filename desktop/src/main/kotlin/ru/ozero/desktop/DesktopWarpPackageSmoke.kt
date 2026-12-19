@@ -59,7 +59,7 @@ internal object DesktopWarpPackageSmoke {
         var tunnelRoutes: List<String>? = null
         val connection = DesktopWarpConnection(startupOutcomeProvider = { runtimeProfile, bypassLan ->
             val resolved = DesktopWarpRoutePlanFactory.create(
-                    runtimeProfile.config,
+                runtimeProfile.config,
                 linux = false,
                 bypassLan = bypassLan,
             )
