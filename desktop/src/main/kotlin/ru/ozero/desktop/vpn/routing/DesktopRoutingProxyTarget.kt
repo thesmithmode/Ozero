@@ -116,6 +116,7 @@ class DesktopRoutingProxyTarget private constructor(
             require(
                 ascii.length <= MAX_UPSTREAM_HOST_LENGTH &&
                     labels.size >= 2 &&
+                    !ascii.all { it.isDigit() || it == '.' } &&
                     labels.all { label ->
                         label.length in 1..63 && label.first() != '-' && label.last() != '-'
                     }
