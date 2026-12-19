@@ -144,6 +144,33 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
         assertEquals(6, attempts.get())
     }
 
+    @Test
+    fun `command close failure retains both automatic permit cleanup errors and permits another retry`() {
+        val directory = Files.createDirectory(temp.resolve("runtime"))
+        val helper = FakeHelper(failClose = true)
+        val attempts = AtomicInteger()
+        val session = WindowsTelegramUnderlayRelay.Session(helper, directory, 12) {
+            AutoCloseable {
+                val attempt = attempts.incrementAndGet()
+                if (attempt <= 2) throw IOException("permit $attempt")
+            }
+        }
+        session.initialize()
+        helper.commands.poll(2, TimeUnit.SECONDS)
+        helper.emit(flow)
+        assertEquals("ALLOW 99", helper.commands.poll(2, TimeUnit.SECONDS))
+
+        val failure = assertThrows(IOException::class.java) { session.close() }
+        val shutdown = requireNotNull(failure.cause)
+        assertEquals("command close", shutdown.message)
+        assertEquals(listOf("permit 2", "permit 1"), shutdown.suppressed.map { it.cause?.message })
+        assertFalse(Files.exists(directory))
+        val retry = assertThrows(IOException::class.java) { session.close() }
+        assertEquals("permit 1", retry.cause?.cause?.message)
+        session.close()
+        assertEquals(3, attempts.get())
+    }
+
     private val endpoint = InetSocketAddress(InetAddress.getByAddress(byteArrayOf(-107, -102, -81, 50)), 443)
     private val flow = "FLOW 99 12 192.168.10.20 50123 149.154.175.50 443"
     private val reply = byteArrayOf(5, 2, 1, 0, 5, 0, 0, 1, -64, -88, 10, 20, -61, -53)
@@ -183,6 +210,19 @@ class WindowsTelegramUnderlayRelayControlEventBoundaryTest {
                 assertThrows(IOException::class.java) { it.connectTelegram(target, 1) }
             }
         }
+    }
+
+    @Test
+    fun `nonzero reserved byte in an otherwise valid CONNECT reply cannot claim the flow lease`() {
+        val socket = ScriptedSocket(reply.copyOf().apply { this[6] = 1 })
+        val releases = AtomicInteger()
+        connectSession(socket) { releases.incrementAndGet() }.use { session ->
+            val failure = assertThrows(IOException::class.java) { session.connectTelegram(endpoint, 100) }
+            assertTrue(failure.message.orEmpty().contains("could not connect through the physical underlay"))
+            assertTrue(socket.isClosed)
+            assertEquals(0, releases.get())
+        }
+        assertEquals(1, releases.get())
     }
 
     @Test

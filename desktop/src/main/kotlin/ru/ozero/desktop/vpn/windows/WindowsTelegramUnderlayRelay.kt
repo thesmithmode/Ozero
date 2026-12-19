@@ -10,6 +10,7 @@ import java.io.IOException
 import java.io.InputStream
 import java.io.InputStreamReader
 import java.io.OutputStream
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -180,15 +181,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
         fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory(::connectTelegram)
 
         internal fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
-            val remote = destination.address
-                ?: throw IOException("Windows TGWSS underlay requires a resolved destination")
-            val remoteIp = remote.hostAddress
-            if (remote !is java.net.Inet4Address ||
-                destination.port != WSS_PORT ||
-                TelegramDestination.resolve(remoteIp, destination.port) == null
-            ) {
-                throw IOException("Windows TGWSS underlay destination is not an allowed Telegram IPv4 endpoint")
-            }
+            val remote = requireTelegramTarget(destination)
             check(!closed.get()) { "Windows TGWSS underlay relay is closed" }
             val socket = openSocket()
             var flowKey: FlowKey? = null
@@ -199,37 +192,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
                         ?: CONNECT_TIMEOUT_MILLIS,
                 )
                 socket.soTimeout = CONNECT_TIMEOUT_MILLIS
-                val input = socket.getInputStream()
-                val output = socket.getOutputStream()
-                writeAll(output, byteArrayOf(5, 1, 2))
-                if (!readExact(input, 2).contentEquals(byteArrayOf(5, 2))) {
-                    throw IOException("Windows TGWSS helper did not require credential authentication")
-                }
-                val user = SOCKS_USERNAME.toByteArray(StandardCharsets.US_ASCII)
-                writeAll(output, byteArrayOf(1, user.size.toByte()))
-                writeAll(output, user)
-                writeAll(output, byteArrayOf(token.size.toByte()))
-                writeAll(output, token)
-                if (!readExact(input, 2).contentEquals(byteArrayOf(1, 0))) {
-                    throw IOException("Windows TGWSS helper rejected its session credential")
-                }
-                val address = remote.address
-                writeAll(
-                    output,
-                    byteArrayOf(5, 1, 0, 1) + address + byteArrayOf(
-                        (destination.port ushr 8).toByte(),
-                        destination.port.toByte(),
-                    ),
-                )
-                val reply = readExact(input, 4)
-                if (reply[0] != 5.toByte() || reply[1] != 0.toByte() || reply[3] != 1.toByte()) {
-                    throw IOException("Windows TGWSS helper could not connect through the physical underlay")
-                }
-                val boundAddress = InetAddress.getByAddress(readExact(input, 4)).hostAddress
-                val boundPortBytes = readExact(input, 2)
-                val boundPort = ((boundPortBytes[0].toInt() and 0xFF) shl 8) or
-                    (boundPortBytes[1].toInt() and 0xFF)
-                flowKey = FlowKey(interfaceIndex, boundAddress, boundPort, remoteIp, destination.port)
+                flowKey = authenticateAndConnect(socket, remote, destination.port)
                 synchronized(leasesLock) {
                     if (flowKey !in leasesByTuple) {
                         throw IOException("Windows TGWSS helper connected without an active exact WFP flow lease")
@@ -245,6 +208,53 @@ class WindowsTelegramUnderlayRelay internal constructor(
             } finally {
                 if (closed.get()) runCatching { socket.close() }
             }
+        }
+
+        private fun requireTelegramTarget(destination: InetSocketAddress): Inet4Address {
+            val remote = destination.address
+                ?: throw IOException("Windows TGWSS underlay requires a resolved destination")
+            val remoteIp = remote.hostAddress
+            if (remote !is Inet4Address ||
+                destination.port != WSS_PORT ||
+                TelegramDestination.resolve(remoteIp, destination.port) == null
+            ) {
+                throw IOException("Windows TGWSS underlay destination is not an allowed Telegram IPv4 endpoint")
+            }
+            return remote
+        }
+
+        private fun authenticateAndConnect(socket: Socket, remote: Inet4Address, remotePort: Int): FlowKey {
+            val input = socket.getInputStream()
+            val output = socket.getOutputStream()
+            writeAll(output, byteArrayOf(5, 1, 2))
+            if (!readExact(input, 2).contentEquals(byteArrayOf(5, 2))) {
+                throw IOException("Windows TGWSS helper did not require credential authentication")
+            }
+            val user = SOCKS_USERNAME.toByteArray(StandardCharsets.US_ASCII)
+            writeAll(output, byteArrayOf(1, user.size.toByte()))
+            writeAll(output, user)
+            writeAll(output, byteArrayOf(token.size.toByte()))
+            writeAll(output, token)
+            if (!readExact(input, 2).contentEquals(byteArrayOf(1, 0))) {
+                throw IOException("Windows TGWSS helper rejected its session credential")
+            }
+            val address = remote.address
+            writeAll(
+                output,
+                byteArrayOf(5, 1, 0, 1) + address + byteArrayOf(
+                    (remotePort ushr 8).toByte(),
+                    remotePort.toByte(),
+                ),
+            )
+            val reply = readExact(input, 4)
+            if (!reply.contentEquals(byteArrayOf(5, 0, 0, 1))) {
+                throw IOException("Windows TGWSS helper could not connect through the physical underlay")
+            }
+            val boundAddress = InetAddress.getByAddress(readExact(input, 4)).hostAddress
+            val boundPortBytes = readExact(input, 2)
+            val boundPort = ((boundPortBytes[0].toInt() and 0xFF) shl 8) or
+                (boundPortBytes[1].toInt() and 0xFF)
+            return FlowKey(interfaceIndex, boundAddress, boundPort, remote.hostAddress, remotePort)
         }
 
         private fun readOutput() {
