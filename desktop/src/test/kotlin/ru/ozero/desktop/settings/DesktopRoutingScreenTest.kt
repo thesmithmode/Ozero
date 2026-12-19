@@ -7,6 +7,7 @@ import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
@@ -93,6 +94,64 @@ class DesktopRoutingScreenTest {
 
     private fun ComposeUiTest.inside(tag: String, text: String) =
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
+
+    @Test
+    fun `editing a saved group retains an unavailable engine and its protocol filter`() = runComposeUiTest {
+        val group = RoutingGroup(
+            "custom", "Custom", true, RoutingGroupAction.engine("opera"),
+            RoutingGroupSources(protocols = listOf("tls")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(group)))
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state)
+        onNodeWithText("Движок Opera · протоколов: 1").assertExists()
+        inside(DesktopRoutingScreenTags.GROUP + group.id, "Изменить").performScrollTo().performClick()
+        waitForIdle()
+        inside(DesktopRoutingScreenTags.EDITOR, "Движок Opera").assertIsSelected()
+        field("Название").performScrollTo().performTextReplacement("Renamed")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(group.copy(name = "Renamed"), store().loadConfig().groups.single())
+    }
+
+    @Test
+    fun `advanced route fields survive saving together`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertTrue(state.applyFullTunnelPreset())
+        show(state)
+        onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+        waitForIdle()
+        field("Название").performScrollTo().performTextReplacement("Custom")
+        field("Ключевые слова в домене").performScrollTo().performTextReplacement("stream")
+        field("Регулярные выражения").performScrollTo().performTextReplacement("^example")
+        field("IP-адреса и подсети").performScrollTo().performTextReplacement("192.0.2.0/24")
+        field("Процессы (имя файла)").performScrollTo().performTextReplacement("client")
+        field("Процессы (полный путь)").performScrollTo().performTextReplacement("/opt/client")
+        field("UID пользователей Linux").performScrollTo().performTextReplacement("1234")
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
+        onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
+        with(store().loadConfig().groups.single().sources) {
+            assertEquals(listOf("stream"), domainKeywords)
+            assertEquals(listOf("^example"), domainRegexes)
+            assertEquals(listOf("192.0.2.0/24"), ipCidrs)
+            assertEquals(listOf("client"), processNames)
+            assertEquals(listOf("/opt/client"), processPaths)
+            assertEquals(listOf(1234), userIds)
+        }
+    }
+
+    @Test
+    fun `check failure without a message still explains the result`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        show(state, checker = DesktopRoutingChecker { _, _ -> throw java.io.IOException() })
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT).performScrollTo().performTextInput("example.org")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT).assertTextEquals("Не удалось проверить.")
+    }
 
     @Test
     fun `group list toggles, reorders, removes and sets the default route`() = runComposeUiTest {
