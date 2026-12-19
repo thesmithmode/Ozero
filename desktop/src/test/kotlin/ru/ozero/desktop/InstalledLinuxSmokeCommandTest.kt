@@ -144,8 +144,16 @@ class InstalledLinuxSmokeCommandTest {
 
     @Test
     fun `failed or untrusted directory creation never proceeds to install or cleanup`() {
-        for (result in listOf(0, 1, null)) {
-            val process = ScriptedProcess(result, "/other/directory")
+        val cases = listOf(
+            0 to "/other/directory",
+            0 to "/tmp/ozero-pkexec-smoke.fixture/nested",
+            0 to "/tmp/ozero-pkexec-smoke.",
+            0 to "/tmp/ozero-pkexec-smoke.fixture\nwarning",
+            1 to "/other/directory",
+            null to "/other/directory",
+        )
+        for ((result, output) in cases) {
+            val process = ScriptedProcess(result, output)
             val commands = mutableListOf<List<String>>()
             val failure = assertThrows(IllegalStateException::class.java) {
                 DesktopLinuxPackageSmoke.verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(
@@ -170,6 +178,21 @@ class InstalledLinuxSmokeCommandTest {
             )
             assertEquals(result == null, process.killed)
         }
+    }
+
+    @Test
+    fun `readiness timeout requires a captured and reaped child within the exit budget`() {
+        val pending = ScriptedProcess(null)
+        for (child in listOf(null, pending)) {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                WarpReadinessDiagnostics.verifyBrokerExit(child)
+            }
+            assertTrue(failure.message.orEmpty().contains("remained alive"))
+        }
+        assertEquals(listOf(2L), pending.waits)
+        val exited = ScriptedProcess(126)
+        WarpReadinessDiagnostics.verifyBrokerExit(exited)
+        assertEquals(listOf(2L), exited.waits)
     }
 
     private class ScriptedProcess(private val code: Int?, output: String = "") : Process() {

@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.TimeoutException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
@@ -20,6 +21,68 @@ class WarpReadinessDiagnosticsTest {
         sentBytes = null,
         diagnosticFailure = failure,
     )
+
+    @Test
+    fun `state wait returns the exact settled failure and ignores a pending or mismatched state`() {
+        val states = ArrayDeque(
+            listOf(
+                snapshot.copy(operationPending = true),
+                snapshot.copy(state = DesktopWarpConnection.State.STOPPED),
+                snapshot,
+            ),
+        )
+        val actual = WarpReadinessDiagnostics.awaitState(states::removeFirst, DesktopWarpConnection.State.FAILED)
+        assertSame(snapshot, actual)
+        assertTrue(states.isEmpty())
+    }
+
+    @Test
+    fun `an elapsed deadline cannot accept a late stopped snapshot`() {
+        val ticks = ArrayDeque(listOf(0L, TimeUnit.SECONDS.toNanos(3)))
+        val failure = assertThrows(IllegalStateException::class.java) {
+            WarpReadinessDiagnostics.awaitState(
+                { error("Unexpected read after timeout") },
+                DesktopWarpConnection.State.STOPPED,
+                ticks::removeFirst,
+            )
+        }
+        assertTrue(failure.message.orEmpty().contains("expected state transition"))
+    }
+
+    @Test
+    fun `failed stop cannot prevent client and scope release or mask the startup error`() {
+        val events = mutableListOf<String>()
+        val clientFailure = IllegalStateException("client")
+        val scopeFailure = IllegalStateException("scope")
+        WarpReadinessDiagnostics.cleanup(
+            failure,
+            stop = {
+                events += "stop"
+                false
+            },
+            client = AutoCloseable {
+                events += "client"
+                throw clientFailure
+            },
+            brokerScope = AutoCloseable {
+                events += "scope"
+                throw scopeFailure
+            },
+        )
+        assertEquals(listOf("stop", "client", "scope"), events)
+        assertEquals("The WARP timeout smoke connection did not close", failure.suppressed.first().message)
+        assertEquals(listOf(clientFailure, scopeFailure), failure.suppressed.drop(1))
+    }
+
+    @Test
+    fun `unconfirmed stop fails an otherwise successful check even when broker cleanup succeeds`() {
+        val failure = assertThrows(IllegalStateException::class.java) {
+            WarpReadinessDiagnostics.cleanup(null, { false }, AutoCloseable {}, AutoCloseable {})
+        }
+        assertEquals("The WARP timeout smoke cleanup failed", failure.message)
+        assertEquals("The WARP timeout smoke connection did not close", failure.cause?.message)
+        WarpReadinessDiagnostics.cleanup(null, { true }, AutoCloseable {}, AutoCloseable {})
+    }
 
     @Test
     fun `missing UI message and redundant authorization are diagnosed separately`() {

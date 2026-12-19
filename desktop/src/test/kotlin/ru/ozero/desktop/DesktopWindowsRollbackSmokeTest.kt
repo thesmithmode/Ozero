@@ -1,10 +1,13 @@
 package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection.StartupOutcome
+import ru.ozero.desktop.vpn.routing.DesktopLanRoutePolicy
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopWindowsRollbackSmokeTest {
     private class Probe {
@@ -52,6 +55,49 @@ class DesktopWindowsRollbackSmokeTest {
                 }
             },
         )
+    }
+
+    @Test
+    fun `only the isolated full lease can reach the rollback smoke observer`() {
+        val plan = RoutePlan(
+            interfaceName = "ozero123456789",
+            fwmark = null,
+            tunnelRoutes = listOf("192.0.2.77/32"),
+            bypassRoutes = listOf("198.51.100.1/32"),
+        )
+        DesktopWindowsPackageSmoke.requireIsolatedRollbackPlan(plan)
+        val invalid = listOf(
+            plan.copy(tunnelRoutes = listOf("192.0.2.0/24")) to "isolated",
+            plan.copy(bypassRoutes = listOf("198.51.100.2/32")) to "synthetic peer",
+            plan.copy(egressOnly = true, tunnelRoutes = emptyList()) to "regular WARP route lease",
+            plan.copy(bypassLan = true, tunnelRoutes = DesktopLanRoutePolicy.tunnelRoutes(false)) to
+                "regular WARP route lease",
+        )
+        for ((candidate, reason) in invalid) {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                DesktopWindowsPackageSmoke.requireIsolatedRollbackPlan(candidate)
+            }
+            assertTrue(failure.message.orEmpty().contains(reason))
+        }
+    }
+
+    @Test
+    fun `final stop reports both unsuccessful and exceptional cleanup without hiding the rollback failure`() {
+        val primary = IllegalArgumentException("snapshot rejected")
+        val stopFailure = IllegalStateException("stop interrupted")
+        var reports = 0
+        val stops = listOf<() -> Boolean>({ false }, { throw stopFailure })
+        for (stop in stops) {
+            val failure = assertThrows(IllegalArgumentException::class.java) {
+                DesktopWindowsPackageSmoke.withRollbackCleanup(stop, { reports++ }) {
+                    throw primary
+                }
+            }
+            assertSame(primary, failure)
+        }
+        assertEquals(2, reports)
+        assertTrue(primary.suppressed.first().message.orEmpty().contains("final lease cleanup"))
+        assertSame(stopFailure, primary.suppressed.last())
     }
 
     @Test
