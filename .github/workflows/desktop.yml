@@ -209,7 +209,7 @@ jobs:
         run: |
           set -o pipefail
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
-          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain 2>&1 \
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
