@@ -43,78 +43,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
+private val STRATEGIES_74: List<String> = (1..74).map { "-strategy$it" }
+
 @OptIn(ExperimentalCoroutinesApi::class)
-class StrategyTestViewModelTest {
-
-    private val dispatcher = StandardTestDispatcher()
-    private lateinit var repo: FakeSettingsRepository
-    private lateinit var assets: FakeAssetSource
-    private lateinit var store: FakeResultsStore
-    private lateinit var settingsStore: FakeStrategyTestSettingsStore
-    private lateinit var domainStore: FakeDomainListStore
-    private lateinit var savedStore: FakeSavedStrategyStore
-    private lateinit var usageStore: FakeUsageHistoryStore
-    private lateinit var engine: FakeByeDpiEngine
-    private lateinit var probe: FakeProbeClient
-    private lateinit var tunnel: TunnelController
-
-    @BeforeEach
-    fun setUp() {
-        Dispatchers.setMain(dispatcher)
-        repo = FakeSettingsRepository()
-        assets = FakeAssetSource(
-            strategies = STRATEGIES_74,
-            sites = listOf("a.example", "b.example"),
-        )
-        store = FakeResultsStore()
-        settingsStore = FakeStrategyTestSettingsStore()
-        settingsStore.stored = StrategyTestSettings(evolutionMode = false)
-        domainStore = FakeDomainListStore()
-        savedStore = FakeSavedStrategyStore()
-        usageStore = FakeUsageHistoryStore()
-        engine = FakeByeDpiEngine()
-        probe = FakeProbeClient(engine)
-        tunnel = TunnelController()
-    }
-
-    @AfterEach
-    fun tearDown() {
-        Dispatchers.resetMain()
-    }
-
-    private fun defaultSites() = listOf("a.example", "b.example")
-
-    private fun newVm(sites: List<String> = defaultSites()): StrategyTestViewModel =
-        newVmWithContext(mockk(relaxed = true), sites)
-
-    private fun newVmWithContext(
-        context: Context,
-        sites: List<String> = defaultSites(),
-    ): StrategyTestViewModel {
-        val builtIns = listOf(
-            DomainList(id = "test", name = "Test", domains = sites, isActive = true, isBuiltIn = true),
-        )
-        val manager = DomainListManager(domainStore, builtIns)
-        return StrategyTestViewModel(
-            context = context,
-            repository = repo,
-            assetSource = assets,
-            resultsStore = store,
-            settingsStore = settingsStore,
-            domainListManager = manager,
-            savedStrategyStore = savedStore,
-            byeDpiEngine = engine,
-            probeFactory = { _, _ -> probe },
-            tunnelController = tunnel,
-            evolutionResources = DefaultEvolutionResourcesProvider(
-                java.nio.file.Files.createTempDirectory("evres").toFile().also { it.deleteOnExit() },
-            ),
-            networkProfileDetector = object : NetworkProfileDetector {
-                override fun current(): NetworkProfile = NetworkProfile.NONE
-            },
-            usageHistoryStore = usageStore,
-        ).also { it.ioDispatcher = dispatcher }
-    }
+internal class StrategyTestViewModelTest : StrategyViewModelFixture() {
 
     @Test
     fun `init loads 74 strategies from asset`() = runTest(dispatcher) {
@@ -203,39 +135,6 @@ class StrategyTestViewModelTest {
     }
 
     @Test
-    fun `during run individual strategy progress updates currentProgress`() = runTest(dispatcher) {
-        assets = FakeAssetSource(strategies = listOf("-cmd1", "-cmd2"), sites = listOf("a", "b"))
-        probe.successFor = { site, _ -> site == "a" }
-        val vm = newVm(sites = listOf("a", "b"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        val list = vm.strategies.value
-        val first = list.first { it.command == "-cmd1" }
-        assertEquals(2, first.totalRequests)
-        assertEquals(2, first.currentProgress)
-        assertEquals(1, first.successCount)
-        assertTrue(first.isCompleted)
-    }
-
-    @Test
-    fun `after all complete strategies sorted by successPercentage descending`() = runTest(dispatcher) {
-        assets = FakeAssetSource(strategies = listOf("-loser", "-winner"), sites = listOf("s1"))
-        probe.successFor = { _, cmd -> cmd.contains("winner") }
-        val vm = newVm(sites = listOf("s1"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        val list = vm.strategies.value
-        assertEquals("-winner", list[0].command)
-        assertEquals(100, list[0].successPercentage)
-        assertEquals("-loser", list[1].command)
-        assertEquals(0, list[1].successPercentage)
-        assertFalse(vm.isRunning.value)
-        assertEquals(2, store.savedHistory.last().size)
-    }
-
-    @Test
     fun `onStop cancels job and sets isRunning false`() = runTest(dispatcher) {
         assets = FakeAssetSource(
             strategies = (1..20).map { "-cmd$it" },
@@ -251,50 +150,6 @@ class StrategyTestViewModelTest {
         vm.onStop()
         advanceUntilIdle()
         assertFalse(vm.isRunning.value)
-    }
-
-    @Test
-    fun `completed strategies bubble to top during run before all complete`() = runTest(dispatcher) {
-        assets = FakeAssetSource(
-            strategies = listOf("-fast-good", "-slow-bad"),
-            sites = listOf("s1", "s2"),
-        )
-        probe.successFor = { _, cmd -> cmd == "-fast-good" }
-        probe.delayMs = 0L
-        val vm = newVm(sites = listOf("s1", "s2"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        val list = vm.strategies.value
-        assertEquals("-fast-good", list[0].command, "completed winner sorted first")
-        assertEquals(100, list[0].successPercentage)
-        assertTrue(list[0].isCompleted)
-    }
-
-    @Test
-    fun `parallel probing issues concurrent probe calls for sites`() = runTest(dispatcher) {
-        assets = FakeAssetSource(
-            strategies = listOf("-cmd1"),
-            sites = listOf("a", "b", "c", "d"),
-        )
-        var maxConcurrent = 0
-        var current = 0
-        val lock = Any()
-        probe.beforeProbe = {
-            synchronized(lock) {
-                current++
-                if (current > maxConcurrent) maxConcurrent = current
-            }
-        }
-        probe.afterProbe = {
-            synchronized(lock) { current-- }
-        }
-        probe.delayMs = 50L
-        val vm = newVm(sites = listOf("a", "b", "c", "d"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertTrue(maxConcurrent > 1, "parallel probes should overlap, maxConcurrent=$maxConcurrent")
     }
 
     @Test
@@ -315,28 +170,6 @@ class StrategyTestViewModelTest {
         advanceUntilIdle()
         assertEquals(updated, vm.settings.value)
         assertEquals(updated, settingsStore.stored)
-    }
-
-    @Test
-    fun `concurrentLimit from settings caps semaphore`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(concurrentLimit = 2)
-        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a", "b", "c", "d", "e"))
-        var maxConcurrent = 0
-        var current = 0
-        val lock = Any()
-        probe.beforeProbe = {
-            synchronized(lock) {
-                current++
-                if (current > maxConcurrent) maxConcurrent = current
-            }
-        }
-        probe.afterProbe = { synchronized(lock) { current-- } }
-        probe.delayMs = 20L
-        val vm = newVm(sites = listOf("a", "b", "c", "d", "e"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertTrue(maxConcurrent <= 2, "semaphore limit=2, maxConcurrent=$maxConcurrent")
     }
 
     @Test
@@ -392,6 +225,48 @@ class StrategyTestViewModelTest {
         advanceUntilIdle()
         assertFalse(vm.domainLists.value.any { it.id == toDelete.id })
     }
+
+    @Test
+    fun `onResetDomainLists restores built-in defaults`() = runTest(dispatcher) {
+        val vm = newVm(sites = listOf("a.com"))
+        advanceUntilIdle()
+        vm.onToggleDomainList("test")
+        advanceUntilIdle()
+        assertFalse(vm.domainLists.value.first().isActive)
+        vm.onResetDomainLists()
+        advanceUntilIdle()
+        assertTrue(vm.domainLists.value.first().isActive)
+    }
+
+    @Test
+    fun `unreachable sites run both generations without marking a network winner`() = runTest(dispatcher) {
+        assets = FakeAssetSource(listOf("-K"), defaultSites())
+        settingsStore.stored = StrategyTestSettings(
+            evolutionMode = true,
+            evolutionMaxGenerations = 2,
+            evolutionPopulationSize = 3,
+            evolutionEliteCount = 1,
+        )
+        probe.successFor = { _, _ -> false }
+        val vm = newVm()
+        advanceUntilIdle()
+        savedStore.failWrites = true
+
+        vm.onStart()
+        advanceUntilIdle()
+
+        val state = assertNotNull(vm.evolutionState.value)
+        assertEquals(2, state.generation)
+        assertEquals(0.0, state.bestFitness)
+        assertEquals(EvolutionUiPhase.Finished, state.phase)
+        assertEquals(1, savedStore.failedWrites)
+        assertEquals("", vm.runSummary.value)
+        assertFalse(vm.isRunning.value)
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class StrategyFavoritesAndHistoryTest : StrategyViewModelFixture() {
 
     @Test
     fun `onToggleSave adds command when not saved`() = runTest(dispatcher) {
@@ -453,44 +328,6 @@ class StrategyTestViewModelTest {
     }
 
     @Test
-    fun `onResetDomainLists restores built-in defaults`() = runTest(dispatcher) {
-        val vm = newVm(sites = listOf("a.com"))
-        advanceUntilIdle()
-        vm.onToggleDomainList("test")
-        advanceUntilIdle()
-        assertFalse(vm.domainLists.value.first().isActive)
-        vm.onResetDomainLists()
-        advanceUntilIdle()
-        assertTrue(vm.domainLists.value.first().isActive)
-    }
-
-    @Test
-    fun `evolution mode runs when settings evolutionMode true`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(
-            evolutionMode = true, evolutionMaxGenerations = 1, evolutionPopulationSize = 2,
-        )
-        assets = FakeAssetSource(strategies = listOf("-K -An -s2", "-Ku -a1 -An"), sites = listOf("s1"))
-        val vm = newVm(sites = listOf("s1"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertFalse(vm.isRunning.value)
-    }
-
-    @Test
-    fun `evolution state emitted during evolution run`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(
-            evolutionMode = true, evolutionMaxGenerations = 2, evolutionPopulationSize = 2,
-        )
-        assets = FakeAssetSource(strategies = listOf("-K -An -s2"), sites = listOf("s1"))
-        val vm = newVm(sites = listOf("s1"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertFalse(vm.isRunning.value)
-    }
-
-    @Test
     fun `evolution does not add chromosomes to saved store — favorites stay user-curated`() =
         runTest(dispatcher) {
             settingsStore.stored = StrategyTestSettings(
@@ -504,62 +341,6 @@ class StrategyTestViewModelTest {
             advanceUntilIdle()
             assertEquals(before, vm.savedStrategies.value.size)
         }
-
-    @Test
-    fun `runLoop uses requestsPerDomain retry until first success`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(requestsPerDomain = 3, evolutionMode = false)
-        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a", "b"))
-        var callCount = 0
-        probe.successFor = { _, _ -> false }
-        probe.beforeProbe = { callCount++ }
-        val vm = newVm(sites = listOf("a", "b"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertEquals(6, callCount, "2 sites × 3 attempts each = 6 probes when all fail")
-    }
-
-    @Test
-    fun `runLoop stops retrying after first success`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(requestsPerDomain = 3, evolutionMode = false)
-        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a"))
-        var callCount = 0
-        probe.successFor = { _, _ -> true }
-        probe.beforeProbe = { callCount++ }
-        val vm = newVm(sites = listOf("a"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertEquals(1, callCount, "stops after first success")
-    }
-
-    @Test
-    fun `runLoop respects delayBetweenMs between strategies`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(delayBetweenMs = 500L, evolutionMode = false)
-        assets = FakeAssetSource(strategies = listOf("-cmd1", "-cmd2"), sites = listOf("s1"))
-        val vm = newVm(sites = listOf("s1"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceTimeBy(300L)
-        runCurrent()
-        assertTrue(vm.isRunning.value, "still running after 300ms (delay=500ms between strategies)")
-        advanceUntilIdle()
-        assertFalse(vm.isRunning.value)
-    }
-
-    @Test
-    fun `onStart with useCustomStrategies uses customStrategies list`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(
-            useCustomStrategies = true,
-            customStrategies = "--cmd1\n--cmd2\n  \n--cmd3",
-        )
-        val vm = newVm()
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        val commands = vm.strategies.value.map { it.command }
-        assertEquals(listOf("--cmd1", "--cmd2", "--cmd3"), commands.filter { it.startsWith("--cmd") }.sorted())
-    }
 
     @Test
     fun `onEdit updates saved strategy name`() = runTest(dispatcher) {
@@ -619,18 +400,6 @@ class StrategyTestViewModelTest {
     }
 
     @Test
-    fun `evolutionState is null at start of static scan`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(evolutionMode = false)
-        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("s1"))
-        val vm = newVm(sites = listOf("s1"))
-        advanceUntilIdle()
-        vm.onStart()
-        advanceUntilIdle()
-        assertFalse(vm.isRunning.value)
-        assertEquals(null, vm.evolutionState.value)
-    }
-
-    @Test
     fun `onApply records command in usageHistory`() = runTest(dispatcher) {
         val vm = newVm()
         advanceUntilIdle()
@@ -639,46 +408,6 @@ class StrategyTestViewModelTest {
         assertEquals(1, usageStore.recorded.size)
         assertEquals("-Ku -An", usageStore.recorded[0].first)
     }
-
-    @Test
-    fun `onStart triggers startForegroundService — FGS keeps scan alive when app backgrounded`() =
-        runTest(dispatcher) {
-            val context = mockk<Context>(relaxed = true)
-            probe.delayMs = 10_000L
-            val vm = newVmWithContext(context)
-            advanceUntilIdle()
-            vm.onStart()
-            runCurrent()
-            verify { context.startForegroundService(any()) }
-            vm.onStop()
-            advanceUntilIdle()
-        }
-
-    @Test
-    fun `onStop triggers stopService — FGS released when user cancels scan`() = runTest(dispatcher) {
-        val context = mockk<Context>(relaxed = true)
-        probe.delayMs = 10_000L
-        val vm = newVmWithContext(context)
-        advanceUntilIdle()
-        vm.onStart()
-        runCurrent()
-        vm.onStop()
-        advanceUntilIdle()
-        verify { context.stopService(any()) }
-    }
-
-    @Test
-    fun `runLoop completion triggers stopService — FGS released after natural finish`() =
-        runTest(dispatcher) {
-            val context = mockk<Context>(relaxed = true)
-            assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a"))
-            val vm = newVmWithContext(context, sites = listOf("a"))
-            advanceUntilIdle()
-            vm.onStart()
-            advanceUntilIdle()
-            assertFalse(vm.isRunning.value)
-            verify { context.stopService(any()) }
-        }
 
     @Test
     fun `onApply records saved name in usage history when available`() = runTest(dispatcher) {
@@ -692,27 +421,6 @@ class StrategyTestViewModelTest {
         vm.onApply("-Ku -An")
         advanceUntilIdle()
         assertEquals("Мой VPN", usageStore.recorded.last().second)
-    }
-
-    @Test
-    fun `blank custom strategies fall back to assets and zero delay completes immediately`() = runTest(dispatcher) {
-        settingsStore.stored = StrategyTestSettings(
-            useCustomStrategies = true,
-            customStrategies = "  \n\t",
-            delayBetweenMs = 0L,
-            evolutionMode = false,
-        )
-        assets = FakeAssetSource(listOf("-K", "-Ku"), defaultSites())
-        val vm = newVm()
-        runCurrent()
-
-        vm.onStart()
-        runCurrent()
-
-        assertFalse(vm.isRunning.value)
-        assertEquals(2, engine.startCount)
-        assertEquals(setOf("-K", "-Ku"), vm.strategies.value.map { it.command }.toSet())
-        assertTrue(vm.strategies.value.all { it.isCompleted && it.successCount == 2 })
     }
 
     @Test
@@ -761,31 +469,263 @@ class StrategyTestViewModelTest {
         advanceUntilIdle()
         assertEquals(listOf("-Ku", "-K"), vm.usageHistory.value.map { it.command })
     }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+internal class StrategyScanExecutionTest : StrategyViewModelFixture() {
 
     @Test
-    fun `unreachable sites run both generations without marking a network winner`() = runTest(dispatcher) {
-        assets = FakeAssetSource(listOf("-K"), defaultSites())
-        settingsStore.stored = StrategyTestSettings(
-            evolutionMode = true,
-            evolutionMaxGenerations = 2,
-            evolutionPopulationSize = 3,
-            evolutionEliteCount = 1,
-        )
-        probe.successFor = { _, _ -> false }
-        val vm = newVm()
+    fun `during run individual strategy progress updates currentProgress`() = runTest(dispatcher) {
+        assets = FakeAssetSource(strategies = listOf("-cmd1", "-cmd2"), sites = listOf("a", "b"))
+        probe.successFor = { site, _ -> site == "a" }
+        val vm = newVm(sites = listOf("a", "b"))
         advanceUntilIdle()
-        savedStore.failWrites = true
-
         vm.onStart()
         advanceUntilIdle()
+        val list = vm.strategies.value
+        val first = list.first { it.command == "-cmd1" }
+        assertEquals(2, first.totalRequests)
+        assertEquals(2, first.currentProgress)
+        assertEquals(1, first.successCount)
+        assertTrue(first.isCompleted)
+    }
 
-        val state = assertNotNull(vm.evolutionState.value)
-        assertEquals(2, state.generation)
-        assertEquals(0.0, state.bestFitness)
-        assertEquals(EvolutionUiPhase.Finished, state.phase)
-        assertEquals(1, savedStore.failedWrites)
-        assertEquals("", vm.runSummary.value)
+    @Test
+    fun `after all complete strategies sorted by successPercentage descending`() = runTest(dispatcher) {
+        assets = FakeAssetSource(strategies = listOf("-loser", "-winner"), sites = listOf("s1"))
+        probe.successFor = { _, cmd -> cmd.contains("winner") }
+        val vm = newVm(sites = listOf("s1"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        val list = vm.strategies.value
+        assertEquals("-winner", list[0].command)
+        assertEquals(100, list[0].successPercentage)
+        assertEquals("-loser", list[1].command)
+        assertEquals(0, list[1].successPercentage)
         assertFalse(vm.isRunning.value)
+        assertEquals(2, store.savedHistory.last().size)
+    }
+
+    @Test
+    fun `completed strategies bubble to top during run before all complete`() = runTest(dispatcher) {
+        assets = FakeAssetSource(
+            strategies = listOf("-fast-good", "-slow-bad"),
+            sites = listOf("s1", "s2"),
+        )
+        probe.successFor = { _, cmd -> cmd == "-fast-good" }
+        probe.delayMs = 0L
+        val vm = newVm(sites = listOf("s1", "s2"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        val list = vm.strategies.value
+        assertEquals("-fast-good", list[0].command, "completed winner sorted first")
+        assertEquals(100, list[0].successPercentage)
+        assertTrue(list[0].isCompleted)
+    }
+
+    @Test
+    fun `parallel probing issues concurrent probe calls for sites`() = runTest(dispatcher) {
+        assets = FakeAssetSource(
+            strategies = listOf("-cmd1"),
+            sites = listOf("a", "b", "c", "d"),
+        )
+        var maxConcurrent = 0
+        var current = 0
+        val lock = Any()
+        probe.beforeProbe = {
+            synchronized(lock) {
+                current++
+                if (current > maxConcurrent) maxConcurrent = current
+            }
+        }
+        probe.afterProbe = {
+            synchronized(lock) { current-- }
+        }
+        probe.delayMs = 50L
+        val vm = newVm(sites = listOf("a", "b", "c", "d"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertTrue(maxConcurrent > 1, "parallel probes should overlap, maxConcurrent=$maxConcurrent")
+    }
+
+    @Test
+    fun `concurrentLimit from settings caps semaphore`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(concurrentLimit = 2)
+        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a", "b", "c", "d", "e"))
+        var maxConcurrent = 0
+        var current = 0
+        val lock = Any()
+        probe.beforeProbe = {
+            synchronized(lock) {
+                current++
+                if (current > maxConcurrent) maxConcurrent = current
+            }
+        }
+        probe.afterProbe = { synchronized(lock) { current-- } }
+        probe.delayMs = 20L
+        val vm = newVm(sites = listOf("a", "b", "c", "d", "e"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertTrue(maxConcurrent <= 2, "semaphore limit=2, maxConcurrent=$maxConcurrent")
+    }
+
+    @Test
+    fun `evolution mode runs when settings evolutionMode true`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(
+            evolutionMode = true, evolutionMaxGenerations = 1, evolutionPopulationSize = 2,
+        )
+        assets = FakeAssetSource(strategies = listOf("-K -An -s2", "-Ku -a1 -An"), sites = listOf("s1"))
+        val vm = newVm(sites = listOf("s1"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertFalse(vm.isRunning.value)
+    }
+
+    @Test
+    fun `evolution state emitted during evolution run`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(
+            evolutionMode = true, evolutionMaxGenerations = 2, evolutionPopulationSize = 2,
+        )
+        assets = FakeAssetSource(strategies = listOf("-K -An -s2"), sites = listOf("s1"))
+        val vm = newVm(sites = listOf("s1"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertFalse(vm.isRunning.value)
+    }
+
+    @Test
+    fun `runLoop uses requestsPerDomain retry until first success`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(requestsPerDomain = 3, evolutionMode = false)
+        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a", "b"))
+        var callCount = 0
+        probe.successFor = { _, _ -> false }
+        probe.beforeProbe = { callCount++ }
+        val vm = newVm(sites = listOf("a", "b"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertEquals(6, callCount, "2 sites × 3 attempts each = 6 probes when all fail")
+    }
+
+    @Test
+    fun `runLoop stops retrying after first success`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(requestsPerDomain = 3, evolutionMode = false)
+        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a"))
+        var callCount = 0
+        probe.successFor = { _, _ -> true }
+        probe.beforeProbe = { callCount++ }
+        val vm = newVm(sites = listOf("a"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertEquals(1, callCount, "stops after first success")
+    }
+
+    @Test
+    fun `runLoop respects delayBetweenMs between strategies`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(delayBetweenMs = 500L, evolutionMode = false)
+        assets = FakeAssetSource(strategies = listOf("-cmd1", "-cmd2"), sites = listOf("s1"))
+        val vm = newVm(sites = listOf("s1"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceTimeBy(300L)
+        runCurrent()
+        assertTrue(vm.isRunning.value, "still running after 300ms (delay=500ms between strategies)")
+        advanceUntilIdle()
+        assertFalse(vm.isRunning.value)
+    }
+
+    @Test
+    fun `onStart with useCustomStrategies uses customStrategies list`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(
+            useCustomStrategies = true,
+            customStrategies = "--cmd1\n--cmd2\n  \n--cmd3",
+        )
+        val vm = newVm()
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        val commands = vm.strategies.value.map { it.command }
+        assertEquals(listOf("--cmd1", "--cmd2", "--cmd3"), commands.filter { it.startsWith("--cmd") }.sorted())
+    }
+
+    @Test
+    fun `evolutionState is null at start of static scan`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(evolutionMode = false)
+        assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("s1"))
+        val vm = newVm(sites = listOf("s1"))
+        advanceUntilIdle()
+        vm.onStart()
+        advanceUntilIdle()
+        assertFalse(vm.isRunning.value)
+        assertEquals(null, vm.evolutionState.value)
+    }
+
+    @Test
+    fun `onStart triggers startForegroundService — FGS keeps scan alive when app backgrounded`() =
+        runTest(dispatcher) {
+            val context = mockk<Context>(relaxed = true)
+            probe.delayMs = 10_000L
+            val vm = newVmWithContext(context)
+            advanceUntilIdle()
+            vm.onStart()
+            runCurrent()
+            verify { context.startForegroundService(any()) }
+            vm.onStop()
+            advanceUntilIdle()
+        }
+
+    @Test
+    fun `onStop triggers stopService — FGS released when user cancels scan`() = runTest(dispatcher) {
+        val context = mockk<Context>(relaxed = true)
+        probe.delayMs = 10_000L
+        val vm = newVmWithContext(context)
+        advanceUntilIdle()
+        vm.onStart()
+        runCurrent()
+        vm.onStop()
+        advanceUntilIdle()
+        verify { context.stopService(any()) }
+    }
+
+    @Test
+    fun `runLoop completion triggers stopService — FGS released after natural finish`() =
+        runTest(dispatcher) {
+            val context = mockk<Context>(relaxed = true)
+            assets = FakeAssetSource(strategies = listOf("-cmd1"), sites = listOf("a"))
+            val vm = newVmWithContext(context, sites = listOf("a"))
+            advanceUntilIdle()
+            vm.onStart()
+            advanceUntilIdle()
+            assertFalse(vm.isRunning.value)
+            verify { context.stopService(any()) }
+        }
+
+    @Test
+    fun `blank custom strategies fall back to assets and zero delay completes immediately`() = runTest(dispatcher) {
+        settingsStore.stored = StrategyTestSettings(
+            useCustomStrategies = true,
+            customStrategies = "  \n\t",
+            delayBetweenMs = 0L,
+            evolutionMode = false,
+        )
+        assets = FakeAssetSource(listOf("-K", "-Ku"), defaultSites())
+        val vm = newVm()
+        runCurrent()
+
+        vm.onStart()
+        runCurrent()
+
+        assertFalse(vm.isRunning.value)
+        assertEquals(2, engine.startCount)
+        assertEquals(setOf("-K", "-Ku"), vm.strategies.value.map { it.command }.toSet())
+        assertTrue(vm.strategies.value.all { it.isCompleted && it.successCount == 2 })
     }
 
     @Test
@@ -814,12 +754,82 @@ class StrategyTestViewModelTest {
         assertEquals("", vm.runSummary.value)
         assertFalse(vm.isRunning.value)
     }
+}
 
-    private companion object {
-        val STRATEGIES_74: List<String> = (1..74).map { "-strategy$it" }
+@OptIn(ExperimentalCoroutinesApi::class)
+internal abstract class StrategyViewModelFixture {
+
+    protected val dispatcher = StandardTestDispatcher()
+    protected lateinit var repo: FakeSettingsRepository
+    protected lateinit var assets: FakeAssetSource
+    protected lateinit var store: FakeResultsStore
+    protected lateinit var settingsStore: FakeStrategyTestSettingsStore
+    protected lateinit var domainStore: FakeDomainListStore
+    protected lateinit var savedStore: FakeSavedStrategyStore
+    protected lateinit var usageStore: FakeUsageHistoryStore
+    protected lateinit var engine: FakeByeDpiEngine
+    protected lateinit var probe: FakeProbeClient
+    protected lateinit var tunnel: TunnelController
+
+    @BeforeEach
+    fun setUp() {
+        Dispatchers.setMain(dispatcher)
+        repo = FakeSettingsRepository()
+        assets = FakeAssetSource(
+            strategies = STRATEGIES_74,
+            sites = listOf("a.example", "b.example"),
+        )
+        store = FakeResultsStore()
+        settingsStore = FakeStrategyTestSettingsStore()
+        settingsStore.stored = StrategyTestSettings(evolutionMode = false)
+        domainStore = FakeDomainListStore()
+        savedStore = FakeSavedStrategyStore()
+        usageStore = FakeUsageHistoryStore()
+        engine = FakeByeDpiEngine()
+        probe = FakeProbeClient(engine)
+        tunnel = TunnelController()
     }
 
-    private class FakeAssetSource(
+    @AfterEach
+    fun tearDown() {
+        Dispatchers.resetMain()
+    }
+
+    protected fun defaultSites() = listOf("a.example", "b.example")
+
+    protected fun newVm(sites: List<String> = defaultSites()): StrategyTestViewModel =
+        newVmWithContext(mockk(relaxed = true), sites)
+
+    protected fun newVmWithContext(
+        context: Context,
+        sites: List<String> = defaultSites(),
+    ): StrategyTestViewModel {
+        val builtIns = listOf(
+            DomainList(id = "test", name = "Test", domains = sites, isActive = true, isBuiltIn = true),
+        )
+        val manager = DomainListManager(domainStore, builtIns)
+        return StrategyTestViewModel(
+            context = context,
+            repository = repo,
+            assetSource = assets,
+            resultsStore = store,
+            settingsStore = settingsStore,
+            domainListManager = manager,
+            savedStrategyStore = savedStore,
+            byeDpiEngine = engine,
+            probeFactory = { _, _ -> probe },
+            tunnelController = tunnel,
+            evolutionResources = DefaultEvolutionResourcesProvider(
+                java.nio.file.Files.createTempDirectory("evres").toFile().also { it.deleteOnExit() },
+            ),
+            networkProfileDetector = object : NetworkProfileDetector {
+                override fun current(): NetworkProfile = NetworkProfile.NONE
+            },
+            usageHistoryStore = usageStore,
+        ).also { it.ioDispatcher = dispatcher }
+    }
+
+    protected class FakeAssetSource(
         private val strategies: List<String>,
         private val sites: List<String>,
     ) : StrategyAssetSource {
@@ -827,7 +837,7 @@ class StrategyTestViewModelTest {
         override fun loadSites(): List<String> = sites
     }
 
-    private class FakeResultsStore : StrategyResultsStore {
+    protected class FakeResultsStore : StrategyResultsStore {
         val savedHistory: MutableList<List<StrategyResult>> = mutableListOf()
         override fun load(): List<StrategyResult> = emptyList()
         override fun save(results: List<StrategyResult>) {
@@ -835,7 +845,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeProbeClient(
+    protected class FakeProbeClient(
         private val engine: FakeByeDpiEngine,
     ) : SocksProbeClient {
         var delayMs: Long = 0L
@@ -851,7 +861,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeByeDpiEngine : EnginePlugin {
+    protected class FakeByeDpiEngine : EnginePlugin {
         override val id: EngineId = EngineId.BYEDPI
         override val capabilities: EngineCapabilities = EngineCapabilities(
             supportsTcp = true,
@@ -882,7 +892,7 @@ class StrategyTestViewModelTest {
             ru.ozero.enginescore.ProbeResult.Success(latencyMs = 0L)
     }
 
-    private class FakeStrategyTestSettingsStore : StrategyTestSettingsStore {
+    protected class FakeStrategyTestSettingsStore : StrategyTestSettingsStore {
         var stored: StrategyTestSettings = StrategyTestSettings()
         override fun load(): StrategyTestSettings = stored
         override fun save(settings: StrategyTestSettings) {
@@ -890,7 +900,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeSavedStrategyStore : SavedStrategyStore {
+    protected class FakeSavedStrategyStore : SavedStrategyStore {
         private var data: List<SavedStrategy> = emptyList()
         var failWrites = false
         var failedWrites = 0
@@ -905,7 +915,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeUsageHistoryStore : UsageHistoryStore {
+    protected class FakeUsageHistoryStore : UsageHistoryStore {
         var failWrites = false
         val recorded = mutableListOf<Pair<String, String?>>()
         override fun load(): List<UsageEntry> = recorded.map { (cmd, name) -> UsageEntry(cmd, name = name) }
@@ -916,7 +926,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeDomainListStore : DomainListStore {
+    protected class FakeDomainListStore : DomainListStore {
         var data: List<DomainList> = emptyList()
         override fun load(): List<DomainList> = data
         override fun save(lists: List<DomainList>) {
@@ -924,7 +934,7 @@ class StrategyTestViewModelTest {
         }
     }
 
-    private class FakeSettingsRepository : SettingsRepository {
+    protected class FakeSettingsRepository : SettingsRepository {
         private val state = MutableStateFlow(SettingsModel.DEFAULT)
         override val settings: Flow<SettingsModel> = state.asStateFlow()
         val byedpiUpdates: MutableList<String?> = mutableListOf()

@@ -300,6 +300,95 @@ class RuntimeConfigRestartCoordinatorTest {
     }
 
     @Test
+    fun `restart returns false for failed disconnecting and probing without engine`() = runTest {
+        val startServiceActions = mutableListOf<String?>()
+        val tunnelController = TunnelController()
+        val coordinator = coordinator(recordingContext(startServiceActions), tunnelController)
+
+        tunnelController.setState(TunnelState.Failed(EngineId.WARP, "failed"))
+        assertFalse(coordinator.restartVpnIfRunning("failed-state"))
+
+        tunnelController.setState(TunnelState.Disconnecting)
+        assertFalse(coordinator.restartVpnIfRunning("disconnecting-state"))
+
+        tunnelController.setState(TunnelState.Probing(null))
+        assertFalse(coordinator.restartVpnIfRunning("probing-without-engine"))
+
+        assertTrue(startServiceActions.isEmpty())
+        assertTrue(coordinator.restartQueue().isEmpty())
+        assertFalse(coordinator.restartInProgress())
+    }
+
+    @Test
+    fun `restart accepts idle after previous false result`() = runTest {
+        val startServiceActions = mutableListOf<String?>()
+        val tunnelController = TunnelController()
+        val coordinator = coordinator(recordingContext(startServiceActions), tunnelController)
+
+        assertFalse(coordinator.restartVpnIfRunning("idle"))
+        tunnelController.setState(TunnelState.Connected(EngineId.SINGBOX, 2080))
+        val restarted = launch {
+            assertTrue(coordinator.restartVpnIfRunning("connected"))
+        }
+        runCurrent()
+        tunnelController.setState(TunnelState.Disconnecting)
+        runCurrent()
+        tunnelController.setState(TunnelState.Connected(EngineId.SINGBOX, 2080))
+        restarted.join()
+
+        assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), startServiceActions)
+        assertTrue(coordinator.restartQueue().isEmpty())
+        assertFalse(coordinator.restartInProgress())
+    }
+
+    @Test
+    fun `start ignores duplicate subscription even when changes keep arriving`() = runTest {
+        val startServiceActions = mutableListOf<String?>()
+        val changes = MutableStateFlow<Any?>("baseline")
+        val tunnelController = TunnelController()
+        tunnelController.setState(TunnelState.Connected(EngineId.WARP, 51820))
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(startServiceActions) {
+                tunnelController.setState(TunnelState.Disconnecting)
+                launch { tunnelController.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
+            },
+            observer = EngineRuntimeConfigRestartObserver(setOf(runtimeProvider(EngineId.WARP, changes))),
+            tunnelController = tunnelController,
+            settingsRepository = fakeSettingsRepository(),
+        )
+
+        repeat(5) { coordinator.start(backgroundScope) }
+        runCurrent()
+        changes.value = "changed-1"
+        runCurrent()
+        changes.value = "changed-2"
+        runCurrent()
+
+        assertEquals(2, startServiceActions.size)
+    }
+
+    @Test
+    fun `start does nothing when already started`() = runTest {
+        val startServiceActions = mutableListOf<String?>()
+        val coordinator = coordinator(
+            context = recordingContext(startServiceActions),
+            tunnelController = TunnelController(),
+        )
+
+        coordinator.start(backgroundScope)
+        coordinator.start(backgroundScope)
+        coordinator.start(backgroundScope)
+
+        assertTrue(startServiceActions.isEmpty())
+    }
+}
+
+@OptIn(ExperimentalCoroutinesApi::class)
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class RuntimeConfigRestartQueueTest {
+
+    @Test
     fun `restart times out waiting for stop and resets queue state`() = runTest {
         val startServiceActions = mutableListOf<String?>()
         val tunnelController = TunnelController()
@@ -424,48 +513,6 @@ class RuntimeConfigRestartCoordinatorTest {
     }
 
     @Test
-    fun `restart returns false for failed disconnecting and probing without engine`() = runTest {
-        val startServiceActions = mutableListOf<String?>()
-        val tunnelController = TunnelController()
-        val coordinator = coordinator(recordingContext(startServiceActions), tunnelController)
-
-        tunnelController.setState(TunnelState.Failed(EngineId.WARP, "failed"))
-        assertFalse(coordinator.restartVpnIfRunning("failed-state"))
-
-        tunnelController.setState(TunnelState.Disconnecting)
-        assertFalse(coordinator.restartVpnIfRunning("disconnecting-state"))
-
-        tunnelController.setState(TunnelState.Probing(null))
-        assertFalse(coordinator.restartVpnIfRunning("probing-without-engine"))
-
-        assertTrue(startServiceActions.isEmpty())
-        assertTrue(coordinator.restartQueue().isEmpty())
-        assertFalse(coordinator.restartInProgress())
-    }
-
-    @Test
-    fun `restart accepts idle after previous false result`() = runTest {
-        val startServiceActions = mutableListOf<String?>()
-        val tunnelController = TunnelController()
-        val coordinator = coordinator(recordingContext(startServiceActions), tunnelController)
-
-        assertFalse(coordinator.restartVpnIfRunning("idle"))
-        tunnelController.setState(TunnelState.Connected(EngineId.SINGBOX, 2080))
-        val restarted = launch {
-            assertTrue(coordinator.restartVpnIfRunning("connected"))
-        }
-        runCurrent()
-        tunnelController.setState(TunnelState.Disconnecting)
-        runCurrent()
-        tunnelController.setState(TunnelState.Connected(EngineId.SINGBOX, 2080))
-        restarted.join()
-
-        assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), startServiceActions)
-        assertTrue(coordinator.restartQueue().isEmpty())
-        assertFalse(coordinator.restartInProgress())
-    }
-
-    @Test
     fun `queued restart aborts when second processed restart sees failed state`() = runTest {
         val startServiceActions = mutableListOf<String?>()
         val tunnelController = TunnelController()
@@ -541,47 +588,6 @@ class RuntimeConfigRestartCoordinatorTest {
         assertEquals(1, startServiceActions.size)
         assertTrue(coordinator.restartQueue().isEmpty())
         assertFalse(coordinator.restartInProgress())
-    }
-
-    @Test
-    fun `start ignores duplicate subscription even when changes keep arriving`() = runTest {
-        val startServiceActions = mutableListOf<String?>()
-        val changes = MutableStateFlow<Any?>("baseline")
-        val tunnelController = TunnelController()
-        tunnelController.setState(TunnelState.Connected(EngineId.WARP, 51820))
-        val coordinator = RuntimeConfigRestartCoordinator(
-            context = recordingContext(startServiceActions) {
-                tunnelController.setState(TunnelState.Disconnecting)
-                launch { tunnelController.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
-            },
-            observer = EngineRuntimeConfigRestartObserver(setOf(runtimeProvider(EngineId.WARP, changes))),
-            tunnelController = tunnelController,
-            settingsRepository = fakeSettingsRepository(),
-        )
-
-        repeat(5) { coordinator.start(backgroundScope) }
-        runCurrent()
-        changes.value = "changed-1"
-        runCurrent()
-        changes.value = "changed-2"
-        runCurrent()
-
-        assertEquals(2, startServiceActions.size)
-    }
-
-    @Test
-    fun `start does nothing when already started`() = runTest {
-        val startServiceActions = mutableListOf<String?>()
-        val coordinator = coordinator(
-            context = recordingContext(startServiceActions),
-            tunnelController = TunnelController(),
-        )
-
-        coordinator.start(backgroundScope)
-        coordinator.start(backgroundScope)
-        coordinator.start(backgroundScope)
-
-        assertTrue(startServiceActions.isEmpty())
     }
 
     @Test
@@ -683,87 +689,87 @@ class RuntimeConfigRestartCoordinatorTest {
         assertTrue(coalescedBlock.contains("return true"))
         assertFalse(coalescedBlock.contains("return false"))
     }
+}
 
-    private fun readSource(path: String): String =
-        java.io.File(
-            System.getProperty("user.dir") ?: ".",
-            path,
-        ).readText()
+private fun readSource(path: String): String =
+    java.io.File(
+        System.getProperty("user.dir") ?: ".",
+        path,
+    ).readText()
 
-    private fun coordinator(
-        context: Context,
-        tunnelController: TunnelController,
-    ): RuntimeConfigRestartCoordinator = RuntimeConfigRestartCoordinator(
-        context = context,
-        observer = EngineRuntimeConfigRestartObserver(emptySet()),
-        tunnelController = tunnelController,
-        settingsRepository = fakeSettingsRepository(),
-    )
+private fun coordinator(
+    context: Context,
+    tunnelController: TunnelController,
+): RuntimeConfigRestartCoordinator = RuntimeConfigRestartCoordinator(
+    context = context,
+    observer = EngineRuntimeConfigRestartObserver(emptySet()),
+    tunnelController = tunnelController,
+    settingsRepository = fakeSettingsRepository(),
+)
 
-    private fun recordingContext(
-        startServiceActions: MutableList<String?>,
-        onStartService: () -> Unit = {},
-    ): Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
-        override fun startService(intent: Intent): android.content.ComponentName? {
-            startServiceActions += intent.action
-            onStartService()
-            return null
-        }
+private fun recordingContext(
+    startServiceActions: MutableList<String?>,
+    onStartService: () -> Unit = {},
+): Context = object : ContextWrapper(RuntimeEnvironment.getApplication()) {
+    override fun startService(intent: Intent): android.content.ComponentName? {
+        startServiceActions += intent.action
+        onStartService()
+        return null
     }
+}
 
+@Suppress("UNCHECKED_CAST")
+private fun RuntimeConfigRestartCoordinator.restartQueue(): ArrayDeque<*> {
+    val field = javaClass.getDeclaredField("restartQueue")
+    field.isAccessible = true
+    return field.get(this) as ArrayDeque<*>
+}
+
+private fun RuntimeConfigRestartCoordinator.restartInProgress(): Boolean {
+    val field = javaClass.getDeclaredField("restartInProgress")
+    field.isAccessible = true
+    return field.getBoolean(this)
+}
+
+private fun fakeSettingsRepository(
+    flow: Flow<SettingsModel> = MutableStateFlow(SettingsModel()),
+): SettingsRepository = object : SettingsRepository {
+    override val settings: Flow<SettingsModel> = flow
+    override suspend fun setSplitMode(mode: SplitTunnelMode) = Unit
+    override suspend fun setIpv6Enabled(enabled: Boolean) = Unit
+    override suspend fun setAutoStart(enabled: Boolean) = Unit
+    override suspend fun setTrafficMode(mode: TrafficMode) = Unit
+    override suspend fun setManualEngine(engine: EngineId?) = Unit
+    override suspend fun setEngineAutoPriority(priority: List<EngineId>) = Unit
+    override suspend fun setUrnetworkEnabled(enabled: Boolean) = Unit
+    override suspend fun setUrnetworkJwt(jwt: String?) = Unit
+    override suspend fun setUrnetworkCountryCode(code: String?) = Unit
+    override suspend fun setByedpiWinningArgs(args: String?) = Unit
+    override suspend fun setByedpiDefaultAccepted(accepted: Boolean) = Unit
+    override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
+    override suspend fun setByedpiUiSettings(settings: ByeDpiUiSettings) = Unit
+    override suspend fun setCustomDnsServers(servers: List<String>) = Unit
+    override suspend fun setHostsMode(mode: HostsMode) = Unit
+    override suspend fun setHosts(hosts: List<String>) = Unit
+    override suspend fun setUiLocaleTag(tag: String?) = Unit
+    override suspend fun setAppMode(mode: AppMode) = Unit
+    override suspend fun setKillswitchEnabled(enabled: Boolean) = Unit
+    override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) = Unit
+}
+
+private fun TunnelController.setState(state: TunnelState) {
+    val field = javaClass.getDeclaredField("_state")
+    field.isAccessible = true
     @Suppress("UNCHECKED_CAST")
-    private fun RuntimeConfigRestartCoordinator.restartQueue(): ArrayDeque<*> {
-        val field = javaClass.getDeclaredField("restartQueue")
-        field.isAccessible = true
-        return field.get(this) as ArrayDeque<*>
-    }
+    val flow = field.get(this) as kotlinx.coroutines.flow.MutableStateFlow<TunnelState>
+    flow.value = state
+}
 
-    private fun RuntimeConfigRestartCoordinator.restartInProgress(): Boolean {
-        val field = javaClass.getDeclaredField("restartInProgress")
-        field.isAccessible = true
-        return field.getBoolean(this)
-    }
-
-    private fun fakeSettingsRepository(
-        flow: Flow<SettingsModel> = MutableStateFlow(SettingsModel()),
-    ): SettingsRepository = object : SettingsRepository {
-        override val settings: Flow<SettingsModel> = flow
-        override suspend fun setSplitMode(mode: SplitTunnelMode) = Unit
-        override suspend fun setIpv6Enabled(enabled: Boolean) = Unit
-        override suspend fun setAutoStart(enabled: Boolean) = Unit
-        override suspend fun setTrafficMode(mode: TrafficMode) = Unit
-        override suspend fun setManualEngine(engine: EngineId?) = Unit
-        override suspend fun setEngineAutoPriority(priority: List<EngineId>) = Unit
-        override suspend fun setUrnetworkEnabled(enabled: Boolean) = Unit
-        override suspend fun setUrnetworkJwt(jwt: String?) = Unit
-        override suspend fun setUrnetworkCountryCode(code: String?) = Unit
-        override suspend fun setByedpiWinningArgs(args: String?) = Unit
-        override suspend fun setByedpiDefaultAccepted(accepted: Boolean) = Unit
-        override suspend fun setByedpiUseUiMode(enabled: Boolean) = Unit
-        override suspend fun setByedpiUiSettings(settings: ByeDpiUiSettings) = Unit
-        override suspend fun setCustomDnsServers(servers: List<String>) = Unit
-        override suspend fun setHostsMode(mode: HostsMode) = Unit
-        override suspend fun setHosts(hosts: List<String>) = Unit
-        override suspend fun setUiLocaleTag(tag: String?) = Unit
-        override suspend fun setAppMode(mode: AppMode) = Unit
-        override suspend fun setKillswitchEnabled(enabled: Boolean) = Unit
-        override suspend fun setAlwaysOnBannerDismissed(dismissed: Boolean) = Unit
-    }
-
-    private fun TunnelController.setState(state: TunnelState) {
-        val field = javaClass.getDeclaredField("_state")
-        field.isAccessible = true
-        @Suppress("UNCHECKED_CAST")
-        val flow = field.get(this) as kotlinx.coroutines.flow.MutableStateFlow<TunnelState>
-        flow.value = state
-    }
-
-    private fun runtimeProvider(
-        engineId: EngineId,
-        changes: MutableStateFlow<Any?>,
-    ): EngineRuntimeConfigProvider = object : EngineRuntimeConfigProvider {
-        override val engineId: EngineId = engineId
-        override val changes = changes
-        override val restartReason: String = "runtime changed"
-    }
+private fun runtimeProvider(
+    engineId: EngineId,
+    changes: MutableStateFlow<Any?>,
+): EngineRuntimeConfigProvider = object : EngineRuntimeConfigProvider {
+    override val engineId: EngineId = engineId
+    override val changes = changes
+    override val restartReason: String = "runtime changed"
 }
