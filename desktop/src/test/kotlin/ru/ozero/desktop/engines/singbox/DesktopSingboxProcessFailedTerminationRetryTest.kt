@@ -117,6 +117,123 @@ class DesktopSingboxProcessFailedTerminationRetryTest {
         }
     }
 
+    @Test
+    fun `cancelled validation keeps its config until the late checker can be terminated`() {
+        val checker = ResistantThenStoppableProcess()
+        lateinit var runtime: DesktopSingboxProcess
+        runtime = runtime {
+            runtime.stop()
+            checker
+        }
+        assertRetryable(runtime, checker)
+    }
+
+    @Test
+    fun `a validation timeout retains a resistant checker until a successful stop`() {
+        val checker = ResistantThenStoppableProcess()
+        val runtime = runtime { checker }
+        assertRetryable(runtime, checker)
+        assertEquals(1, checker.forceDestroyCalls)
+    }
+
+    @Test
+    fun `capture failure retains a resistant checker or runtime without publishing a session`() {
+        for (failChecker in listOf(true, false)) {
+            val child = object : ResistantThenStoppableProcess() {
+                override fun getInputStream(): InputStream = throw java.io.IOException("sensitive pipe detail")
+            }
+            val runtime = runtime { builder ->
+                if (!failChecker && "check" in builder.command()) ExitedProcess(0) else child
+            }
+            assertRetryable(runtime, child)
+        }
+    }
+
+    @Test
+    fun `losing the exit observer of a live child does not release its config or permit replacement`() {
+        val observer = CompletableFuture<Process>()
+        val child = object : ResistantThenStoppableProcess() {
+            override fun onExit() = observer
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private")
+        assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+        val signal = checkNotNull(runtime.exitSignal()).toCompletableFuture()
+        observer.completeExceptionally(IllegalStateException("observer failed"))
+        assertTrue(signal.isCompletedExceptionally)
+        assertTrue(runtime.state() is DesktopSingboxProcess.State.Failed)
+        assertTrue(runtime.start("replacement", directory) is DesktopSingboxProcess.State.Failed)
+        assertTrue(runtime.stop() is DesktopSingboxProcess.State.Failed)
+        assertTrue(child.isAlive)
+        assertEquals(1L, Files.list(directory).use { it.count() })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `a process without an exit observer is never published and cleanup stays retryable`() {
+        val child = object : ResistantThenStoppableProcess() {
+            override fun onExit(): CompletableFuture<Process> = throw UnsupportedOperationException("sensitive")
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        assertRetryable(runtime, child)
+    }
+
+    @Test
+    fun `cancellation during exit observer registration cannot publish a stale running state`() {
+        lateinit var runtime: DesktopSingboxProcess
+        val child = object : ResistantThenStoppableProcess() {
+            override fun onExit(): CompletableFuture<Process> {
+                runtime.stop()
+                return CompletableFuture()
+            }
+        }
+        runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private")
+        assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.Failed)
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+    }
+
+    @Test
+    fun `late exit after failed forced termination removes the retained configuration`() {
+        val observer = CompletableFuture<Process>()
+        val child = object : ResistantThenStoppableProcess() {
+            override fun onExit() = observer
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private")
+        assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+        assertTrue(runtime.stop() is DesktopSingboxProcess.State.Failed)
+        assertEquals(1L, Files.list(directory).use { it.count() })
+        child.destroy()
+        observer.complete(child)
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertEquals(2, child.normalDestroyCalls)
+    }
+
+    private fun runtime(starter: (ProcessBuilder) -> Process): DesktopSingboxProcess {
+        val executable = Files.writeString(temp.resolve("sing-box"), "fixture")
+        executable.toFile().setExecutable(true)
+        return DesktopSingboxProcess(executable, shutdownTimeoutSeconds = 1, processStarter = starter)
+    }
+
+    private fun assertRetryable(runtime: DesktopSingboxProcess, child: Process) {
+        val directory = Files.createTempDirectory(temp, "private")
+        val failure = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+        assertFalse(failure.message.contains("sensitive"))
+        assertTrue(child.isAlive)
+        assertEquals(failure, runtime.start("replacement", directory))
+        val config = Files.list(directory).use { it.findFirst().orElseThrow() }
+        assertEquals("{}", Files.readString(config))
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertFalse(child.isAlive)
+        assertFalse(Files.exists(config))
+    }
+
     private class ExitedProcess(private val exitCode: Int) : Process() {
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(byteArrayOf())
@@ -129,7 +246,7 @@ class DesktopSingboxProcessFailedTerminationRetryTest {
         override fun isAlive(): Boolean = false
     }
 
-    private class ResistantThenStoppableProcess : Process() {
+    private open class ResistantThenStoppableProcess : Process() {
         private val done = CountDownLatch(1)
 
         @Volatile private var alive = true
