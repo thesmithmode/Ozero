@@ -19,6 +19,34 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
     @Test
+    fun `verification cannot race past engine death while controller notification is queued`() {
+        val notifications = ArrayDeque<Runnable>()
+        val signal = object : CompletableFuture<Int>() {
+            var registrations = 0
+            override fun whenComplete(
+                action: java.util.function.BiConsumer<in Int, in Throwable>,
+            ): CompletableFuture<Int> {
+                if (++registrations == 1) return super.whenComplete(action)
+                return super.whenCompleteAsync(action, notifications::addLast)
+            }
+        }
+        val fixture = fixture(engineExit = signal)
+        fixture.controller.use { controller ->
+            fixture.connect()
+            signal.complete(9)
+            assertFalse(controller.markVerified())
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, controller.state)
+            notifications.removeFirst().run()
+            assertEquals(DesktopVpnController.State.FAILED, controller.state)
+            val cause = controller.failure
+            fixture.processExit.complete(5)
+            assertSame(cause, controller.failure)
+            assertEquals(0, fixture.routeCloseCalls)
+        }
+        assertEquals(1, fixture.routeCloseCalls)
+    }
+
+    @Test
     fun `HEV death before or during activation unwinds only the resources already acquired`() {
         for (phase in listOf("before", "during")) {
             var alive = true
@@ -187,6 +215,7 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
         routeCloseFailures: Int = 0,
         processAlive: () -> Boolean = { true },
         exitSignal: CompletableFuture<Int> = CompletableFuture(),
+        engineExit: CompletableFuture<Int> = CompletableFuture(),
         onProxyClose: () -> Unit = {},
         onActivate: () -> Unit = {},
     ): Fixture {
@@ -198,7 +227,6 @@ class DesktopVpnControllerExitAndRouteLeaseMatrixTest {
         val tunnelConfig = HevSocksTunnelConfig(startupGraceMillis = 0)
         val routePlan = DesktopRoutePlanFactory.create(tunnelConfig, listOf("192.0.2.1"))
         val processExit = exitSignal
-        val engineExit = CompletableFuture<Int>()
         val controller = DesktopVpnController(
             routeConfigurator = object : RouteConfigurator {
                 override fun activate(plan: RoutePlan): AutoCloseable {

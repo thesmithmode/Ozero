@@ -90,14 +90,14 @@ class UpstreamBypassResolver private constructor(
         cancellation: UpstreamDnsCancellation,
         batch: ResolutionBatch,
     ) {
-        if (!isNumericAddressCandidate(host)) {
+        if (!RoutingHostname.isNumericCandidate(host)) {
             return scheduleHostnameLookup(host, required, cancellation, batch)
         }
         val numericAddress = try {
-            parseNumericAddress(host)
+            RouteInputs.ip(host)
         } catch (failure: Exception) {
             if (required) throw failure else return
-        } ?: return
+        }
         val route = routeFor(numericAddress)
         if (required) {
             includeRoutes(batch.routes, listOf(route), required = true)
@@ -106,9 +106,6 @@ class UpstreamBypassResolver private constructor(
                 route
         }
     }
-
-    private fun isNumericAddressCandidate(host: String): Boolean =
-        host.contains(':') || host.all { it.isDigit() || it == '.' }
 
     private fun scheduleHostnameLookup(
         host: String,
@@ -204,7 +201,7 @@ class UpstreamBypassResolver private constructor(
         require(host.count { it == ':' } != 1 || !host.substringAfter(':').all(Char::isDigit)) {
             "Upstream endpoint must not include a port"
         }
-        if (host.contains(':') || host.all { it.isDigit() || it == '.' }) return host
+        if (RoutingHostname.isNumericCandidate(host)) return host
 
         val absolute = host.endsWith('.')
         val domain = if (absolute) host.dropLast(1) else host
@@ -214,23 +211,10 @@ class UpstreamBypassResolver private constructor(
         } catch (failure: IllegalArgumentException) {
             throw IllegalArgumentException("Invalid upstream hostname", failure)
         }.lowercase(Locale.ROOT)
-        val labels = ascii.split('.')
-        require(ascii.length <= MAX_HOSTNAME_LENGTH && labels.all(::isValidLabel)) {
+        require(RoutingHostname.isValidAscii(ascii)) {
             "Invalid upstream hostname"
         }
         return ascii + if (absolute) "." else ""
-    }
-
-    private fun isValidLabel(label: String): Boolean =
-        label.length in 1..MAX_LABEL_LENGTH &&
-            label.first().isLetterOrDigit() &&
-            label.last().isLetterOrDigit() &&
-            label.all { it.isLetterOrDigit() || it == '-' }
-
-    private fun parseNumericAddress(host: String): IpAddress? = when {
-        host.contains(':') -> RouteInputs.ip(host)
-        host.all { it.isDigit() || it == '.' } -> RouteInputs.ip(host)
-        else -> null
     }
 
     private fun routeFor(address: IpAddress): String = "${address.literal}/${address.prefixBits}"
@@ -246,8 +230,6 @@ class UpstreamBypassResolver private constructor(
     }
 
     private companion object {
-        const val MAX_HOSTNAME_LENGTH = 253
-        const val MAX_LABEL_LENGTH = 63
         const val DEFAULT_TOTAL_TIMEOUT_MILLIS = 15_000L
         const val MAX_LOOKUP_WORKERS = 8
         const val MAX_QUEUED_LOOKUPS = 64

@@ -9,6 +9,14 @@ import ru.ozero.enginewarp.WarpConfig
 
 class DesktopWarpRoutePlanFactoryMatrixTest {
     @Test
+    fun `mixed split tunnel prefixes stay narrow when both address families are present`() {
+        val peer = config().copy(allowedIps = listOf("192.0.2.9/24", "2001:db8:1::7/48", "2001:db8:1::/48"))
+        val plan = DesktopWarpRoutePlanFactory.create(peer, linux = true).routePlan
+        assertEquals(listOf("192.0.2.0/24", "2001:db8:1::/48"), plan.tunnelRoutes)
+        assertEquals(listOf("198.51.100.7/32"), plan.bypassRoutes)
+    }
+
+    @Test
     fun `peer endpoint matrix canonicalizes IPv4 IPv6 and inclusive port boundaries`() {
         val cases = listOf(
             "198.51.100.7:1" to "198.51.100.7:1",

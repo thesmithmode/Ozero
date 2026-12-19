@@ -229,19 +229,12 @@ object DesktopRoutingPolicyJson {
     }
 
     private fun validateProcessName(value: String): String {
-        require(value.length <= MAX_SELECTOR_VALUE_LENGTH && value == value.trim() && PROCESS_NAME.matches(value)) {
-            "Process name must be a bounded file name"
-        }
+        require(isProcessName(value)) { "Process name must be a bounded file name" }
         return value
     }
 
     private fun validateProcessPath(value: String): String {
-        require(
-            value.length <= MAX_SELECTOR_VALUE_LENGTH &&
-                value == value.trim() &&
-                (value.startsWith('/') || WINDOWS_ABSOLUTE_PATH.matches(value)) &&
-                value.none(Char::isISOControl)
-        ) { "Process path must be a bounded absolute path" }
+        require(isProcessPath(value)) { "Process path must be a bounded absolute path" }
         return value
     }
 
@@ -258,16 +251,7 @@ object DesktopRoutingPolicyJson {
         } catch (_: IllegalArgumentException) {
             throw IllegalArgumentException("Domain selector is invalid")
         }
-        require(
-            ascii.length <= 253 &&
-                ascii.split('.').all { label ->
-                    label.length in 1..63 && label.first() != '-' && label.last() != '-'
-                } &&
-                !ascii.contains(':')
-        ) { "Domain selector is invalid" }
-        require(ascii.toByteArray(Charsets.US_ASCII).all { it.toInt() in 0x21..0x7e }) {
-            "Domain selector is invalid"
-        }
+        require(RoutingHostname.isValidAscii(ascii)) { "Domain selector is invalid" }
         require(runCatching { RouteInputs.ip(ascii) }.isFailure) { "Domain selector must not be an IP address" }
         return ascii
     }

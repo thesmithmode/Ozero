@@ -2,6 +2,7 @@ package ru.ozero.desktop.vpn.routing
 
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -12,6 +13,31 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxRouteConfiguratorBrokerTest {
+    @Test
+    fun `idle cancellation and an incorrect mark leave the broker idle before a non-external lease`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        InstalledBroker(process).use {
+            val configurator = LinuxRouteConfigurator()
+            val plan = routePlan().copy(
+                externalTunnel = false,
+                bridgeRouteTables = emptyList(),
+                dnsServers = emptyList(),
+            )
+            assertFalse(configurator.cancelPendingStart())
+            assertThrows(IllegalArgumentException::class.java) {
+                configurator.activate(plan.copy(fwmark = RoutePlan.MARKED_PROXY_FWMARK + 1))
+            }
+            assertTrue(requests(process).isEmpty())
+            configurator.activate(plan).close()
+            val frames = requests(process)
+            assertEquals(listOf("start", "stop"), frames.map { it.getString("operation") })
+            val payload = frames.first().getJSONObject("payload")
+            assertFalse(payload.getBoolean("externalTunnel"))
+            assertFalse(payload.has("policyFakeIpV6"))
+        }
+    }
+
     @Test
     fun `only Linux policy LAN bypass requests FakeIP protection including IPv4-only connections`() {
         assumeLinux()

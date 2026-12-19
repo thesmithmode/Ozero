@@ -27,6 +27,7 @@ internal sealed interface LinuxPolicyProbeResult {
 internal class LinuxPolicyTunReadiness(
     private val launch: (List<String>) -> Process = ::startLinuxPolicyProbe,
     private val timeoutMillis: Long = 20_000L,
+    private val probeProgram: () -> String? = { LINUX_POLICY_PROBE },
 ) {
     suspend fun verify(
         policy: DesktopRoutingPolicy,
@@ -37,7 +38,7 @@ internal class LinuxPolicyTunReadiness(
         if (endpoints.isEmpty()) {
             return LinuxPolicyProbeResult.Unavailable("Правила маршрутизации не позволяют проверить доступ в интернет.")
         }
-        val program = LINUX_POLICY_PROBE ?: return unavailable()
+        val program = probeProgram() ?: return unavailable()
         val command = listOf(
             "/usr/bin/python3", "-I", "-S", "-B", "-c", program,
             RoutePlan.SINGBOX_LINUX_INTERFACE,

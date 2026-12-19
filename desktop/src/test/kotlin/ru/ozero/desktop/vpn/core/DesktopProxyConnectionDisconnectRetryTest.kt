@@ -12,6 +12,29 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopProxyConnectionDisconnectRetryTest {
     @Test
+    fun `disconnect during startup retries engine shutdown after the controller has stopped`() {
+        val controller = RetryController()
+        val engine = RetryEngine().apply { closeFailures = 1 }
+        val connection = newConnection(controller)
+        controller.beforeStartupReturns = connection::disconnect
+        try {
+            val result = connection.connectWithOutcome(engine, "{}", listOf(UPSTREAM_HOST)).get(5, TimeUnit.SECONDS)
+            assertTrue(result is DesktopProxyConnection.StartOutcome.Failed)
+            assertFalse((result as DesktopProxyConnection.StartOutcome.Failed).cleanupComplete)
+            assertEquals(engine.id, connection.snapshot().engineId)
+            assertEquals(DesktopVpnController.State.STOPPED, controller.currentState)
+            assertEquals(1, engine.closeCalls.get())
+            connection.disconnect()
+            controller.awaitStopCalls(2)
+            awaitDisconnectCompletion(connection)
+            assertEquals(2, engine.closeCalls.get())
+            assertEquals(null, connection.snapshot().engineId)
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `disconnect retries controller and engine cleanup while retaining ownership`() {
         val controller = RetryController()
         val engine = RetryEngine().apply { closeFailures = 1 }
@@ -113,6 +136,8 @@ class DesktopProxyConnectionDisconnectRetryTest {
     }
 
     private class RetryController : DesktopProxyRuntimeController {
+        var beforeStartupReturns: () -> Unit = {}
+
         @Volatile
         override var currentState = DesktopVpnController.State.STOPPED
         private val stopCalls = AtomicInteger()
@@ -132,6 +157,7 @@ class DesktopProxyConnectionDisconnectRetryTest {
             privilegedProvider: HevPrivilegedProvider,
         ): DesktopVpnController.State {
             currentState = DesktopVpnController.State.ACTIVE_UNVERIFIED
+            beforeStartupReturns()
             return currentState
         }
 
