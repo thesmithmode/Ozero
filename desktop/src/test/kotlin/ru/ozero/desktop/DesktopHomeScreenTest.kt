@@ -490,7 +490,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Отключение…").assertIsDisplayed()
-        onNodeWithText("WARP").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertIsDisplayed().assertTextEquals("WARP")
     }
 
     @Test
@@ -504,7 +504,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Подключение…").assertIsDisplayed()
-        onNodeWithText("WARP").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertIsDisplayed().assertTextEquals("WARP")
     }
 
     @Test
