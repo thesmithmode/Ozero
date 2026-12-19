@@ -371,7 +371,8 @@ class DesktopRoutingScreenTest {
         onNodeWithText("Сохранить").performScrollTo().performClick()
         waitForIdle()
         onNodeWithTag(DesktopRoutingScreenTags.EDITOR).assertDoesNotExist()
-        assertEquals(group.copy(name = "Updated", action = RoutingGroupAction.Auto), store().loadConfig().groups.single())
+        val expected = group.copy(name = "Updated", action = RoutingGroupAction.Auto)
+        assertEquals(expected, store().loadConfig().groups.single())
     }
 
     @Test
