@@ -184,10 +184,15 @@ class DesktopWarpConnectionRuntimeMatrixTest {
     @Test
     fun `unpublished egress session that fails rollback remains available for retry`() {
         val attempts = AtomicInteger()
+        val cancellationAccepted = AtomicBoolean(true)
+        lateinit var connection: DesktopWarpConnection
         val session = AutoCloseable {
-            if (attempts.incrementAndGet() == 1) throw IOException("cleanup failed")
+            if (attempts.incrementAndGet() == 1) {
+                cancellationAccepted.set(connection.cancelConnect())
+                throw IOException("cleanup failed")
+            }
         }
-        val connection = DesktopWarpConnection(
+        connection = DesktopWarpConnection(
             egressStartupOutcomeProvider = { _, _ -> DesktopWarpConnection.StartupOutcome.Started(session) },
         )
         connection.use {
@@ -196,6 +201,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
             )
             assertTrue(it.snapshot().sessionPresent)
+            assertFalse(cancellationAccepted.get())
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.NotStarted,
                 it.connectEgressOnly(profile(), "Retry").get(3, TimeUnit.SECONDS),

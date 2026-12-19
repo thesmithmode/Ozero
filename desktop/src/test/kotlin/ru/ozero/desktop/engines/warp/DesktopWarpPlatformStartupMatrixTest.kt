@@ -75,8 +75,26 @@ class DesktopWarpPlatformStartupMatrixTest {
     fun `Linux startup matrix passes normalized route request and publishes handshake state`() {
         val originalOsName = System.getProperty("os.name")
         val originalArchitecture = System.getProperty("os.arch")
+        val dualStack = profile()
+        val fullRoutes = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
         val rows = listOf(
-            LinuxCase("full route", false, false, setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1"), true),
+            LinuxCase("full route", false, false, fullRoutes, true),
+            LinuxCase(
+                "IPv4 peer routes only",
+                false,
+                false,
+                setOf("0.0.0.0/1", "128.0.0.0/1"),
+                false,
+                dualStack.withConfig(dualStack.config.copy(allowedIps = listOf("0.0.0.0/0"))),
+            ),
+            LinuxCase(
+                "full routes without IPv6 tunnel address",
+                false,
+                false,
+                fullRoutes,
+                false,
+                dualStack.withConfig(dualStack.config.copy(interfaceAddressV6 = "")),
+            ),
             LinuxCase("LAN bypass", true, false, null, false),
             LinuxCase("egress only", false, true, emptySet(), false),
         )
@@ -88,6 +106,41 @@ class DesktopWarpPlatformStartupMatrixTest {
         } finally {
             restoreProperty("os.name", originalOsName)
             restoreProperty("os.arch", originalArchitecture)
+        }
+    }
+
+    @Test
+    fun `a dead Linux helper cannot authorize Telegram while its exit notification is pending`() {
+        val helperExit = CompletableFuture<Int>()
+        val notification = CompletableFuture<Int>()
+        val connection = DesktopWarpConnection(
+            egressStartupOutcomeProvider = { _, _ ->
+                DesktopWarpConnection.StartupOutcome.Started(
+                    session = linuxSession(helperExit),
+                    interfaceName = "ozero123456789",
+                    upstreamHosts = listOf("198.51.100.1"),
+                    onExit = notification,
+                )
+            },
+            linuxTelegramConnectorFactory = { _, _ -> error("dead helper must not allocate a relay") },
+        )
+        connection.use {
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.Active,
+                it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+            )
+            helperExit.complete(1)
+            assertTrue(it.egressTarget()?.ready == true)
+            val rejected = assertThrows(IllegalStateException::class.java) {
+                connection.createTelegramWssEngineConfig("{}")
+            }
+            assertEquals("An active WARP route lease is required for Telegram WSS.", rejected.message)
+            it.closeEgressSession()
+            val stopped = it.observedState.value
+            notification.complete(1)
+            assertEquals(DesktopWarpConnection.State.STOPPED, stopped.snapshot.state)
+            assertEquals(stopped, it.observedState.value)
+            assertNull(it.egressTarget())
         }
     }
 
@@ -122,7 +175,7 @@ class DesktopWarpPlatformStartupMatrixTest {
             val result = if (row.egressOnly) {
                 connection.connectEgressOnly(profile(), row.name)
             } else {
-                connection.connect(profile(), row.name, bypassLan = row.bypassLan)
+                connection.connect(row.customProfile ?: profile(), row.name, bypassLan = row.bypassLan)
             }
             assertEquals(
                 DesktopWarpConnection.StartupAttemptResult.Active,
@@ -383,6 +436,7 @@ class DesktopWarpPlatformStartupMatrixTest {
         val egressOnly: Boolean,
         val expectedRoutes: Set<String>?,
         val shouldEnableRoutedSocks: Boolean,
+        val customProfile: DesktopWarpProfile? = null,
     )
 
     private data class WindowsCase(val name: String, val bypassLan: Boolean, val egressOnly: Boolean)

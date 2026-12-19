@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class DesktopFptnEgressTargetReadinessMatrixTest {
     @Test
@@ -33,6 +34,18 @@ class DesktopFptnEgressTargetReadinessMatrixTest {
         assertThrows(IllegalArgumentException::class.java) { target(mtu = 575) }
         assertThrows(IllegalArgumentException::class.java) { target(upstreamHosts = emptyList()) }
         assertThrows(IllegalArgumentException::class.java) { target(upstreamHosts = listOf("proxy.example")) }
+    }
+
+    @Test
+    fun `egress metadata accepts bounded address lists and rejects excess entries independently`() {
+        val addresses = List(RoutePlan.MAX_PLAN_ENTRIES) { "10.0.0.$it/32" }
+        val upstream = List(RoutePlan.MAX_PLAN_ENTRIES) { "192.0.2.$it" }
+        assertTrue(target(addresses = addresses, upstreamHosts = upstream, mtu = RoutePlan.MAX_MTU).isReady())
+        assertThrows(IllegalArgumentException::class.java) { target(addresses = addresses + "10.0.1.1/32") }
+        assertThrows(IllegalArgumentException::class.java) { target(upstreamHosts = upstream + "198.51.100.1") }
+        assertThrows(IllegalArgumentException::class.java) { target(mtu = RoutePlan.MAX_MTU + 1) }
+        assertThrows(IllegalArgumentException::class.java) { target(parentLeaseId = LEASE_ID.dropLast(1)) }
+        assertThrows(IllegalArgumentException::class.java) { target(parentLeaseId = "x".repeat(36)) }
     }
 
     private fun target(
