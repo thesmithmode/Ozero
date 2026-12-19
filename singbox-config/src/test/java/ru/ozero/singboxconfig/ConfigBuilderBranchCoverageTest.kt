@@ -284,6 +284,18 @@ class ConfigBuilderBranchCoverageTest {
     }
 
     @Test
+    fun `whitespace only plugin settings never reach the runtime`() {
+        val bean = shadowsocks().apply {
+            plugin = " "
+            pluginOpts = "  "
+        }
+        val outbound = JSONObject(ConfigBuilder.buildSingboxConfig(bean)).getJSONArray("outbounds").getJSONObject(0)
+        assertEquals("shadowsocks", outbound.getString("type"))
+        assertFalse(outbound.has("plugin"))
+        assertFalse(outbound.has("plugin_opts"))
+    }
+
+    @Test
     fun `shadowsocks omits plugin fields when they are blank`() {
         val bean = shadowsocks().apply {
             plugin = ""
