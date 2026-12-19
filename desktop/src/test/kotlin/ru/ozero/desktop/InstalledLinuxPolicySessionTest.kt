@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.net.ConnectException
 import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -62,7 +63,99 @@ class InstalledLinuxPolicySessionTest {
         }
     }
 
-    private inner class Lab : RunDependencies {
+    @Test
+    fun `policy entry refuses an untrusted marker or wrong resolver before inspection and authorization`() {
+        val invalid = listOf(
+            LabMetadata(markerOwner = "user"),
+            LabMetadata(markerWritable = true),
+            LabMetadata(markedNamespace = "net:[99]"),
+            LabMetadata(resolverLines = listOf("nameserver 192.0.2.1", "nameserver 127.0.0.53")),
+        )
+        for (files in invalid) {
+            val lab = Lab(files)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { _, _ -> throw AssertionError("Unexpected launch") }
+            }
+            assertTrue(lab.commands.isEmpty())
+            assertEquals(0, lab.authorizationChecks)
+        }
+    }
+
+    @Test
+    fun `only explicit policy mode can reach the policy broker`() {
+        for (value in listOf(null, "0", "true", "1 ")) {
+            val lab = Lab()
+            val failure = assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxVpnLifecycleSmoke.run(lab, value) { _, _ -> throw AssertionError("Unexpected launch") }
+            }
+            assertTrue(failure.message.orEmpty().contains("refuses external interfaces"))
+            assertEquals(0, lab.authorizationChecks)
+        }
+    }
+
+    @Test
+    fun `policy run waits for helper exit before comparing all network state`() {
+        for (authorized in listOf(true, false)) {
+            val lab = Lab().apply { authorization = authorized }
+            val helper = Broker(exited = true)
+            InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { dependencies, available ->
+                assertEquals(lab, dependencies)
+                assertEquals(authorized, available)
+                assertEquals(1, lab.authorizationChecks)
+                assertEquals(5, lab.snapshots.size)
+                assertEquals(listOf(peer, ipv4, ipv6, dns), lab.routes)
+                helper
+            }
+            assertEquals(listOf(10L), helper.waits)
+            assertEquals(10, lab.snapshots.size)
+            assertEquals(lab.snapshots.take(5), lab.snapshots.takeLast(5))
+        }
+        for (helper in listOf(null, Broker(exited = false))) {
+            val lab = Lab()
+            val failure = assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { _, _ -> helper }
+            }
+            assertEquals("Policy helper broker did not exit", failure.message)
+            assertEquals(5, lab.snapshots.size)
+        }
+        val lab = Lab()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run(lab, "1") { _, _ ->
+                lab.changedRules = true
+                Broker(exited = true)
+            }
+        }
+        assertEquals("Policy TUN did not restore the isolated network", failure.message)
+    }
+
+    private data class LabMetadata(
+        override val markerOwner: String = "root",
+        override val markerWritable: Boolean = false,
+        override val markedNamespace: String = "net:[42]\n",
+        override val currentNamespace: String = "net:[42]",
+        override val resolverLines: List<String> = listOf("nameserver 127.0.0.53"),
+    ) : InstalledLinuxPolicyTunSmoke.LabFiles
+
+    private class Broker(private val exited: Boolean) : Process() {
+        val waits = mutableListOf<Long>()
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            waits += unit.toSeconds(timeout)
+            return exited
+        }
+        override fun waitFor(): Int = error("Unexpected unbounded wait")
+        override fun exitValue(): Int = error("Unexpected exit code check")
+        override fun destroy(): Unit = error("Unexpected destroy")
+        override fun getInputStream(): Nothing = error("Unexpected read")
+        override fun getErrorStream(): Nothing = error("Unexpected read")
+        override fun getOutputStream(): Nothing = error("Unexpected write")
+    }
+
+    private inner class Lab(override val labFiles: LabMetadata = LabMetadata()) : RunDependencies {
+        val commands = mutableListOf<List<String>>()
+        val snapshots = mutableListOf<List<String>>()
+        var authorization = true
+        var authorizationChecks = 0
+        var changedRules = false
         override val osName = "Linux"
         override val helperAvailable = true
         var address = "inet 192.0.2.1/30 "
@@ -72,6 +165,12 @@ class InstalledLinuxPolicySessionTest {
 
         override fun ip(vararg arguments: String): CommandResult {
             val args = arguments.toList()
+            commands += args
+            if ("-j" in args) {
+                snapshots += args
+                val changed = changedRules && "-6" in args && "rule" in args
+                return CommandResult(0, if (changed) "unexpected IPv6 rule" else args.joinToString())
+            }
             if (args == listOf("-o", "link", "show")) return CommandResult(0, "1: lo: UP\n2: lab0@if5: UP")
             if (args == listOf("-4", "-o", "addr", "show", "dev", "lab0")) return CommandResult(0, address)
             val destination = args.last()
@@ -115,7 +214,10 @@ class InstalledLinuxPolicySessionTest {
             },
         )
 
-        override fun pkexecAuthorizationAvailable(): Boolean = error("Unexpected authorization")
+        override fun pkexecAuthorizationAvailable(): Boolean {
+            authorizationChecks++
+            return authorization
+        }
         override fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): Nothing =
             error("Unexpected session")
     }

@@ -4,6 +4,7 @@ import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
@@ -88,7 +89,7 @@ class InstalledLinuxVpnSmokeWireTest {
 
     @Test
     fun `non-numeric and mapped destinations are rejected before proxy success`() {
-        for (destination in listOf("localhost", "ozero.test", "::ffff:203.0.113.7")) {
+        for (destination in listOf("localhost", "ozero.test", "ip:localhost", "::ffff:203.0.113.7")) {
             ControlledSocksUpstream(destination, 18_080, "marker", 1).use { server ->
                 assertArrayEquals(byteArrayOf(5, 0), exchange(server, http))
                 val failure = assertThrows(ExecutionException::class.java) { server.awaitRequests() }
@@ -127,6 +128,39 @@ class InstalledLinuxVpnSmokeWireTest {
                 assertArrayEquals(byteArrayOf(5, 0), exchange(server, bytes.copyOf(http.size)))
                 val failure = assertThrows(ExecutionException::class.java) { server.awaitRequests() }
                 assertTrue(failure.cause?.message.orEmpty().contains("issued an unexpected"))
+            }
+        }
+    }
+
+    @Test
+    fun `idle SOCKS timeout leaves HTTP and DNS quotas intact`() {
+        val timedOut = CountDownLatch(1)
+        ControlledSocksUpstream("203.0.113.7", 18_080, "marker", 1, clientTimeoutMillis = 1_000) {
+            if (it == "client-idle-timeout") timedOut.countDown()
+        }.use { server ->
+            Socket(loopback, server.port).use { client ->
+                client.soTimeout = 5_000
+                client.getOutputStream().write(greeting)
+                assertArrayEquals(byteArrayOf(5, 0), client.getInputStream().readNBytes(2))
+                assertTrue(timedOut.await(5, TimeUnit.SECONDS))
+                assertEquals(-1, client.getInputStream().read())
+            }
+            assertTrue(exchange(server, http + headers.toByteArray()).decodeToString().endsWith("marker"))
+            val reply = exchange(server, dns + InstalledDnsProbe.query)
+            assertArrayEquals(InstalledDnsProbe.response, reply.copyOfRange(12, reply.size))
+            server.awaitRequests()
+        }
+    }
+
+    @Test
+    fun `closing the controlled upstream closes negotiated clients even when repeated`() {
+        upstream().use { server ->
+            Socket(loopback, server.port).use { client ->
+                client.soTimeout = 5_000
+                client.getOutputStream().write(greeting)
+                assertArrayEquals(byteArrayOf(5, 0), client.getInputStream().readNBytes(2))
+                server.close()
+                assertEquals(-1, client.getInputStream().read())
             }
         }
     }

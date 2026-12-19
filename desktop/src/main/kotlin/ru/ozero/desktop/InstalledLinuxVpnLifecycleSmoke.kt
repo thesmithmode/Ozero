@@ -22,23 +22,33 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val HTTP_MARKER = "OZERO_INSTALLED_VPN_TUNNEL_MARKER"
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
-    fun run() {
-        if (System.getenv("OZERO_INSTALLED_POLICY_LAB") != "1") return run(RealRunDependencies())
-        val dependencies = RealRunDependencies()
+    fun run() = run(RealRunDependencies(), System.getenv("OZERO_INSTALLED_POLICY_LAB"), ::exercisePolicy)
+
+    internal fun run(
+        dependencies: RunDependencies,
+        policyLab: String?,
+        exercise: (RunDependencies, Boolean) -> Process?,
+    ) {
+        if (policyLab != "1") return run(dependencies)
         InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)
         val before = networkSnapshot(dependencies::ip)
+        val helper = exercise(dependencies, dependencies.pkexecAuthorizationAvailable())
+        check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "Policy helper broker did not exit" }
+        check(networkSnapshot(dependencies::ip) == before) { "Policy TUN did not restore the isolated network" }
+        println("OZERO_INSTALLED_LINUX_POLICY_TUN_OK")
+    }
+
+    private fun exercisePolicy(dependencies: RunDependencies, pkexecAuthorized: Boolean): Process? {
         val helper = AtomicReference<Process?>()
         val client = createInstalledBrokerClient(
             helper,
-            dependencies.pkexecAuthorizationAvailable(),
+            pkexecAuthorized,
             InstalledHelperDiagnosticCapture(),
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
             client.use { InstalledLinuxPolicyTunSmoke.exercise(dependencies) }
         }
-        check(helper.get()?.waitFor(10, TimeUnit.SECONDS) == true) { "Policy helper broker did not exit" }
-        check(networkSnapshot(dependencies::ip) == before) { "Policy TUN did not restore the isolated network" }
-        println("OZERO_INSTALLED_LINUX_POLICY_TUN_OK")
+        return helper.get()
     }
 
     internal fun run(dependencies: RunDependencies) {
@@ -176,6 +186,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     internal interface RunDependencies {
         val osName: String
         val helperAvailable: Boolean
+        val labFiles: InstalledLinuxPolicyTunSmoke.LabFiles get() = InstalledLinuxPolicyTunSmoke.SystemLabFiles
         fun ip(vararg arguments: String): CommandResult
         fun pkexecAuthorizationAvailable(): Boolean
         fun openSession(initialNetwork: List<String>, pkexecAuthorized: Boolean): LifecycleSession
@@ -322,25 +333,22 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             defaultRequestTimeoutMillis = 30_000,
             shutdownTimeoutMillis = 30_000,
             processLauncher = { command ->
-                check(command == listOf("/usr/bin/pkexec", helperPath.toString(), "session")) {
-                    "Installed helper broker did not request the standard pkexec session command"
-                }
-                val process = if (pkexecAuthorized) {
-                    ProcessBuilder(command).start()
-                } else {
-                    ProcessBuilder(
-                        "/usr/bin/sudo",
-                        "-n",
-                        "/usr/bin/env",
-                        "PKEXEC_UID=$uid",
-                        helperPath.toString(),
-                        "session",
-                    ).start()
-                }
-                process.also(helperProcess::set)
+                ProcessBuilder(brokerCommand(command, pkexecAuthorized, uid)).start().also(helperProcess::set)
             },
             diagnosticLogger = helperDiagnostics::record,
         )
+    }
+
+    internal fun brokerCommand(command: List<String>, pkexecAuthorized: Boolean, uid: Long): List<String> {
+        val expected = listOf("/usr/bin/pkexec", HELPER_PATH, "session")
+        check(command == expected) {
+            "Installed helper broker did not request the standard pkexec session command"
+        }
+        return if (pkexecAuthorized) {
+            expected
+        } else {
+            listOf("/usr/bin/sudo", "-n", "/usr/bin/env", "PKEXEC_UID=$uid", HELPER_PATH, "session")
+        }
     }
 
     private class InstalledHelperDiagnosticCapture {

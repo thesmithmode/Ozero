@@ -22,6 +22,7 @@ internal class ControlledSocksUpstream(
     private val marker: String,
     private val cycles: Int,
     private val ipv6Destination: String? = null,
+    private val clientTimeoutMillis: Int = 10_000,
     private val reportProgress: (String) -> Unit = {},
 ) : AutoCloseable {
     private val server = ServerSocket(0, 4, InetAddress.getByName("127.0.0.1"))
@@ -62,7 +63,7 @@ internal class ControlledSocksUpstream(
     private fun serveOneRequest(client: Socket) {
         try {
             report("client-accepted")
-            client.soTimeout = 10_000
+            client.soTimeout = clientTimeoutMillis
             val input = client.getInputStream()
             val output = client.getOutputStream()
             val greeting = readExact(input, 2)
