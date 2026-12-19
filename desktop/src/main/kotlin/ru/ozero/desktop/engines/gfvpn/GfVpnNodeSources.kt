@@ -90,7 +90,7 @@ data class GfVpnBackendSpec(
             val parts = spec.trim().split(';').map(String::trim)
             require(parts.size <= 3) { "Формат источника: url;front;pubkey" }
             return GfVpnBackendSpec(
-                url = parts.getOrElse(0) { "" },
+                url = parts.first(),
                 front = parts.getOrElse(1) { "" },
                 publicKey = parts.getOrElse(2) { "" },
                 apiKey = apiKey.trim(),
@@ -114,9 +114,10 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
             http.get(target, headers)
         } catch (failure: IOException) {
             if (spec.front.isBlank()) throw failure
-            val mirror =
-                URI(target.scheme, target.userInfo, spec.front.trim(), target.port, target.path, target.query, null)
-            http.get(mirror, headers)
+            val origin = URI(target.scheme, null, spec.front.trim(), target.port, null, null, null)
+            val suffix = target.toString().removePrefix(target.scheme + "://" + target.rawAuthority)
+            val mirror = origin.toString() + suffix
+            http.get(GfVpnSources.requireHttpUri(mirror), headers)
         }
         return parseResponse(body, spec.publicKey)
     }
@@ -184,7 +185,7 @@ class GfVpnBackendSource(private val http: GfVpnHttpGet = GfVpnHttpClient()) {
     private fun withQuery(uri: URI, extra: String?): URI {
         if (extra == null) return uri
         val query = listOfNotNull(uri.rawQuery, extra).joinToString("&")
-        return URI(uri.scheme + "://" + uri.rawAuthority + (uri.rawPath ?: "") + "?" + query)
+        return URI(uri.scheme + "://" + uri.rawAuthority + uri.rawPath + "?" + query)
     }
 
     companion object {
