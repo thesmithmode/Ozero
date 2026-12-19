@@ -11,6 +11,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import ru.ozero.desktop.engines.tgwss.TelegramDestination
 import ru.ozero.desktop.vpn.routing.RouteInputs
+import ru.ozero.desktop.vpn.routing.WindowsEgressGuardRequest
 import java.lang.ref.Reference
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -179,15 +180,40 @@ internal object WindowsEgressGuard {
         require(System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) {
             "Windows egress guard can only run on Windows"
         }
+        val request = WindowsEgressGuardRequest(
+            tunnelInterfaceIndex,
+            bypassEndpoints,
+            ownedRoutes,
+            protectedNetworks,
+            permittedEgressInterfaceIndices,
+            warpTelegramEndpoints,
+            recoverRoute,
+        )
+        val lease = installPersistentGuard(request, lifecycle, { WfpEngine() }, ::interfaceLuid)
+        val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
+        return GuardLease(
+            lease,
+            tunnelInterfaceIndex,
+            ipv4Underlay,
+            warpTelegramEndpoints.associate { it.address to it.interfaceIndex },
+        ).also { guard -> synchronized(publicationLock) { activeGuardLease = guard } }
+    }
+
+    internal fun installPersistentGuard(
+        request: WindowsEgressGuardRequest,
+        lifecycle: WindowsGuardLifecycle,
+        openEngine: () -> WfpEngine,
+        luidFor: (Int) -> Long,
+    ): WindowsGuardLifecycle.Lease = with(request) {
         validateRequest(tunnelInterfaceIndex, bypassEndpoints, ownedRoutes, protectedNetworks, warpTelegramEndpoints)
         require(
             permittedEgressInterfaceIndices.size <= 16 &&
                 permittedEgressInterfaceIndices.distinct().size == permittedEgressInterfaceIndices.size &&
                 permittedEgressInterfaceIndices.all { it > 0 && it != tunnelInterfaceIndex }
         ) { "Windows bridge egress interface list is invalid" }
-        val lease = try {
+        try {
             lifecycle.acquire {
-                WfpEngine().use { engine ->
+                openEngine().use { engine ->
                     recoverPreviousLease(engine, recoverRoute)
                     ensureProviderAndSublayer(engine)
                     val owner = UUID.randomUUID()
@@ -197,6 +223,7 @@ internal object WindowsEgressGuard {
                         bypassEndpoints,
                         protectedNetworks,
                         warpTelegramEndpoints,
+                        luidFor,
                     )
                     require(filters.size + 1 <= MAX_FILTERS) { "Windows WFP guard has too many filters" }
                     val allKeys = filters.map { it.key.toString() } + markerFilterKey.toString()
@@ -205,7 +232,7 @@ internal object WindowsEgressGuard {
                     engine.addFilters(filters + marker)
                 }
                 val removeFilters = {
-                    WfpEngine().use { engine ->
+                    openEngine().use { engine ->
                         val record = engine.readMarker()
                             ?: throw WindowsEgressGuardException(
                                 "Windows WFP recovery marker disappeared before guard cleanup",
@@ -219,13 +246,6 @@ internal object WindowsEgressGuard {
             if (failure is WindowsEgressGuardException || failure is IllegalArgumentException) throw failure
             throw WindowsEgressGuardException("Could not install the persistent Windows WFP egress guard", failure)
         }
-        val ipv4Underlay = bypassEndpoints.firstOrNull { RouteInputs.ip(it.address).family == 4 }?.interfaceIndex ?: 0
-        return GuardLease(
-            lease,
-            tunnelInterfaceIndex,
-            ipv4Underlay,
-            warpTelegramEndpoints.associate { it.address to it.interfaceIndex },
-        ).also { guard -> synchronized(publicationLock) { activeGuardLease = guard } }
     }
 
     /** Recover an orphaned persistent lease only while no live app instance owns it. */

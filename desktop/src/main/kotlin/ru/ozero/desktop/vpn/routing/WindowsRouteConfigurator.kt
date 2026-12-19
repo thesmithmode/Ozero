@@ -1,8 +1,6 @@
 package ru.ozero.desktop.vpn.routing
 
-import com.sun.jna.Function
 import com.sun.jna.Memory
-import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import java.io.IOException
 import java.io.Reader
 import java.nio.charset.StandardCharsets
@@ -13,6 +11,9 @@ import java.util.Base64
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.ThreadLocalRandom
 import java.util.concurrent.TimeUnit
+import ru.ozero.desktop.vpn.windows.JnaWindowsLibrary
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
+import ru.ozero.desktop.vpn.windows.WindowsLibraryCalls
 import ru.ozero.desktop.vpn.windows.WindowsSystemLibraries
 
 internal object WindowsBridgeAdapterResolver {
@@ -129,7 +130,7 @@ class WindowsRouteConfigurator internal constructor(
             endpoint.family == 4 &&
                 ru.ozero.desktop.engines.tgwss.TelegramDestination.resolve(endpoint.literal, 443) != null
         ) { "WARP Telegram route verification requires an allowlisted IPv4 endpoint" }
-        return PowerShellRunner().findRoute(interfaceName, endpoint.literal).also { selected ->
+        return backendFactory().findRoute(interfaceName, endpoint.literal).also { selected ->
             ru.ozero.desktop.vpn.windows.requireWindowsWarpTelegramRouteSelection(
                 interfaceName,
                 endpoint.literal,
@@ -149,7 +150,7 @@ class WindowsRouteConfigurator internal constructor(
     fun verifyEgressTarget(plan: RoutePlan) {
         require(plan.egressOnly) { "WARP egress validation requires an egress-only route plan" }
         val endpoint = RouteInputs.network(plan.bypassRoutes.first()).address.literal
-        val upstream = PowerShellRunner().findRoute(plan.interfaceName, endpoint)
+        val upstream = backendFactory().findRoute(plan.interfaceName, endpoint)
         require(
             upstream.tunnelIfIndex > 0 &&
                 upstream.tunnelIfIndex != upstream.interfaceIndex &&
@@ -480,7 +481,9 @@ class WindowsRouteConfigurator internal constructor(
         systemDirectoryOverride: Path? = null,
         private val processLauncher: (ProcessBuilder) -> Process = { it.start() },
     ) : WindowsRouteBackend {
-        private val systemDirectory = systemDirectoryOverride ?: resolveSystemDirectory()
+        private val systemDirectory = systemDirectoryOverride ?: resolveSystemDirectory {
+            JnaWindowsLibrary(WindowsSystemLibraries.kernel32)
+        }
         private val windowsRoot = systemDirectory.parent
             ?: throw RouteConfigurationException("Windows system directory has no parent")
         private val powershellHome = systemDirectory.resolve("WindowsPowerShell").resolve("v1.0")
@@ -669,33 +672,6 @@ class WindowsRouteConfigurator internal constructor(
             return output
         }
 
-        private fun resolveSystemDirectory(): Path {
-            val kernel32 = try {
-                WindowsSystemLibraries.kernel32
-            } catch (failure: Throwable) {
-                throw RouteConfigurationException("Cannot load kernel32 to resolve Windows system directory", failure)
-            }
-            try {
-                val bufferSize = SYSTEM_DIRECTORY_BUFFER_CHARS
-                val buffer = Memory(bufferSize.toLong() * 2L)
-                buffer.clear()
-                val length = kernel32.getFunction("GetSystemDirectoryW", Function.ALT_CONVENTION)
-                    .invokeInt(arrayOf(buffer, bufferSize))
-                if (length <= 0 || length >= bufferSize) {
-                    throw RouteConfigurationException("GetSystemDirectoryW did not return a valid system directory")
-                }
-                val directory = Path.of(buffer.getWideString(0L))
-                if (!directory.isAbsolute || !Files.isDirectory(directory)) {
-                    throw RouteConfigurationException("GetSystemDirectoryW returned an invalid system directory")
-                }
-                return directory
-            } catch (failure: RouteConfigurationException) {
-                throw failure
-            } catch (failure: Throwable) {
-                throw RouteConfigurationException("Cannot resolve Windows system directory", failure)
-            }
-        }
-
         private fun readBoundedOutput(reader: Reader): String {
             val retained = StringBuilder()
             val buffer = CharArray(1024)
@@ -709,6 +685,35 @@ class WindowsRouteConfigurator internal constructor(
         }
 
         companion object {
+            internal fun resolveSystemDirectory(load: () -> WindowsLibraryCalls): Path {
+                val kernel32 = try {
+                    load()
+                } catch (failure: Throwable) {
+                    throw RouteConfigurationException(
+                        "Cannot load kernel32 to resolve Windows system directory",
+                        failure,
+                    )
+                }
+                try {
+                    val bufferSize = SYSTEM_DIRECTORY_BUFFER_CHARS
+                    val buffer = Memory(bufferSize.toLong() * 2L)
+                    buffer.clear()
+                    val length = kernel32.int("GetSystemDirectoryW", buffer, bufferSize)
+                    if (length <= 0 || length >= bufferSize) {
+                        throw RouteConfigurationException("GetSystemDirectoryW did not return a valid system directory")
+                    }
+                    val directory = Path.of(buffer.getWideString(0L))
+                    if (!directory.isAbsolute || !Files.isDirectory(directory)) {
+                        throw RouteConfigurationException("GetSystemDirectoryW returned an invalid system directory")
+                    }
+                    return directory
+                } catch (failure: RouteConfigurationException) {
+                    throw failure
+                } catch (failure: Throwable) {
+                    throw RouteConfigurationException("Cannot resolve Windows system directory", failure)
+                }
+            }
+
             private const val MAX_OUTPUT_CHARS = 4096
             private const val SYSTEM_DIRECTORY_BUFFER_CHARS = 32_768
             private val COMMAND_TIMEOUT = Duration.ofSeconds(12)
