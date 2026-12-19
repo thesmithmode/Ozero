@@ -1,0 +1,136 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.hasContentDescription
+import androidx.compose.ui.test.hasTestTag
+import androidx.compose.ui.test.isEnabled
+import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithText
+import java.io.IOException
+import java.nio.file.Files
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.settings.DesktopAutoStartManager
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.WindowsRunRegistry
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainSettingsSideEffectsTest : MainAppContentFixture() {
+    private class Registry : WindowsRunRegistry {
+        val commands = mutableMapOf<String, String>()
+        var unavailable = false
+
+        override fun put(name: String, command: String) {
+            if (unavailable) throw IOException()
+            commands[name] = command
+        }
+
+        override fun remove(name: String) {
+            commands.remove(name)
+        }
+
+        override fun contains(name: String) = name in commands
+    }
+
+    private val autoStart = isToggleable() and isEnabled() and !hasTestTag("desktop-ipv6-toggle")
+
+    private fun DesktopAppState.settingsWithRegistry(registry: Registry) {
+        val launcher = Files.createFile(home.resolve("Ozero VPN.exe"))
+        launcher.toFile().setExecutable(true, true)
+        val manager = DesktopAutoStartManager(
+            osName = "Windows",
+            launcherProvider = { launcher },
+            windowsRunRegistry = registry,
+        )
+        val field = DesktopAppState::class.java.getDeclaredField("autoStartManager")
+        field.isAccessible = true
+        field.set(this, manager)
+        assertSame(manager, autoStartManager)
+        navigationState.openTab(DesktopTab.Settings)
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `a failed settings write reverses the registry change before the next toggle`(initial: Boolean) {
+        val registry = Registry()
+        content(configure = {
+            settingsWithRegistry(registry)
+            if (initial) autoStartManager.enable()
+            userPreferences = userPreferences.copy(autoConnect = initial)
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            val toggle = onNode(autoStart)
+            val previous = registry.commands.toMap()
+            blockWrites(DesktopPaths.current.preferences()) {
+                click(toggle)
+                assertEquals(previous, registry.commands)
+                assertEquals(initial, state.userPreferences.autoConnect)
+                assertEquals(initial, state.autoStartManager.isEnabled())
+                onNodeWithText(checkNotNull(state.autoStartError)).assertExists()
+                if (initial) toggle.assertIsOn() else toggle.assertIsOff()
+            }
+            assertEquals(initial, state.preferencesStore.load().autoConnect)
+            click(toggle)
+            assertNull(state.autoStartError)
+            assertEquals(!initial, state.autoStartManager.isEnabled())
+            assertEquals(!initial, state.preferencesStore.load().autoConnect)
+            if (initial) toggle.assertIsOff() else toggle.assertIsOn()
+        }
+    }
+
+    @Test
+    fun `an unlabelled launcher failure leaves preferences intact and a retry installs the command`() {
+        val registry = Registry().apply { unavailable = true }
+        content(configure = { settingsWithRegistry(registry) }) { state ->
+            val toggle = onNode(autoStart)
+            click(toggle)
+            toggle.assertIsOff()
+            onNodeWithText("Не удалось сохранить настройку запуска при входе.").assertExists()
+            assertFalse(state.preferencesStore.load().autoConnect)
+            assertTrue(registry.commands.isEmpty())
+            registry.unavailable = false
+            click(toggle)
+            toggle.assertIsOn()
+            assertEquals("\"${home.resolve("Ozero VPN.exe")}\"", registry.commands.values.single())
+            assertTrue(state.preferencesStore.load().autoConnect)
+            assertNull(state.autoStartError)
+        }
+    }
+
+    @Test
+    fun `queued priority moves respect a new boundary or a removed engine`() {
+        content(SettingsDestination.AutoMode, configure = {
+            userPreferences = userPreferences.copy(engineAutoPriority = listOf("FPTN", "OPERA"))
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            val down = onNode(hasContentDescription("Ниже") and isEnabled())
+            val queued = checkNotNull(down.fetchSemanticsNode().config[SemanticsActions.OnClick].action)
+            val moved = listOf("OPERA", "FPTN")
+            val replacement = state.userPreferences.copy(engineAutoPriority = listOf("OPERA"))
+            runOnIdle {
+                queued()
+                assertEquals(moved, state.preferencesStore.load().engineAutoPriority)
+                blockWrites(DesktopPaths.current.preferences()) {
+                    queued()
+                    assertNull(state.profileSaveError)
+                    assertEquals(moved, state.userPreferences.engineAutoPriority)
+                }
+                state.preferencesStore.save(replacement)
+                state.userPreferences = replacement
+                queued()
+            }
+            settle()
+            assertEquals(replacement, state.userPreferences)
+            assertEquals(replacement, state.preferencesStore.load())
+        }
+    }
+}
