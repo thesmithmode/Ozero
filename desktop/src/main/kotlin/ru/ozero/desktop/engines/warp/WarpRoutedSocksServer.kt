@@ -303,7 +303,7 @@ internal class WarpRoutedSocksServer(
         val output = runCatching { destination.getOutputStream() }.getOrNull() ?: return
         val buffer = ByteArray(COPY_BUFFER_SIZE)
         try {
-            while (!closed.get() && isRouteActive()) {
+            while (isRouteActive()) {
                 val count = try {
                     input.read(buffer)
                 } catch (_: SocketTimeoutException) {
@@ -350,7 +350,7 @@ internal class WarpRoutedSocksServer(
         relay.bind(InetSocketAddress(LOOPBACK, 0))
         relay.soTimeout = ROUTE_POLL_TIMEOUT_MS
         datagrams += relay
-        if (closed.get() || !isRouteActive()) {
+        if (!isRouteActive()) {
             release(relay)
             reply(output, SOCKS_GENERAL_FAILURE)
             return
@@ -394,7 +394,7 @@ internal class WarpRoutedSocksServer(
     ) {
         var clientEndpoint: SocketAddress? = null
         val remoteMappings = LinkedHashMap<InetSocketAddress, ByteArray>()
-        while (!closed.get() && isRouteActive() && !client.isClosed && !controlClosed.get()) {
+        while (isRouteActive() && !client.isClosed && !controlClosed.get()) {
             val data = ByteArray(MAX_UDP_PACKET_BYTES)
             val packet = DatagramPacket(data, data.size)
             try {
@@ -688,19 +688,9 @@ internal class WarpRoutedSocksServer(
                     !address.isSiteLocalAddress &&
                     BLOCKED_IPV4_NETWORKS.none { (network, prefix) -> matches(bytes, network, prefix) }
             }
-            is Inet6Address -> {
-                val bytes = address.address
-                matches(
-                    bytes,
-                    byteArrayOf(0x20, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0),
-                    3,
-                ) &&
-                    !address.isAnyLocalAddress &&
-                    !address.isLoopbackAddress &&
-                    !address.isLinkLocalAddress &&
-                    !address.isSiteLocalAddress &&
-                    !address.isMulticastAddress
-            }
+            // Only 2000::/3 enters the IPv6 tunnel. This prefix excludes unspecified,
+            // loopback, link-local, site-local and multicast addresses.
+            is Inet6Address -> (address.address[0].toInt() and 0xe0) == 0x20
             else -> false
         }
 
