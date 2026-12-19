@@ -270,6 +270,15 @@ class SingboxDesktopConnection internal constructor(
 
     private var closed = false
 
+    fun refreshSnapshot(): Snapshot = synchronized(lock) {
+        val next = snapshot()
+        val previous = _observedState.value
+        if (previous.snapshot != next) {
+            _observedState.value = VersionedSnapshot(previous.version + 1, next)
+        }
+        next
+    }
+
     fun snapshot(): Snapshot {
         val controllerState = controller.currentState
         val cleanupPending = controllerState == DesktopVpnController.State.STOPPED &&
