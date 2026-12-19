@@ -177,7 +177,9 @@ class DesktopLocalProxyRuntimeTest {
             val exit = java.util.concurrent.CompletableFuture<Int>()
             val engine = object : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
                 override val id = "fixture"
-                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port, exit) { cleanup += "session" }
+                override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", port, exit) {
+                    cleanup += "session"
+                }
                 override fun close() {
                     cleanup += "engine"
                 }
