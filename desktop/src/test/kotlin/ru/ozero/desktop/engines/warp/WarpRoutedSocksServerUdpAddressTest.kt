@@ -18,6 +18,8 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 
@@ -178,6 +180,160 @@ class WarpRoutedSocksServerUdpAddressTest {
                 DatagramSocket(session.relayPort, LOOPBACK).use { assertTrue(it.isBound) }
             }
             association(endpoint).use { assertTrue(it.control.isConnected) }
+        }
+    }
+
+    @Test
+    fun `UDP mapping limit preserves existing destinations without admitting a new one`() {
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+        server.use {
+            association(server.start()).use { session ->
+                DatagramSocket(0, LOOPBACK).use { client ->
+                    verifyMappingLimit(client, session.relayPort)
+                }
+            }
+        }
+    }
+
+    private fun verifyMappingLimit(client: DatagramSocket, relayPort: Int) {
+        val used = mutableSetOf<Int>()
+        fun send(target: DatagramSocket, value: Byte) {
+            val frame = byteArrayOf(0, 0, 0, 1) + LOOPBACK.address + portBytes(target.localPort) + value
+            client.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+        }
+        fun verify(target: DatagramSocket, expected: Byte) {
+            target.soTimeout = SOCKET_TIMEOUT_MS
+            val packet = DatagramPacket(ByteArray(2), 2)
+            target.receive(packet)
+            assertArrayEquals(byteArrayOf(expected), packet.data.copyOf(packet.length))
+        }
+        DatagramSocket(0, LOOPBACK).use { extra ->
+            DatagramSocket(0, LOOPBACK).use { first ->
+                used += first.localPort
+                send(first, 1)
+                verify(first, 1)
+                fillMappings(used, ::send, ::verify)
+                send(extra, 3)
+                send(first, 4)
+                verify(first, 4)
+                assertNoUdpPacket(extra)
+            }
+        }
+    }
+
+    private fun fillMappings(
+        used: MutableSet<Int>,
+        send: (DatagramSocket, Byte) -> Unit,
+        verify: (DatagramSocket, Byte) -> Unit,
+    ) {
+        repeat(512) {
+            DatagramSocket(0, LOOPBACK).use { next ->
+                send(next, 2)
+                verify(next, 2)
+                used += next.localPort
+            }
+            if (used.size == 256) return
+        }
+        error("Unable to allocate 256 distinct loopback ports")
+    }
+
+    @Test
+    fun `route loss during UDP resolution drops the request and terminates the association`() {
+        val revoked = ThreadLocal.withInitial { false }
+        val server = WarpRoutedSocksServer(
+            routeActive = { !revoked.get() },
+            hostnameResolver = {
+                revoked.set(true)
+                arrayOf(LOOPBACK)
+            },
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+        server.use {
+            association(server.start()).use { session ->
+                DatagramSocket(0, LOOPBACK).use { peer ->
+                    val frame = udpDomainFrame("test.example".toByteArray(), peer.localPort, byteArrayOf(1))
+                    peer.send(DatagramPacket(frame, frame.size, LOOPBACK, session.relayPort))
+                    assertEquals(-1, session.control.getInputStream().read())
+                    assertNoUdpPacket(peer)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `UDP reply is not forwarded if the route expires after sending the request`() {
+        val afterResolution = ThreadLocal.withInitial { 0 }
+        val replySent = CountDownLatch(1)
+        val server = WarpRoutedSocksServer(
+            routeActive = {
+                val stage = afterResolution.get()
+                if (stage > 0) afterResolution.set(stage + 1)
+                when (stage) {
+                    0, 1 -> true
+                    2 -> replySent.await(SOCKET_TIMEOUT_MS.toLong(), TimeUnit.MILLISECONDS)
+                    else -> false
+                }
+            },
+            hostnameResolver = {
+                afterResolution.set(1)
+                arrayOf(LOOPBACK)
+            },
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+        server.use {
+            association(server.start()).use { session ->
+                DatagramSocket(0, LOOPBACK).use { client ->
+                    sendReply(client, session.relayPort)
+                    replySent.countDown()
+                    assertEquals(-1, session.control.getInputStream().read())
+                    assertNoUdpPacket(client)
+                }
+            }
+        }
+    }
+
+    private fun sendReply(client: DatagramSocket, relayPort: Int) {
+        DatagramSocket(0, LOOPBACK).use { peer ->
+            peer.soTimeout = SOCKET_TIMEOUT_MS
+            val frame = udpDomainFrame("test.example".toByteArray(), peer.localPort, byteArrayOf(9))
+            client.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+            val request = DatagramPacket(ByteArray(8), 8)
+            peer.receive(request)
+            assertEquals(1, request.length)
+            assertEquals(9, request.data[0].toInt())
+            peer.send(request)
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `a different loopback source cannot claim the UDP association`() {
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { arrayOf(LOOPBACK) },
+            destinationAllowed = { it.isLoopbackAddress },
+        )
+        server.use {
+            association(server.start()).use { session ->
+                verifyLoopbackPeer(session.relayPort)
+            }
+        }
+    }
+
+    private fun verifyLoopbackPeer(relayPort: Int) {
+        DatagramSocket(0, LOOPBACK).use { client ->
+            client.soTimeout = SOCKET_TIMEOUT_MS
+            DatagramSocket(0, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 2))).use { other ->
+                val frame = udpDomainFrame("test.example".toByteArray(), client.localPort, byteArrayOf(1))
+                other.send(DatagramPacket(frame, frame.size, LOOPBACK, relayPort))
+                sendReply(client, relayPort)
+                val response = DatagramPacket(ByteArray(128), 128)
+                client.receive(response)
+                assertEquals(9, response.data[response.length - 1].toInt())
+            }
         }
     }
 

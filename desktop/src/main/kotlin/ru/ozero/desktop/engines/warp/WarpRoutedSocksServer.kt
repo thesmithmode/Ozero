@@ -95,14 +95,16 @@ internal class WarpRoutedSocksServer(
     @Volatile
     private var acceptor: Thread? = null
 
+    fun start(): WarpRoutedSocksEndpoint = start(::ServerSocket)
+
     @Synchronized
-    fun start(): WarpRoutedSocksEndpoint {
+    internal fun start(createListener: () -> ServerSocket): WarpRoutedSocksEndpoint {
         check(!closed.get()) { "WARP SOCKS server is closed" }
         listener?.let { return endpoint(it.localPort) }
         var server: ServerSocket? = null
         try {
             check(isRouteActive()) { "WARP route lease is not active" }
-            val startedServer = ServerSocket()
+            val startedServer = createListener()
             server = startedServer
             startedServer.reuseAddress = false
             startedServer.soTimeout = ROUTE_POLL_TIMEOUT_MS
