@@ -14,20 +14,24 @@ data class OperaServerAddress(val host: String, val ipv4: String, val port: Int)
 
     companion object {
         const val MAX_STORED_LENGTH = 512
+        private val HOST_LABEL = Regex("[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?")
+        private val IPV4_OCTET = Regex("0|[1-9][0-9]{0,2}")
 
         fun parse(value: String): OperaServerAddress {
             require(value.length <= MAX_STORED_LENGTH) { "Opera server address is too long" }
             val match = Regex("([A-Za-z0-9.-]+),([0-9.]+):([1-9][0-9]{0,4})").matchEntire(value)
                 ?: throw IllegalArgumentException("Invalid Opera server address")
             val (host, ipv4, rawPort) = match.destructured
-            require(host.isNotBlank()) { "Invalid Opera server host" }
+            val hostname = host.removeSuffix(".")
+            require(hostname.length <= 253 && hostname.split('.').all(HOST_LABEL::matches)) {
+                "Invalid Opera server host"
+            }
             val octets = ipv4.split('.')
-            require(octets.size == 4 && octets.all { it.toIntOrNull()?.let { octet -> octet in 0..255 } == true }) {
+            require(octets.size == 4 && octets.all { IPV4_OCTET.matches(it) && it.toInt() <= 255 }) {
                 "Invalid Opera server IPv4 address"
             }
-            val port = rawPort.toIntOrNull()
-                ?.takeIf { it in 1..65535 }
-                ?: throw IllegalArgumentException("Invalid Opera server port")
+            val port = rawPort.toInt()
+            require(port <= 65535) { "Invalid Opera server port" }
             return OperaServerAddress(host, ipv4, port)
         }
 

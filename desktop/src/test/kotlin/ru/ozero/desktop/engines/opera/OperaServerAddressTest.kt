@@ -53,6 +53,13 @@ class OperaServerAddressTest {
     fun `parser rejects malformed host and IPv4 syntax`() {
         listOf(
             "vpn example,198.51.100.8:443",
+            ".example,198.51.100.8:443",
+            "vpn..example,198.51.100.8:443",
+            "vpn-.example,198.51.100.8:443",
+            "-vpn.example,198.51.100.8:443",
+            "vpn.example,198.051.100.8:443",
+            "${"a".repeat(64)}.example,198.51.100.8:443",
+            "${List(4) { "a".repeat(63) }.joinToString(".")},198.51.100.8:443",
             "vpn.example,198.51.100:443",
             "vpn.example,198.51.100..8:443",
             "vpn.example,198.51.100.256:443",

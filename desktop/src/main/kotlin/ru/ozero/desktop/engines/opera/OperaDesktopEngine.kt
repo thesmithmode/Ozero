@@ -99,9 +99,7 @@ class OperaDesktopEngine internal constructor(
 
     private fun createServerCsv(config: OperaDesktopConfig, workDir: Path): Path? {
         val address = config.serverAddress ?: return null
-        val match = Regex("([A-Za-z0-9.-]+),([0-9.]+):([1-9][0-9]{0,4})").matchEntire(address)
-            ?: throw IllegalArgumentException("Invalid Opera server address")
-        val (host, ip, port) = match.destructured
+        val (host, ip, port) = OperaServerAddress.parse(address)
         val csv = Files.createTempFile(workDir.parent, "opera-endpoint-", ".csv")
         try {
             Files.writeString(
