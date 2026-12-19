@@ -38,6 +38,8 @@ class DesktopWarpConnectionCleanupRetryMatrixTest {
             connection.closeEgressSession()
             assertFalse(connection.snapshot().sessionPresent)
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
+            assertEquals(null, connection.snapshot().diagnosticFailure)
+            assertEquals(null, connection.observedState.value.snapshot.diagnosticFailure)
             assertEquals(2, session.closeCalls)
         } finally {
             assertTrue(connection.stopAndClose())
