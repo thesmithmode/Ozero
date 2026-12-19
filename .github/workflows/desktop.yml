@@ -144,9 +144,9 @@ jobs:
           fi
           echo "required=true" >> "$GITHUB_OUTPUT"
 
-  desktop-kotlin-coverage:
-    name: Desktop Kotlin tests, lint, and coverage report
-    needs: [desktop-coverage-scope, native-linux, native-artifact-reuse, windows-tests]
+  desktop-kotlin-tests:
+    name: Desktop Kotlin Linux tests and lint
+    needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]
     if: >-
       always() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
@@ -171,29 +171,6 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
-      - name: Download Windows JaCoCo execution data
-        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
-        if: always()
-        continue-on-error: true
-        with:
-          pattern: desktop-jacoco-windows-*
-          path: desktop/build/jacoco/windows
-      - name: Require Windows JaCoCo data when Windows tests run
-        if: always()
-        env:
-          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          if [[ "$WINDOWS_TESTS_RESULT" != success ]]; then
-            echo "::error::Windows test shards did not pass (result: $WINDOWS_TESTS_RESULT)."
-            exit 1
-          fi
-          execution_data_count=$(find desktop/build/jacoco/windows -type f -name test.exec 2>/dev/null | wc -l | tr -d ' ')
-          if [[ "$execution_data_count" != 4 ]]; then
-            echo "::error::Expected JaCoCo execution data from all 4 Windows test shards; found $execution_data_count file(s)."
-            exit 1
-          fi
       - name: Download Linux sing-box runtime for bundled-config checks
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
@@ -234,12 +211,6 @@ jobs:
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
           bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
-      - name: Generate desktop JaCoCo report from completed tests
-        if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestReport -x test -x :shared-routing-ui:jvmTest --console=plain
-      - name: Enforce 95 percent Kotlin line and branch coverage
-        if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x jacocoTestReport --console=plain
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
         run: |
@@ -285,6 +256,128 @@ jobs:
           for failure in failures:
               print("::error title=Desktop Kotlin test failure::" + failure)
 
+          PY
+      - name: Upload Linux Kotlin test reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-kotlin-linux-test-reports
+          path: |
+            desktop/build/reports/tests/test/**
+            shared-routing-ui/build/reports/tests/jvmTest/**
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Package Linux JaCoCo execution data and matching classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          test -s desktop/build/jacoco/test.exec
+          test -s shared-routing-ui/build/jacoco/jvmTest.exec
+          test -d desktop/build/classes/kotlin/main
+          test -d shared-routing-ui/build/classes/kotlin/jvm/main
+          paths=(desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec)
+          for directory in desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
+            if [[ -d "$directory" ]]; then paths+=("$directory"); fi
+          done
+          tar -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
+      - name: Upload Linux JaCoCo execution data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-jacoco-linux
+          path: ${{ runner.temp }}/desktop-jacoco-linux.tar
+          if-no-files-found: error
+          retention-days: 7
+
+  desktop-kotlin-coverage:
+    name: Desktop Kotlin tests, lint, and coverage report
+    needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests]
+    if: >-
+      always() &&
+      needs.desktop-coverage-scope.outputs.required == 'true'
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: ${{ github.event_name == 'pull_request' }}
+      - name: Download Linux JaCoCo execution data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: desktop-jacoco-linux
+          path: ${{ runner.temp }}/desktop-jacoco-linux
+      - name: Restore Linux JaCoCo execution data and matching classes
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar"
+          tar -xf "$archive"
+          if tar -tf "$archive" | grep -Fx 'desktop/build/classes/java/main/' >/dev/null; then
+            test -d desktop/build/classes/java/main
+          fi
+          test -s desktop/build/jacoco/test.exec
+          test -s shared-routing-ui/build/jacoco/jvmTest.exec
+          test -d desktop/build/classes/kotlin/main
+          test -d shared-routing-ui/build/classes/kotlin/jvm/main
+      - name: Download Windows JaCoCo execution data
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        if: always()
+        continue-on-error: true
+        with:
+          pattern: desktop-jacoco-windows-*
+          path: desktop/build/jacoco/windows
+      - name: Require Linux and Windows JaCoCo inputs
+        if: always()
+        env:
+          LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
+            echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+          python3 - <<'PY'
+          import json
+          from pathlib import Path
+
+          shards = json.loads(Path("scripts/coverage/windows_shards.json").read_text())
+          missing = []
+          for shard in shards:
+              execution_data = Path("desktop/build/jacoco/windows") / f"desktop-jacoco-windows-{shard}" / "test.exec"
+              if not execution_data.is_file() or execution_data.stat().st_size == 0:
+                  missing.append(shard)
+          if missing:
+              raise SystemExit("Missing or empty Windows JaCoCo data: " + ", ".join(missing))
+          PY
+      - name: Generate desktop JaCoCo report from completed tests
+        if: always()
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestReport -x test -x :shared-routing-ui:jvmTest --console=plain
+      - name: Enforce 95 percent Kotlin line and branch coverage
+        if: always()
+        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x jacocoTestReport --console=plain
+      - name: Summarize desktop Kotlin coverage totals
+        if: always()
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          import xml.etree.ElementTree as ET
+
           report = Path("desktop/build/reports/jacoco/test/jacocoTestReport.xml")
           if report.is_file():
               try:
@@ -300,7 +393,7 @@ jobs:
                   print(f"::notice title=Desktop Kotlin coverage totals::LINE={ratio('LINE')} BRANCH={ratio('BRANCH')}")
               except (ET.ParseError, OSError, ValueError):
                   print("::warning title=Desktop Kotlin coverage totals::JaCoCo XML could not be parsed.")
-          elif "${{ steps.desktop-coverage.outcome }}" == "failure":
+          else:
               print("::warning title=Desktop Kotlin coverage totals::Gradle failed before creating the JaCoCo XML report.")
           PY
       - name: Upload desktop Kotlin coverage report
@@ -489,6 +582,9 @@ jobs:
     if: ${{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
     runs-on: ubuntu-22.04
     timeout-minutes: 60
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
@@ -541,13 +637,24 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ozero-native-${{ runner.os }}-${{ runner.arch }}-fptn-cmake-4.4.5-conan-2.24.0-ubuntu-22.04-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', 'fptn'), format('desktop/scripts/native/stage-{0}.py', 'fptn'), 'desktop/scripts/native/cache-integrity.py', 'desktop/scripts/native/cache-integrity.py') }}
+      - name: Restore exact FPTN runtime from successful PC run
+        id: artifact-cache
+        continue-on-error: true
+        timeout-minutes: 3
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+          FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
+          FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
+        run: python .github/scripts/fptn-runtime-cache.py restore
       - name: Verify Linux FPTN runtime cache
         id: native-cache-validation
         shell: bash
         run: |
           set -euo pipefail
           echo 'valid=false' >> "$GITHUB_OUTPUT"
-          if [[ '${{ steps.native-cache.outputs.cache-hit }}' == 'true' ]] && python desktop/scripts/native/cache-integrity.py verify --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest; then
+          if [[ '${{ steps.native-cache.outputs.cache-hit }}' == 'true' || '${{ steps.artifact-cache.outputs.restored }}' == 'true' ]] && python desktop/scripts/native/cache-integrity.py verify --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest; then
             echo 'valid=true' >> "$GITHUB_OUTPUT"
           else
             rm -rf desktop/src/main/resources/native .gradle/native-cache-manifest
@@ -600,6 +707,24 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Prepare exact FPTN runtime artifact
+        id: prepare-artifact
+        continue-on-error: true
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.artifact-cache.outputs.restored != 'true'
+        env:
+          FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+          FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
+          FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
+        run: python .github/scripts/fptn-runtime-cache.py prepare
+      - name: Upload exact FPTN runtime artifact
+        continue-on-error: true
+        if: steps.prepare-artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fptn-${{ steps.native-cache.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/fptn-runtime-cache/
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload Linux FPTN runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -778,6 +903,9 @@ jobs:
     name: Windows native — fptn
     runs-on: windows-2022
     timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
@@ -846,12 +974,23 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ozero-native-${{ runner.os }}-${{ runner.arch }}-fptn-cmake-4.4.5-conan-2.24.0-windows-2022-${{ steps.toolchain.outputs.fingerprint }}-${{ hashFiles(format('desktop/scripts/native/{0}/**', 'fptn'), format('desktop/scripts/native/stage-{0}.py', 'fptn'), 'desktop/scripts/native/cache-integrity.py', 'desktop/scripts/native/cache-integrity.py') }}
+      - name: Restore exact FPTN runtime from successful PC run
+        id: artifact-cache
+        continue-on-error: true
+        timeout-minutes: 3
+        if: steps.native-cache.outputs.cache-hit != 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+          FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
+          FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
+        run: python .github/scripts/fptn-runtime-cache.py restore
       - name: Verify Windows FPTN runtime cache
         id: native-cache-validation
         shell: pwsh
         run: |
           $valid = $false
-          if ('${{ steps.native-cache.outputs.cache-hit }}' -eq 'true') {
+          if ('${{ steps.native-cache.outputs.cache-hit }}' -eq 'true' -or '${{ steps.artifact-cache.outputs.restored }}' -eq 'true') {
             python desktop/scripts/native/cache-integrity.py verify --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
             $valid = $LASTEXITCODE -eq 0
           }
@@ -908,6 +1047,24 @@ jobs:
             desktop/src/main/resources/native
             .gradle/native-cache-manifest
           key: ${{ steps.native-cache.outputs.cache-primary-key }}
+      - name: Prepare exact FPTN runtime artifact
+        id: prepare-artifact
+        continue-on-error: true
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.artifact-cache.outputs.restored != 'true'
+        env:
+          FPTN_CACHE_KEY: ${{ steps.native-cache.outputs.cache-primary-key }}
+          FPTN_CACHE_STAGE: ${{ runner.temp }}/fptn-runtime-cache
+          FPTN_CACHE_MANIFEST: .gradle/native-cache-manifest
+        run: python .github/scripts/fptn-runtime-cache.py prepare
+      - name: Upload exact FPTN runtime artifact
+        continue-on-error: true
+        if: steps.prepare-artifact.outcome == 'success'
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: fptn-${{ steps.native-cache.outputs.cache-primary-key }}
+          path: ${{ runner.temp }}/fptn-runtime-cache/
+          if-no-files-found: error
+          retention-days: 30
       - name: Upload Windows FPTN runtime
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
@@ -1731,15 +1888,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - shard: warp-profile-settings
-            test_class: ru.ozero.desktop.settings.WarpProfileSettingsScreenTest
-          - shard: home-error-card
-            test_class: ru.ozero.desktop.DesktopHomeErrorCardTest
-          - shard: singbox-profile-settings
-            test_class: ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest
-          - shard: remaining-tests
-            test_class: ''
+        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1759,7 +1908,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          cache-read-only: ${{ github.event_name == 'pull_request' || matrix.shard != 'remaining-tests-1' }}
       - name: Download Windows native runtimes
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
@@ -1769,17 +1918,13 @@ jobs:
           merge-multiple: true
       - name: Run Windows desktop test shard
         env:
-          WINDOWS_TEST_CLASS: ${{ matrix.test_class }}
+          WINDOWS_SHARD: ${{ matrix.shard }}
         shell: pwsh
         run: |
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
           $env:MSYS_NO_PATHCONV = '1'
           $gradleArgs = @('cmd.exe', '/d', '/c', 'gradlew.bat', '-p', 'desktop', 'test')
-          if ($env:WINDOWS_TEST_CLASS) {
-            $gradleArgs += @('--tests', $env:WINDOWS_TEST_CLASS)
-          } else {
-            $gradleArgs += @('--init-script', '../.github/scripts/windows-test-remainder.init.gradle')
-          }
+          $gradleArgs += @('--build-cache', '--init-script', '../.github/scripts/windows-coverage.init.gradle')
           $gradleArgs += @('--project-prop', 'kotlin.compiler.execution.strategy=in-process', '--console=plain')
           bash .github/scripts/gradle-retry.sh @gradleArgs 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
@@ -2243,6 +2388,7 @@ jobs:
     needs:
       - desktop-linux-helper-tests
       - desktop-coverage-scope
+      - desktop-kotlin-tests
       - desktop-kotlin-coverage
       - linux-route-preflight
       - native-linux

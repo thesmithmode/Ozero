@@ -167,6 +167,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
       - name: Prepare URnetwork AAR
         uses: ./.github/actions/prepare-urnetwork
       - name: Cache Sing-box libraries
@@ -319,6 +322,9 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
+          gradle-home-cache-excludes: |
+            caches/transforms-4
+            caches/*/transforms
       - name: Run gfVPN tests and enforce JaCoCo thresholds
         run: |
           ./gradlew --no-configuration-cache --continue --max-workers=3 --console=plain --stacktrace \
@@ -444,9 +450,9 @@ jobs:
     runs-on: windows-2022
     strategy:
       fail-fast: false
-      max-parallel: 4
+      max-parallel: 7
       matrix:
-        shard: [warp-profile-settings, home-error-card, singbox-profile-settings, desktop-app, remaining-tests]
+        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -459,7 +465,7 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' || matrix.shard != 'remaining-tests-1' }}
       - name: Stage sing-box Windows runtime for Desktop coverage tests
         run: python desktop/scripts/native/singbox/stage.py --target windows-x86_64
       - name: Run Windows desktop test shard
@@ -471,7 +477,7 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
           $env:MSYS_NO_PATHCONV = '1'
           $gradleArgs = @('cmd.exe', '/d', '/c', 'gradlew.bat', '-p', 'desktop', 'test')
-          $gradleArgs += @('--init-script', '../.github/scripts/windows-coverage.init.gradle')
+          $gradleArgs += @('--build-cache', '--init-script', '../.github/scripts/windows-coverage.init.gradle')
           $gradleArgs += @('--project-prop', 'kotlin.compiler.execution.strategy=in-process', '--console=plain')
           bash .github/scripts/gradle-retry.sh @gradleArgs 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE

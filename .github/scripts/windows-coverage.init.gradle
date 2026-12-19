@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 import java.util.concurrent.TimeUnit
+import java.security.MessageDigest
 import org.gradle.api.tasks.testing.Test
 
 gradle.rootProject { root ->
@@ -7,6 +8,15 @@ gradle.rootProject { root ->
     def groups = new JsonSlurper().parse(new File(scripts, 'windows_shards.json'))
     def shard = System.getenv('WINDOWS_SHARD')
     if (!groups.containsKey(shard)) throw new GradleException('Unknown Windows coverage shard')
+
+    root.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            task.outputs.upToDateWhen { false }
+            task.outputs.doNotCacheIf('Require fresh Windows test execution') { true }
+        }
+    }
+    def remainderShards = groups.findAll { name, pattern -> !pattern }.keySet().toList()
+    def remainderIndex = remainderShards.indexOf(shard)
 
     root.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
         task.filter {
@@ -19,6 +29,14 @@ gradle.rootProject { root ->
         if (shard == 'desktop-app') {
             task.include(groups[shard].replace('.', '/') + '.class')
             task.forkEvery = 12
+        }
+        if (remainderIndex >= 0) {
+            task.exclude { element ->
+                if (element.directory || !element.path.endsWith('.class')) return false
+                def owner = element.path.substring(0, element.path.length() - 6).split('\\$', 2)[0]
+                def digest = MessageDigest.getInstance('SHA-256').digest(owner.getBytes('UTF-8'))
+                (digest[0] & 0xff) % remainderShards.size() != remainderIndex
+            }
         }
         task.reports.junitXml.required.set(true)
         task.reports.html.required.set(true)

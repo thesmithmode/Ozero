@@ -1,7 +1,9 @@
 {
+  "remaining-tests-1": null,
+  "remaining-tests-2": null,
+  "remaining-tests-3": null,
+  "desktop-app": "ru.ozero.desktop.DesktopApp*",
   "warp-profile-settings": "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
   "home-error-card": "ru.ozero.desktop.DesktopHomeErrorCardTest",
-  "singbox-profile-settings": "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
-  "desktop-app": "ru.ozero.desktop.DesktopApp*",
-  "remaining-tests": null
+  "singbox-profile-settings": "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest"
 }
