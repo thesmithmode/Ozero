@@ -73,6 +73,26 @@ class WindowsNetworkLeaseServiceFlowPermitFailureTest {
             remoteAddress = "149.154.175.50",
         )
 
+        listOf(
+            flow.copy(interfaceIndex = 0),
+            flow.copy(localPort = 0),
+            flow.copy(localPort = 65_536),
+            flow.copy(localAddress = "::1"),
+            flow.copy(remoteAddress = "::1"),
+            flow.copy(remoteAddress = "149.154.175.51"),
+        ).forEach { invalid ->
+            assertThrows(IllegalArgumentException::class.java) {
+                permitFlow(service, caller, leaseId, flowId, invalid)
+            }
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            permitFlow(service, caller.copy(processId = 45), leaseId, flowId, flow)
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            permitFlow(service, caller, UUID.randomUUID(), flowId, flow)
+        }
+        assertEquals(0, permitAttempts)
+
         assertThrows(IllegalStateException::class.java) {
             permitFlow(service, caller, leaseId, flowId, flow)
         }
@@ -83,6 +103,9 @@ class WindowsNetworkLeaseServiceFlowPermitFailureTest {
 
         service.stop(caller, leaseId)
 
+        assertThrows(IllegalStateException::class.java) {
+            permitFlow(service, caller, leaseId, flowId, flow)
+        }
         assertEquals(2, permitAttempts)
         assertEquals(
             listOf(

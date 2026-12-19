@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.windows.service
 import com.sun.jna.Pointer
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -240,6 +241,48 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         assertEquals(requests.map { if (it is Request.Health) 17 else null }, responses.map { it.processExitCode })
     }
 
+    @Test
+    fun `identity change aborts the next frame and releases only the original caller`(@TempDir root: Path) {
+        val caller = WindowsPipeCaller("S-1-5-21-1", 7, 42, true)
+        val operations = OperationsFake()
+        val input = ByteArrayOutputStream()
+        val health = Request.Health(UUID(1, 2), UUID(3, 4))
+        DataOutputStream(input).use { stream ->
+            repeat(2) { WindowsNetworkBrokerProtocol.writeFrame(stream, WindowsNetworkBrokerProtocol.encode(health)) }
+        }
+        val events = mutableListOf<String>()
+        val output = ByteArrayOutputStream()
+        val io = PipeIoFake(caller, Pointer(1), input.toByteArray(), output, events).apply {
+            authenticateCaller = { if ("flush" in events) caller.copy(sessionId = 8) else caller }
+        }
+        val host = WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(), pipeIoOverride = io)
+
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            host.serveOnePipe(operations, WindowsNetworkServiceJournal(root))
+        }
+
+        assertEquals("Named-pipe caller identity changed during the connection", failure.message)
+        assertEquals(listOf("health"), operations.calls)
+        assertEquals(health.requestId, readResponses(output.toByteArray()).single().requestId)
+        assertEquals(caller, operations.disconnectedCaller)
+        assertEquals(listOf("authenticate", "disconnect", "close", "clear"), events.takeLast(4))
+    }
+
+    @Test
+    fun `blocking mode failure closes the pipe before authentication`(@TempDir root: Path) {
+        val events = mutableListOf<String>()
+        val caller = WindowsPipeCaller("S-1-5-21-1", 7, 42, true)
+        val io = PipeIoFake(caller, Pointer(1), byteArrayOf(), ByteArrayOutputStream(), events)
+        val host = WindowsNetworkServiceHost.WinApi(nativeCalls = NativeCallsFake(modeResult = 0), pipeIoOverride = io)
+
+        val failure = assertThrows(IllegalStateException::class.java) {
+            host.serveOnePipe(OperationsFake(), WindowsNetworkServiceJournal(root))
+        }
+
+        assertEquals("Could not restore blocking mode on the connected broker pipe", failure.message)
+        assertEquals(listOf("discover", "create", "await", "pid", "disconnect", "close", "clear"), events)
+    }
+
     private fun serve(
         root: Path,
         operations: OperationsFake,
@@ -284,6 +327,7 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         private val output: ByteArrayOutputStream,
         private val events: MutableList<String>,
     ) : WindowsNetworkServicePipeIo {
+        var authenticateCaller: (WindowsPipeCaller) -> WindowsPipeCaller = { it }
         private val input = ByteArrayInputStream(bytes)
         override fun activeConsoleCaller(): WindowsPipeCaller? {
             events += "discover"
@@ -306,7 +350,7 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
             events += "authenticate"
             assertSame(this.caller, caller)
             assertEquals(42, pid)
-            return caller
+            return authenticateCaller(caller)
         }
         override fun input(pipe: Pointer) = input
         override fun output(pipe: Pointer) = output
@@ -324,9 +368,9 @@ class WindowsNetworkServiceHostServeOnePipeMatrixTest {
         }
     }
 
-    private class NativeCallsFake : WindowsNetworkServiceNativeCalls {
+    private class NativeCallsFake(private val modeResult: Int = 1) : WindowsNetworkServiceNativeCalls {
         override fun kernelInt(name: String, arguments: Array<out Any?>): Int = when (name) {
-            "SetNamedPipeHandleState" -> 1
+            "SetNamedPipeHandleState" -> modeResult
             else -> error("Unexpected kernel32 call: $name")
         }
 
