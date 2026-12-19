@@ -13,6 +13,7 @@ import java.nio.file.StandardCopyOption
 import java.security.MessageDigest
 import java.time.Duration
 import java.time.Instant
+import java.time.format.DateTimeParseException
 import org.json.JSONObject
 import ru.ozero.shared.routingui.RemoteRuleSet
 import ru.ozero.shared.routingui.RoutingConfig
@@ -97,11 +98,16 @@ class DesktopRuleSetStore(
         validFile(cacheDirectory.resolve(entry.cacheFileName))
             ?: bundledDirectory?.takeIf { entry.bundled }?.let { validFile(it.resolve(entry.fileName)) }
 
-    override fun remotePath(remote: RemoteRuleSet): String? = validFile(cacheDirectory.resolve(remoteFileName(remote)))
+    override fun remotePath(remote: RemoteRuleSet): String? {
+        val fileName = remoteFileName(remote)
+        val metadata = readState().optJSONObject(FILES)?.optJSONObject(fileName)
+        if (metadata?.optString("url") != remote.url) return null
+        return validFile(cacheDirectory.resolve(fileName))
+    }
 
     /** Time of the last refresh that downloaded at least one list, or null if none did (a failed refresh is retried). */
     @Synchronized
-    fun lastUpdate(): Instant? = readState().optString(LAST_UPDATE).takeIf(String::isNotEmpty)?.let(Instant::parse)
+    fun lastUpdate(): Instant? = parseInstant(readState().optString(LAST_UPDATE))
 
     @Synchronized
     fun isUpdateDue(): Boolean = lastUpdate()?.let { Duration.between(it, clock()) >= UPDATE_INTERVAL } ?: true
@@ -170,18 +176,26 @@ class DesktopRuleSetStore(
             )
         }
         val remote = config.groups.flatMap { it.sources.remoteRuleSets }.distinctBy { it.id }.map { remote ->
-            status(remoteFileName(remote), remote.url, files, null)
+            val fileName = remoteFileName(remote)
+            val metadata = files.optJSONObject(fileName)
+            status(fileName, remote.url, files, null, metadata?.optString("url") == remote.url)
         }
         return catalog + remote
     }
 
-    private fun status(fileName: String, title: String, files: JSONObject, packaged: Path?): RuleSetStatus {
-        val cached = validFile(cacheDirectory.resolve(fileName))
+    private fun status(
+        fileName: String,
+        title: String,
+        files: JSONObject,
+        packaged: Path?,
+        cacheMatchesSource: Boolean = true,
+    ): RuleSetStatus {
+        val cached = if (cacheMatchesSource) validFile(cacheDirectory.resolve(fileName)) else null
         val meta = files.optJSONObject(fileName)
         return when {
             cached != null -> RuleSetStatus(
                 fileName, title, RuleSetStatus.Source.CACHE,
-                meta?.optString("updatedAt")?.takeIf(String::isNotEmpty)?.let(Instant::parse),
+                meta?.optString("updatedAt")?.let(::parseInstant),
                 Files.size(Path.of(cached)),
                 meta?.optString("sha256")?.takeIf(String::isNotEmpty),
             )
@@ -200,6 +214,13 @@ class DesktopRuleSetStore(
     } catch (_: Exception) {
         JSONObject()
     }
+
+    private fun parseInstant(value: String): Instant? =
+        if (value.isEmpty()) null else try {
+            Instant.parse(value)
+        } catch (_: DateTimeParseException) {
+            null
+        }
 
     private fun writeAtomically(target: Path, bytes: ByteArray) {
         val temporary = Files.createTempFile(cacheDirectory, ".rule-set-", ".tmp")
