@@ -232,7 +232,7 @@ class DesktopSingboxProcess(
 
             val exitSignal = CompletableFuture<Int>()
             val started = synchronized(lock) {
-                if (startupOperation !== operation || generation != operation.generation || stopping) {
+                if (!isCurrentLocked(operation)) {
                     false
                 } else {
                     operation.process = null
@@ -260,12 +260,10 @@ class DesktopSingboxProcess(
             timeoutMillis: Long,
         ): Boolean {
             require(timeoutMillis > 0) { "Startup timeout must be positive" }
-            if (readinessProbe == null) {
-                return !process.waitFor(150, TimeUnit.MILLISECONDS) && process.isAlive && isCurrent(operation)
-            }
             if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive || !isCurrent(operation)) {
                 return false
             }
+            if (readinessProbe == null) return true
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
             while (true) {
                 if (!isCurrent(operation) || !process.isAlive) return false
@@ -391,13 +389,13 @@ class DesktopSingboxProcess(
     }
 
     private fun attachConfig(operation: StartupOperation, config: Path): Boolean = synchronized(lock) {
-        if (startupOperation !== operation || generation != operation.generation || stopping) return@synchronized false
+        if (!isCurrentLocked(operation)) return@synchronized false
         operation.config = config
         true
     }
 
     private fun attachProcess(operation: StartupOperation, process: Process): Boolean = synchronized(lock) {
-        if (startupOperation !== operation || generation != operation.generation || stopping) return@synchronized false
+        if (!isCurrentLocked(operation)) return@synchronized false
         operation.process = process
         true
     }
@@ -409,13 +407,16 @@ class DesktopSingboxProcess(
     }
 
     private fun isCurrent(operation: StartupOperation): Boolean = synchronized(lock) {
-        startupOperation === operation && generation == operation.generation && !stopping
+        isCurrentLocked(operation)
     }
+
+    private fun isCurrentLocked(operation: StartupOperation): Boolean =
+        startupOperation === operation && generation == operation.generation && !stopping
 
     private fun failStartup(operation: StartupOperation, message: String, config: Path? = null): State {
         val (failedState, configToDelete) = synchronized(lock) {
             val configToDelete = config ?: operation.config
-            if (startupOperation === operation && generation == operation.generation && !stopping) {
+            if (isCurrentLocked(operation)) {
                 startupOperation = null
                 operation.process = null
                 operation.config = null

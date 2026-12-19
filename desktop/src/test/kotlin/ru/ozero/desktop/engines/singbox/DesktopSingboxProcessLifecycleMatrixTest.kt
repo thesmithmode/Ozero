@@ -361,6 +361,34 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         assertTrue(Files.list(directory).use { !it.findAny().isPresent })
     }
 
+    @Test
+    fun `stop inside readiness callback takes precedence over a successful probe`() {
+        val child = Running()
+        val directory = Files.createDirectory(temp.resolve("probe-cancel"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if ("check" in builder.command()) Exited(0) else child
+        })
+        val result = runtime.start("{}", directory, readinessProbe = {
+            assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+            true
+        })
+        assertEquals(DesktopSingboxProcess.State.Stopped, result)
+        assertFalse(child.isAlive)
+        assertNull(runtime.runningExitSignal())
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `availability requires a supported platform installed executable and no rejection`() {
+        for (supported in listOf(false, true)) {
+            for (installed in listOf(false, true)) {
+                val status = DesktopSingboxProcess.Availability(supported, installed, null)
+                assertEquals(supported && installed, status.canStart)
+                assertFalse(status.copy(reason = "rejected").canStart)
+            }
+        }
+    }
+
     private fun executable(): Path = Files.writeString(temp.resolve("sing-box-${System.nanoTime()}"), "binary")
         .also { it.toFile().setExecutable(true) }
 
