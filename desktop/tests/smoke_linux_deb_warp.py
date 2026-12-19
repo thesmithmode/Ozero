@@ -115,6 +115,11 @@ def handshake(namespace, awg, interface, expected_key):
     return int(fields[1])
 
 
+def require_handshake_timeout(failed, elapsed, timeout):
+    require(failed.get("ok") is False and failed.get("error_code") == "WARP_HANDSHAKE_TIMEOUT"
+            and elapsed >= timeout, "Incorrect peer key did not reach handshake timeout")
+
+
 def active_dns(calls, state):
     mutations = [call for call in calls if call and call[0] in {"dns", "domain", "default-route", "revert"}]
     require(mutations == [["dns", CLIENT, PEER_IP], ["domain", CLIENT, "~."], ["default-route", CLIENT, "yes"]]
@@ -215,9 +220,7 @@ def exercise(uid, helper):
             require(handshake(client, helper.AWG_PATH, CLIENT, wrong_public) == 0,
                     "Unexpected handshake with the wrong peer key")
             failed = broker.response_for(pending, timeout=75)
-            require(failed.get("ok") is False and failed.get("error_code") == "HELPER_FAILED"
-                    and time.monotonic() - started >= helper.AWG_HANDSHAKE_TIMEOUT_SECONDS,
-                    "Incorrect peer key did not reach handshake timeout")
+            require_handshake_timeout(failed, time.monotonic() - started, helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
             require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
             assert_clean(client, lease, helper, baseline)
