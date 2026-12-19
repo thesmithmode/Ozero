@@ -507,7 +507,14 @@ internal object DesktopLinuxPackageSmoke {
         val sourceDirectory = Files.createTempDirectory("ozero-pkexec-smoke-")
         val sourceExecutable = sourceDirectory.resolve("pkexec")
         var helperDirectory: Path? = null
-        try {
+        withSmokeCleanup(
+            {
+                helperDirectory?.let { directory ->
+                    runPrivilegedSmokeCommand(listOf("sudo", "-n", "rm", "-rf", "--", directory.toString()))
+                }
+            },
+            { check(sourceDirectory.toFile().deleteRecursively()) { "Local pkexec smoke cleanup failed" } },
+        ) {
             val createdHelperDirectory = Path.of(
                 runPrivilegedSmokeCommand(
                     listOf("sudo", "-n", "mktemp", "-d", "--", "/tmp/ozero-pkexec-smoke.XXXXXX"),
@@ -541,11 +548,6 @@ internal object DesktopLinuxPackageSmoke {
                 helperPath = helperPath,
                 uid = uid,
             )
-        } finally {
-            helperDirectory?.let { directory ->
-                runPrivilegedSmokeCommand(listOf("sudo", "-n", "rm", "-rf", "--", directory.toString()))
-            }
-            sourceDirectory.toFile().deleteRecursively()
         }
     }
 

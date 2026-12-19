@@ -67,8 +67,16 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         reportStage("initial-network-snapshot-captured")
         val session = dependencies.openSession(initialNetwork, pkexecAuthorized)
         var connected = false
-        var connectionStopped = false
-        try {
+        withSmokeCleanup(
+            {
+                if (connected) {
+                    session.disconnect()
+                    session.awaitDisconnected()
+                }
+            },
+            { check(session.stopAndClose()) { "Installed VPN smoke could not cleanly stop the app connection" } },
+            session::closeResources,
+        ) {
             check(session.directProbeRequest() == DIRECT_MARKER) {
                 "Ordinary loopback network failed before the installed VPN connection"
             }
@@ -152,15 +160,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             }
             session.awaitRequests()
             reportStage("reconnect-and-cleanup-verified")
-        } finally {
-            if (connected) {
-                session.disconnect()
-                runCatching { session.awaitDisconnected() }
-            }
-            connectionStopped = session.stopAndClose()
-            session.closeResources()
         }
-        check(connectionStopped) { "Installed VPN smoke could not cleanly stop the app connection" }
         check(session.awaitHelperExit()) {
             "Installed helper broker remained alive after VPN disconnect"
         }
@@ -247,18 +247,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 override fun awaitRequests() = upstream.awaitRequests()
                 override fun stopAndClose() = connection.stopAndClose()
                 override fun closeResources() {
-                    try {
+                    withSmokeCleanup(upstream::close, brokerClient::close, brokerScope::close) {
                         directProbe.close()
-                    } finally {
-                        try {
-                            upstream.close()
-                        } finally {
-                            try {
-                                brokerClient.close()
-                            } finally {
-                                brokerScope.close()
-                            }
-                        }
                     }
                 }
                 override fun awaitHelperExit() = helperProcess.get()?.waitFor(5, TimeUnit.SECONDS) == true
@@ -467,4 +457,18 @@ private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<Stri
 private fun CommandResult.requireSuccess(): String {
     check(exitCode == 0) { "Isolated ip inspection failed: ${stdout.take(500)}" }
     return stdout
+}
+
+internal fun withSmokeCleanup(vararg cleanup: () -> Unit, exercise: () -> Unit) {
+    var failure = runCatching(exercise).exceptionOrNull()
+    for (action in cleanup) {
+        val next = runCatching(action).exceptionOrNull() ?: continue
+        val primary = failure
+        if (primary == null) {
+            failure = next
+        } else if (primary !== next) {
+            primary.addSuppressed(next)
+        }
+    }
+    failure?.let { throw it }
 }

@@ -114,6 +114,35 @@ class InstalledLinuxSmokeCommandTest {
     }
 
     @Test
+    fun `failed privileged cleanup preserves the original error and removes local staging`() {
+        val commands = mutableListOf<List<String>>()
+        val failure = assertThrows(IOException::class.java) {
+            DesktopLinuxPackageSmoke.verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(
+                Path.of("/fixture/helper"),
+                1000,
+                launch = { builder ->
+                    val command = builder.command()
+                    commands += command
+                    when (command[2]) {
+                        "mktemp" -> ScriptedProcess(0, "/tmp/ozero-pkexec-smoke.fixture")
+                        "install" -> throw IOException("installation failed")
+                        "rm" -> ScriptedProcess(1, "cleanup failed")
+                        else -> error("unexpected command")
+                    }
+                },
+                clientFactory = { _, _, _, _, _ -> error("Unexpected factory") },
+            )
+        }
+        assertEquals("installation failed", failure.message)
+        assertEquals(
+            "Privileged package smoke command failed: sudo: cleanup failed",
+            failure.suppressed.single().message,
+        )
+        assertEquals(listOf("mktemp", "install", "rm"), commands.map { it[2] })
+        assertFalse(Files.exists(Path.of(commands[1][9]).parent))
+    }
+
+    @Test
     fun `failed or untrusted directory creation never proceeds to install or cleanup`() {
         for (result in listOf(0, 1, null)) {
             val process = ScriptedProcess(result, "/other/directory")

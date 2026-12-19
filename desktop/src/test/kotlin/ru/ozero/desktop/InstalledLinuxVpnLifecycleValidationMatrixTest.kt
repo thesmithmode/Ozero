@@ -405,7 +405,7 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
 
         val stopThrows = FakeRunDependencies().apply { session.stopThrows = true }
         assertFails(stopThrows, "stop failure")
-        assertEquals(0, stopThrows.session.closeResourcesCount)
+        assertEquals(1, stopThrows.session.closeResourcesCount)
         assertEquals(0, stopThrows.session.awaitHelperExitCount)
 
         val resourceCloseThrows = FakeRunDependencies().apply { session.closeThrows = true }
@@ -417,9 +417,52 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             session.badIpv4Marker = true
             session.failureAt = "disconnect"
         }
-        assertFails(disconnectThrows, "disconnect failure")
+        val markerFailure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run(disconnectThrows)
+        }
+        assertEquals("The marker response did not return through the installed HEV tunnel", markerFailure.message)
+        assertEquals("fake disconnect failure", markerFailure.suppressed.single().message)
         assertEquals(1, disconnectThrows.session.disconnectCount)
-        assertEquals(0, disconnectThrows.session.stopCount)
+        assertEquals(1, disconnectThrows.session.stopCount)
+        assertEquals(1, disconnectThrows.session.closeResourcesCount)
+    }
+
+    @Test
+    fun `a failed probe retains all subsequent cleanup errors in order`() {
+        val dependencies = FakeRunDependencies()
+        val session = dependencies.session.apply {
+            badIpv6Marker = true
+            failureAt = "await-disconnect"
+            stopThrows = true
+            closeThrows = true
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run(dependencies)
+        }
+        assertEquals("The IPv6 marker response did not return through the installed HEV tunnel", failure.message)
+        assertEquals(
+            listOf("fake await failure", "fake stop failure", "fake resource close failure"),
+            failure.suppressed.map { it.message },
+        )
+        assertEquals(1, session.disconnectCount)
+        assertEquals(1, session.awaitDisconnectCount)
+        assertEquals(1, session.stopCount)
+        assertEquals(1, session.closeResourcesCount)
+        assertEquals(0, session.awaitHelperExitCount)
+    }
+
+    @Test
+    fun `failed stop remains the first failure if resource closure also fails`() {
+        val dependencies = FakeRunDependencies().apply {
+            session.stopResult = false
+            session.closeThrows = true
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnLifecycleSmoke.run(dependencies)
+        }
+        assertEquals("Installed VPN smoke could not cleanly stop the app connection", failure.message)
+        assertEquals("fake resource close failure", failure.suppressed.single().message)
+        assertEquals(1, dependencies.session.closeResourcesCount)
     }
 
     private fun assertFails(dependencies: FakeRunDependencies, message: String) {
