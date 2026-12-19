@@ -32,6 +32,36 @@ class LinuxHelperSessionBrokerReadinessTest {
     }
 
     @Test
+    fun `invalid start deadlines never prompt for authorization or poison a valid retry`() {
+        var launches = 0
+        val leaseId = uuid()
+        val payload = JSONObject().put("mode", "hev")
+        val broker by lazy { FakeBrokerProcess() }
+        LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches++
+                broker
+            },
+            expectedUid = { 1000L },
+        ).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                for (timeout in listOf(0L, -1L)) {
+                    assertThrows(IllegalArgumentException::class.java) { client.start(leaseId, payload, timeout) }
+                    assertThrows(IllegalArgumentException::class.java) {
+                        LinuxHelperSessionBroker.start(leaseId, payload, timeout)
+                    }
+                }
+                assertEquals(0, launches)
+                val lease = LinuxHelperSessionBroker.start(leaseId, payload, 2_000)
+                LinuxHelperSessionBroker.stop(leaseId, 2_000)
+                assertEquals(0, lease.exitSignal.getNow(-1))
+                assertEquals(1, launches)
+                assertEquals(2, broker.requestCount.get())
+            }
+        }
+    }
+
+    @Test
     fun `orphan stop rejects nonpositive request timeout before launching broker`() {
         var launches = 0
         val client = LinuxHelperSessionBrokerClient(
