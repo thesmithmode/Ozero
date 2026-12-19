@@ -61,7 +61,12 @@ class WindowsTelegramUnderlayRelay internal constructor(
             runCatching { runtime.parent?.let(::deleteTree) }.onFailure(failure::addSuppressed)
             throw IOException("Could not start the Windows TGWSS underlay helper", failure)
         }
-        return Session(process, runtime.parent!!, interfaceIndex, installFlowPermit).also { session ->
+        return Session(
+            process,
+            runtime.parent!!,
+            interfaceIndex,
+            installFlowPermit = installFlowPermit,
+        ).also { session ->
             try {
                 session.initialize()
             } catch (failure: Throwable) {
@@ -130,6 +135,8 @@ class WindowsTelegramUnderlayRelay internal constructor(
         private val helper: Process,
         private val runtimeDirectory: Path,
         private val interfaceIndex: Int,
+        private val openSocket: () -> Socket = { Socket() },
+        private val removeRuntime: (Path) -> Unit = ::deleteTree,
         private val installFlowPermit: (WindowsEgressGuard.UnderlayFlow) -> AutoCloseable,
     ) : Closeable {
         private val closed = AtomicBoolean(false)
@@ -172,7 +179,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
 
         fun socketFactory(): SocketFactory = TelegramUnderlaySocketFactory(::connectTelegram)
 
-        private fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
+        internal fun connectTelegram(destination: InetSocketAddress, timeoutMillis: Int): Socket {
             val remote = destination.address
                 ?: throw IOException("Windows TGWSS underlay requires a resolved destination")
             val remoteIp = remote.hostAddress
@@ -183,7 +190,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
                 throw IOException("Windows TGWSS underlay destination is not an allowed Telegram IPv4 endpoint")
             }
             check(!closed.get()) { "Windows TGWSS underlay relay is closed" }
-            val socket = Socket()
+            val socket = openSocket()
             var flowKey: FlowKey? = null
             try {
                 socket.connect(
@@ -408,7 +415,7 @@ class WindowsTelegramUnderlayRelay internal constructor(
                     .onFailure { if (failure == null) failure = it else failure?.addSuppressed(it) }
                 readerFailure.get()?.let { if (failure == null) failure = it else failure?.addSuppressed(it) }
                 token.fill(0)
-                runCatching { deleteTree(runtimeDirectory) }
+                runCatching { removeRuntime(runtimeDirectory) }
                     .onFailure { if (failure == null) failure = it else failure?.addSuppressed(it) }
             }
             val exitCode = if (helper.isAlive) null else helper.exitValue()
