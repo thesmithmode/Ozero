@@ -177,22 +177,11 @@ internal object DnsMessage {
     fun query(hostname: String, type: Int, id: Int): ByteArray {
         require(type == 1 || type == 28)
         require(id in 0..0xffff)
-        val labels = hostname.removeSuffix(".").split('.')
-        require(labels.isNotEmpty() && labels.all { it.isNotEmpty() && it.length <= 63 }) {
-            "Upstream hostname cannot be encoded as a DNS question"
-        }
-        require(labels.sumOf(String::length) + labels.size - 1 <= MAX_HOSTNAME_BYTES) {
-            "Upstream hostname exceeds the DNS name limit"
-        }
+        val name = hostname.removeSuffix(".")
+        require(RoutingHostname.isValidAscii(name)) { "Upstream hostname must be a normalized DNS name" }
         val question = ByteArrayOutputStream()
-        labels.forEach { label ->
-            val bytes = label.lowercase(Locale.ROOT).toByteArray(Charsets.US_ASCII)
-            require(
-                bytes.size == label.length &&
-                    label.first().isAsciiAlphaNumeric() &&
-                    label.last().isAsciiAlphaNumeric() &&
-                    label.all { it.isAsciiAlphaNumeric() || it == '-' }
-            ) { "Upstream hostname must be a normalized DNS name" }
+        name.lowercase(Locale.ROOT).split('.').forEach { label ->
+            val bytes = label.toByteArray(Charsets.US_ASCII)
             question.write(bytes.size)
             question.write(bytes)
         }
@@ -249,7 +238,8 @@ internal object DnsMessage {
             "Secure upstream DNS response question does not match the query"
         }
 
-        val records = mutableListOf<Record>()
+        val aliases = mutableMapOf<String, MutableSet<String>>()
+        val addresses = mutableListOf<AddressRecord>()
         repeat(answerCount + authorityCount + additionalCount) { index ->
             val owner = reader.name(offset)
             offset = owner.nextOffset
@@ -260,54 +250,48 @@ internal object DnsMessage {
             val dataEnd = dataOffset + dataLength
             require(dataEnd <= packet.size) { "Secure upstream DNS response contains a truncated record" }
             if (index < answerCount) {
-                val data = when (type) {
-                    A_TYPE -> {
-                        require(dataLength == 4) { "Secure upstream DNS returned an invalid IPv4 record" }
-                        packet.copyOfRange(dataOffset, dataEnd)
-                    }
-                    AAAA_TYPE -> {
-                        require(dataLength == 16) { "Secure upstream DNS returned an invalid IPv6 record" }
-                        packet.copyOfRange(dataOffset, dataEnd)
+                when (type) {
+                    A_TYPE, AAAA_TYPE -> {
+                        val expectedBytes = if (type == A_TYPE) 4 else 16
+                        require(dataLength == expectedBytes) {
+                            "Secure upstream DNS returned an invalid address length"
+                        }
+                        if (recordClass == CLASS_IN) {
+                            addresses += AddressRecord(owner.value, type, packet.copyOfRange(dataOffset, dataEnd))
+                        }
                     }
                     CNAME_TYPE -> {
                         val target = reader.name(dataOffset)
                         require(target.nextOffset == dataEnd) { "Secure upstream DNS returned an invalid alias record" }
-                        target.value
+                        if (recordClass == CLASS_IN) aliases.getOrPut(owner.value) { mutableSetOf() }.add(target.value)
                     }
-                    else -> null
                 }
-                records += Record(owner.value, type, recordClass, data)
             }
             offset = dataEnd
         }
         require(offset == packet.size) { "Secure upstream DNS response has trailing data" }
 
-        val reachableNames = linkedSetOf(normalizeName(expectedHostname))
-        var namesToExpand = setOf(normalizeName(expectedHostname))
-        var cnameDepth = 0
-        while (namesToExpand.isNotEmpty()) {
-            val nextNames = records.asSequence()
-                .filter { it.recordClass == CLASS_IN && it.type == CNAME_TYPE && it.owner in namesToExpand }
-                .mapNotNull { it.data as? String }
-                .distinct()
-                .toList()
-            if (nextNames.isEmpty()) break
-            require(nextNames.size == 1) { "Secure upstream DNS returned ambiguous alias records" }
-            val target = nextNames.single()
-            require(target !in reachableNames && cnameDepth++ < MAX_CNAME_DEPTH) {
-                "Secure upstream DNS returned a cyclic or excessive alias chain"
+        var current = questionName.value
+        val visited = mutableSetOf(current)
+        while (true) {
+            val targets = aliases[current] ?: break
+            require(targets.size == 1 && addresses.none { it.owner == current }) {
+                "Secure upstream DNS returned ambiguous alias records"
             }
-            reachableNames += target
-            namesToExpand = setOf(target)
+            current = targets.single()
+            require(current.isNotEmpty() && visited.size <= MAX_CNAME_DEPTH && visited.add(current)) {
+                "Secure upstream DNS returned an invalid or excessive alias chain"
+            }
         }
 
-        val expectedBytes = if (expectedType == A_TYPE) 4 else 16
-        return records.asSequence()
-            .filter { it.recordClass == CLASS_IN && it.type == expectedType && it.owner in reachableNames }
-            .mapNotNull { it.data as? ByteArray }
-            .map { address ->
-                require(address.size == expectedBytes) { "Secure upstream DNS returned an invalid address family" }
-                InetAddress.getByAddress(expectedHostname, address)
+        return addresses.asSequence()
+            .filter { it.type == expectedType && it.owner == current }
+            .map { record ->
+                val address = InetAddress.getByAddress(expectedHostname, record.bytes)
+                require(address.address.size == record.bytes.size) {
+                    "Secure upstream DNS returned an invalid address family"
+                }
+                address
             }
             .distinctBy { it.hostAddress }
             .toList()
@@ -315,9 +299,7 @@ internal object DnsMessage {
 
     private fun normalizeName(name: String): String = name.removeSuffix(".").lowercase(Locale.ROOT)
 
-    private fun Char.isAsciiAlphaNumeric(): Boolean = this in 'a'..'z' || this in 'A'..'Z' || this in '0'..'9'
-
-    private data class Record(val owner: String, val type: Int, val recordClass: Int, val data: Any?)
+    private data class AddressRecord(val owner: String, val type: Int, val bytes: ByteArray)
 
     private class Reader(private val packet: ByteArray) {
         fun u16(offset: Int): Int {
@@ -357,8 +339,8 @@ internal object DnsMessage {
                             "Secure upstream DNS response contains an invalid label"
                         }
                         val labelBytes = packet.copyOfRange(offset + 1, offset + 1 + length)
-                        require(labelBytes.all { (it.toInt() and 0xff) in 0x21..0x7e }) {
-                            "Secure upstream DNS response contains a non-text hostname label"
+                        require(labelBytes.all { (it.toInt() and 0xff) in 0x21..0x7e && it != '.'.code.toByte() }) {
+                            "Secure upstream DNS response contains a malformed hostname label"
                         }
                         labels += labelBytes.toString(Charsets.US_ASCII).lowercase(Locale.ROOT)
                         offset += 1 + length
@@ -368,7 +350,7 @@ internal object DnsMessage {
                     )
                 }
             }
-            require(labels.sumOf(String::length) + labels.size - 1 <= MAX_HOSTNAME_BYTES) {
+            require(labels.sumOf(String::length) + labels.size - 1 <= RoutingHostname.MAX_LENGTH) {
                 "Secure upstream DNS response name is too long"
             }
             return ParsedName(labels.joinToString("."), nextOffset ?: offset)
@@ -384,7 +366,6 @@ internal object DnsMessage {
     private const val MAX_CNAME_DEPTH = 8
     private const val MAX_NAME_POINTERS = 32
     private const val MAX_LABEL_BYTES = 63
-    private const val MAX_HOSTNAME_BYTES = 253
     private const val QR_FLAG = 0x8000
     private const val OPCODE_MASK = 0x7800
     private const val TRUNCATED_FLAG = 0x0200

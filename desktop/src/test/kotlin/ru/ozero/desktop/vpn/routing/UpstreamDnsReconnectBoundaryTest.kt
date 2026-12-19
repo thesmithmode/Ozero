@@ -40,6 +40,9 @@ class UpstreamDnsReconnectBoundaryTest {
         for (invalid in listOf(
             listOf(alias(host, "one.test"), alias(host, "two.test")),
             listOf(alias(host, "one.test"), alias("one.test", host)),
+            listOf(alias(host, "one.test"), record(host, 1, ipv4)),
+            listOf(alias(host, "one.test"), alias("one.test", "two.test"), record("one.test", 28, ByteArray(16))),
+            listOf(record(host, 5, byteArrayOf(0))),
             eight + alias("a8.test", "a9.test"),
             listOf(record(host, 5, name("origin.test") + byteArrayOf(0))),
             listOf(record(host, 28, ByteArray(15))),
