@@ -60,11 +60,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             )
                         }
                         withContext(Dispatchers.Main) {
-                            warpRegistrationInProgress = true
-                            warpRegistrationProgress = null
-                            warpRegistrationCurrent = 0
-                            warpRegistrationTotal = 0
-                            warpProfileError = null
+                            beginWarpRegistration()
                         }
                         try {
                             supervisorScope {
@@ -74,12 +70,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                             resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId)
                                         },
                                         saveProfile = ::persistRegisteredWarpProfile,
-                                    ) { progress ->
-                                        warpRegistrationProgress = progress
-                                        val parts = progress.split('/')
-                                        warpRegistrationCurrent = parts.getOrNull(0)?.toIntOrNull() ?: 0
-                                        warpRegistrationTotal = parts.getOrNull(1)?.toIntOrNull() ?: 0
-                                    }
+                                    ) { progress -> updateWarpRegistration(progress) }
                                 }
                                 warpRegistrationJob = registration
                                 registration.await()
@@ -97,10 +88,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             )
                         } finally {
                             withContext(NonCancellable + Dispatchers.Main) {
-                                warpRegistrationInProgress = false
-                                warpRegistrationProgress = null
-                                warpRegistrationJob = null
-                                warpCooldownRemainingMs = warpAutoConfig.remainingCooldownMs()
+                                finishWarpRegistration()
                             }
                         }
                     }

@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -52,6 +53,59 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
             assertNull(warpFirstConnectCancellation.get())
             assertNull(policyRuntime.currentPolicySession)
             assertEquals(0, starts.get())
+        }
+    }
+
+    @Test
+    fun `immediate cancellation before the UI dispatches registration releases the slot`() {
+        val requests = AtomicInteger()
+        configure {
+            requests.incrementAndGet()
+            Result.failure(IOException("offline"))
+        }
+        SwingUtilities.invokeAndWait {
+            desktop.generateWarpProfile()
+            val registration = checkNotNull(desktop.warpRegistrationJob)
+            desktop.generateWarpProfile()
+            assertTrue(desktop.warpRegistrationJob === registration)
+            desktop.cancelWarpProfileGeneration()
+        }
+        SwingUtilities.invokeAndWait { }
+        SwingUtilities.invokeAndWait {
+            assertReleased()
+            assertEquals(0, requests.get())
+            desktop.warpCooldownRemainingMs = 1000L
+            desktop.generateWarpProfile()
+            assertNull(desktop.warpRegistrationJob)
+            desktop.cancelWarpProfileGeneration()
+        }
+    }
+
+    @Test
+    fun `a late completion cannot release a replacement registration or overwrite its progress`() {
+        configure { Result.failure(IOException("offline")) }
+        val replacement = Job()
+        try {
+            SwingUtilities.invokeAndWait {
+                desktop.generateWarpProfile()
+                desktop.cancelWarpProfileGeneration()
+                desktop.warpRegistrationJob = replacement
+                desktop.updateWarpRegistration("2/4")
+            }
+            SwingUtilities.invokeAndWait { }
+            SwingUtilities.invokeAndWait {
+                assertTrue(desktop.warpRegistrationJob === replacement)
+                assertTrue(desktop.warpRegistrationInProgress)
+                assertEquals(2, desktop.warpRegistrationCurrent)
+                assertEquals(4, desktop.warpRegistrationTotal)
+                desktop.updateWarpRegistration("unavailable")
+                assertEquals(0, desktop.warpRegistrationCurrent)
+                assertEquals(0, desktop.warpRegistrationTotal)
+                desktop.finishWarpRegistration()
+                assertReleased()
+            }
+        } finally {
+            replacement.cancel()
         }
     }
 
