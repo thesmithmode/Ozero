@@ -271,6 +271,7 @@ internal fun DesktopRoutingScreen(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 private suspend fun BringIntoViewRequester.revealAfterLayout() {
     // The editor is inserted during composition and needs a layout pass first.
     withFrameNanos { }
