@@ -72,7 +72,6 @@ import kotlinx.coroutines.delay
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineChipsRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLiveTraffic
@@ -97,7 +96,6 @@ internal fun HomePage(
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
     val warpSnapshot = model.session.warpSnapshot
-    val appMode = model.controls.appMode
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val supportedEngineIds = model.controls.supportedEngineIds
@@ -116,27 +114,22 @@ internal fun HomePage(
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
         val largeText = LocalDensity.current.fontScale > 1f
         val compact = maxWidth < 360.dp || fullHeight < 720.dp || largeText
-        val expert = appMode == DesktopAppMode.EXPERT
         val inset = OzeroDesktopTokens.MainHorizontalPadding
         HomeLayout(
-            fitPowerDisc = compact && expert,
+            fitPowerDisc = compact,
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(homeScrollState)
                 .heightIn(min = maxHeight)
-                .padding(
-                    top = if (compact) 8.dp else 0.dp,
-                    // The engine scrollbar already provides the lower inset above the dock.
-                    bottom = if (expert) 0.dp else 8.dp,
-                ),
+                .padding(top = if (compact) 8.dp else 0.dp),
             verticalArrangement = if (compact) {
-                Arrangement.spacedBy(8.dp, if (expert || largeText) Alignment.Top else Alignment.CenterVertically)
+                Arrangement.spacedBy(8.dp, Alignment.Top)
             } else {
                 Arrangement.SpaceBetween
             },
         ) {
             if (!compact) {
-                Spacer(Modifier.height(if (expert) 16.dp else OzeroDesktopTokens.MainTopSpacing))
+                Spacer(Modifier.height(16.dp))
             }
             Box(Modifier.padding(horizontal = inset)) {
                 HomeDesktopConnectionStatus(
@@ -153,7 +146,6 @@ internal fun HomePage(
                 profileError = profileError ?: idleUnavailableReason,
                 connectionError = connectionSnapshot.errorMessage,
                 warpSnapshot = warpSnapshot,
-                appMode = appMode,
                 manualEngineId = manualEngineId,
                 engineAutoPriority = engineAutoPriority,
                 supportedEngineIds = supportedEngineIds,
@@ -162,9 +154,9 @@ internal fun HomePage(
                 onManualEngineSelect = onManualEngineSelect,
                 onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                 onSwitchEngine = onConnect.takeIf { showSwitchEngine },
-                reserveErrorSpace = !compact && expert && idle && !otherSessionActive,
+                reserveErrorSpace = !compact && idle && !otherSessionActive,
             ) {
-                HomeStatusCards(model.session, expert, compact)
+                HomeStatusCards(model.session, compact)
             }
         }
     }
@@ -272,7 +264,7 @@ private fun HomePowerControl(
 }
 
 @Composable
-private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, compact: Boolean) {
+private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean) {
     val inset = OzeroDesktopTokens.MainHorizontalPadding
     val connectionIpMetadata = session.connection.ipMetadata
     val activeProxyEndpoint = session.connection.activeProxyEndpoint
@@ -283,23 +275,21 @@ private fun HomeStatusCards(session: DesktopHomePageSession, expert: Boolean, co
     if (activeProxyEndpoint != null) {
         DesktopProxyEndpointCard(
             activeProxyEndpoint,
-            Modifier.padding(horizontal = if (expert) inset else inset * 2),
-        )
-    }
-    if (expert) {
-        val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
-            !session.connection.snapshot.operationPending &&
-            !session.otherSession.active &&
-            !session.otherSession.operationPending &&
-            session.otherSession.state == DesktopVpnController.State.STOPPED &&
-            session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
-        DesktopLiveTrafficCard(
-            liveTraffic,
             Modifier.padding(horizontal = inset),
-            compact = compact,
-            showIdleChart = stopped,
         )
     }
+    val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
+        !session.connection.snapshot.operationPending &&
+        !session.otherSession.active &&
+        !session.otherSession.operationPending &&
+        session.otherSession.state == DesktopVpnController.State.STOPPED &&
+        session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
+    DesktopLiveTrafficCard(
+        liveTraffic,
+        Modifier.padding(horizontal = inset),
+        compact = compact,
+        showIdleChart = stopped,
+    )
 }
 
 @Composable
@@ -359,7 +349,6 @@ internal class DesktopHomeOtherSession(
 )
 
 internal class DesktopHomePageControls(
-    val appMode: DesktopAppMode,
     val manualEngineId: String?,
     val engineAutoPriority: List<String>,
     val supportedEngineIds: Set<String>,
@@ -715,7 +704,6 @@ private fun HomeConnectionControls(
     profileError: String?,
     connectionError: String?,
     warpSnapshot: DesktopWarpConnection.Snapshot,
-    appMode: DesktopAppMode,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     supportedEngineIds: Set<String>,
@@ -757,26 +745,24 @@ private fun HomeConnectionControls(
             onDismiss = { dismissedErrors = dismissedErrors + it },
         )
         statusCards()
-        if (appMode == DesktopAppMode.EXPERT) {
-            DesktopEngineChipsRow(
-                selectedEngineId = manualEngineId,
-                engineOrder = engineAutoPriority,
-                onSelect = { engineId ->
-                    if (engineId != null && engineId !in supportedEngineIds) {
-                        onOpenManualEngineSettings(engineId)
-                        return@DesktopEngineChipsRow
-                    }
-                    if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
-                    if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
-                        suppressedEngineErrors = engineId to currentErrors
-                    }
-                    if (engineId != null && engineId in engineIdsNeedingConfiguration) {
-                        onOpenManualEngineSettings(engineId)
-                    }
-                },
-                modifier = Modifier.fillMaxWidth(),
-            )
-        }
+        DesktopEngineChipsRow(
+            selectedEngineId = manualEngineId,
+            engineOrder = engineAutoPriority,
+            onSelect = { engineId ->
+                if (engineId != null && engineId !in supportedEngineIds) {
+                    onOpenManualEngineSettings(engineId)
+                    return@DesktopEngineChipsRow
+                }
+                if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
+                if (engineId != manualEngineId && currentErrors.isNotEmpty()) {
+                    suppressedEngineErrors = engineId to currentErrors
+                }
+                if (engineId != null && engineId in engineIdsNeedingConfiguration) {
+                    onOpenManualEngineSettings(engineId)
+                }
+            },
+            modifier = Modifier.fillMaxWidth(),
+        )
         if (onSwitchEngine != null) {
             OutlinedButton(
                 onClick = onSwitchEngine,

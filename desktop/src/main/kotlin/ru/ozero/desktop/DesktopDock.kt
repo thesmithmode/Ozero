@@ -35,7 +35,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.horizontalChipScroll
@@ -46,7 +45,6 @@ internal val desktopDockHeight = with(OzeroDesktopTokens) {
 
 @Composable
 internal fun DesktopDock(
-    mode: DesktopAppMode,
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
 ) {
@@ -54,11 +52,11 @@ internal fun DesktopDock(
         val compact = maxWidth < 360.dp || maxHeight < 720.dp || LocalDensity.current.fontScale > 1f
         val labelWidth = (maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2) / LocalDensity.current.fontScale
         DesktopDockRow(
-            mode, selectedTab, onSelected,
+            selectedTab, onSelected,
             compact = compact,
             // Short Russian labels are a desktop-only fit for narrow windows; other languages keep Android's labels.
             shortLabels =
-            mode == DesktopAppMode.EXPERT && labelWidth < 390.dp && LocalDesktopLanguageTag.current == "ru",
+            labelWidth < 390.dp && LocalDesktopLanguageTag.current == "ru",
             available = maxWidth - OzeroDesktopTokens.MainHorizontalPadding * 2 -
                 OzeroDesktopTokens.DockHorizontalPadding * 2,
         )
@@ -67,22 +65,18 @@ internal fun DesktopDock(
 
 @Composable
 private fun DesktopDockRow(
-    mode: DesktopAppMode,
     selectedTab: DesktopTab,
     onSelected: (DesktopTab) -> Unit,
     compact: Boolean,
     shortLabels: Boolean,
     available: Dp,
 ) {
-    val tabs = when (mode) {
-        DesktopAppMode.SIMPLE -> listOf(DesktopTab.Home, DesktopTab.SplitTunnel, DesktopTab.Settings)
-        DesktopAppMode.EXPERT -> DesktopTab.entries
-    }
+    val tabs = DesktopTab.entries
     val titles = tabs.map { tab ->
         when {
             shortLabels && tab == DesktopTab.Servers -> tab.screenTitle
             shortLabels && tab == DesktopTab.SplitTunnel -> "Трафик"
-            else -> desktopString(tab.dockTitleKey(mode))
+            else -> desktopString(tab.dockTitleKey())
         }
     }
     val labelStyle = MaterialTheme.typography.labelSmall.copy(
