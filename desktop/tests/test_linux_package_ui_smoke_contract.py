@@ -69,7 +69,7 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("StandardOpenOption.CREATE_NEW", smoke)
         self.assertIn("exitProcess(1)", smoke)
         self.assertIn("--linux-bye-dpi-ui-smoke", workflow)
-        self.assertIn('"^Ozero ByeDPI Nested Scroll Smoke$"', workflow)
+        self.assertIn('title = "Ozero VPN"', main)
         self.assertIn('kill -0 "$app_pid"', workflow)
         self.assertIn('[[ -f "$success_marker" ]]', workflow)
         self.assertIn('test ! -e "$failure_marker"', workflow)
@@ -92,10 +92,12 @@ class LinuxPackageUiSmokeContractTest(unittest.TestCase):
         self.assertIn("Linux Debian launcher smoke log (redacted)", install_step)
         self.assertIn("Upload Linux Debian smoke diagnostics", workflow)
         self.assertIn('SKIKO_RENDER_API=SOFTWARE "$1" &', workflow)
-        self.assertIn('xdotool search --all --onlyvisible --pid "$app_pid" --name "^Ozero VPN$"', workflow)
+        for step, title in ((install_step, "Ozero VPN"), (render_step, "Ozero ByeDPI Nested Scroll Smoke")):
+            self.assertIn('for window_id in $(xdotool search --all --onlyvisible --pid "$app_pid" 2>/dev/null || true)', step)
+            self.assertIn('window_title="$(xdotool getwindowname "$window_id" 2>/dev/null || true)"', step)
+            self.assertIn(f'[[ "$window_title" == "{title}" ]]', step)
         self.assertIn('echo "::error::Ozero remained running but did not show its main window"', workflow)
-        self.assertIn('xdotool search --all --onlyvisible --pid "$app_pid" 2>/dev/null || true', workflow)
-        self.assertIn('xdotool search --all --name "^Ozero VPN$" 2>/dev/null || true', workflow)
+        self.assertIn('echo "::group::Visible window IDs for launcher PID"', install_step)
         self.assertIn('kill -KILL "$app_pid" 2>/dev/null || true', workflow)
 
 
