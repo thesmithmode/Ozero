@@ -19,6 +19,45 @@ import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
 class LinuxHevPrivilegedProviderTest {
     @Test
+    fun `foreign runtime is rejected before any helper operation`() {
+        assumeLinuxX64()
+        val request = validRequest()
+        val foreign = request.copy(
+            runtime = request.runtime.copy(
+                platform = HevRuntimePlatform.WINDOWS_X86_64,
+                version = "2.20.0",
+                wintunDllSha256 = "a".repeat(64),
+            ),
+            socketMark = null,
+        )
+        var launches = 0
+        LinuxHelperSessionBrokerClient(launchBroker = {
+            launches++
+            error("Unexpected helper launch")
+        }).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                assertThrows(IllegalArgumentException::class.java) { LinuxHevPrivilegedProvider().start(foreign) }
+                assertEquals(0, launches)
+            }
+        }
+    }
+
+    @Test
+    fun `HEV launch failure preserves the original cause and leaves no pending start`() {
+        assumeLinuxX64()
+        val cause = IOException("helper unavailable")
+        LinuxHelperSessionBrokerClient(launchBroker = { throw cause }).use { client ->
+            LinuxHelperSessionBroker.installClientForPackageSmoke(client).use {
+                val provider = LinuxHevPrivilegedProvider()
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) { provider.start(validRequest()) }
+                assertTrue(failure.helperDidNotRun)
+                assertEquals(cause, failure.cause)
+                assertFalse(provider.cancelPendingStart())
+            }
+        }
+    }
+
+    @Test
     fun `provider serializes its bounded request and exposes the lease lifecycle`() {
         assumeLinuxX64()
         val process = LinuxHelperSessionBrokerTest.FakeBrokerProcess()

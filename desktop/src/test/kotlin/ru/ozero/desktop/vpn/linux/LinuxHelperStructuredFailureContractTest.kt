@@ -13,9 +13,27 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperStructuredFailureContractTest {
     @Test
+    fun `wrapped authorization and resolver failures preserve only actionable installation hints`() {
+        val expected = mapOf(
+            "POLKIT_CANCELLED" to "отменён",
+            "POLKIT_FAILED" to "pkexec",
+            "RESOLVER_UNAVAILABLE" to "systemd-resolved",
+            "RESOLVER_ACCESS_DENIED" to "D-Bus",
+        )
+        expected.forEach { (code, guidance) ->
+            val failure = LinuxHelperBrokerException("raw failure", errorCode = code)
+            val hint = requireNotNull(linuxHelperInstallHint(IOException(failure)))
+            assertTrue(hint.contains(guidance), code)
+            assertFalse(hint.contains("raw failure"))
+        }
+        assertNull(linuxHelperInstallHint(LinuxHelperBrokerException("raw failure", errorCode = "PORT_IN_USE")))
+    }
+
+    @Test
     fun `supported dependency codes preserve guidance through wrappers and retry cleanup`() {
         val dependencies = mapOf(
             "network-manager" to LinuxHelperDependency.NETWORK_MANAGER,
+            "nftables" to LinuxHelperDependency.NFTABLES,
             "systemd-resolved" to LinuxHelperDependency.DNS_RESOLVER,
             "iproute2" to LinuxHelperDependency.IPROUTE2,
         )
@@ -63,6 +81,10 @@ class LinuxHelperStructuredFailureContractTest {
             Triple("RESOLVER_UNAVAILABLE", JSONObject(), "systemd-resolved"),
             Triple("RESOLVER_ACCESS_DENIED", JSONObject(), "D-Bus"),
             Triple("TUN_UNAVAILABLE", JSONObject(), "TUN"),
+            Triple("SYSTEM_DIRECTORY_UNAVAILABLE", JSONObject(), "права доступа"),
+            Triple("SYSTEM_COMPONENT_UNAVAILABLE", JSONObject(), "права доступа"),
+            Triple("SYSTEM_COMPONENT_UNTRUSTED", JSONObject(), "владельца"),
+            Triple("ROUTE_TABLE_IN_USE", JSONObject(), "уже занята"),
             Triple("ROUTES_UNAVAILABLE", JSONObject(), "таблицу маршрутов"),
             Triple("STATE_UNAVAILABLE", JSONObject(), "состояние маршрутизации"),
             Triple("DNS_SETUP_FAILED", JSONObject(), "DNS через VPN"),

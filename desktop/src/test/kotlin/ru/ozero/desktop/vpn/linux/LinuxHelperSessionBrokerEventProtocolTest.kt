@@ -42,6 +42,7 @@ class LinuxHelperSessionBrokerEventProtocolTest {
             exitEvent("invalid-lease", 1),
             exitEvent(uuid(), 1).put("extra", "field"),
             exitEvent(uuid(), 256),
+            exitEvent(uuid(), -256),
             JSONObject().put("event", "exit").put("leaseId", uuid()).put("exitCode", "1"),
             JSONObject().put("event", "exit").put("leaseId", uuid()).put("exitCode", 1.5),
         )

@@ -75,6 +75,17 @@ class WindowsNetworkBrokerNativeSeamTest {
     }
 
     @Test
+    fun `default platform gate runs before any native pipe operation outside Windows`() {
+        org.junit.jupiter.api.Assumptions.assumeFalse(System.getProperty("os.name").startsWith("Windows", true))
+        val stages = mutableListOf<String>()
+        val failure = assertThrows(IllegalStateException::class.java) {
+            WindowsNetworkBrokerClient.shared.healthCheck(UUID.randomUUID(), stages::add)
+        }
+        assertTrue(failure.message.orEmpty().contains("only on Windows"))
+        assertEquals(listOf("pipe-open-entered"), stages)
+    }
+
+    @Test
     fun `successful connection checks identity and closes pipe on client close`() {
         val native = FakeNative()
         val stages = mutableListOf<String>()

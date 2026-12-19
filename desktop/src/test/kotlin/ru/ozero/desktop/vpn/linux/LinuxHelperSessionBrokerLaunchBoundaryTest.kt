@@ -1,0 +1,161 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.Path
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+class LinuxHelperSessionBrokerLaunchBoundaryTest {
+    @Test
+    fun `cancellation inside launch destroys the arriving helper without writing a request`() {
+        val process = FakeBrokerProcess(stayAliveOnClose = true)
+        lateinit var client: LinuxHelperSessionBrokerClient
+        client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                check(client.cancelPendingStarts(setOf("hev")))
+                process
+            },
+            expectedUid = { 1000L },
+            shutdownTimeoutMillis = 2_000,
+        )
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), JSONObject().put("mode", "hev"))
+            }
+            assertTrue(failure.helperDidNotRun)
+            assertTrue(failure.discardBroker)
+            assertTrue(failure.cause is java.util.concurrent.CancellationException)
+            assertFalse(process.isAlive)
+            assertEquals(1, process.destroyCalls.get())
+            assertEquals(0, process.requestCount.get())
+        } finally {
+            process.destroy()
+            client.close()
+        }
+    }
+
+    @Test
+    fun `cancelling one pending mode leaves a shared launch available to the other mode`() {
+        val process = FakeBrokerProcess()
+        lateinit var client: LinuxHelperSessionBrokerClient
+        val warpId = uuid()
+        val hevId = uuid()
+        client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                check(client.cancelPendingStartsAsync(setOf("hev")))
+                check(!client.cancelPendingStarts(setOf("hev")))
+                process
+            },
+            expectedUid = { 1000L },
+            authorizationTimeoutMillis = 2_000,
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+        )
+        val payload = object : JSONObject() {
+            override fun toString(): String {
+                client.start(warpId, JSONObject().put("mode", "warp")).stop()
+                return super.toString()
+            }
+        }.put("mode", "hev")
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) { client.start(hevId, payload) }
+            assertTrue(failure.helperDidNotRun)
+            assertFalse(failure.discardBroker)
+            assertTrue(process.isAlive)
+            val frames = process.requestBytes.toString(Charsets.UTF_8).lineSequence()
+                .filter(String::isNotBlank).map(::JSONObject).toList()
+            assertEquals(listOf("start", "stop"), frames.map { it.getString("operation") })
+            assertTrue(frames.all { it.getString("leaseId") == warpId })
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `cleanup callback failure is suppressed without losing the lease retry path`() {
+        val process = FakeBrokerProcess(startError = "rejected", stopFailureCount = 1)
+        val id = uuid()
+        val callbackFailure = IOException("storage unavailable")
+        val stopped = mutableListOf<String>()
+        LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            onLeaseStopped = {
+                stopped += it
+                throw IOException("notification unavailable")
+            },
+        ).use { client ->
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(id, JSONObject().put("mode", "hev")) {
+                    assertEquals(id, it)
+                    throw callbackFailure
+                }
+            }
+            assertEquals(2, failure.suppressed.size)
+            assertTrue(failure.suppressed.first() is LinuxHelperBrokerException)
+            assertSame(callbackFailure, failure.suppressed.last())
+            client.stop(id)
+            client.stop(id)
+            assertEquals(listOf(id), stopped)
+            assertEquals(3, process.requestCount.get())
+        }
+    }
+
+    @Test
+    fun `stop callback reentry does not issue a second stop`() {
+        val process = FakeBrokerProcess()
+        LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+        ).use { client ->
+            val lease = client.start(uuid(), JSONObject().put("mode", "hev"))
+            val reentered = lease.exitSignal.thenRun { lease.stop() }
+            lease.stop()
+            reentered.get(2, TimeUnit.SECONDS)
+            assertEquals(2, process.requestCount.get())
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `factory accepts only trusted executables and launches the fixed session command`() {
+        val executable = Path.of("/usr/bin/true")
+        val commands = mutableListOf<List<String>>()
+        val uid = currentLinuxUid()
+        fun identity(event: String) = JSONObject().put("event", event).put("version", 1).put("uid", uid)
+        LinuxHelperSessionBroker.createClient(
+            pkexecPath = executable,
+            helperPath = executable,
+            processLauncher = {
+                commands += it
+                FakeBrokerProcess(authorizationEvent = identity("authorized"), readyEventOverride = identity("ready"))
+            },
+            diagnosticLogger = { _, _ -> },
+        ).use { client ->
+            if (!Files.isRegularFile(executable) || Files.getAttribute(executable, "unix:uid") != 0) {
+                val failure = assertThrows(LinuxHelperBrokerException::class.java) {
+                    client.start(uuid(), JSONObject().put("mode", "hev"))
+                }
+                assertTrue(failure.helperDidNotRun)
+                assertTrue(failure.cause is IllegalArgumentException)
+                assertTrue(commands.isEmpty())
+            } else {
+                client.start(uuid(), JSONObject().put("mode", "hev")).stop()
+                assertEquals(listOf(listOf(executable.toString(), executable.toString(), "session")), commands)
+            }
+        }
+    }
+
+    private fun uuid(): String = UUID.randomUUID().toString()
+}
