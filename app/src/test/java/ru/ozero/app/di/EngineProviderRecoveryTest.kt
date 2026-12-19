@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.engineopera.OperaProxyCommand
 import ru.ozero.engineopera.OperaRegion
 import ru.ozero.enginescore.EngineConfig
 import ru.ozero.enginescore.EngineId
@@ -85,6 +86,24 @@ class EngineProviderRecoveryTest {
         val unavailable = assertFailsWith<IllegalStateException> { catalog.list(OperaRegion.EU) }
         assertEquals("Opera binary unavailable", unavailable.message)
         assertFalseDirectoryCreated()
+    }
+
+    @Test
+    fun operaRequiresAnExecutableFileAndRechecksPermissionsBetweenConfigurationRequests() {
+        every { context.applicationInfo } returns ApplicationInfo().apply { nativeLibraryDir = root.absolutePath }
+        every { context.cacheDir } returns root
+        val engine = OperaModule.provideOperaEngine(context)
+        val binary = File(root, OperaProxyCommand.BINARY_NAME)
+        assertTrue(binary.createNewFile())
+        assertTrue(binary.setExecutable(false, false))
+
+        assertNull(engine.buildManualConfig(SettingsModel()))
+        assertTrue(binary.setExecutable(true))
+
+        val manual = assertIs<EngineConfig.Opera>(engine.buildManualConfig(SettingsModel()))
+        val proxy = assertIs<EngineConfig.Opera>(engine.buildProxyConfig(SettingsModel()))
+        assertEquals(false, manual.proxyMode)
+        assertEquals(true, proxy.proxyMode)
     }
 
     private fun assertFalseDirectoryCreated() {

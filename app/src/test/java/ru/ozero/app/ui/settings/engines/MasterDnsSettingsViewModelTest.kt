@@ -36,6 +36,20 @@ class MasterDnsSettingsViewModelTest {
     }
 
     @Test
+    fun cancellingAnExpiredConflictAndRepeatedResetAreSafeBeforeAnyDeployment() = runTest {
+        val vm = MasterDnsSettingsViewModel(FakeStore(MasterDnsPersistedConfig()), FakeDeployer())
+        vm.onAmneziaDnsConflictCancel()
+        assertEquals(MasterDnsDeployState.Error("amnezia_dns_cancelled"), vm.state.value.deployState)
+
+        vm.onDeployReset()
+        vm.onDeployReset()
+        vm.onAmneziaDnsRemoveAndContinue()
+
+        assertEquals(MasterDnsDeployState.Idle, vm.state.value.deployState)
+        assertTrue(vm.state.value.deployLog.isEmpty())
+    }
+
+    @Test
     fun `state reflects store config`() = runTest {
         val store = FakeStore(
             MasterDnsPersistedConfig(configToml = "x", resolvers = listOf("8.8.8.8")),

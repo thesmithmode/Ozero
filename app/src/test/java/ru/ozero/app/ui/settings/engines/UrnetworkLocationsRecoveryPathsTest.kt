@@ -13,6 +13,8 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
+import ru.ozero.engineurnetwork.InMemoryUrnetworkConfigStore
+import ru.ozero.engineurnetwork.UrnetworkConfig
 import ru.ozero.engineurnetwork.UrnetworkCachedLocation
 import ru.ozero.engineurnetwork.UrnetworkSdkBridge
 import kotlin.test.assertEquals
@@ -49,6 +51,69 @@ class UrnetworkLocationsRecoveryPathsTest {
     fun cleanup() {
         vm.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun twoCharacterCodesOutsideTheLatinAlphabetCannotProduceFlags() = runTest(dispatcher) {
+        val codes = listOf("A1", "!B", "AЖ", "éu", "de")
+        val store = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(cachedCountries = codes.map { UrnetworkCachedLocation(it, it) }),
+        )
+        val model = UrnetworkLocationsViewModel(bridge, FakeSettingsRepo(), store, idleTunnel())
+        try {
+            advanceUntilIdle()
+            val countries = assertIs<UrnetworkSettingsUiState.Ready>(model.uiState.value).countries
+            assertEquals(codes, countries.map { it.countryCode })
+            assertTrue(countries.dropLast(1).all { it.flag.isEmpty() && it.nameRu.isEmpty() })
+            assertEquals("🇩🇪", countries.last().flag)
+        } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun reconnectingWithinTheSameCountryDoesNotStartASwitchingIndicator() = runTest(dispatcher) {
+        val active = FakeUrnetworkBridge(connected = true, initialLocation = FakeLocationToken("DE"))
+        val model = UrnetworkLocationsViewModel(active, FakeSettingsRepo(), fakeUrnetworkConfigStore(), activeTunnel())
+        try {
+            advanceUntilIdle()
+            model.selectLocation(selected)
+            assertEquals(false, model.switchingCountry.value)
+            assertEquals(1, active.connectPreferredLocationCallCount.get())
+            assertEquals("Munich", active.lastPreferredLocation?.city)
+        } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun delayedDeviceBootstrapRetainsPreviouslyRestoredCountries() = runTest(dispatcher) {
+        val connected = object : UrnetworkSdkBridge by fake {
+            override suspend fun initDeviceForLocations(byClientJwt: String, walletAddress: String): Boolean {
+                kotlinx.coroutines.yield()
+                return true
+            }
+
+            override fun isDeviceAvailable() = true
+
+            override fun openLocationsViewController(): LocationsViewController? {
+                opens++
+                return null
+            }
+        }
+        val store = InMemoryUrnetworkConfigStore(
+            UrnetworkConfig(byClientJwt = "test-jwt", cachedCountries = listOf(selected)),
+        )
+        val model = UrnetworkLocationsViewModel(connected, FakeSettingsRepo(), store, idleTunnel())
+        try {
+            advanceUntilIdle()
+            val state = assertIs<UrnetworkSettingsUiState.Ready>(model.uiState.value)
+            assertEquals("DE", state.countries.single().countryCode)
+            assertTrue(state.providePaused)
+            assertEquals(0, opens)
+        } finally {
+            model.viewModelScope.cancel()
+        }
     }
 
     @Test

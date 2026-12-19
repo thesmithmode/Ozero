@@ -14,10 +14,38 @@ import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.Test
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
+import ru.ozero.engineopera.OperaProxyServer
 import ru.ozero.engineopera.OperaProxyServerCatalog
+import ru.ozero.engineopera.OperaRegion
 import kotlin.test.assertEquals
 
 class OperaEngineSettingsViewModelTest {
+    @Test
+    fun selectingAnAlreadyListedRegionKeepsTheCompletedCatalog() = runTest {
+        Dispatchers.setMain(StandardTestDispatcher(testScheduler))
+        try {
+            val repo = mockk<SettingsRepository>()
+            val state = MutableStateFlow(SettingsModel.DEFAULT.copy(operaRegion = "EU"))
+            every { repo.settings } returns state
+            coEvery { repo.setOperaRegion("AM") } coAnswers { state.value = state.value.copy(operaRegion = "AM") }
+            val catalog = mockk<OperaProxyServerCatalog>()
+            val server = OperaProxyServer("US", "United States", "one.example", "192.0.2.1", 443, 12L)
+            coEvery { catalog.list(OperaRegion.AM) } returns listOf(server)
+            val model = OperaEngineSettingsViewModel(repo, catalog)
+            model.checkServers("AM")
+            advanceUntilIdle()
+
+            model.selectRegion("AM")
+            advanceUntilIdle()
+
+            assertEquals("AM", model.settings.value.operaRegion)
+            assertEquals(listOf(server), model.servers.value.servers)
+            coVerify(exactly = 1) { catalog.list(OperaRegion.AM) }
+        } finally {
+            Dispatchers.resetMain()
+        }
+    }
+
     @Test
     fun `settings follow repository and persist user choices`() = runTest {
         val dispatcher = StandardTestDispatcher(testScheduler)
