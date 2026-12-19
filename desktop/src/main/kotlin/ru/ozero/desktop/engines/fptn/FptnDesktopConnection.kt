@@ -33,7 +33,9 @@ class FptnDesktopConnection private constructor(
     private val tunInterfaceExists: () -> Boolean = { Files.exists(FPTN_TUN_SYSFS_PATH) },
     private val resolveServerIpv4: (String) -> String = FptnDesktopServerResolver()::resolveIpv4,
     private val launchRunnerProcessForTesting: ((Path) -> Process)? = null,
-    private val runnerStarter: ((FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession)?,
+    private val runnerStarter: (
+        (FptnDesktopToken, FptnDesktopServer, String, Boolean, RoutingMode) -> FptnRunnerSession
+    )?,
 ) : AutoCloseable {
     constructor(
         routeConfigurator: PlatformRouteConfigurator = PlatformRouteConfigurator(),

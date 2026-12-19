@@ -3,6 +3,7 @@ package ru.ozero.desktop.engines.singbox
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyRuntimeController
@@ -35,6 +36,30 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
             assertEquals(DesktopVpnController.State.STOPPED, connection.observedState.value.snapshot.state)
             assertEquals(1, engine.sessionCloseCount)
             assertEquals(1, engine.engineCloseCount)
+        } finally {
+            connection.stopAndClose()
+        }
+    }
+
+    @Test
+    fun `refresh publishes asynchronous controller failure exactly once`() {
+        val engine = RecordingEngine()
+        val controller = RecordingController()
+        val connection = SingboxDesktopConnection(controller) { engine }
+
+        try {
+            connection.connect(profile())
+            await { connection.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED }
+            controller.simulateExit()
+
+            val failed = connection.refreshSnapshot()
+            assertEquals(DesktopVpnController.State.FAILED, failed.state)
+            assertNotNull(failed.errorMessage)
+            val failedVersion = connection.observedState.value.version
+            assertEquals(failed, connection.observedState.value.snapshot)
+
+            assertEquals(failed, connection.refreshSnapshot())
+            assertEquals(failedVersion, connection.observedState.value.version)
         } finally {
             connection.stopAndClose()
         }
@@ -125,6 +150,10 @@ class SingboxDesktopConnectionPublicLifecycleMatrixTest {
             lastProvider = privilegedProvider
             session = engine.start(configJson)
             return DesktopVpnController.State.ACTIVE_UNVERIFIED.also { currentState = it }
+        }
+
+        fun simulateExit() {
+            currentState = DesktopVpnController.State.FAILED
         }
 
         override fun stop(): DesktopVpnController.State {

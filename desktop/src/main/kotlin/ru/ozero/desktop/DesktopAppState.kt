@@ -279,7 +279,7 @@ internal class DesktopAppState(
             warpState = warpConnection.observedState,
             read = {
                 DesktopEngineSnapshots.read(
-                    singbox = connection::snapshot,
+                    singbox = connection::refreshSnapshot,
                     warp = warpConnection::snapshot,
                     proxy = policyRuntime::snapshot,
                     byeDpiState = { byeDpiRuntime.state },
