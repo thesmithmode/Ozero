@@ -338,39 +338,48 @@ private fun runDesktopApplication() = application {
                     routingPolicyStore,
                     desktopLogStore,
                 )
-                when (shutdownState) {
-                    DesktopShutdownUiState.IDLE -> Unit
-                    DesktopShutdownUiState.STOPPING -> AlertDialog(
-                        onDismissRequest = {},
-                        title = { Text("Останавливаю подключения") },
-                        text = { Text("Подождите, пока Ozero отключит туннели и восстановит сетевые настройки.") },
-                        confirmButton = {},
-                    )
-                    DesktopShutdownUiState.FAILED -> AlertDialog(
-                        onDismissRequest = {},
-                        title = { Text("Не удалось полностью остановить подключения") },
-                        text = {
-                            Text(
-                                "Повторите остановку. Если закрыть приложение сейчас, защитный сетевой lease " +
-                                    "может остаться активным и блокировать интернет до ручной очистки.",
-                            )
-                        },
-                        confirmButton = {
-                            Button(onClick = ::requestShutdown) { Text("Повторить остановку") }
-                        },
-                        dismissButton = {
-                            TextButton(onClick = ::leaveWithLeaseWarning) {
-                                Text("Закрыть приложение")
-                            }
-                        },
-                    )
-                }
+                DesktopShutdownDialog(shutdownState, ::requestShutdown, ::leaveWithLeaseWarning)
             }
         }
     }
 }
 
-private enum class DesktopShutdownUiState {
+@Composable
+internal fun DesktopShutdownDialog(
+    shutdownState: DesktopShutdownUiState,
+    onRetry: () -> Unit,
+    onLeave: () -> Unit,
+) {
+    when (shutdownState) {
+        DesktopShutdownUiState.IDLE -> Unit
+        DesktopShutdownUiState.STOPPING -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Останавливаю подключения") },
+            text = { Text("Подождите, пока Ozero отключит туннели и восстановит сетевые настройки.") },
+            confirmButton = {},
+        )
+        DesktopShutdownUiState.FAILED -> AlertDialog(
+            onDismissRequest = {},
+            title = { Text("Не удалось полностью остановить подключения") },
+            text = {
+                Text(
+                    "Повторите остановку. Если закрыть приложение сейчас, защитный сетевой lease " +
+                        "может остаться активным и блокировать интернет до ручной очистки.",
+                )
+            },
+            confirmButton = {
+                Button(onClick = onRetry) { Text("Повторить остановку") }
+            },
+            dismissButton = {
+                TextButton(onClick = onLeave) {
+                    Text("Закрыть приложение")
+                }
+            },
+        )
+    }
+}
+
+internal enum class DesktopShutdownUiState {
     IDLE,
     STOPPING,
     FAILED,
