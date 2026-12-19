@@ -16,6 +16,81 @@ import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 
 class UrnetworkPacketTunnelBridgeTest {
     @Test
+    fun `sender failure during a rejected receive preserves the original packet error`() {
+        val firstFailure = ru.ozero.desktop.vpn.windows.WintunException("missing error code")
+        val port = EchoPacketBatchPort()
+        val sent = CountDownLatch(1)
+        var writes = 0
+        val tunnel = object : PacketTunnelDevice by InMemoryPacketTunnel() {
+            override fun readPacket(): ByteArray {
+                port.deliver(byteArrayOf(1))
+                sent.countDown()
+                throw IOException("secondary sender failure")
+            }
+
+            override fun writePacket(packet: ByteArray) {
+                writes++
+                throw firstFailure
+            }
+        }
+        UrnetworkPacketTunnelBridge(tunnel, port).use { bridge ->
+            val failure = bridge.start()
+            assertTrue(sent.await(3, TimeUnit.SECONDS))
+            assertSame(firstFailure, failure.get(3, TimeUnit.SECONDS))
+            assertFalse(bridge.isHealthy())
+        }
+        assertEquals(1, writes)
+    }
+
+    @Test
+    fun `bridge remains unready until subscription completes and a sender is available`() {
+        lateinit var bridge: UrnetworkPacketTunnelBridge
+        val port = object : UrnetworkPacketBatchPort by EchoPacketBatchPort() {
+            override fun subscribe(onBatch: (ByteArray) -> Unit): AutoCloseable {
+                assertFalse(bridge.isHealthy())
+                return AutoCloseable {}
+            }
+        }
+        val tunnel = InMemoryPacketTunnel()
+        bridge = UrnetworkPacketTunnelBridge(tunnel, port)
+        bridge.use {
+            it.start()
+            assertTrue(it.isHealthy())
+        }
+        assertFalse(bridge.isHealthy())
+        assertEquals(1, tunnel.closeCount)
+    }
+
+    @Test
+    fun `interruption while joining a blocked sender allows a later clean stop`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val tunnel = InMemoryPacketTunnel()
+        val bridge = UrnetworkPacketTunnelBridge(tunnel, EchoPacketBatchPort())
+        bridge.start {
+            entered.countDown()
+            try {
+                release.await(5, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                release.await(5, TimeUnit.SECONDS)
+            }
+            false
+        }
+        try {
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            Thread.currentThread().interrupt()
+            val failure = assertThrows(IllegalStateException::class.java) { bridge.close() }
+            assertTrue(failure.cause is InterruptedException)
+            assertFalse(tunnel.closed)
+        } finally {
+            Thread.interrupted()
+            release.countDown()
+            bridge.close()
+        }
+        assertEquals(1, tunnel.closeCount)
+    }
+
+    @Test
     fun `moves local tunnel traffic through the SDK packet batch contract`() {
         val tunnel = InMemoryPacketTunnel()
         val sdk = EchoPacketBatchPort()
