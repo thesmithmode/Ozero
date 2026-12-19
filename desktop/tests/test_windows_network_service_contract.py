@@ -699,7 +699,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("private fun verifyInstalledWarpFailureRollback(reportStage: (String) -> Unit)", smoke)
         self.assertIn("startupOutcomeDecorator = { _, _, outcome ->", smoke)
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
-        self.assertIn("val outcome = startupOutcomeProvider?.invoke(profile, bypassLan) ?: startPlatformSession(profile, bypassLan)", connection)
+        normalized_connection = re.sub(r"\s+", "", connection)
+        self.assertIn(
+            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan)",
+            normalized_connection,
+        )
         self.assertIn("startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome", connection)
         self.assertIn("pendingCleanup = outcome.session", smoke)
         self.assertIn("failureInjectedAfterLease = true", smoke)
