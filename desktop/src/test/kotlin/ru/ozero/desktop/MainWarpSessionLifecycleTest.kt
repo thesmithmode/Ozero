@@ -82,7 +82,7 @@ internal class MainWarpSessionLifecycleTest : MainOrchestrationFixture() {
             awaitState { traffic.load().singleOrNull()?.status == DesktopSessionStatus.RUNNING }
             awaitState { fixture.logStore.readRecent().any { "WARP" in it && "VERIFIED" in it } }
             settle()
-            click("Импортировать настройки из зашифрованной копии")
+            confirmBackupImport()
             onNodeWithText("Перед восстановлением отключите все VPN-сеансы.").assertExists()
             runOnIdle { fixture.navigationState.openHomeDestination(SettingsDestination.Warp) }
             settle()

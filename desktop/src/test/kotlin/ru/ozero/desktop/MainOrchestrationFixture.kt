@@ -76,6 +76,12 @@ internal abstract class MainOrchestrationFixture {
         awaitState { onAllNodesWithText(text).fetchSemanticsNodes().isNotEmpty() }
     }
 
+    protected fun ComposeUiTest.confirmBackupImport() {
+        click("Импортировать настройки из зашифрованной копии")
+        awaitMessage("Заменить текущие настройки?")
+        click("Продолжить импорт")
+    }
+
     protected fun ComposeUiTest.click(text: String) = click(onNode(hasText(text) and hasClickAction()))
 
     protected fun ComposeUiTest.click(node: SemanticsNodeInteraction) {

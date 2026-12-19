@@ -128,7 +128,7 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val dialogs = Dialogs(target)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             blockWrites(DesktopPaths.current.byeDpi()) {
-                click(IMPORT)
+                confirmBackupImport()
                 awaitMessage(
                     "Импорт прерван, и откат настроек тоже не завершён. " +
                         "Перезапустите приложение и проверьте сохранённые настройки.",
@@ -139,7 +139,7 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
                 assertEquals(listOf(originalGroup), DesktopSubscriptionStore().load())
                 assertEquals(dns, DesktopMasterDnsConfigStore().load())
             }
-            click(IMPORT)
+            confirmBackupImport()
             awaitMessage(RESTORED)
             assertEquals(listOf("open", "unlock", "open", "unlock"), dialogs.operations)
             assertTrue(dialogs.passwords.last().all { it == '\u0000' })
@@ -171,7 +171,7 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
                     subscriptionGroups = listOf(group),
                 )
                 DesktopBackupArchive.write(target, data, PASSWORD.toCharArray())
-                click(IMPORT)
+                confirmBackupImport()
                 awaitState {
                     dialogs.passwords.last().all { it == '\u0000' } &&
                         onAllNodesWithText(RESTORED).fetchSemanticsNodes().isNotEmpty()
@@ -207,7 +207,7 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         assertNull(profiles.load().profile)
         assertNull(tokens.load())
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
-            click(IMPORT)
+            confirmBackupImport()
             awaitMessage(RESTORED)
             val restored = profiles.load()
             assertEquals(MasqueTransport.H2, restored.transport)
@@ -224,7 +224,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
 
     private companion object {
         const val EXPORT = "Экспортировать настройки в зашифрованную копию"
-        const val IMPORT = "Импортировать настройки из зашифрованной копии"
         const val RESTORED = "Резервная копия восстановлена."
         const val PASSWORD = "local-backup-password"
     }

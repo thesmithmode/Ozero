@@ -36,7 +36,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = id)
         DesktopBackupArchive.write(source, DesktopBackupData(preferences, emptyList(), profile), password())
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
-            click("Импортировать настройки из зашифрованной копии")
+            confirmBackupImport()
             awaitMessage("Резервная копия восстановлена.")
             assertEquals(preferences, DesktopPreferencesStore().load())
             click("Экспортировать настройки в зашифрованную копию")
@@ -64,7 +64,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
         DesktopBackupArchive.write(source, DesktopBackupData(saved, emptyList()), password())
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             blockWrites(DesktopPaths.current.byeDpi()) {
-                click("Импортировать настройки из зашифрованной копии")
+                confirmBackupImport()
                 awaitMessage(
                     "Импорт прерван, и откат настроек тоже не завершён. " +
                         "Перезапустите приложение и проверьте сохранённые настройки.",
@@ -73,7 +73,7 @@ internal class MainOfflineBackupTest : MainOrchestrationFixture() {
                 assertEquals(original, DesktopPreferencesStore().load())
                 assertTrue(passwords.single().all { it == '\u0000' })
             }
-            click("Импортировать настройки из зашифрованной копии")
+            confirmBackupImport()
             awaitMessage("Резервная копия восстановлена.")
         }
         assertNull(tokenStore.load())
