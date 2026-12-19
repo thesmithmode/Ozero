@@ -143,11 +143,16 @@ class WindowsNetworkBrokerNativeSeamTest {
         }
         assertTrue(waitFailed.closed.isEmpty())
 
-        val createFailed = FakeNative().apply { created = Pointer(-1) }
-        assertThrows(IllegalStateException::class.java) {
-            WindowsNetworkBrokerClient.PipeConnection.open(createFailed, requireWindows = false)
+        for (invalidHandle in listOf(null, Pointer(-1))) {
+            val createFailed = FakeNative().apply { created = invalidHandle }
+            val stages = mutableListOf<String>()
+            val failure = assertThrows(IllegalStateException::class.java) {
+                WindowsNetworkBrokerClient.PipeConnection.open(createFailed, stages::add, requireWindows = false)
+            }
+            assertEquals("Could not connect to installed Ozero network service", failure.message)
+            assertTrue(stages.last().startsWith("create-pipe-handle-returned succeeded=false"))
+            assertTrue(createFailed.closed.isEmpty())
         }
-        assertTrue(createFailed.closed.isEmpty())
     }
 
     private class BufferedPipe(response: Response, limit: Int = Int.MAX_VALUE) : FakeNative() {

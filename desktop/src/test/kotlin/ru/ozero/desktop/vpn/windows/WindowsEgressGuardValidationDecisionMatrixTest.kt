@@ -81,7 +81,7 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
             } else if (label == "endpoint mapped to another interface") {
                 mapOf(candidate.remoteAddress to candidate.interfaceIndex + 1)
             } else {
-                validPlan
+                mapOf(candidate.remoteAddress to candidate.interfaceIndex)
             }
             assertThrows(IllegalArgumentException::class.java, {
                 validateWarpFlow(candidate, interfaces, setOf(candidate.localAddress))

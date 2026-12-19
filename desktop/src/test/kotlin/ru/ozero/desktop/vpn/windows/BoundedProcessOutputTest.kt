@@ -70,7 +70,43 @@ class BoundedProcessOutputTest {
         assertTrue(failure.message.orEmpty().contains("exit code 7"))
     }
 
-    private class CompletedProcess(
+    @Test
+    fun `invalid budgets reject before launch and zero retention drains all bytes`() {
+        listOf(0L to 1, 1L to -1).forEach { (timeout, limit) ->
+            assertThrows(IllegalArgumentException::class.java) {
+                BoundedProcessOutput.run({ error("unexpected launch") }, timeout, limit)
+            }
+        }
+        val process = CompletedProcess(ByteArray(4096) { 1 }, exitCode = 0)
+        assertEquals("", BoundedProcessOutput.run({ process }, 100, 0))
+        assertEquals(0, process.inputStream.available())
+    }
+
+    @Test
+    fun `interruption during forced termination retries the wait and restores interrupt status`() {
+        var waits = 0
+        val process = object : CompletedProcess(byteArrayOf(), exitCode = 1) {
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                waits++
+                if (waits <= 2) throw InterruptedException()
+                return true
+            }
+            override fun isAlive() = waits < 3
+        }
+
+        try {
+            val failure = assertThrows(java.io.IOException::class.java) {
+                BoundedProcessOutput.run({ process }, 100, 1)
+            }
+            assertTrue(failure.cause is InterruptedException)
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(3, waits)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    private open class CompletedProcess(
         bytes: ByteArray,
         private val exitCode: Int,
     ) : Process() {
