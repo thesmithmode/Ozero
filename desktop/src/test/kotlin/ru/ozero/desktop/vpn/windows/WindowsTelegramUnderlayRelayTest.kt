@@ -8,6 +8,7 @@ import java.io.OutputStream
 import java.io.PipedInputStream
 import java.io.PipedOutputStream
 import java.nio.charset.StandardCharsets
+import java.nio.file.DirectoryNotEmptyException
 import java.nio.file.Files
 import java.nio.file.Path
 import java.security.MessageDigest
@@ -21,6 +22,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -334,6 +336,54 @@ class WindowsTelegramUnderlayRelayTest {
         assertFalse(Files.exists(binary.parent))
     }
 
+    @Test
+    fun `failed preparation preserves its cause when the extraction directory was already removed`() {
+        val cause = IOException("preparation rejected")
+        val failure = assertThrows(IOException::class.java) {
+            relay(prepare = { directory ->
+                Files.delete(directory)
+                throw cause
+            }).start()
+        }
+        assertSame(cause, failure.cause)
+        assertTrue(cause.suppressed.isEmpty())
+    }
+
+    @Test
+    fun `launch cleanup removes a replaced executable directory and preserves the deletion error`() {
+        val cause = IOException("launch refused")
+        lateinit var runtime: Path
+        val failure = assertThrows(IOException::class.java) {
+            relay { executable ->
+                runtime = executable.parent
+                Files.delete(executable)
+                Files.createDirectory(executable)
+                Files.createFile(executable.resolve("partial"))
+                throw cause
+            }.start()
+        }
+        assertSame(cause, failure.cause)
+        assertTrue(cause.suppressed.single() is DirectoryNotEmptyException)
+        assertFalse(Files.exists(runtime))
+    }
+
+    @Test
+    fun `initialization failure retains abnormal helper exit as a cleanup failure`() {
+        val helper = FakeHelper("INVALID", exitCode = 17)
+        lateinit var runtime: Path
+        val failure = assertThrows(ExecutionException::class.java) {
+            relay { executable ->
+                runtime = executable.parent
+                helper
+            }.start()
+        }
+        assertTrue(failure.cause is IOException)
+        val cleanup = failure.suppressed.single()
+        assertTrue(cleanup.cause?.message.orEmpty().contains("exited with status 17"))
+        assertFalse(Files.exists(runtime))
+        assertFalse(helper.isAlive)
+    }
+
     private fun relay(
         windows: Boolean = true,
         manifest: ByteArray? = manifest(),
@@ -388,7 +438,10 @@ class WindowsTelegramUnderlayRelayTest {
             ).also { it.initialize() }
     }
 
-    private class FakeHelper(private val readyFrame: String = defaultReadyFrame()) : Process() {
+    private class FakeHelper(
+        private val readyFrame: String = defaultReadyFrame(),
+        private val exitCode: Int = 0,
+    ) : Process() {
         private val controlInput = PipedInputStream()
         private val controlOutput = PipedOutputStream(controlInput)
         private val commandBuffer = ByteArrayOutputStream()
@@ -427,14 +480,14 @@ class WindowsTelegramUnderlayRelayTest {
         override fun getErrorStream(): InputStream = errorInput
         override fun waitFor(): Int {
             alive.set(0)
-            return 0
+            return exitCode
         }
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
             if (alive.get() == 0) return true
             output.close()
             return true
         }
-        override fun exitValue(): Int = if (alive.get() == 0) 0 else throw IllegalThreadStateException()
+        override fun exitValue(): Int = if (alive.get() == 0) exitCode else throw IllegalThreadStateException()
         override fun destroy() {
             output.close()
         }
