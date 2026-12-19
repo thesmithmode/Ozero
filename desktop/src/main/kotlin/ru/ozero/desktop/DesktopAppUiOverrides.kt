@@ -23,6 +23,7 @@ internal data class DesktopAppUiOverrides(
     val chooseWarpProfileFile: () -> File? = ::chooseWarpProfileFile,
     val initialOnboarding: Boolean = false,
     val warpRuntimeSupport: DesktopWarpRuntimeSupport? = null,
+    val chooseFptnTokenFile: () -> File? = ::chooseFptnTokenFile,
 )
 
 internal val LocalDesktopAppUiOverrides = compositionLocalOf { DesktopAppUiOverrides() }

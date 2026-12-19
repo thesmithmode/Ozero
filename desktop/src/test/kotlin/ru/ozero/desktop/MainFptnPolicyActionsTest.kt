@@ -1,0 +1,76 @@
+package ru.ozero.desktop
+
+import java.io.RandomAccessFile
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+
+internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `cancel and unreadable imports preserve the selected FPTN server and token`() {
+        saveLocalFptnToken()
+        with(desktop) {
+            val server = checkNotNull(selectedFptnServer)
+            val stored = checkNotNull(fptnRawToken)
+            val file = home.resolve("import.txt").toFile()
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = { null })
+            importFptnToken()
+            assertNull(fptnImportError)
+            ui = ui.copy(chooseFptnTokenFile = { file })
+            file.writeText("other:invalid")
+            importFptnToken()
+            assertEquals("Поддерживаются токены fptn: и fptnb:.", fptnImportError)
+            file.writeText("fptn:!")
+            importFptnToken()
+            assertEquals("Не удалось прочитать токен FPTN.", fptnImportError)
+            RandomAccessFile(file, "rw").use { it.setLength(MAX_FPTN_TOKEN_BYTES + 1) }
+            importFptnToken()
+            assertEquals("Файл токена слишком большой.", fptnImportError)
+            assertEquals(server, selectedFptnServer)
+            assertTrue(stored == fptnRawToken && stored == fptnTokenStore.load()?.rawToken)
+        }
+    }
+
+    @Test
+    fun `successful import trims the token resolves its server and clears stale errors`() {
+        val state = desktop
+        saveLocalFptnToken()
+        with(state) {
+            val saved = checkNotNull(fptnTokenStore.load())
+            fptnTokenStore.clear()
+            val file = home.resolve("import.txt").toFile().apply { writeText("  ${saved.rawToken}\n") }
+            ui = DesktopAppUiOverrides(chooseFptnTokenFile = { file })
+            fptnImportError = "Previous import"
+            fptnServerPreferenceError = "Previous selection"
+            assertFalse(desktopEngineReadiness.fptnConfigured)
+            importFptnToken()
+            assertNull(fptnImportError)
+            assertNull(fptnServerPreferenceError)
+            assertTrue(desktopEngineReadiness.fptnConfigured)
+            assertEquals(saved.token.servers.single(), selectedFptnServer)
+            assertTrue(saved.rawToken == fptnRawToken && saved.rawToken == fptnTokenStore.load()?.rawToken)
+        }
+    }
+
+    @Test
+    fun `disconnect respects pending standalone work and resets the chained ByeDPI owner`() {
+        with(desktop) {
+            byeDpiOperationPending = true
+            byeDpiState = State.STARTING
+            val generation = desktopIpMetadataRequestGeneration.get()
+            disconnectByeDpi()
+            assertEquals(generation + 1L, desktopIpMetadataRequestGeneration.get())
+            assertTrue(byeDpiOperationPending)
+            assertEquals(State.STARTING, byeDpiState)
+            byeDpiOperationPending = false
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "byedpi-singbox")
+            disconnectByeDpi()
+            awaitUi { byeDpiState == State.STOPPED }
+            assertFalse(byeDpiOperationPending)
+            assertEquals(generation + 2L, desktopIpMetadataRequestGeneration.get())
+        }
+    }
+}
