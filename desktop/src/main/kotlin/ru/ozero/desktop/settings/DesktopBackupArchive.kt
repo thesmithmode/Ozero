@@ -255,11 +255,13 @@ internal object DesktopBackupArchive {
             FORMAT_VERSION -> BYEDPI_ROOT_FIELDS - "appMode"
             else -> emptySet()
         }
-        if (rootFields != expectedRootFields ||
-            version != archiveVersion ||
-            root.opt("version") !is Number ||
-            (version < FORMAT_VERSION && (root.opt("appMode") !is String || root.optString("appMode") !in APP_MODES))
-        ) {
+        if (rootFields != expectedRootFields) throw IOException("Backup data format is not supported")
+        if (version != archiveVersion) throw IOException("Backup data format is not supported")
+        if (root.opt("version") !is Number) throw IOException("Backup data format is not supported")
+        if (version < FORMAT_VERSION && root.optString("appMode") !in APP_MODES) {
+            throw IOException("Backup data format is not supported")
+        }
+        if (version < FORMAT_VERSION && root.opt("appMode") !is String) {
             throw IOException("Backup data format is not supported")
         }
         val preferencesJson = root.optJSONObject("preferences")

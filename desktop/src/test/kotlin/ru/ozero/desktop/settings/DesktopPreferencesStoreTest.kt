@@ -54,13 +54,15 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
-    fun legacyFileModesAreRemovedWithoutLosingPreferencesOrPendingOnboarding() {
+    fun legacyFileModesAreIgnoredWithoutLosingPreferencesOrPendingOnboarding() {
         for (mode in listOf("SIMPLE", "EXPERT", "UNKNOWN")) {
             val file = temporaryDirectory.resolve("mode-$mode.properties")
             Files.writeString(file, "appMode=$mode\nlanguageTag=en\nautoConnect=true\nurNetworkTermsAccepted=true\nonboardingPending=true\n")
             val store = DesktopPreferencesStore(file)
             val loaded = store.loadMigratingLegacySetup()
             assertEquals(DesktopUserPreferences(languageTag = "en", autoConnect = true, urNetworkTermsAccepted = true), loaded)
+            assertEquals(mode, readProperties(file).getProperty("appMode"))
+            store.save(loaded, onboardingPending = true)
             assertFalse(readProperties(file).containsKey("appMode"))
             assertTrue(store.onboardingPending())
             assertEquals(loaded, store.load())
@@ -297,6 +299,36 @@ class DesktopPreferencesStoreTest {
     }
 
     @Test
+    fun legacyMarkerSurvivesFailedReplacement() {
+        val legacy = Preferences.userRoot().node("ru/ozero/desktop")
+        val previous = legacy.get("app_mode", null)
+        val blockedParent = temporaryDirectory.resolve("not-a-directory")
+        Files.writeString(blockedParent, "blocked")
+        try {
+            legacy.put("app_mode", "EXPERT")
+            val store = DesktopPreferencesStore(blockedParent.resolve("settings.properties"))
+            assertEquals(DesktopUserPreferences(), store.loadMigratingLegacySetup())
+            assertTrue(DesktopPreferencesStore.hasLegacySetupMarker())
+            assertEquals("EXPERT", legacy.get("app_mode", null))
+        } finally {
+            if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
+            runCatching { legacy.flush() }
+        }
+    }
+
+    @Test
+    fun legacyBackupVersionsRequireTheirOriginalFields() {
+        val backup = temporaryDirectory.resolve("legacy-backup.properties")
+        val store = DesktopPreferencesStore(temporaryDirectory.resolve("settings.properties"))
+        for (mode in listOf("SIMPLE", "EXPERT")) {
+            Files.writeString(backup, "schemaVersion=2\nautoConnect=true\nappMode=$mode\nlanguageTag=en\n")
+            assertEquals(DesktopUserPreferences(autoConnect = true, languageTag = "en"), store.importBackup(backup))
+        }
+        Files.writeString(backup, "schemaVersion=1\nautoConnect=true\n")
+        assertTrue(store.importBackup(backup).autoConnect)
+    }
+
+    @Test
     fun legacyJavaMarkersCompleteSetupAndAreCleared() {
         val legacy = Preferences.userRoot().node("ru/ozero/desktop")
         val previous = legacy.get("app_mode", null)
@@ -458,7 +490,7 @@ class DesktopPreferencesStoreTest {
             ),
             readProperties(backupFile).stringPropertyNames(),
         )
-        assertEquals("2", readProperties(backupFile).getProperty("schemaVersion"))
+        assertEquals("3", readProperties(backupFile).getProperty("schemaVersion"))
         assertFalse(readProperties(backupFile).containsKey("fptnServerId"))
 
         val imported = store.importBackup(backupFile)
@@ -587,11 +619,12 @@ class DesktopPreferencesStoreTest {
         store.save(DesktopUserPreferences(autoConnect = true), onboardingPending = true)
         val before = Files.readString(path)
         val cases = listOf(
-            "schemaVersion=2" to "invalid auto-connect value",
+            "schemaVersion=2" to "version is unsupported",
             "schemaVersion=1\nipv6Enabled=yes" to "invalid IPv6 value",
             "schemaVersion=1\nurNetworkTermsAccepted=1" to "invalid urNetwork terms value",
             "schemaVersion=1\ncolorMode=AUTO_INVALID" to "invalid color mode",
             "schemaVersion=2\nappMode=UNKNOWN" to "invalid app mode",
+            "schemaVersion=3\nappMode=EXPERT" to "unsupported fields",
             "schemaVersion=1\nsingboxChainProfileIds=a,b,c,d,e,f,g,h,i" to "invalid sing-box chain",
         )
         cases.forEach { (properties, reason) ->
