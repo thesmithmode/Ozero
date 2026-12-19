@@ -28,7 +28,6 @@ import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
@@ -66,7 +65,6 @@ class DesktopAppWarpProfileLifecycleTest {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 lastEngineId = "warp",
                 selectedServerId = "warp-profile-${first.id}",
             ),

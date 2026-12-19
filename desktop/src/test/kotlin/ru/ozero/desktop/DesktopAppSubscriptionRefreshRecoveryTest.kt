@@ -29,7 +29,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
@@ -60,7 +59,7 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
     @Test
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `successful refresh replaces cached profiles and clears stale selected server asynchronously`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val requests = AtomicInteger()
         val responseWritten = CountDownLatch(1)
         val response = Base64.getEncoder().encodeToString(
@@ -114,7 +113,6 @@ class DesktopAppSubscriptionRefreshRecoveryTest {
             val preferencesStore = DesktopPreferencesStore()
             preferencesStore.save(
                 DesktopUserPreferences(
-                    appMode = DesktopAppMode.EXPERT,
                     lastEngineId = "singbox",
                     manualEngineId = "SINGBOX",
                     selectedServerId = "sb-${cachedProfile.id}",

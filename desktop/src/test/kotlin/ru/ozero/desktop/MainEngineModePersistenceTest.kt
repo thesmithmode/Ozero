@@ -19,7 +19,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopPaths
@@ -51,7 +50,6 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     fun `each engine priority switch rolls back failed saves then appends and removes only its own engine`() {
         val store = DesktopPreferencesStore()
         val initial = DesktopUserPreferences(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "SINGBOX",
             engineAutoPriority = listOf("FPTN", "SINGBOX"),
         )
@@ -86,7 +84,6 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
         val store = DesktopPreferencesStore()
         for (case in cases) {
             val initial = DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = "WARP",
                 engineAutoPriority = listOf(case.id),
             )
@@ -101,18 +98,14 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `switching interface and manual engine retries after blocked writes and respects the selected dock`() {
+    fun `switching manual engine retries after blocked writes`() {
         val store = DesktopPreferencesStore()
-        val initial = DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, manualEngineId = "SINGBOX")
+        val initial = DesktopUserPreferences(manualEngineId = "SINGBOX")
         store.save(initial)
-        app { fixture ->
+        app {
             click(onNode(hasText("Настройки") and isSelectable()))
-            val simple = onNode(hasText("Простой") and isSelectable())
             val warp = onNodeWithTag("desktop-settings-engine-warp")
             blockWrites(DesktopPaths.current.preferences()) {
-                click(simple)
-                onNodeWithText("Не удалось сохранить режим интерфейса.").assertExists()
-                onNode(hasText("Экспертный") and isSelectable()).assertIsSelected()
                 click(warp)
                 onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertExists()
                 onNodeWithTag("desktop-settings-engine-singbox").assertIsSelected()
@@ -120,15 +113,6 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             assertEquals(initial, store.load())
             click(warp)
             onNodeWithText("Не удалось сохранить выбранный движок в настройках ПК.").assertDoesNotExist()
-            click(simple)
-            assertEquals(initial.copy(appMode = DesktopAppMode.SIMPLE, manualEngineId = "WARP"), store.load())
-            click(onNodeWithContentDescription("Назад"))
-            onNode(hasText("Параметры") and isSelectable()).assertDoesNotExist()
-            click(onNode(hasText("Настройки") and isSelectable()))
-            click(onNode(hasText("Экспертный") and isSelectable()))
-            click(onNodeWithContentDescription("Назад"))
-            click(onNode(hasText("Параметры") and isSelectable()))
-            assertEquals(SettingsDestination.Warp, fixture.navigationState.settingsDestinationState.value)
             assertEquals(initial.copy(manualEngineId = "WARP"), store.load())
         }
     }
@@ -136,7 +120,7 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     @Test
     fun `proxy chain preference survives navigation and failed edits leave the switch unchanged`() {
         val store = DesktopPreferencesStore()
-        store.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT, engineAutoPriority = listOf("SINGBOX")))
+        store.save(DesktopUserPreferences(engineAutoPriority = listOf("SINGBOX")))
         app(SettingsDestination.AutoMode) {
             val toggle = onNode(isToggleable() and hasAnySibling(hasText("Цепочка ByeDPI → Sing-box")))
             toggle.assertIsOff()

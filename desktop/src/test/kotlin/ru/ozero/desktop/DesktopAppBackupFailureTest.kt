@@ -21,7 +21,6 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import org.junit.jupiter.api.Assertions.assertArrayEquals
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -50,7 +49,7 @@ class DesktopAppBackupFailureTest {
     @Test
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
     fun `backup export explains an unreadable subscription store without rewriting it`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val subscriptionFile = DesktopSubscriptionStore.defaultDesktopSubscriptionFile()
         Files.createDirectories(subscriptionFile.parent)
         val malformed = "{malformed subscription store".toByteArray()

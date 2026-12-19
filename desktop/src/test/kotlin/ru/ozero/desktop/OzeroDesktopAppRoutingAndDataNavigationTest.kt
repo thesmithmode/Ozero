@@ -22,7 +22,6 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -30,7 +29,6 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopRoutingScreenTags
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
-import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.vpn.routing.DesktopRoutingConfigJson
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicyJson
 import ru.ozero.shared.routingui.RoutingGroup
@@ -46,7 +44,6 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `root routing policy import presents invalid JSON and clears the error after a valid import`() {
         val validPolicyJson = DesktopRoutingPolicyJson.toJson(DesktopRoutingPolicyStore.defaultPolicy())
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val splitTunnelScroll = ScrollState(0)
         withApp(splitTunnelScrollState = splitTunnelScroll) {
             clickDock("Туннелирование")
@@ -81,7 +78,6 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     @Timeout(value = 300, unit = TimeUnit.SECONDS)
     fun `routing mode and match groups survive dock transitions and root recreation`() {
         val preferences = DesktopPreferencesStore()
-        preferences.save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val policies = DesktopRoutingPolicyStore()
         if (windows) policies.saveConfig(RoutingPresets.russia().copy(finalAction = RoutingGroupAction.Auto))
         var before = emptyList<RoutingGroup>()
@@ -139,7 +135,6 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
     fun `routing editor keeps failed changes in memory until group persistence recovers`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val path = DesktopPaths.current.routingPolicy()
         assertTrue(path.startsWith(home))
         withApp {
@@ -181,7 +176,6 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
     @Test
     @Timeout(value = 180, unit = TimeUnit.SECONDS)
     fun `unreadable policy remains untouched across navigation until the first explicit edit`() {
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
         val path = DesktopPaths.current.routingPolicy()
         assertTrue(path.startsWith(home))
         Files.writeString(path, "{")

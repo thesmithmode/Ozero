@@ -12,13 +12,11 @@ import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopAppMode
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsPageBehaviorTest {
     @Test
     fun `expert settings expose every engine and route destinations through callbacks`() = runComposeUiTest {
-        val selectedModes = mutableStateListOf<DesktopAppMode>()
         val selectedEngines = mutableStateListOf<String?>()
         val destinations = mutableStateListOf<SettingsDestination>()
         var serversOpened = 0
@@ -29,10 +27,7 @@ class DesktopSettingsPageBehaviorTest {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = rememberScrollState(),
-                    appearance = DesktopSettingsAppearance(
-                        appMode = DesktopAppMode.EXPERT,
-                        onAppModeSelected = selectedModes::add,
-                    ),
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = null,
                     onManualEngineSelect = selectedEngines::add,
                     autoStartEnabled = false,
@@ -51,9 +46,8 @@ class DesktopSettingsPageBehaviorTest {
             }
         }
 
-        onNodeWithText("Режим интерфейса").assertIsDisplayed()
-        val modeBounds = onNodeWithText("Экспертный").performScrollTo().fetchSemanticsNode().boundsInRoot
-        onNodeWithText("Экспертный").performClick()
+        onNodeWithText("Режим интерфейса").assertDoesNotExist()
+        val modeBounds = onNodeWithText("Авто").performScrollTo().fetchSemanticsNode().boundsInRoot
         onNodeWithText("ByeDPI").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()
         onNodeWithText("Серверы / Double-hop").performScrollTo().performClick()
@@ -67,7 +61,6 @@ class DesktopSettingsPageBehaviorTest {
         onNodeWithText("Язык").performClick()
 
         runOnIdle {
-            assertEquals(listOf(DesktopAppMode.EXPERT), selectedModes)
             assertEquals(listOf("BYEDPI"), selectedEngines)
             assertEquals(
                 listOf(SettingsDestination.Backup, SettingsDestination.TrafficStats, SettingsDestination.Language),
@@ -80,7 +73,7 @@ class DesktopSettingsPageBehaviorTest {
     }
 
     @Test
-    fun `simple mode hides auto mode shortcut and unavailable autostart stays disabled`() = runComposeUiTest {
+    fun `auto mode remains available and unavailable autostart stays disabled`() = runComposeUiTest {
         val destinations = mutableStateListOf<SettingsDestination>()
         var autoStartChanges = 0
 
@@ -88,10 +81,7 @@ class DesktopSettingsPageBehaviorTest {
             OzeroDesktopTheme {
                 SettingsPage(
                     scrollState = rememberScrollState(),
-                    appearance = DesktopSettingsAppearance(
-                        appMode = DesktopAppMode.SIMPLE,
-                        onAppModeSelected = {},
-                    ),
+                    appearance = DesktopSettingsAppearance(),
                     manualEngineId = "GFVPN",
                     onManualEngineSelect = {},
                     autoStartEnabled = true,
@@ -110,7 +100,7 @@ class DesktopSettingsPageBehaviorTest {
             }
         }
 
-        onNodeWithText("Auto-режим").assertDoesNotExist()
+        onNodeWithText("Auto-режим").performScrollTo().assertIsDisplayed()
         onNodeWithText("Автозапуск при загрузке").performScrollTo().assertIsDisplayed()
         onNodeWithText("Не удалось сохранить автозапуск").performScrollTo().assertIsDisplayed()
         val toggles = onAllNodes(isToggleable())

@@ -26,7 +26,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -37,7 +36,6 @@ class DesktopHomeErrorCardTest {
     fun `home error stays dismissible without moving primary controls`() = runComposeUiTest {
         val error = mutableStateOf<String?>(null)
         val fixture = HomeErrorPageFixture(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "WARP",
             engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
             supportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
@@ -61,7 +59,7 @@ class DesktopHomeErrorCardTest {
     }
 
     @Test
-    fun `simple mode explains why no engine can connect instead of a silent power button`() = runComposeUiTest {
+    fun `home explains why no engine can connect instead of a silent power button`() = runComposeUiTest {
         val reason = "Не найден сетевой помощник Ozero"
         setContent { HomeErrorPage(HomeErrorPageFixture(unavailableReason = reason)) }
         onNodeWithText(reason).assertExists()
@@ -109,7 +107,6 @@ class DesktopHomeErrorCardTest {
         val errorDetailsListState = LazyListState()
         val longError = (1..48).joinToString("\n") { "Ошибка протокола $it требует настройки." }
         val fixture = HomeErrorPageFixture(
-            appMode = DesktopAppMode.EXPERT,
             manualEngineId = "WARP",
             engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
             supportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
@@ -185,7 +182,6 @@ private fun ComposeUiTest.scrollToItem(listState: LazyListState, index: Int) {
 private data class HomeErrorPageFixture(
     val profileError: String? = null,
     val connectionError: String? = null,
-    val appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
     val supportedEngineIds: Set<String> = emptySet(),
@@ -236,7 +232,6 @@ private fun HomeErrorPage(
                         liveTraffic = DesktopLiveTraffic.EMPTY,
                     ),
                     controls = DesktopHomePageControls(
-                        appMode = fixture.appMode,
                         manualEngineId = fixture.manualEngineId,
                         engineAutoPriority = fixture.engineAutoPriority,
                         supportedEngineIds = fixture.supportedEngineIds,

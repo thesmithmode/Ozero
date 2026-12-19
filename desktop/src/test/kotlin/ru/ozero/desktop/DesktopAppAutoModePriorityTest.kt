@@ -29,7 +29,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -62,7 +61,6 @@ class DesktopAppAutoModePriorityTest {
         val preferencesStore = DesktopPreferencesStore()
         preferencesStore.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 engineAutoPriority = listOf(
                     DesktopEngineOption.SINGBOX.name,
                     DesktopEngineOption.BYEDPI.name,
@@ -122,7 +120,6 @@ class DesktopAppAutoModePriorityTest {
         )
         preferencesStore.save(
             DesktopUserPreferences(
-                appMode = DesktopAppMode.EXPERT,
                 engineAutoPriority = originalOrder,
             ),
         )

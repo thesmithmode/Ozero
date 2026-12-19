@@ -18,7 +18,6 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -104,7 +103,7 @@ internal class MainOfflineStartupTest : MainOrchestrationFixture() {
     @Test
     fun `failed rule group update blocks startup until a successful retry saves the new match mode`() {
         saveLocalFptnToken()
-        DesktopPreferencesStore().save(DesktopUserPreferences(appMode = DesktopAppMode.EXPERT))
+        DesktopPreferencesStore().save(DesktopUserPreferences())
         val rule = DesktopRoutingRule(
             "offline", 0, true,
             domains = listOf("node.example"),

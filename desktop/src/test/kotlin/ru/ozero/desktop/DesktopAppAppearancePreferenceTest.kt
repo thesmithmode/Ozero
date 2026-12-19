@@ -25,7 +25,6 @@ import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
@@ -59,7 +58,6 @@ class DesktopAppAppearancePreferenceTest {
         preferencesStore.save(
             DesktopUserPreferences(
                 languageTag = "ru",
-                appMode = DesktopAppMode.EXPERT,
                 colorMode = DesktopColorMode.LIGHT,
             ),
         )
@@ -78,7 +76,6 @@ class DesktopAppAppearancePreferenceTest {
                 settle()
                 assertEquals("en", preferencesStore.load().languageTag)
                 assertEquals(DesktopColorMode.LIGHT, preferencesStore.load().colorMode)
-                assertEquals(DesktopAppMode.EXPERT, preferencesStore.load().appMode)
             }
         }
 

@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopBackupArchive
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopPaths
@@ -25,7 +24,7 @@ import ru.ozero.desktop.settings.DesktopUserPreferences
 @OptIn(ExperimentalTestApi::class)
 internal class MainSetupNavigationContentTest : MainAppContentFixture() {
     @Test
-    fun `language and mode changes cannot finish onboarding until the settings are durable`() {
+    fun `language changes cannot finish onboarding until the settings are durable`() {
         content(configure = { onboarding = true }) { state ->
             val english = onNodeWithTag("onboarding_locale_en")
             blockWrites(DesktopPaths.current.preferences()) {
@@ -36,26 +35,22 @@ internal class MainSetupNavigationContentTest : MainAppContentFixture() {
             english.assertIsSelected()
             assertTrue(state.preferencesStore.onboardingPending())
             assertEquals("en", state.preferencesStore.load().languageTag)
-            repeat(4) {
+            repeat(3) {
                 val next = hasTestTag("onboarding_next") and isEnabled()
                 awaitState { onAllNodes(next).fetchSemanticsNodes().size == 1 }
                 click(onNode(next))
             }
             awaitState { onAllNodes(hasTestTag("onboarding_finish") and isEnabled()).fetchSemanticsNodes().size == 1 }
-            click(onNodeWithTag("onboarding_mode_expert"))
             val finish = onNodeWithTag("onboarding_finish")
             blockWrites(DesktopPaths.current.preferences()) {
                 click(finish)
                 assertTrue(state.onboarding)
-                onNodeWithTag("onboarding_mode_expert").assertIsSelected()
             }
             assertTrue(state.preferencesStore.onboardingPending())
             click(finish)
             onNodeWithTag("power_disc").assertExists()
             assertFalse(state.onboarding)
             assertFalse(state.preferencesStore.onboardingPending())
-            assertEquals(DesktopAppMode.EXPERT, state.appMode)
-            assertEquals(state.appMode, state.preferencesStore.load().appMode)
             assertEquals("en", state.preferencesStore.load().languageTag)
         }
     }

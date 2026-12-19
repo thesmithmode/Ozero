@@ -30,7 +30,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
-import ru.ozero.desktop.settings.DesktopAppMode
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
@@ -74,7 +73,7 @@ class DesktopHomeScreenTest {
 
     @Test
     fun `compact expert home keeps power and engine controls visible from the top`() = runComposeUiTest {
-        setContent { home(compact = true, appMode = DesktopAppMode.EXPERT) }
+        setContent { home(compact = true) }
         onNodeWithText("Отключено").assertTopPositionInRootIsEqualTo(8.dp)
         onNodeWithTag("power_disc").assertTopPositionInRootIsEqualTo(48.dp)
         onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
@@ -87,9 +86,9 @@ class DesktopHomeScreenTest {
             setContent {
                 Column(Modifier.size(340.dp, 640.dp)) {
                     Box(Modifier.weight(1f)) {
-                        home(state = state.value, compact = true, appMode = DesktopAppMode.EXPERT)
+                        home(state = state.value, compact = true)
                     }
-                    OzeroDesktopTheme { DesktopDock(DesktopAppMode.EXPERT, DesktopTab.Home) {} }
+                    OzeroDesktopTheme { DesktopDock(DesktopTab.Home) {} }
                 }
             }
             val button = onNodeWithContentDescription("Подключить VPN").getUnclippedBoundsInRoot()
@@ -105,7 +104,7 @@ class DesktopHomeScreenTest {
 
     @Test
     fun `compact connected home fits the chart totals and engine controls above the dock`() = runComposeUiTest {
-        setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactExpert = true) }
+        setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactWindow = true) }
         val power = onNodeWithContentDescription("Отключить VPN").getUnclippedBoundsInRoot()
         val chart = onNodeWithTag("desktop_traffic_chart").getUnclippedBoundsInRoot()
         val periods = onNodeWithTag("desktop_traffic_periods").getUnclippedBoundsInRoot()
@@ -124,11 +123,11 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `compact simple home balances space around the idle controls`() = runComposeUiTest {
+    fun `compact home keeps idle controls in order`() = runComposeUiTest {
         setContent { home(compact = true) }
         val state = onNodeWithText("Отключено").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val power = onNodeWithContentDescription("Подключить VPN").assertIsDisplayed().fetchSemanticsNode().boundsInRoot
-        assertTrue(state.top > state.height)
+        onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).assertIsDisplayed()
         assertTrue(state.bottom <= power.top)
     }
 
@@ -453,7 +452,6 @@ class DesktopHomeScreenTest {
 
             setContent {
                 home(
-                    appMode = DesktopAppMode.EXPERT,
                     profileError = "Profile problem",
                     errorMessage = "Connection problem",
                     warpErrorMessage = "WARP problem",
@@ -514,7 +512,6 @@ class DesktopHomeScreenTest {
         val selectedEngine = mutableStateOf<String?>("WARP")
         setContent {
             home(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = selectedEngine.value,
                 engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
                 platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
@@ -539,7 +536,6 @@ class DesktopHomeScreenTest {
         val connection = mutableStateOf<String?>("Connection error")
         setContent {
             home(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = selected.value,
                 engineAutoPriority = listOf("WARP", "BYEDPI"),
                 platformSupportedEngineIds = setOf("WARP", "BYEDPI"),
@@ -575,7 +571,6 @@ class DesktopHomeScreenTest {
         unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
         setContent {
             home(
-                appMode = DesktopAppMode.EXPERT,
                 manualEngineId = selectedEngine,
                 engineAutoPriority = listOf("BYEDPI", "WARP", "SINGBOX", "URNETWORK"),
                 platformSupportedEngineIds = setOf("BYEDPI", "WARP", "SINGBOX"),
@@ -610,7 +605,6 @@ class DesktopHomeScreenTest {
             )
             setContent {
                 home(
-                    appMode = DesktopAppMode.EXPERT,
                     manualEngineId = "WARP",
                     engineAutoPriority = listOf("WARP"),
                     platformSupportedEngineIds = setOf("WARP", "OPERA", "MASQUE", "MASTERDNS", "FPTN", "SINGBOX"),
@@ -648,7 +642,7 @@ class DesktopHomeScreenTest {
         setContent {
             home(
                 state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                appMode = DesktopAppMode.EXPERT,
+
                 manualEngineId = selected.value,
                 platformSupportedEngineIds = setOf("SINGBOX", "OPERA"),
                 selectedEngineAvailable = selected.value == "SINGBOX",
@@ -676,7 +670,6 @@ class DesktopHomeScreenTest {
         )
         setContent {
             home(
-                appMode = DesktopAppMode.EXPERT,
                 platformSupportedEngineIds = setOf("OPERA"),
                 onManualEngineSelect = { requestedSelections += it },
             )
@@ -692,7 +685,7 @@ class DesktopHomeScreenTest {
     fun `ordinary wheel reaches the last engine in a 460 dp window`() = runComposeUiTest {
         val engineIds = DesktopEngineOption.entries.map { it.name }
         setContent {
-            home(appMode = DesktopAppMode.EXPERT, engineAutoPriority = engineIds)
+            home(engineAutoPriority = engineIds)
         }
 
         val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG).fetchSemanticsNode().boundsInRoot
@@ -712,7 +705,7 @@ class DesktopHomeScreenTest {
     fun `dragging the horizontal thumb reaches the last engine`() = runComposeUiTest {
         val engineIds = DesktopEngineOption.entries.map { it.name }
         setContent {
-            home(appMode = DesktopAppMode.EXPERT, engineAutoPriority = engineIds)
+            home(engineAutoPriority = engineIds)
         }
 
         onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
@@ -735,7 +728,7 @@ class DesktopHomeScreenTest {
             setContent {
                 home(
                     state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                    appMode = DesktopAppMode.EXPERT,
+
                     manualEngineId = selectedEngine,
                     engineAutoPriority = listOf("WARP", "SINGBOX"),
                     platformSupportedEngineIds = setOf("WARP"),
@@ -976,9 +969,8 @@ class DesktopHomeScreenTest {
     }
 
     @Composable
-    private fun homeWithIpMetadata(ipMetadata: DesktopConnectionIpMetadata, compactExpert: Boolean = false) {
-        val mode = if (compactExpert) DesktopAppMode.EXPERT else DesktopAppMode.SIMPLE
-        Column(Modifier.size(if (compactExpert) 340.dp else 460.dp, if (compactExpert) 640.dp else 800.dp)) {
+    private fun homeWithIpMetadata(ipMetadata: DesktopConnectionIpMetadata, compactWindow: Boolean = false) {
+        Column(Modifier.size(if (compactWindow) 340.dp else 460.dp, if (compactWindow) 640.dp else 800.dp)) {
             OzeroDesktopTheme {
                 HomePage(
                     modifier = Modifier.weight(1f),
@@ -1017,7 +1009,6 @@ class DesktopHomeScreenTest {
                             ),
                         ),
                         controls = DesktopHomePageControls(
-                            appMode = mode,
                             manualEngineId = null,
                             engineAutoPriority = listOf("WARP", "SINGBOX"),
                             supportedEngineIds = emptySet(),
@@ -1040,7 +1031,7 @@ class DesktopHomeScreenTest {
                         onOpenManualEngineSettings = {},
                     ),
                 )
-                if (compactExpert) DesktopDock(mode, DesktopTab.Home) {}
+                if (compactWindow) DesktopDock(DesktopTab.Home) {}
             }
         }
     }
@@ -1053,7 +1044,6 @@ class DesktopHomeScreenTest {
         errorMessage: String? = null,
         profileError: String? = null,
         warpErrorMessage: String? = null,
-        appMode: DesktopAppMode = DesktopAppMode.SIMPLE,
         manualEngineId: String? = null,
         engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
         platformSupportedEngineIds: Set<String> = emptySet(),
@@ -1114,7 +1104,6 @@ class DesktopHomeScreenTest {
                             liveTraffic = DesktopLiveTraffic.EMPTY,
                         ),
                         controls = DesktopHomePageControls(
-                            appMode = appMode,
                             manualEngineId = manualEngineId,
                             engineAutoPriority = engineAutoPriority,
                             supportedEngineIds = platformSupportedEngineIds,
