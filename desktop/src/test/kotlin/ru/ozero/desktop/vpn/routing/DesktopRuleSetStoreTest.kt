@@ -139,8 +139,10 @@ class DesktopRuleSetStoreTest {
         val newRemote = remote.copy(url = "https://example.com/new.srs")
         fun configFor(item: RemoteRuleSet) = RoutingConfig(
             groups = listOf(
-                RoutingGroup("g", "G", true, RoutingGroupAction.Block,
-                    RoutingGroupSources(remoteRuleSets = listOf(item))),
+                RoutingGroup(
+                    "g", "G", true, RoutingGroupAction.Block,
+                    RoutingGroupSources(remoteRuleSets = listOf(item))
+                ),
             ),
         )
 

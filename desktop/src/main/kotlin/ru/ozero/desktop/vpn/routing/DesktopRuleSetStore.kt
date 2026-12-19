@@ -216,10 +216,14 @@ class DesktopRuleSetStore(
     }
 
     private fun parseInstant(value: String): Instant? =
-        if (value.isEmpty()) null else try {
-            Instant.parse(value)
-        } catch (_: DateTimeParseException) {
+        if (value.isEmpty()) {
             null
+        } else {
+            try {
+                Instant.parse(value)
+            } catch (_: DateTimeParseException) {
+                null
+            }
         }
 
     private fun writeAtomically(target: Path, bytes: ByteArray) {
