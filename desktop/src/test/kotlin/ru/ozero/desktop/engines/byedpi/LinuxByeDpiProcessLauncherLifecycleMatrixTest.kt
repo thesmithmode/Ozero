@@ -166,6 +166,37 @@ class LinuxByeDpiProcessLauncherLifecycleMatrixTest {
         assertTrue(accepted.cancelPendingStart())
     }
 
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `fixed SOCKS port reaches the Linux helper and readiness probe unchanged`() {
+        val (bundled, installed) = executableFixture()
+        assertTrue(bundled.toFile().setExecutable(true))
+        val requestedPorts = mutableListOf<Int>()
+        var stops = 0
+        val helper = object : LinuxByeDpiHelper {
+            override fun cancelPendingStart(timeoutMillis: Long) = false
+            override fun start(leaseId: String, payload: JSONObject, timeoutMillis: Long): LinuxHelperSessionLease {
+                requestedPorts += payload.getInt("listenPort")
+                return lease { stops++ }
+            }
+        }
+        val engine = ByeDpiDesktopEngine.forTesting(
+            executable = bundled,
+            processLauncher = LinuxByeDpiProcessLauncher(installed, helper) { true },
+            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "ready") },
+            portAllocator = { error("A fixed port must not be reallocated") },
+            readinessProbe = { port -> port == requestedPorts.single() },
+        )
+
+        engine.start("""{"socksPort":65535}""").use { session ->
+            assertEquals(65535, session.port)
+            assertEquals(listOf(65535), requestedPorts)
+            assertEquals(ByeDpiDesktopEngine.State.Running(4321L, 65535), engine.state())
+        }
+        assertEquals(1, stops)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+    }
+
     private fun executableFixture(): Pair<Path, Path> {
         val contents = byteArrayOf(1, 3, 3, 7)
         val bundled = Files.write(temp.resolve("bundled-ciadpi"), contents)

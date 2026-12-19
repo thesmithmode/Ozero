@@ -204,6 +204,132 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         }
     }
 
+    @Test
+    fun `missing executable rejects start before creating private files`() {
+        val runtime = DesktopSingboxProcess(temp.resolve("missing"), processStarter = { error("Unexpected process") })
+        val directory = temp.resolve("private")
+        val failure = runtime.start("{}", directory) as DesktopSingboxProcess.State.Failed
+        assertEquals(runtime.availability().reason, failure.message)
+        assertNull(runtime.runningExitSignal())
+        assertFalse(Files.exists(directory))
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+    }
+
+    @Test
+    fun `interrupting validation or readiness retires the child and removes its config`() {
+        for (interruptChecker in listOf(true, false)) {
+            val child = Running()
+            val directory = Files.createTempDirectory(temp, "private")
+            val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+                when {
+                    interruptChecker -> child.also { Thread.currentThread().interrupt() }
+                    builder.command().contains("check") -> Exited(0)
+                    else -> child
+                }
+            })
+            try {
+                val result = runtime.start("{}", directory, readinessProbe = {
+                    Thread.currentThread().interrupt()
+                    false
+                })
+                val failure = result as DesktopSingboxProcess.State.Failed
+                assertTrue(failure.message.contains("InterruptedException"))
+                assertFalse(child.isAlive)
+                assertNull(runtime.runningExitSignal())
+            } finally {
+                Thread.interrupted()
+                runtime.close()
+            }
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+        }
+    }
+
+    @Test
+    fun `exiting during a successful readiness probe prevents publication`() {
+        val child = Running()
+        val directory = Files.createDirectory(temp.resolve("private"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if (builder.command().contains("check")) Exited(0) else child
+        })
+        val start = runtime.start("{}", directory, readinessProbe = {
+            child.destroyForcibly()
+            true
+        })
+
+        val failure = start as DesktopSingboxProcess.State.Failed
+        assertTrue(failure.message.contains("exit 137"))
+        assertNull(runtime.runningExitSignal())
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `a child which exits before its observer callback can be replaced without affecting the new session`() {
+        val observer = CompletableFuture<Process>()
+        val first = Running(observer)
+        val second = Running()
+        val queue = ArrayDeque(listOf(first, second))
+        val directory = Files.createDirectory(temp.resolve("private"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if (builder.command().contains("check")) Exited(0) else queue.removeFirst()
+        })
+
+        runtime.use {
+            assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+            val oldSignal = checkNotNull(runtime.runningExitSignal()).toCompletableFuture()
+            val oldConfig = Files.list(directory).use { it.findFirst().orElseThrow() }
+            first.destroy()
+            assertNull(runtime.runningExitSignal())
+            assertFalse(oldSignal.isDone)
+
+            val replacement = runtime.start("{}", directory)
+            assertTrue(replacement is DesktopSingboxProcess.State.ProcessRunning)
+            assertTrue(oldSignal.isCompletedExceptionally)
+            assertFalse(Files.exists(oldConfig))
+            observer.complete(first)
+            assertEquals(replacement, runtime.state())
+            assertTrue(second.isAlive)
+            assertFalse(checkNotNull(runtime.runningExitSignal()).toCompletableFuture().isDone)
+            assertEquals(1L, Files.list(directory).use { it.count() })
+        }
+        assertFalse(second.isAlive)
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `unencodable config is removed without submitting a partial file to the checker`() {
+        val directory = Files.createDirectory(temp.resolve("private"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { error("Unexpected launch") })
+        val result = runtime.start(String(charArrayOf(0xD800.toChar())), directory)
+        val failure = result as DesktopSingboxProcess.State.Failed
+        assertTrue(failure.message.contains("Could not create config"))
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
+    fun `reentrant start during validation cannot replace the original configuration`() {
+        val directory = Files.createDirectory(temp.resolve("private"))
+        lateinit var runtime: DesktopSingboxProcess
+        val observedConfigs = mutableListOf<String>()
+        val child = Running()
+        runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            val config = Path.of(builder.command().last())
+            observedConfigs += Files.readString(config)
+            if (builder.command().contains("check")) {
+                assertEquals(DesktopSingboxProcess.State.Stopped, runtime.start("other", directory))
+                Exited(0)
+            } else {
+                child
+            }
+        })
+        runtime.use {
+            assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+            assertEquals(listOf("{}", "{}"), observedConfigs)
+            assertTrue(child.isAlive)
+        }
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
     private fun executable(): Path = Files.writeString(temp.resolve("sing-box-${System.nanoTime()}"), "binary")
         .also { it.toFile().setExecutable(true) }
 

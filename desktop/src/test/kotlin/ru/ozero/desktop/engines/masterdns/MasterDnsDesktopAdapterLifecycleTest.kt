@@ -22,6 +22,119 @@ import org.junit.jupiter.api.io.TempDir
 
 internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract() {
     @Test
+    fun `strict payload escapes are decoded before writing configuration and validating resolvers`() {
+        val workRoot = directory.resolve("work")
+        val child = FakeProcess(cooperativeStop = true)
+        val adapter = createAdapter(
+            workRoot,
+            processLauncher = { _, configFile, resolverFile, _ ->
+                assertTrue(Files.readString(configFile).startsWith("# a/b\b\u000C\tΩ\nx = 1\n"))
+                assertEquals("", Files.readString(resolverFile))
+                child
+            },
+            readinessProbe = { _, _, _, _, _ -> true },
+        )
+        val payload = """
+            {
+                "configToml":"# a\/b\b\f\t\u03A9\r\nx = 1",
+                "resolvers":[],
+                "socksPort":65535,
+                "executable":"${jsonEscaped(adapterExecutable().toString())}"
+            }
+        """.trimIndent()
+        val invalid = payload.replace("[]", """["dns\u007f.example"]""")
+        val denial = assertThrows(IllegalStateException::class.java) { adapter.start(invalid) }
+        assertEquals("Resolver entries must be non-empty single-line values", denial.message)
+        assertFalse(Files.exists(workRoot))
+
+        adapter.start(payload).use { session ->
+            assertEquals(65535, session.port)
+            assertTrue(session.isAlive())
+        }
+        assertEquals(1, child.destroyCalls)
+        assertEquals(0L, Files.list(workRoot).use { it.count() })
+    }
+
+    @Test
+    fun `incomplete JSON values and invalid integer forms cannot create a process`() {
+        val root = directory.resolve("work")
+        val adapter = createAdapter(root, processLauncher = { _, _, _, _ -> error("Unexpected launch") })
+        val invalid = listOf(
+            "{}",
+            "{\"configToml\":\"unterminated",
+            "{\"configToml\":\"incomplete\\",
+            "{\"configToml\":\"bad\\z\"}",
+            "{\"configToml\":\"bad\u0001\"}",
+            "{\"socksPort\":-}",
+            "{\"socksPort\":-01}",
+            "{\"socksPort\":1",
+            "{\"socksPort\":1.0}",
+            "{\"resolvers\":[\"one\" \"two\"]}",
+        )
+        invalid.forEach { payload ->
+            assertThrows(IllegalArgumentException::class.java) { adapter.start(payload) }
+        }
+        assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+        listOf(-1, 0, 65536).forEach { port ->
+            val payload = org.json.JSONObject(configJson()).put("socksPort", port).toString()
+            val failure = assertThrows(IllegalStateException::class.java) { adapter.start(payload) }
+            assertEquals("SOCKS port out of range", failure.message)
+        }
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `stopping while retry allocation fails takes precedence over the stale bind error`() {
+        val root = directory.resolve("work")
+        for (failure in listOf(java.io.IOException(), SecurityException())) {
+            val child = FakeProcess(true, "listen tcp 127.0.0.1:18000: bind: address already in use\n")
+            child.exitUnexpectedly()
+            lateinit var adapter: MasterDnsDesktopAdapter
+            adapter = createAdapter(
+                root,
+                processLauncher = { _, _, _, _ -> child },
+                allocateRetryPort = {
+                    adapter.stop()
+                    throw failure
+                },
+            )
+            assertEquals(MasterDnsDesktopState.Idle, adapter.start(config()))
+            assertEquals(MasterDnsDesktopState.Idle, adapter.state())
+            assertEquals(0L, Files.list(root).use { it.count() })
+        }
+    }
+
+    @Test
+    fun `readiness timeout after stop cannot fail the replacement process`() {
+        val root = directory.resolve("work")
+        var now = 0L
+        val first = FakeProcess(true)
+        val second = FakeProcess(true)
+        val children = ArrayDeque(listOf(first, second))
+        lateinit var adapter: MasterDnsDesktopAdapter
+        adapter = createAdapter(
+            root,
+            startupTimeoutMillis = 100,
+            processLauncher = { _, _, _, _ -> children.removeFirst() },
+            nanoTime = { now },
+            readinessProbe = { _, port, _, _, _ -> port == 18001 },
+            waitForStartup = {
+                now = TimeUnit.SECONDS.toNanos(1)
+                adapter.start(config().copy(socksPort = 18001))
+            },
+        )
+
+        adapter.use {
+            assertEquals(MasterDnsDesktopState.Idle, adapter.start(config()))
+            assertEquals(18001, (adapter.state() as MasterDnsDesktopState.Running).socksPort)
+            assertFalse(first.isAlive)
+            assertTrue(second.isAlive)
+        }
+        assertFalse(second.isAlive)
+        assertEquals(0L, Files.list(root).use { it.count() })
+    }
+
+    @Test
     fun `launcher failure removes private startup files`() {
         val workRoot = directory.resolve("masterdns-work")
         val adapter = createAdapter(
