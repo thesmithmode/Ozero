@@ -67,6 +67,13 @@ class GfVpnWireGuardImportTest {
         """.trimIndent()
         val node = GfVpnWireGuardLinks.parseConf(config)
         assertEquals(listOf(0, 128, 255), node.reserved)
+        val fallback = config.substringBeforeLast("Reserved")
+        assertEquals(listOf(1, 2, 3), GfVpnWireGuardLinks.parseConf(fallback).reserved)
+        for (invalid in listOf(0, 65536)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                GfVpnWireGuardLinks.parseConf(config.replace("example:1", "example:$invalid"))
+            }
+        }
         assertEquals(1, node.port)
         assertFalse(node.link.contains("mtu="))
         for (field in listOf("PrivateKey", "PublicKey", "Address")) {

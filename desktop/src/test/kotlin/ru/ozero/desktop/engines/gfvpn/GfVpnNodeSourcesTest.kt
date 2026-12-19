@@ -147,6 +147,42 @@ class GfVpnNodeSourcesTest {
     }
 
     @Test
+    fun mirrorPreservesEscapedPathAndQueryWhenAppendingCountry() {
+        val requested = mutableListOf<URI>()
+        val source = GfVpnBackendSource { uri, _ ->
+            requested += uri
+            if (requested.size == 1) throw IOException("offline")
+            JSONArray().put(JSONObject().put("link", linkA)).toString()
+        }
+        val url = "https://primary.example:8443/a%2Fb?key=one%26two%3Dthree"
+        val nodes = source.fetch(GfVpnBackendSpec(url, front = "mirror.example"), "DE")
+        assertEquals(linkA, nodes.single().link)
+        assertEquals(URI(url.replace("primary", "mirror") + "&country=DE"), requested.last())
+    }
+
+    @Test
+    fun loopbackFallbackCannotSendCredentialsOverRemoteHttp() {
+        val requested = mutableListOf<URI>()
+        val source = GfVpnBackendSource { uri, _ ->
+            requested += uri
+            throw IOException("offline")
+        }
+        val spec = GfVpnBackendSpec("http://localhost/cfg", front = "mirror.example", apiKey = "fixture")
+        assertThrows(IllegalArgumentException::class.java) { source.fetch(spec) }
+        assertEquals(listOf(URI(spec.url)), requested)
+    }
+
+    @Test
+    fun incorrectKeyLengthsAreRejected() {
+        val source = GfVpnBackendSource()
+        for (size in listOf(31, 33)) {
+            val key = Base64.getEncoder().encodeToString(ByteArray(size))
+            val body = JSONObject().put("nodes", JSONArray().put(linkA)).put("signature", "AAAA")
+            assertThrows(IOException::class.java) { source.parseResponse(body.toString(), key) }
+        }
+    }
+
+    @Test
     fun interruptedHttpRequestIsReportedAsIoFailure() {
         val port = ServerSocket(0, 1, InetAddress.getByName("127.0.0.1"))
         port.use { server ->

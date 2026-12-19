@@ -55,6 +55,8 @@ class GfVpnShareLinksTest {
         val nodes = GfVpnShareLinks.parseAll(encode(body))
         assertEquals(listOf(GfVpnProtocol.HYSTERIA2, GfVpnProtocol.TROJAN), nodes.map { it.protocol })
         assertEquals("first", nodes.first().pinSha256)
+        val lower = GfVpnShareLinks.parse("hy2://pass@host.example:443?pinsha256=AA%3ABB")
+        assertEquals("AA:BB", lower.pinSha256)
         assertEquals("first", nodes.last().sni)
         assertTrue(nodes.last().insecure)
         assertTrue(GfVpnShareLinks.parseAll(encode("[Interface]\nPrivateKey = missing")).isEmpty())
