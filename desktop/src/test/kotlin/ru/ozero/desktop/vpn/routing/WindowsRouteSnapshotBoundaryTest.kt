@@ -28,6 +28,35 @@ class WindowsRouteSnapshotBoundaryTest {
     )
 
     @Test
+    fun `egress validation requires a distinct hardware peer and a live tunnel`() {
+        val candidate = plan.copy(tunnelRoutes = emptyList(), egressOnly = true)
+        val valid = backend.upstream
+        configurator.verifyEgressTarget(candidate)
+        for (invalid in listOf(
+            valid.copy(tunnelIfIndex = 0),
+            valid.copy(interfaceIndex = valid.tunnelIfIndex),
+            valid.copy(hardwareInterface = false),
+        )) {
+            backend.upstream = invalid
+            assertThrows(IllegalArgumentException::class.java) { configurator.verifyEgressTarget(candidate) }
+        }
+    }
+
+    @Test
+    fun `Telegram verification checks the selected host prefix and tunnel after lookup`() {
+        val address = "149.154.175.50"
+        val valid = backend.upstream.copy(interfaceIndex = 7, selectedPrefix = "$address/32")
+        backend.upstream = valid
+        assertSame(valid, configurator.verifyWarpTelegramRoute("ozero", address))
+        for (invalid in listOf(valid.copy(interfaceIndex = 3), valid.copy(selectedPrefix = "0.0.0.0/0"))) {
+            backend.upstream = invalid
+            assertThrows(IllegalArgumentException::class.java) {
+                configurator.verifyWarpTelegramRoute("ozero", address)
+            }
+        }
+    }
+
+    @Test
     fun `invalid WARP targets fail before any adapter lookup`() {
         for (address in listOf("2001:db8::1", "198.51.100.8")) {
             val failure = assertThrows(IllegalArgumentException::class.java) {

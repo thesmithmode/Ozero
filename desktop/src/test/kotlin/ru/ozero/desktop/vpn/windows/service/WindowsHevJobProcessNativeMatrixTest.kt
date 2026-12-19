@@ -17,6 +17,102 @@ import org.junit.jupiter.api.Test
 
 class WindowsHevJobProcessNativeMatrixTest {
     @Test
+    fun `native startup binds suspended child to kill on close job before resuming`() {
+        val native = FakeNative()
+        val stages = mutableListOf<String>()
+        val calls = object : WindowsHevJobNativeCalls by native {
+            override fun invokeInt(name: String, arguments: Array<out Any?>): Int {
+                when (name) {
+                    "SetInformationJobObject" -> {
+                        assertEquals(JOB_HANDLE.pointer, arguments[0])
+                        assertEquals(9, arguments[1])
+                        val limits = arguments[2] as Memory
+                        assertEquals(0x2000, limits.getInt(16))
+                        assertEquals(limits.size().toInt(), arguments[3])
+                    }
+                    "CreateProcessW" -> {
+                        assertEquals(0x08000004, arguments[5])
+                        val startup = arguments[8] as Memory
+                        val stdin = startup.size() - 3L * Native.POINTER_SIZE
+                        assertEquals(INPUT_HANDLE.pointer, startup.getPointer(stdin))
+                        assertEquals(WRITE_HANDLE.pointer, startup.getPointer(stdin + Native.POINTER_SIZE))
+                        assertEquals(WRITE_HANDLE.pointer, startup.getPointer(stdin + 2L * Native.POINTER_SIZE))
+                    }
+                    "AssignProcessToJobObject" -> {
+                        assertEquals(JOB_HANDLE.pointer, arguments[0])
+                        assertEquals(PROCESS_HANDLE.pointer, arguments[1])
+                    }
+                    "ResumeThread" -> assertEquals(THREAD_HANDLE.pointer, arguments[0])
+                    else -> return native.invokeInt(name, arguments)
+                }
+                stages += name
+                return native.invokeInt(name, arguments)
+            }
+        }
+        start(calls).use {
+            assertEquals(
+                listOf("SetInformationJobObject", "CreateProcessW", "AssignProcessToJobObject", "ResumeThread"),
+                stages,
+            )
+        }
+    }
+
+    @Test
+    fun `active process diagnostics redact output before shutdown`() {
+        val native = FakeNative(listOf("token=hidden ready".toByteArray())).apply { exitCode = STILL_ACTIVE }
+        val captured = CountDownLatch(1)
+        val calls = object : WindowsHevJobNativeCalls by native {
+            override fun invokeInt(name: String, arguments: Array<out Any?>): Int {
+                if (name == "ReadFile" && native.readCalls == 1) captured.countDown()
+                return native.invokeInt(name, arguments)
+            }
+        }
+        start(calls).use { process ->
+            assertTrue(captured.await(2, TimeUnit.SECONDS))
+            assertEquals("token=<redacted> ready", process.diagnosticTail())
+            assertEquals(0, native.terminateJobCalls)
+        }
+    }
+
+    @Test
+    fun `zero and invalid job pointers never receive cleanup calls`() {
+        for (invalid in listOf(0L, -1L)) {
+            val native = FakeNative()
+            val calls = object : WindowsHevJobNativeCalls by native {
+                override fun invokePointer(name: String, arguments: Array<out Any?>): Pointer {
+                    assertEquals("CreateJobObjectW", name)
+                    return Pointer(invalid)
+                }
+            }
+            assertThrows(IOException::class.java) { start(calls) }
+            assertEquals(0, native.terminateJobCalls)
+            assertEquals(0, native.closeCount(Handle(invalid)))
+        }
+    }
+
+    @Test
+    fun `invalid process information handles release only their valid peer`() {
+        for (invalidProcess in listOf(true, false)) {
+            val native = FakeNative()
+            val calls = object : WindowsHevJobNativeCalls by native {
+                override fun invokeInt(name: String, arguments: Array<out Any?>): Int {
+                    val result = native.invokeInt(name, arguments)
+                    if (name == "CreateProcessW") {
+                        val offset = if (invalidProcess) 0L else Native.POINTER_SIZE.toLong()
+                        (arguments.last() as Memory).setPointer(offset, Pointer(-1))
+                    }
+                    return result
+                }
+            }
+            assertThrows(IOException::class.java) { start(calls) }
+            assertEquals(0, native.closeCount(Handle(-1)))
+            assertEquals(1, native.closeCount(if (invalidProcess) THREAD_HANDLE else PROCESS_HANDLE))
+            assertEquals(if (invalidProcess) 0 else 1, native.terminateProcessCalls)
+            assertEquals(1, native.closeCount(JOB_HANDLE))
+        }
+    }
+
+    @Test
     fun `start captures output redacts secrets reports exit and closes every owned handle once`() {
         val native = FakeNative(
             outputChunks = listOf("private_key=abc token=xyz\nERROR\tline".toByteArray()),
