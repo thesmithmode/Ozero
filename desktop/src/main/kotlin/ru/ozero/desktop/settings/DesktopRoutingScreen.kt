@@ -152,9 +152,10 @@ internal fun DesktopRoutingScreen(
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
-    val editorHeader = remember { BringIntoViewRequester() }
-    LaunchedEffect(editing?.original?.id) {
-        if (editing != null) editorHeader.bringIntoView()
+    val editorNameField = remember { BringIntoViewRequester() }
+    var editorOpenRequest by remember { mutableStateOf(0) }
+    LaunchedEffect(editorOpenRequest) {
+        if (editing != null) editorNameField.bringIntoView()
     }
     Column(
         modifier = modifier.fillMaxSize().verticalScroll(
@@ -218,7 +219,10 @@ internal fun DesktopRoutingScreen(
                     last = index == groups.lastIndex,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
-                    onEdit = { editing = DesktopRoutingGroupDraft(group) },
+                    onEdit = {
+                        if (editing?.original?.id != group.id) editing = DesktopRoutingGroupDraft(group)
+                        editorOpenRequest++
+                    },
                     onRemove = {
                         state.remove(group.id)
                         if (editing?.original?.id == group.id) editing = null
@@ -226,14 +230,19 @@ internal fun DesktopRoutingScreen(
                 )
             }
             Button(
-                onClick = { state.add()?.let { editing = DesktopRoutingGroupDraft(it) } },
+                onClick = {
+                    state.add()?.let {
+                        editing = DesktopRoutingGroupDraft(it)
+                        editorOpenRequest++
+                    }
+                },
                 modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
             ) { Text("Добавить группу") }
         }
         editing?.let { draft ->
             GroupEditor(
                 draft = draft,
-                headerModifier = Modifier.bringIntoViewRequester(editorHeader),
+                nameFieldModifier = Modifier.bringIntoViewRequester(editorNameField),
                 availableEngineIds = availableEngineIds,
                 directAllowed = state.directAllowed,
                 runningProcesses = runningProcesses,
@@ -376,11 +385,10 @@ private fun GroupRow(
 }
 
 @OptIn(ExperimentalLayoutApi::class)
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun GroupEditor(
     draft: DesktopRoutingGroupDraft,
-    headerModifier: Modifier,
+    nameFieldModifier: Modifier,
     availableEngineIds: List<String>,
     directAllowed: Boolean,
     runningProcesses: () -> List<DesktopRunningProcess>,
@@ -393,13 +401,13 @@ private fun GroupEditor(
     var processQuery by remember { mutableStateOf("") }
     Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Группа", modifier = headerModifier, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text("Группа", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
                 label = { Text("Название") },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = nameFieldModifier.fillMaxWidth(),
             )
             Text("Действие")
             ActionChips(
