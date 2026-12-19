@@ -16,11 +16,60 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.condition.EnabledOnOs
+import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.api.io.TempDir
 
 class DesktopMasqueAdapterLifecycleTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `system launch supplies a private readiness path without inherited proxy settings`() {
+        val runtime = DesktopMasqueRuntime.system { error("Unexpected readiness probe") }
+        val port = runtime.allocateLoopbackPort()
+        assertTrue(port in 1..65535)
+        val marker = directory.resolve("ready")
+        val script = """
+            set -e
+            test -z "${'$'}HTTP_PROXY${'$'}HTTPS_PROXY${'$'}ALL_PROXY${'$'}http_proxy${'$'}https_proxy${'$'}all_proxy"
+            pwd > "${'$'}OZERO_MASQUE_READY_FILE"
+        """.trimIndent()
+        val child = runtime.launch(listOf("/bin/sh", "-c", script), directory, marker)
+        try {
+            assertTrue(child.waitFor(5, TimeUnit.SECONDS))
+            assertEquals(0, child.exitValue())
+            assertEquals(directory.toRealPath(), Path.of(Files.readString(marker).trim()).toRealPath())
+        } finally {
+            if (child.isAlive) child.destroyForcibly()
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `Windows selects the executable readiness hook and reports both failed endpoint families`() {
+        val commands = mutableListOf<List<String>>()
+        val runtime = runtime(FakeProcess().apply { finish() }, ready = false, onLaunch = { commands += it })
+        val adapter = adapter(runtime)
+        val profile = JSONObject(PROFILE_JSON).put("endpoint_h2_v6", "2001:db8::8").toString()
+        val previous = System.setProperty("os.name", "Windows 11")
+        try {
+            val failure = assertThrows(MasqueException::class.java) {
+                adapter.start(profile, MasqueTransport.H2, true)
+            }
+            assertTrue(failure.message.orEmpty().contains("H2/IPv4: no output; H2/IPv6: no output"))
+        } finally {
+            System.setProperty("os.name", previous)
+        }
+        assertEquals(listOf(false, true), commands.map { "--ipv6" in it })
+        for (command in commands) {
+            assertTrue(command[command.indexOf("--on-connect") + 1].endsWith("ozero-masque-ready.exe"))
+        }
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
 
     @Test
     fun `readiness timeout terminates process and removes private workspace`() {

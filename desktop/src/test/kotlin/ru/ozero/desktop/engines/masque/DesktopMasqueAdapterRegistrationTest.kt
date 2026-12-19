@@ -21,6 +21,20 @@ class DesktopMasqueAdapterRegistrationTest {
     lateinit var directory: Path
 
     @Test
+    fun `registration keeps only the last diagnostic on timeout and abnormal exit`() {
+        for (timeout in listOf(false, true)) {
+            val child = FakeProcess(exitCode = 4, output = "earlier\nregistration refused\n")
+            if (!timeout) child.finish()
+            val adapter = adapter { _, _, _ -> child }
+            val failure = assertThrows(MasqueException::class.java) { adapter.register(true) }
+            val reason = if (timeout) "timed out (registration refused)" else "failed (exit 4: registration refused)"
+            assertEquals("MASQUE registration $reason", failure.message)
+            assertFalse(child.isAlive)
+            assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+        }
+    }
+
+    @Test
     fun `registration requires terms consent before creating workspace or launching`() {
         var launches = 0
         val adapter = adapter { _, _, _ ->
@@ -116,6 +130,7 @@ class DesktopMasqueAdapterRegistrationTest {
     private class FakeProcess(
         private val forceAfter: Int = 0,
         private val exitCode: Int = 0,
+        private val output: String = "",
     ) : Process() {
         private val exit = CompletableFuture<Process>()
         private var alive = true
@@ -123,7 +138,7 @@ class DesktopMasqueAdapterRegistrationTest {
             private set
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
-        override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
+        override fun getInputStream(): InputStream = output.byteInputStream()
         override fun getErrorStream(): InputStream = ByteArrayInputStream(ByteArray(0))
         override fun waitFor(): Int = exitValue()
         override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else exitCode
