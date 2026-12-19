@@ -27,6 +27,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -260,8 +261,7 @@ internal fun DesktopRoutingScreen(
                 },
             )
         }
-        CheckCard(state.config, checker)
-        RuleSetsCard(state.config, ruleSets, zone)
+        RoutingCheckAndRuleSets(state.config, checker, ruleSets, zone)
         ImportExportCard(state, onExport, importError) { importError = it }
         Text(
             "Сохранённые изменения правил применятся при следующем подключении.",
@@ -587,11 +587,20 @@ private fun ListField(label: String, value: String, onChange: (String) -> Unit) 
 }
 
 @Composable
-private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker) {
-    val scope = rememberCoroutineScope()
+private fun RoutingCheckAndRuleSets(
+    config: RoutingConfig,
+    checker: DesktopRoutingChecker,
+    ruleSets: DesktopRuleSetStore,
+    zone: ZoneId,
+) {
+    var ruleSetRevision by remember { mutableStateOf(0) }
+    CheckCard(config, checker, ruleSetRevision)
+    RuleSetsCard(config, ruleSets, zone) { ruleSetRevision++ }
+}
+
+@Composable
+private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker, ruleSetRevision: Int) {
     var input by remember { mutableStateOf("") }
-    var result by remember { mutableStateOf<String?>(null) }
-    var busy by remember { mutableStateOf(false) }
     SectionCard("Проверить домен или процесс") {
         OutlinedTextField(
             value = input,
@@ -600,26 +609,36 @@ private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker) {
             singleLine = true,
             modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CHECK_INPUT),
         )
-        Button(
-            enabled = !busy && input.isNotBlank(),
-            onClick = {
-                busy = true
-                val value = input
-                scope.launch {
-                    result = withContext(Dispatchers.IO) {
-                        runCatching { routingCheckMessage(checker.check(config, value)) }
-                            .getOrElse { it.message ?: "Не удалось проверить." }
+        key(input, config, checker, ruleSetRevision) {
+            val scope = rememberCoroutineScope()
+            var result by remember { mutableStateOf<String?>(null) }
+            var busy by remember { mutableStateOf(false) }
+            Button(
+                enabled = !busy && input.isNotBlank(),
+                onClick = {
+                    busy = true
+                    val value = input
+                    scope.launch {
+                        result = withContext(Dispatchers.IO) {
+                            runCatching { routingCheckMessage(checker.check(config, value)) }
+                                .getOrElse { it.message ?: "Не удалось проверить." }
+                        }
+                        busy = false
                     }
-                    busy = false
-                }
-            },
-        ) { Text("Проверить") }
-        result?.let { Text(it, modifier = Modifier.testTag(DesktopRoutingScreenTags.CHECK_RESULT)) }
+                },
+            ) { Text("Проверить") }
+            result?.let { Text(it, modifier = Modifier.testTag(DesktopRoutingScreenTags.CHECK_RESULT)) }
+        }
     }
 }
 
 @Composable
-private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone: ZoneId) {
+private fun RuleSetsCard(
+    config: RoutingConfig,
+    store: DesktopRuleSetStore,
+    zone: ZoneId,
+    onRefresh: () -> Unit,
+) {
     val scope = rememberCoroutineScope()
     var statuses by remember(config) { mutableStateOf(runCatching { store.status(config) }.getOrDefault(emptyList())) }
     var lastUpdate by remember { mutableStateOf(runCatching { store.lastUpdate() }.getOrNull()) }
@@ -659,6 +678,7 @@ private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone
                     )
                     statuses = runCatching { store.status(config) }.getOrDefault(statuses)
                     lastUpdate = runCatching { store.lastUpdate() }.getOrNull()
+                    onRefresh()
                     busy = false
                 }
             },
