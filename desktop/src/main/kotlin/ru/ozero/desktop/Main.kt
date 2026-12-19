@@ -162,8 +162,8 @@ internal class DesktopCommandRunner(
         stage("health-rpc-entered")
         stage("health-rpc-entered request=$requestId clientPid=$clientProcessId")
         try {
-            health(requestId) { event ->
-                stage("request=$requestId clientPid=$clientProcessId client:$event")
+            health(requestId) { stage ->
+                this.stage("request=$requestId clientPid=$clientProcessId client:$stage")
             }
         } catch (failure: Throwable) {
             val failureCategory = when (failure) {
