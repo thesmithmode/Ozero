@@ -1,7 +1,12 @@
 package ru.ozero.desktop.settings
 
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -14,6 +19,7 @@ import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performMouseInput
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
@@ -48,6 +54,35 @@ class DesktopEngineChipsRowMatrixTest {
             val expected = if (selectedId == "UNKNOWN_SELECTED") emptyList() else listOf(selectedId ?: "AUTO")
             assertEquals(expected, selectedTags)
         }
+    }
+
+    @Test
+    fun `wheel scrolls chips first and reaches the page at the row boundary`() = runComposeUiTest {
+        val chips = ScrollState(0)
+        val page = ScrollState(0)
+        setContent {
+            OzeroDesktopTheme {
+                Column(Modifier.width(220.dp).height(160.dp).verticalScroll(page)) {
+                    DesktopEngineChipsRow(null, emptyList(), {}, scrollState = chips)
+                    Spacer(Modifier.height(600.dp))
+                }
+            }
+        }
+        val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
+        row.performMouseInput {
+            moveTo(center)
+            scroll(1f)
+        }
+        waitForIdle()
+        assertTrue(chips.value in 1 until chips.maxValue)
+        assertEquals(0, page.value)
+        row.performMouseInput { scroll(100f) }
+        waitForIdle()
+        assertEquals(chips.maxValue, chips.value)
+        assertEquals(0, page.value)
+        row.performMouseInput { scroll(1f) }
+        waitForIdle()
+        assertTrue(page.value > 0)
     }
 
     @Test

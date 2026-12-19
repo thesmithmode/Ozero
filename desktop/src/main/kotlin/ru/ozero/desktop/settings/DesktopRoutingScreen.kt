@@ -172,7 +172,6 @@ internal fun DesktopRoutingScreen(
                 state.config.finalAction,
                 availableEngineIds,
                 state.directAllowed,
-                allowBlock = true,
                 tagPrefix = DesktopRoutingScreenTags.FINAL_ACTION,
             ) {
                 state.setFinal(it)
@@ -302,7 +301,6 @@ private fun ActionChips(
     selected: RoutingGroupAction,
     engines: List<String>,
     directAllowed: Boolean,
-    allowBlock: Boolean,
     tagPrefix: String? = null,
     onSelect: (RoutingGroupAction) -> Unit,
 ) {
@@ -311,7 +309,7 @@ private fun ActionChips(
         engines.distinct().forEach { add(RoutingGroupAction.engine(it)) }
         if (selected.kind == RoutingGroupActionKind.ENGINE && selected !in this) add(selected)
         if (directAllowed || selected.kind == RoutingGroupActionKind.DIRECT) add(RoutingGroupAction.Direct)
-        if (allowBlock) add(RoutingGroupAction.Block)
+        add(RoutingGroupAction.Block)
     }
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         choices.forEach { action ->
@@ -389,7 +387,6 @@ private fun GroupEditor(
                 RoutingGroupAction(draft.actionKind, draft.engineId),
                 availableEngineIds,
                 directAllowed,
-                allowBlock = true,
             ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
             Text("DNS для доменов группы")
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -562,7 +559,9 @@ private fun RuleSetsCard(config: RoutingConfig, store: DesktopRuleSetStore, zone
                                 "Обновлено: ${report.updated.size}, не удалось: ${report.failed.keys.joinToString(", ")}. Используются прежние версии."
                             }
                         },
-                        onFailure = { "Не удалось обновить списки: ${it.message ?: "ошибка сети"}" },
+                        onFailure = {
+                            "Не удалось обновить списки. Проверьте доступ к каталогу списков правил."
+                        },
                     )
                     statuses = runCatching { store.status(config) }.getOrDefault(statuses)
                     lastUpdate = runCatching { store.lastUpdate() }.getOrNull()

@@ -2,9 +2,11 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import kotlin.test.Test
@@ -25,6 +27,22 @@ class DesktopLiveTrafficCardTest {
         assertTrue(onAllNodesWithText("↓ 0 B").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("↑ 0 B").fetchSemanticsNodes().isEmpty())
         assertTrue(onAllNodesWithText("Время: 00:00").fetchSemanticsNodes().isEmpty())
+    }
+
+    @Test
+    fun `session timer resets when the active tunnel returns to the idle chart`() = runComposeUiTest {
+        mainClock.autoAdvance = false
+        val traffic = mutableStateOf(
+            DesktopLiveTraffic(sessionStartMs = System.currentTimeMillis() - 3_600_000L, hasTrafficSample = true),
+        )
+        setContent {
+            OzeroDesktopTheme { DesktopLiveTrafficCard(traffic.value, showIdleChart = true) }
+        }
+        mainClock.advanceTimeBy(1_100)
+        onNodeWithText("Время: 1:", substring = true).assertExists()
+        runOnIdle { traffic.value = DesktopLiveTraffic.EMPTY }
+        mainClock.advanceTimeBy(1_100)
+        onNodeWithText("Время: 00:00").assertExists()
     }
 
     @Test

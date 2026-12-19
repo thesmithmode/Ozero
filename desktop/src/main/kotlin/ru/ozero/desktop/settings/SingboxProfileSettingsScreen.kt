@@ -252,7 +252,7 @@ private class SubscriptionEditor {
     var url by mutableStateOf("")
     var editingId by mutableStateOf<String?>(null)
     var pendingRemoveId by mutableStateOf<String?>(null)
-    var pendingInsecureRetry by mutableStateOf<String?>(null)
+    var pendingInsecureRetry by mutableStateOf<DesktopSubscriptionGroup?>(null)
 }
 
 @Composable
@@ -291,7 +291,7 @@ private fun DesktopSubscriptionsSection(
         SubscriptionEditorFields(editor, enabled, state, actions, selection)
         SingboxRestoreDefaults(
             subscriptions = subscriptions,
-            enabled = enabled && busyGroupId == null,
+            enabled = enabled,
             onAddSubscription = actions.onAddSubscription,
         )
         state.subscriptionError?.let { ProfileMessageCard(it) }
@@ -408,7 +408,7 @@ private fun SubscriptionEditorFields(
     if (subscriptions.isNotEmpty()) {
         OutlinedButton(
             onClick = actions.onRefreshAllSubscriptions,
-            enabled = enabled && busyGroupId == null,
+            enabled = enabled,
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(16.dp),
             colors = desktopSurfaceOutlinedButtonColors(),
@@ -496,7 +496,7 @@ private fun SubscriptionDetails(
         ProfileMessageCard(subscriptionErrorLabel(code))
         if (code == "tls_certificate" && !group.allowInsecureTls) {
             TextButton(
-                onClick = { editor.pendingInsecureRetry = group.id },
+                onClick = { editor.pendingInsecureRetry = group },
                 enabled = enabled,
                 colors = desktopSurfaceTextButtonColors(),
             ) {
@@ -541,7 +541,7 @@ private fun SubscriptionControls(
                 editor.name = group.name
                 editor.url = group.url
             },
-            enabled = enabled && busyGroupId == null,
+            enabled = enabled,
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("Изменить") }
         TextButton(
@@ -562,12 +562,12 @@ private fun SubscriptionControls(
         ) { Text("↓") }
         TextButton(
             onClick = { actions.onRefreshSubscription(group.id) },
-            enabled = enabled && busyGroupId == null,
+            enabled = enabled,
             colors = desktopSurfaceTextButtonColors(),
         ) { Text(if (busyGroupId == group.id) "Обновление…" else "Обновить") }
         TextButton(
             onClick = { editor.pendingRemoveId = group.id },
-            enabled = enabled && busyGroupId == null,
+            enabled = enabled,
             modifier = Modifier.testTag("$DESKTOP_SUBSCRIPTION_REMOVE_TEST_TAG_PREFIX${group.id}"),
             colors = desktopSurfaceTextButtonColors(),
         ) { Text("Удалить") }
@@ -620,7 +620,9 @@ private fun SubscriptionDialogs(
             },
         )
     }
-    editor.pendingInsecureRetry?.let { id ->
+    editor.pendingInsecureRetry?.let { source ->
+        // A refresh or restore can replace the source under the same ID while the dialog is open.
+        val canRetry = enabled && source in subscriptions
         AlertDialog(
             onDismissRequest = { editor.pendingInsecureRetry = null },
             title = { Text("Отключить проверку TLS?") },
@@ -631,10 +633,13 @@ private fun SubscriptionDialogs(
                 )
             },
             confirmButton = {
-                TextButton(onClick = {
-                    actions.onAllowInsecureTlsRetry(id)
-                    editor.pendingInsecureRetry = null
-                }) {
+                TextButton(
+                    enabled = canRetry,
+                    onClick = {
+                        actions.onAllowInsecureTlsRetry(source.id)
+                        editor.pendingInsecureRetry = null
+                    },
+                ) {
                     Text("Доверять и повторить")
                 }
             },
