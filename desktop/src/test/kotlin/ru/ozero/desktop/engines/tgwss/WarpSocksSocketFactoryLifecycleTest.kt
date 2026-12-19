@@ -6,6 +6,7 @@ import java.net.ConnectException
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
+import java.net.UnknownHostException
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertArrayEquals
@@ -164,6 +165,96 @@ class WarpSocksSocketFactoryLifecycleTest {
         assertThrows(IOException::class.java) { socket.connect(InetSocketAddress(443), 1000) }
     }
 
+    @Test
+    fun `wildcard bindings consume variable length reply addresses before relaying payloads`() {
+        val domain = byteArrayOf(3, 3, 97, 98, 99)
+        val ipv6 = byteArrayOf(4) + ByteArray(16)
+        val wildcard = InetAddress.getByAddress(ByteArray(4))
+        for (address in listOf(domain, ipv6)) {
+            val reply = byteArrayOf(5, 0, 0) + address + byteArrayOf(1, 2)
+            SocksProxy(USERNAME_PASSWORD, reply = reply).use { proxy ->
+                val factory = WarpSocksSocketFactory(proxy.port, USERNAME, PASSWORD)
+                val socket = if (address === domain) {
+                    factory.createSocket("127.0.0.1", 443, wildcard, 0)
+                } else {
+                    factory.createSocket(InetAddress.getLoopbackAddress(), 443, wildcard, 0)
+                }
+                socket.use {
+                    it.soTimeout = 2_000
+                    val payload = byteArrayOf(4, 3, 2, 1)
+                    it.getOutputStream().write(payload)
+                    it.shutdownOutput()
+                    assertTrue(it.isOutputShutdown)
+                    assertArrayEquals(payload, it.getInputStream().readNBytes(4))
+                    it.shutdownInput()
+                    assertTrue(it.isInputShutdown)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `invalid versions reserved bytes and unknown reply types never publish a socket`() {
+        val fixtures = listOf(
+            SocksProxy(USERNAME_PASSWORD, methodVersion = 4) to "does not offer",
+            SocksProxy(USERNAME_PASSWORD, authVersion = 2) to "rejected",
+            SocksProxy(USERNAME_PASSWORD, reply = byteArrayOf(4, 0, 0, 1)) to "version",
+            SocksProxy(USERNAME_PASSWORD, reply = byteArrayOf(5, 0, 1, 1)) to "RSV",
+            SocksProxy(USERNAME_PASSWORD, reply = byteArrayOf(5, 0, 0, 7)) to "address type",
+        )
+        try {
+            for ((proxy, message) in fixtures) {
+                WarpSocksSocketFactory(proxy.port, USERNAME, PASSWORD).createSocket().use { socket ->
+                    val failure = assertThrows(IOException::class.java) {
+                        socket.connect(InetSocketAddress.createUnresolved("test.example", 443), 2_000)
+                    }
+                    assertTrue(failure.message.orEmpty().contains(message))
+                    assertFalse(socket.isConnected)
+                }
+            }
+        } finally {
+            fixtures.forEach { it.first.close() }
+        }
+    }
+
+    @Test
+    fun `invalid unresolved names fail after authentication without sending CONNECT`() {
+        for (name in listOf("", "bad name", List(5) { "a".repeat(60) }.joinToString("."))) {
+            SocksProxy(USERNAME_PASSWORD).use { proxy ->
+                WarpSocksSocketFactory(proxy.port, USERNAME, PASSWORD).createSocket().use { socket ->
+                    assertThrows(UnknownHostException::class.java) {
+                        socket.connect(InetSocketAddress.createUnresolved(name, 443), 2_000)
+                    }
+                    assertEquals(USERNAME, proxy.auth.get(2, TimeUnit.SECONDS).username)
+                    assertFalse(socket.isConnected)
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `closing while awaiting CONNECT reply prevents delegate publication`() {
+        val replyAllowed = CompletableFuture<Unit>()
+        SocksProxy(USERNAME_PASSWORD, replyAllowed = replyAllowed).use { proxy ->
+            val socket = WarpSocksSocketFactory(proxy.port, USERNAME, PASSWORD).createSocket()
+            socket.use {
+                val outcome = CompletableFuture.supplyAsync {
+                    runCatching { socket.connect(InetSocketAddress.createUnresolved("test.example", 443), 2_000) }
+                }
+                try {
+                    assertEquals(443, proxy.request.get(2, TimeUnit.SECONDS).port)
+                    socket.close()
+                } finally {
+                    replyAllowed.complete(Unit)
+                }
+                val failure = outcome.get(2, TimeUnit.SECONDS).exceptionOrNull()
+                assertEquals("WARP SOCKS socket closed during connect", failure?.message)
+                assertFalse(socket.isConnected)
+                assertTrue(socket.isClosed)
+            }
+        }
+    }
+
     private fun assertConnectedOptions(socket: java.net.Socket, proxyPort: Int) {
         assertFalse(socket.isClosed)
         assertFalse(socket.isInputShutdown)
@@ -185,6 +276,10 @@ class WarpSocksSocketFactoryLifecycleTest {
         private val authMethod: Int,
         private val authStatus: Int = 0,
         private val connectStatus: Int = 0,
+        private val methodVersion: Byte = 5,
+        private val authVersion: Byte = 1,
+        private val reply: ByteArray = byteArrayOf(5, connectStatus.toByte(), 0, IPV4.toByte(), 127, 0, 0, 1, 0, 0),
+        private val replyAllowed: CompletableFuture<Unit>? = null,
     ) : AutoCloseable {
         private val server = ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)))
         val port: Int = server.localPort
@@ -205,7 +300,7 @@ class WarpSocksSocketFactoryLifecycleTest {
                     val methodCount = input.readUnsignedByte()
                     val methods = ByteArray(methodCount)
                     input.readFully(methods)
-                    output.write(byteArrayOf(5, authMethod.toByte()))
+                    output.write(byteArrayOf(methodVersion, authMethod.toByte()))
                     output.flush()
                     if (authMethod != USERNAME_PASSWORD) return
 
@@ -215,7 +310,7 @@ class WarpSocksSocketFactoryLifecycleTest {
                     val password = ByteArray(input.readUnsignedByte())
                     input.readFully(password)
                     auth.complete(Auth(username.toString(Charsets.US_ASCII), password.toString(Charsets.US_ASCII)))
-                    output.write(byteArrayOf(1, authStatus.toByte()))
+                    output.write(byteArrayOf(authVersion, authStatus.toByte()))
                     output.flush()
                     if (authStatus != 0) return
 
@@ -242,7 +337,8 @@ class WarpSocksSocketFactoryLifecycleTest {
                             password = password.toString(Charsets.US_ASCII),
                         ),
                     )
-                    output.write(byteArrayOf(5, connectStatus.toByte(), 0, IPV4.toByte(), 127, 0, 0, 1, 0, 0))
+                    replyAllowed?.get(3, TimeUnit.SECONDS)
+                    output.write(reply)
                     output.flush()
                     if (connectStatus == 0) {
                         val payload = ByteArray(4)
