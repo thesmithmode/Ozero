@@ -355,23 +355,7 @@ internal object DesktopLinuxPackageSmoke {
             awaitWarpSmokeSnapshot(connection) {
                 !it.operationPending && it.state == DesktopWarpConnection.State.FAILED
             }
-            val failedSnapshot = connection.snapshot()
-            check(failedSnapshot.errorMessage.orEmpty().isNotBlank()) {
-                "The WARP connection did not retain a safe error after the broker readiness timeout"
-            }
-            check(!failedSnapshot.errorMessage.orEmpty().contains("Request dismissed", ignoreCase = true)) {
-                "The WARP UI exposed an internal dismissed-authorization message"
-            }
-            check(failedSnapshot.diagnosticFailure?.message.orEmpty().contains("readiness timed out")) {
-                val failure = failedSnapshot.diagnosticFailure
-                "The WARP connection did not retain the broker readiness failure " +
-                    "(actual=${failure?.javaClass?.name}: ${failure?.message}; " +
-                    "cause=${failure?.cause?.javaClass?.name}: ${failure?.cause?.message}; " +
-                    "root=${failure?.cause?.cause?.javaClass?.name}: ${failure?.cause?.cause?.message})"
-            }
-            check(failedSnapshot.diagnosticFailure?.cause?.cause is TimeoutException) {
-                "The WARP startup adapter did not preserve the broker readiness timeout cause"
-            }
+            WarpReadinessDiagnostics.verifyReadinessFailure(connection.snapshot())
 
             connection.disconnect()
             awaitWarpSmokeSnapshot(connection) {
@@ -386,19 +370,7 @@ internal object DesktopLinuxPackageSmoke {
             check(process.get()?.waitFor(2, TimeUnit.SECONDS) == true) {
                 "The timed-out broker process remained alive after the WARP startup adapter failed"
             }
-            val log = store.readRecent().joinToString("\n")
-            check(log.contains("Linux helper session broker readiness timed out")) {
-                "The precise broker timeout was not written to the diagnostics journal"
-            }
-            check(
-                log.contains("java.util.concurrent.TimeoutException") &&
-                    log.contains("LinuxHelperSessionBrokerClient.ensureReady"),
-            ) {
-                "The broker timeout cause and stack trace were not written to the diagnostics journal"
-            }
-            check(!log.contains("Request dismissed", ignoreCase = true)) {
-                "A redundant authorization request was logged after the broker timeout"
-            }
+            WarpReadinessDiagnostics.verifyReadinessLog(store.readRecent().joinToString("\n"))
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure
@@ -410,19 +382,7 @@ internal object DesktopLinuxPackageSmoke {
             runCatching { client.close() }.onFailure(cleanupFailures::add)
             runCatching { brokerScope.close() }.onFailure(cleanupFailures::add)
 
-            val originalFailure = primaryFailure
-            if (originalFailure != null) {
-                cleanupFailures.forEach { cleanupFailure ->
-                    if (cleanupFailure !== originalFailure) originalFailure.addSuppressed(cleanupFailure)
-                }
-            } else if (cleanupFailures.isNotEmpty()) {
-                val cleanupFailure = IllegalStateException(
-                    "The WARP timeout smoke cleanup failed",
-                    cleanupFailures.first(),
-                )
-                cleanupFailures.drop(1).forEach(cleanupFailure::addSuppressed)
-                throw cleanupFailure
-            }
+            WarpReadinessDiagnostics.finishReadinessCleanup(primaryFailure, cleanupFailures)
         }
     }
 
@@ -760,4 +720,55 @@ internal object DesktopLinuxPackageSmoke {
             "requestId=[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12} " +
             "failed: HelperError: Request mode is unsupported",
     )
+}
+
+internal object WarpReadinessDiagnostics {
+    fun verifyReadinessFailure(failedSnapshot: DesktopWarpConnection.Snapshot) {
+        check(failedSnapshot.errorMessage.orEmpty().isNotBlank()) {
+            "The WARP connection did not retain a safe error after the broker readiness timeout"
+        }
+        check(!failedSnapshot.errorMessage.orEmpty().contains("Request dismissed", ignoreCase = true)) {
+            "The WARP UI exposed an internal dismissed-authorization message"
+        }
+        check(failedSnapshot.diagnosticFailure?.message.orEmpty().contains("readiness timed out")) {
+            val failure = failedSnapshot.diagnosticFailure
+            "The WARP connection did not retain the broker readiness failure " +
+                "(actual=${failure?.javaClass?.name}: ${failure?.message}; " +
+                "cause=${failure?.cause?.javaClass?.name}: ${failure?.cause?.message}; " +
+                "root=${failure?.cause?.cause?.javaClass?.name}: ${failure?.cause?.cause?.message})"
+        }
+        check(failedSnapshot.diagnosticFailure?.cause?.cause is TimeoutException) {
+            "The WARP startup adapter did not preserve the broker readiness timeout cause"
+        }
+    }
+
+    fun verifyReadinessLog(log: String) {
+        check(log.contains("Linux helper session broker readiness timed out")) {
+            "The precise broker timeout was not written to the diagnostics journal"
+        }
+        check(
+            log.contains("java.util.concurrent.TimeoutException") &&
+                log.contains("LinuxHelperSessionBrokerClient.ensureReady"),
+        ) {
+            "The broker timeout cause and stack trace were not written to the diagnostics journal"
+        }
+        check(!log.contains("Request dismissed", ignoreCase = true)) {
+            "A redundant authorization request was logged after the broker timeout"
+        }
+    }
+
+    fun finishReadinessCleanup(originalFailure: Throwable?, cleanupFailures: List<Throwable>) {
+        if (originalFailure != null) {
+            cleanupFailures.forEach { cleanupFailure ->
+                if (cleanupFailure !== originalFailure) originalFailure.addSuppressed(cleanupFailure)
+            }
+        } else if (cleanupFailures.isNotEmpty()) {
+            val cleanupFailure = IllegalStateException(
+                "The WARP timeout smoke cleanup failed",
+                cleanupFailures.first(),
+            )
+            cleanupFailures.drop(1).forEach(cleanupFailure::addSuppressed)
+            throw cleanupFailure
+        }
+    }
 }
