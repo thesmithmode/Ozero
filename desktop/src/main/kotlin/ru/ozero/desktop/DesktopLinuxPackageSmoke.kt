@@ -568,7 +568,25 @@ internal object DesktopLinuxPackageSmoke {
         }
     }
 
-    internal fun verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(helperPath: Path, uid: Long) {
+    internal fun verifyInstalledPkexecCommandCancellationDoesNotRelaunchHelper(
+        helperPath: Path,
+        uid: Long,
+        launch: (ProcessBuilder) -> Process = { it.start() },
+        clientFactory: SmokeBrokerClientFactory? = null,
+    ) {
+        fun runPrivilegedSmokeCommand(command: List<String>): String {
+            val process = launch(ProcessBuilder(command).redirectErrorStream(true))
+            check(process.waitFor(10, TimeUnit.SECONDS)) {
+                process.destroyForcibly()
+                "Privileged package smoke command timed out: ${command.firstOrNull()}"
+            }
+            val output = process.inputStream.bufferedReader().use { it.readText() }
+            check(process.exitValue() == 0) {
+                "Privileged package smoke command failed: ${command.firstOrNull()}: ${output.take(500)}"
+            }
+            return output
+        }
+
         val sourceDirectory = Files.createTempDirectory("ozero-pkexec-smoke-")
         val sourceExecutable = sourceDirectory.resolve("pkexec")
         var helperDirectory: Path? = null
@@ -602,6 +620,7 @@ internal object DesktopLinuxPackageSmoke {
             runPrivilegedSmokeCommand(listOf("sudo", "-n", "chmod", "0755", createdHelperDirectory.toString()))
             verifyPkexecCommandCancellationWithClientFactory(
                 pkexecPath = trustedFakePkexec,
+                clientFactory = clientFactory,
                 helperPath = helperPath,
                 uid = uid,
             )
@@ -682,19 +701,6 @@ internal object DesktopLinuxPackageSmoke {
             client?.let { runCatching { it.close() } }
             start?.join(1_000)
         }
-    }
-
-    private fun runPrivilegedSmokeCommand(command: List<String>): String {
-        val process = ProcessBuilder(command).redirectErrorStream(true).start()
-        check(process.waitFor(10, TimeUnit.SECONDS)) {
-            process.destroyForcibly()
-            "Privileged package smoke command timed out: ${command.firstOrNull()}"
-        }
-        val output = process.inputStream.bufferedReader().use { it.readText() }
-        check(process.exitValue() == 0) {
-            "Privileged package smoke command failed: ${command.firstOrNull()}: ${output.take(500)}"
-        }
-        return output
     }
 
     private fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {

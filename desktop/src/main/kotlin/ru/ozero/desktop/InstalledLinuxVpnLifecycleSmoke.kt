@@ -23,8 +23,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private const val DIRECT_MARKER = "OZERO_INSTALLED_VPN_DIRECT_MARKER"
 
     fun run() {
-        if (System.getenv("OZERO_INSTALLED_POLICY_LAB") != "1") return run(RealRunDependencies)
-        val dependencies = RealRunDependencies
+        if (System.getenv("OZERO_INSTALLED_POLICY_LAB") != "1") return run(RealRunDependencies())
+        val dependencies = RealRunDependencies()
         InstalledLinuxPolicyTunSmoke.requireIsolatedLab(dependencies)
         val before = networkSnapshot(dependencies::ip)
         val helper = AtomicReference<Process?>()
@@ -197,7 +197,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         fun awaitHelperExit(): Boolean
     }
 
-    private object RealRunDependencies : RunDependencies {
+    internal class RealRunDependencies(
+        private val launch: (ProcessBuilder) -> Process = { it.start() },
+    ) : RunDependencies {
         override val osName: String get() = System.getProperty("os.name")
         override val helperAvailable: Boolean get() = Files.isExecutable(Path.of(HELPER_PATH))
         override fun ip(vararg arguments: String): CommandResult = runIp(*arguments)
@@ -267,11 +269,12 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             """.trimIndent()
 
         private fun probePkexecAuthorization(): Boolean = runCatching {
-            val probe = ProcessBuilder(
+            val command = ProcessBuilder(
                 "/usr/bin/pkexec",
                 "--disable-internal-agent",
                 "/usr/bin/true",
-            ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD).start()
+            ).redirectErrorStream(true).redirectOutput(ProcessBuilder.Redirect.DISCARD)
+            val probe = launch(command)
             if (!probe.waitFor(5, TimeUnit.SECONDS)) {
                 probe.destroyForcibly()
                 probe.waitFor(2, TimeUnit.SECONDS)
@@ -282,7 +285,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }.getOrDefault(false)
 
         private fun runIp(vararg arguments: String): CommandResult {
-            val process = ProcessBuilder("/usr/sbin/ip", *arguments).redirectErrorStream(true).start()
+            val process = launch(ProcessBuilder("/usr/sbin/ip", *arguments).redirectErrorStream(true))
             val output = process.inputStream.bufferedReader().use { it.readText() }
             check(process.waitFor(10, TimeUnit.SECONDS)) { "Isolated ip inspection did not finish" }
             return CommandResult(process.exitValue(), output)

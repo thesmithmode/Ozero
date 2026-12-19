@@ -41,6 +41,10 @@ internal object InstalledLinuxPolicyTunSmoke {
             "The policy smoke is outside its isolated client network namespace"
         }
         check(Files.readAllLines(Path.of("/etc/resolv.conf")).first() == "nameserver 127.0.0.53")
+        requireLabNetwork(dependencies)
+    }
+
+    internal fun requireLabNetwork(dependencies: RunDependencies) {
         validateLinks(dependencies.output("-o", "link", "show"))
         check(dependencies.output("-4", "-o", "addr", "show", "dev", "lab0").contains("inet 192.0.2.1/30 "))
         requireRoute(dependencies, PEER, "lab0")
@@ -105,29 +109,37 @@ internal object InstalledLinuxPolicyTunSmoke {
         }
     }
 
-    private fun verifySession(dependencies: RunDependencies) {
+    internal fun verifySession(
+        dependencies: RunDependencies,
+        query: () -> String = ::queryFakeIp,
+        resolve: (String) -> List<String> = { host -> InetAddress.getAllByName(host).map { it.hostAddress } },
+        request: (String, Int) -> String = { address, port -> requestInstalledHttpMarker(address, port) },
+        connect: (String, Int) -> Unit = { address, port ->
+            Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(address, port), 2_000) }
+        },
+    ) {
         requireRoute(dependencies, PEER, "lab0")
         for (destination in listOf(IPV4, IPV6, DNS)) {
             requireRoute(dependencies, destination, RoutePlan.SINGBOX_LINUX_INTERFACE)
         }
-        val fakeIp = queryFakeIp()
-        val resolved = InetAddress.getAllByName(DOMAIN).map { it.hostAddress }
+        val fakeIp = query()
+        val resolved = resolve(DOMAIN)
         check(fakeIp in resolved) { "System resolution did not return the policy DNS answer" }
         requireRoute(dependencies, fakeIp, RoutePlan.SINGBOX_LINUX_INTERFACE)
         println("OZERO_POLICY_DNS_UDP_AND_SYSTEM_OK")
-        check(requestInstalledHttpMarker(IPV4, SERVICE_PORT) == "policy-ipv4")
-        check(requestInstalledHttpMarker(IPV6, SERVICE_PORT) == "policy-ipv6")
-        check(requestInstalledHttpMarker(fakeIp, SERVICE_PORT) == "policy-domain")
+        check(request(IPV4, SERVICE_PORT) == "policy-ipv4")
+        check(request(IPV6, SERVICE_PORT) == "policy-ipv6")
+        check(request(fakeIp, SERVICE_PORT) == "policy-domain")
         // The peer has closed its listener before returning the final marker.
         try {
-            Socket(Proxy.NO_PROXY).use { it.connect(InetSocketAddress(PEER, PEER_PORT), 2_000) }
+            connect(PEER, PEER_PORT)
             error("The controlled upstream is still accepting connections")
         } catch (_: ConnectException) {
             // Expected refusal on an otherwise reachable veth peer.
         }
         requireRoute(dependencies, PEER, "lab0")
         requireRoute(dependencies, IPV4, RoutePlan.SINGBOX_LINUX_INTERFACE)
-        requireUnavailable { requestInstalledHttpMarker(IPV4, SERVICE_PORT) }
+        requireUnavailable { request(IPV4, SERVICE_PORT) }
         requireRoute(dependencies, IPV4, RoutePlan.SINGBOX_LINUX_INTERFACE)
         println("OZERO_POLICY_UPSTREAM_LOSS_CONFIRMED")
     }

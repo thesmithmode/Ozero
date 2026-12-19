@@ -303,9 +303,9 @@ internal object InstalledDnsProbe {
     val query = dnsFrame("4f5a01000001000000000000056f7a65726f04746573740000010001")
     val response = dnsFrame("4f5a81800001000100000000056f7a65726f04746573740000010001c00c000100010000003c0004cb007108")
 
-    fun verify(destination: String) {
+    fun verify(destination: String, port: Int = PORT) {
         Socket().use { socket ->
-            socket.connect(InetSocketAddress(destination, PORT), 8_000)
+            socket.connect(InetSocketAddress(destination, port), 8_000)
             socket.soTimeout = 8_000
             socket.getOutputStream().write(query)
             val actual = socket.getInputStream().readNBytes(response.size)
