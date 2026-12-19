@@ -105,6 +105,30 @@ class LinuxHelperDiagnosticStreamContractTest {
         assertTrue(failures.single().message.orEmpty().contains("Remote helper start"))
     }
 
+    @Test
+    fun `mixed helper diagnostics redact credentials and discard untrusted stack paths and log components`() {
+        val injected = "token=private-value"
+        val remote = frame().put("message", injected).put(
+            "stack",
+            JSONArray().put(stack().put("file", "C:\\users\\private-name\\helper.py")),
+        )
+        val engineLog = JSONObject().put("event", "engine_log").put("version", 1)
+            .put("component", "HEV").put("level", "ERROR").put("message", injected)
+        val invalid = JSONObject(engineLog.toString()).put("component", "HEV\n$injected")
+        val logs = mutableListOf<String>()
+        val failures = mutableListOf<Throwable>()
+
+        drainLinuxHelperDiagnostics(
+            "$invalid\n$remote\n$engineLog".byteInputStream(),
+            { _, failure -> failures += failure },
+            { level, component, message -> logs += "$level $component $message" },
+        )
+
+        assertEquals(listOf("ERROR HEV token=<redacted>"), logs)
+        assertEquals("helper.py", failures.single().stackTrace.single().fileName)
+        assertEquals("Remote helper start failed: HelperError: token=<redacted>", failures.single().message)
+    }
+
     private fun frame() = JSONObject()
         .put("event", "diagnostic")
         .put("version", 1)

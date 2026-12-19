@@ -1,9 +1,11 @@
 package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -314,6 +316,56 @@ class LinuxHevPrivilegedProviderTest {
             completed.map { it.getString("operation") },
         )
         assertTrue(completed.all { it.getString("leaseId") == leaseId })
+    }
+
+    @Test
+    fun `exit between broker readiness and handle publication preserves failed cleanup`() {
+        assumeLinuxX64()
+        for (exit in listOf(CompletableFuture.completedFuture(9), CompletableFuture.failedFuture<Int>(IOException()))) {
+            val cleanup = IOException("lease cleanup failed")
+            val timeouts = mutableListOf<Long>()
+            val provider = LinuxHevPrivilegedProvider { id, _, _ ->
+                LinuxHelperSessionLease(id, LinuxHelperReady(ready = "READY"), exit) { timeout ->
+                    timeouts += timeout
+                    throw cleanup
+                }
+            }
+
+            val failure = assertThrows(IOException::class.java) { provider.start(validRequest()) }
+
+            assertEquals("Ozero Linux privilege helper exited after readiness", failure.message)
+            assertSame(cleanup, failure.suppressed.single())
+            assertEquals(listOf(120_000L), timeouts)
+        }
+    }
+
+    @Test
+    fun `interrupted helper startup restores the caller interrupt flag`() {
+        assumeLinuxX64()
+        val interruption = InterruptedException("cancelled")
+        val provider = LinuxHevPrivilegedProvider { _, _, _ -> throw interruption }
+        try {
+            val failure = assertThrows(IOException::class.java) { provider.start(validRequest()) }
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertSame(interruption, failure.cause)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
+    fun `unexpected startup failures keep credential details out of the public error`() {
+        assumeLinuxX64()
+        val request = validRequest()
+        val password = requireNotNull(request.socksCredentials).password
+        val cause = IllegalStateException("invalid socksPassword=$password")
+        val provider = LinuxHevPrivilegedProvider { _, _, _ -> throw cause }
+
+        val failure = assertThrows(IOException::class.java) { provider.start(request) }
+
+        assertSame(cause, failure.cause)
+        assertFalse(failure.message.orEmpty().contains(password))
+        assertEquals("Could not start the Linux HEV tunnel", failure.message)
     }
 
     private fun validRequest() = HevPrivilegedStartRequest(

@@ -13,7 +13,13 @@ import java.util.UUID
 import java.util.concurrent.CompletionStage
 import java.util.concurrent.TimeUnit
 
-class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
+class LinuxHevPrivilegedProvider internal constructor(
+    private val startLease: (String, JSONObject, Long) -> LinuxHelperSessionLease,
+) : HevPrivilegedProvider {
+    constructor() : this({ leaseId, request, timeout ->
+        LinuxHelperSessionBroker.start(leaseId, request, timeout)
+    })
+
     fun cancelPendingStart(): Boolean = runCatching {
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("hev"), CANCEL_TIMEOUT_MILLIS)
     }.getOrDefault(false)
@@ -23,7 +29,7 @@ class LinuxHevPrivilegedProvider : HevPrivilegedProvider {
         val leaseId = UUID.randomUUID().toString()
         var lease: LinuxHelperSessionLease? = null
         try {
-            lease = LinuxHelperSessionBroker.start(
+            lease = startLease(
                 leaseId,
                 JSONObject(serializeRequest(request)),
                 READY_TIMEOUT_SECONDS * 1_000,
