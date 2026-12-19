@@ -35,7 +35,7 @@ internal val DesktopAppState.importFptnToken: () -> Unit get() = {
                 require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
                 String(bytes, Charsets.UTF_8)
             }
-            when (val parsed = FptnDesktopTokenParser.parse(raw.trim())) {
+            when (FptnDesktopTokenParser.parse(raw.trim())) {
                 is FptnTokenParseResult.Parsed -> {
                     val storedToken = fptnTokenStore.save(raw.trim())
                     fptnRawToken = storedToken.rawToken

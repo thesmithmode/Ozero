@@ -498,19 +498,13 @@ private fun HomeDesktopConnectionStatus(
     warpSnapshot: DesktopWarpConnection.Snapshot,
     access: DesktopHomeAccess,
 ) {
-    val status = when {
-        access == DesktopHomeAccess.Failed -> "Ошибка"
-        access == DesktopHomeAccess.Checking -> "Проверка подключения…"
-        access == DesktopHomeAccess.Local -> "Локальный режим"
-        access == DesktopHomeAccess.Unconfirmed -> "Маршрут активен"
-        otherSessionLabel == null -> connectionStatusText(snapshot)
-        otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
-        otherSessionOperationPending -> "Подключение…"
-        otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
-        otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
-        otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
-        else -> "Подключение…"
-    }
+    val status = homeDesktopConnectionStatus(
+        snapshot,
+        otherSessionLabel,
+        otherSessionState,
+        otherSessionOperationPending,
+        access,
+    )
     val singboxLabel = DesktopEngineOption.SINGBOX.name
     val engine = otherSessionLabel ?: when {
         snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "$singboxLabel · проверка подключения…"
@@ -561,6 +555,26 @@ private fun HomeDesktopConnectionStatus(
             )
         }
     }
+}
+
+private fun homeDesktopConnectionStatus(
+    snapshot: SingboxDesktopConnection.Snapshot,
+    otherSessionLabel: String?,
+    otherSessionState: DesktopVpnController.State,
+    otherSessionOperationPending: Boolean,
+    access: DesktopHomeAccess,
+): String = when {
+    access == DesktopHomeAccess.Failed -> "Ошибка"
+    access == DesktopHomeAccess.Checking -> "Проверка подключения…"
+    access == DesktopHomeAccess.Local -> "Локальный режим"
+    access == DesktopHomeAccess.Unconfirmed -> "Маршрут активен"
+    otherSessionLabel == null -> connectionStatusText(snapshot)
+    otherSessionState == DesktopVpnController.State.STOPPING -> "Отключение…"
+    otherSessionOperationPending -> "Подключение…"
+    otherSessionState == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "Проверка подключения…"
+    otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
+    otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
+    else -> "Подключение…"
 }
 
 internal fun desktopWarpHomeStatus(snapshot: DesktopWarpConnection.Snapshot): String {
