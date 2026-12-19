@@ -4,6 +4,9 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasText
+import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onAllNodesWithContentDescription
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
@@ -111,6 +114,9 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             assertEquals("warp", runtime.currentPolicySession?.engineId)
             assertEquals(listOf("request:false", "request:true"), events.filter { it.startsWith("request:") })
             assertTrue(connection.snapshot().peerHandshakeConfirmed)
+            awaitState {
+                onAllNodes(hasText("Отключить") and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
+            }
             click("Отключить")
             awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
             assertEquals(DesktopWarpConnection.State.STOPPED, connection.snapshot().state)
