@@ -5,6 +5,7 @@ import java.nio.file.Path
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -241,7 +242,8 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                     this@InstalledLinuxVpnLifecycleSmoke.requestThroughTunnel(destination, addressFamily)
                 override fun verifyDns(destination: String) = InstalledDnsProbe.verify(destination)
                 override fun disconnect() = connection.disconnect()
-                override fun awaitDisconnected() = this@InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(connection)
+                override fun awaitDisconnected() =
+                    this@InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(connection::snapshot)
                 override fun awaitRequests() = upstream.awaitRequests()
                 override fun stopAndClose() = connection.stopAndClose()
                 override fun closeResources() {
@@ -410,19 +412,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         }
     }
 
-    private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
-        ip(arrayOf("-j", "link", "show")).requireSuccess(),
-        ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(),
-        ip(arrayOf("-6", "-j", "route", "show", "table", "all")).requireSuccess(),
-        ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(),
-        ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
-    )
-
-    private fun CommandResult.requireSuccess(): String {
-        check(exitCode == 0) { "Isolated ip inspection failed: ${stdout.take(500)}" }
-        return stdout
-    }
-
     internal fun findActiveTunnelInterface(links: String): String {
         val names = links.lineSequence().filter(String::isNotBlank).mapNotNull { line ->
             Regex("^\\d+: ([^:@]+)").find(line)?.groupValues?.get(1)
@@ -442,10 +431,6 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     internal fun isTerminalDisconnectFailure(snapshot: SingboxDesktopConnection.Snapshot): Boolean =
         !snapshot.operationPending &&
             snapshot.state == ru.ozero.desktop.vpn.core.DesktopVpnController.State.FAILED
-
-    private fun awaitDisconnected(connection: SingboxDesktopConnection) {
-        awaitDisconnected(connection::snapshot)
-    }
 
     internal fun awaitDisconnected(
         snapshotProvider: () -> SingboxDesktopConnection.Snapshot,
@@ -469,4 +454,17 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal data class CommandResult(val exitCode: Int, val stdout: String)
+}
+
+private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
+    ip(arrayOf("-j", "link", "show")).requireSuccess(),
+    ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(),
+    ip(arrayOf("-6", "-j", "route", "show", "table", "all")).requireSuccess(),
+    ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(),
+    ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
+)
+
+private fun CommandResult.requireSuccess(): String {
+    check(exitCode == 0) { "Isolated ip inspection failed: ${stdout.take(500)}" }
+    return stdout
 }
