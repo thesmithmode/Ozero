@@ -244,7 +244,10 @@ private fun HomePowerControl(
     val onConnect = actions.onConnect
     val operationPending = connectionSnapshot.operationPending
     val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val powerDiscEnabled = showCancelConnect || idlePowerAvailable
+    val selectedEngineCanStart = model.controls.selectedEngineAvailable || model.controls.selectedEngineSupported
+    val powerActionCanDisconnect = !idle || otherSessionActive
+    val powerDiscEnabled = showCancelConnect ||
+        (idlePowerAvailable && (powerActionCanDisconnect || selectedEngineCanStart))
     val powerDiscState = if (!otherSessionActive) {
         connectionSnapshot.powerDiscState()
     } else {
