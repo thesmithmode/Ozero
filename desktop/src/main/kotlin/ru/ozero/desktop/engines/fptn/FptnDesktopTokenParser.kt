@@ -109,11 +109,21 @@ object FptnDesktopTokenParser {
             FptnDesktopServer(
                 name = server.getString("name"),
                 host = server.getString("host"),
-                port = server.getInt("port"),
+                port = parsePort(server.get("port")),
                 md5Fingerprint = server.optString("md5_fingerprint", ""),
                 countryCode = countryCode,
             )
         }
+
+    private fun parsePort(value: Any): Int {
+        val port = when (value) {
+            is Number -> value.toString().toBigDecimal().intValueExact()
+            is String -> value.toIntOrNull()
+            else -> null
+        }
+        require(port != null && port in 1..65535) { "Invalid FPTN server port" }
+        return port
+    }
 
     private fun JSONObject.optNullableString(name: String): String? =
         if (has(name) && !isNull(name)) optString(name).takeIf(String::isNotBlank) else null

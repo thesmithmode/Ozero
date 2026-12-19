@@ -76,6 +76,37 @@ class FptnDesktopTokenParserBoundaryTest {
         )
     }
 
+    @Test
+    fun `compressed tokens enforce the same inclusive one mebibyte bound after expansion`() {
+        // Brotli-compressed valid token JSON padded with spaces to 1048576 and 1048577 bytes.
+        val exact =
+            "W///D8h5YDvauegIwrsMjYpDaVuEZmtvornBJYtOV/bNgEBNLj1Q63/LW14mGrQORfbmnPzyMZjjmNHSASuu75XeXYs8XvDB4q/dP9RWAA=="
+        val over =
+            "mwAAEICcB7ajnYuOILzL0Kg4lLZFaLb2JpobXLLodGXfDAjU5NIDtf63vOVlokHrUGRvzskvH4M5jhktHbDi+l7p3bXI4wUfLD7b/UNtBQ=="
+        assertTrue(FptnDesktopTokenParser.parse("fptnb:$exact") is FptnTokenParseResult.Parsed)
+        assertEquals(FptnTokenParseResult.InvalidToken, FptnDesktopTokenParser.parse("fptnb:$over"))
+    }
+
+    @Test
+    fun `empty ordinary and censored server lists cannot form a usable token`() {
+        val json = """{"username":"u","password":"p","servers":[],"censored_zone_servers":[]}"""
+        assertEquals(FptnTokenParseResult.InvalidToken, FptnDesktopTokenParser.parse(token(json)))
+    }
+
+    @Test
+    fun `server port cannot be truncated or wrapped into a different endpoint`() {
+        fun parse(port: String): FptnTokenParseResult {
+            val json = """{"username":"u","password":"p","servers":[{"name":"n","host":"h","port":$port}]}"""
+            return FptnDesktopTokenParser.parse(token(json))
+        }
+        for (port in listOf("1", "65535", "443.0", "\"443\"")) {
+            assertTrue(parse(port) is FptnTokenParseResult.Parsed)
+        }
+        for (port in listOf("443.1", "4294967739", "0", "65536", "false", "null", "\"-1\"")) {
+            assertEquals(FptnTokenParseResult.InvalidToken, parse(port), port)
+        }
+    }
+
     private fun token(json: String): String =
         "fptn:" + Base64.getEncoder().encodeToString(json.toByteArray(StandardCharsets.UTF_8))
 
