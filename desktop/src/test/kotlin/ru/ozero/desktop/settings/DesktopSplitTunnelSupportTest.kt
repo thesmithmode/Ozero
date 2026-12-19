@@ -19,5 +19,11 @@ class DesktopSplitTunnelSupportTest {
     @Test
     fun `desktop modes map to stable routing policy identifiers`() {
         assertEquals(listOf("all", "bypass_lan"), DesktopSplitTunnelSupport.modes.map { it.option.id })
+        assertEquals(DesktopSplitTunnelMode.entries.size, DesktopSplitTunnelSupport.options.size)
+        for (mode in DesktopSplitTunnelMode.entries) {
+            val option = DesktopSplitTunnelSupport.optionFor(mode)
+            assertEquals(mode, DesktopSplitTunnelSupport.modeFor(option.id))
+        }
+        assertEquals(null, DesktopSplitTunnelSupport.modeFor("unsupported"))
     }
 }

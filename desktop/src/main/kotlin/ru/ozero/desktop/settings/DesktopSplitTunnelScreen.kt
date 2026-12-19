@@ -34,7 +34,7 @@ import ru.ozero.shared.routingui.SplitTunnelContentTags
 internal const val DESKTOP_SPLIT_TUNNEL_SCROLL_TAG = "desktop_split_tunnel_scroll"
 
 internal enum class DesktopSplitTunnelOption(
-    val preference: DesktopSplitTunnelMode?,
+    val preference: DesktopSplitTunnelMode,
     val option: RoutingModeOption,
 ) {
     All(
@@ -57,6 +57,12 @@ internal enum class DesktopSplitTunnelOption(
 
 internal object DesktopSplitTunnelSupport {
     val modes = DesktopSplitTunnelOption.entries
+    val options = modes.map { it.option }
+    private val byMode = modes.associate { it.preference to it.option }
+    private val byId = modes.associate { it.option.id to it.preference }
+
+    fun optionFor(mode: DesktopSplitTunnelMode) = byMode.getValue(mode)
+    fun modeFor(id: String) = byId[id]
 }
 
 @Composable
@@ -186,11 +192,11 @@ internal fun DesktopSplitTunnelModeSelector(
     selectedMode: DesktopSplitTunnelMode,
     onModeChange: (DesktopSplitTunnelMode) -> Unit,
 ) {
+    val selected = DesktopSplitTunnelSupport.optionFor(selectedMode)
     SplitTunnelContent(
         modifier = Modifier.fillMaxWidth(),
-        options = DesktopSplitTunnelSupport.modes.map { it.option },
-        selectedModeId = DesktopSplitTunnelSupport.modes
-            .firstOrNull { it.preference == selectedMode }?.option?.id.orEmpty(),
+        options = DesktopSplitTunnelSupport.options,
+        selectedModeId = selected.id,
         query = "",
         apps = emptyList(),
         selectedCount = 0,
@@ -206,8 +212,7 @@ internal fun DesktopSplitTunnelModeSelector(
             unavailableMode = "Недоступно на ПК",
         ),
         onModeChange = { id ->
-            DesktopSplitTunnelSupport.modes.firstOrNull { it.option.id == id }
-                ?.preference?.let(onModeChange)
+            DesktopSplitTunnelSupport.modeFor(id)?.let(onModeChange)
         },
         onQueryChange = {},
         onToggleApp = { _, _ -> },
@@ -215,8 +220,7 @@ internal fun DesktopSplitTunnelModeSelector(
         showSelectedModeDescription = false,
     )
     Text(
-        text = DesktopSplitTunnelSupport.modes
-            .firstOrNull { it.preference == selectedMode }?.option?.description.orEmpty(),
+        text = selected.description,
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
             .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
         style = MaterialTheme.typography.bodyLarge,
