@@ -1,0 +1,122 @@
+package ru.ozero.desktop
+
+import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsEnabled
+import androidx.compose.ui.test.onNodeWithText
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.core.DesktopVpnHandoverManager
+
+@OptIn(ExperimentalTestApi::class)
+internal class MainEngineRetryContentTest : MainAppContentFixture() {
+    private fun DesktopAppState.cancelSwitchDuringCleanup() {
+        switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
+            readState = {
+                engineSwitch.cancelDuringCleanup()
+                State.STOPPED
+            },
+            cancelStart = { error("No active start") },
+            stop = { error("No active session") },
+        )
+    }
+
+    @Test
+    fun `a rejected handover stays open for retry and a cancelled retry replaces the failure`() {
+        val prompt = DesktopRouteConflictPrompt("FPTN", "tun0", null, DesktopVpnHandoverManager.NETWORK_MANAGER)
+        content(configure = {
+            handoverPrompt = prompt
+            cancelSwitchDuringCleanup()
+        }) { state ->
+            val retry = "Отключить и продолжить"
+            val rejected = "Не удалось запустить выбранный движок."
+            runBlocking {
+                state.engineSwitch.connect(prompt.engineId, emptyList()) {
+                    click(retry)
+                    awaitMessage(rejected)
+                    DesktopEngineStartOutcome.Cancelled
+                }
+            }
+            assertSame(prompt, state.handoverPrompt)
+            onNodeWithText(retry).assertIsEnabled()
+            click(retry)
+            awaitMessage("Подключение отменено.")
+            onNodeWithText(rejected).assertDoesNotExist()
+            assertFalse(state.handoverRetryInProgress)
+            assertSame(prompt, state.handoverPrompt)
+            click("Оставить как есть")
+            assertNull(state.handoverPrompt)
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
+    @Test
+    fun `WARP settings keep the selected profile on rejection and clear the error on cancellation`() {
+        val slot = localWarpSlot("Selected")
+        content(SettingsDestination.Warp, configure = {
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            warpProfiles = listOf(slot)
+            preferredWarpProfileId = slot.id
+            cancelSwitchDuringCleanup()
+        }) { state ->
+            val rejected = "Другое переключение уже выполняется."
+            runBlocking {
+                state.engineSwitch.connect("WARP", emptyList()) {
+                    click("Подключить")
+                    awaitMessage(rejected)
+                    DesktopEngineStartOutcome.Cancelled
+                }
+            }
+            assertEquals(slot.id, state.preferredWarpProfileId)
+            click("Подключить")
+            awaitState { state.warpProfileError == null }
+            settle()
+            onNodeWithText(rejected).assertDoesNotExist()
+            onNodeWithText("Подключить").assertIsEnabled()
+            assertEquals(slot.id, state.preferredWarpProfileId)
+            assertNull(state.warpFirstConnectCancellation.get())
+            assertNull(state.warpRegistrationJob)
+        }
+    }
+
+    @Test
+    fun `an active connection or pending automatic attempt dismisses unconfirmed fallback consent`() {
+        content(SettingsDestination.AutoMode, configure = {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "FPTN",
+                urNetworkTermsAccepted = false,
+                engineAutoPriority = listOf("WARP", "URNETWORK"),
+            )
+        }) { state ->
+            val consent = "Условия URnetwork и выбор Авто"
+            val title = "Условия URnetwork"
+            click(consent)
+            onNodeWithText(title).assertExists()
+            runOnIdle { state.autoConnectPending = true }
+            settle()
+            onNodeWithText(title).assertDoesNotExist()
+            onNodeWithText(consent).assertDoesNotExist()
+            runOnIdle {
+                state.autoConnectPending = false
+                state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(
+                    state = State.VERIFIED,
+                    engineId = "opera",
+                )
+            }
+            settle()
+            onNodeWithText(consent).assertDoesNotExist()
+            runOnIdle { state.proxyConnectionSnapshot = state.policyRuntime.snapshot() }
+            settle()
+            onNodeWithText(consent).assertIsEnabled()
+            onNodeWithText(title).assertDoesNotExist()
+            assertFalse(state.userPreferences.urNetworkTermsAccepted)
+            assertEquals("FPTN", state.userPreferences.manualEngineId)
+        }
+    }
+}
