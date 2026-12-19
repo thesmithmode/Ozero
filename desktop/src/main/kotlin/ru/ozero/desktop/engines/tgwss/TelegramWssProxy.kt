@@ -140,12 +140,14 @@ class TelegramWssProxy internal constructor(
     val bytesIn: Long get() = received.get()
     val activeConnections: Int get() = sockets.size
 
+    fun start(port: Int = 0): Int = start(port, ::ServerSocket)
+
     @Synchronized
-    fun start(port: Int = 0): Int {
+    internal fun start(port: Int, createListener: () -> ServerSocket): Int {
         check(!closed.get())
         check(listener == null)
         require(port in 0..65535)
-        val server = ServerSocket()
+        val server = createListener()
         val exitSignal = CompletableFuture<Int>()
         try {
             server.bind(InetSocketAddress(InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1)), port))

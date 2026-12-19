@@ -1,7 +1,13 @@
 package ru.ozero.desktop.engines.tgwss
 
+import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
+import java.io.IOException
+import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketAddress
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -18,9 +24,11 @@ import okio.ByteString.Companion.toByteString
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.warp.WarpRoutedSocksServer
 
 class TelegramWssProxyLifecycleTest {
     @Test
@@ -388,6 +396,148 @@ class TelegramWssProxyLifecycleTest {
         proxy.use {
             assertNull(proxy.probeRemote(timeoutMs = 0))
             assertTrue(records.sessions.single().cancelled)
+        }
+    }
+
+    @Test
+    fun `accept failure remains the terminal signal after shutdown`() {
+        for (cause in listOf(IOException("listener lost"), IllegalStateException("accept failure"))) {
+            val proxy = TelegramWssProxy(webSockets = RecordingWebSockets(), closeTransport = {})
+            proxy.use {
+                proxy.start(0) { ScriptedListener { throw cause } }
+                val exit = checkNotNull(proxy.exitSignal()).toCompletableFuture()
+                val failure = assertThrows(ExecutionException::class.java) { exit.get(3, TimeUnit.SECONDS) }
+                assertSame(cause, failure.cause)
+                proxy.close()
+                assertSame(cause, assertThrows(ExecutionException::class.java) { exit.get() }.cause)
+                assertEquals(0, proxy.activeConnections)
+            }
+        }
+    }
+
+    @Test
+    fun `a socket accepted during shutdown is released without dispatch`() {
+        val client = ScriptedClient(ByteArray(0))
+        val records = RecordingWebSockets()
+        TelegramWssProxy(webSockets = records, closeTransport = {}).use { proxy ->
+            proxy.start(0) {
+                ScriptedListener {
+                    proxy.close()
+                    client
+                }
+            }
+            assertTrue(client.released.await(3, TimeUnit.SECONDS))
+            awaitActiveConnections(proxy, 0)
+            assertTrue(records.sessions.isEmpty())
+            assertEquals(0, checkNotNull(proxy.exitSignal()).toCompletableFuture().get(3, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `a closed client cannot commit a synchronous WebSocket handshake or start more attempts`() {
+        val client = telegramClient()
+        val records = RecordingWebSockets(deferOpen = true)
+        val returned = CountDownLatch(1)
+        val factory = WebSocket.Factory { request, listener ->
+            val socket = records.newWebSocket(request, listener)
+            client.close()
+            records.sessions.element().open()
+            returned.countDown()
+            socket
+        }
+        TelegramWssProxy(webSockets = factory, closeTransport = {}).use { proxy ->
+            proxy.start(0) { ScriptedListener { client } }
+            assertTrue(returned.await(3, TimeUnit.SECONDS))
+            val attempt = records.sessions.single()
+            assertTrue(attempt.cancelled)
+            assertEquals(0, attempt.sendAttempts.get())
+            assertEquals(0L, proxy.bytesOut)
+        }
+    }
+
+    @Test
+    fun `client EOF after a successful WebSocket handshake cancels the winner without an extra packet`() {
+        val client = telegramClient()
+        val records = RecordingWebSockets()
+        TelegramWssProxy(webSockets = records, closeTransport = {}).use { proxy ->
+            proxy.start(0) { ScriptedListener { client } }
+            assertTrue(client.released.await(3, TimeUnit.SECONDS))
+            val winner = records.sessions.single()
+            assertTrue(winner.cancelled)
+            assertEquals(1, winner.sendAttempts.get())
+            assertEquals(TelegramInit.SIZE.toLong(), proxy.bytesOut)
+            assertEquals(0L, proxy.bytesIn)
+        }
+    }
+
+    @Test
+    fun `full tunnel delegates a non Telegram request and returns the WARP policy rejection`() {
+        val checked = LinkedBlockingQueue<String>()
+        val server = WarpRoutedSocksServer(
+            routeActive = { true },
+            hostnameResolver = { error("numeric target must not use a resolver") },
+            destinationAllowed = { address ->
+                checked.offer(address.hostAddress)
+                false
+            },
+        )
+        server.use {
+            val endpoint = it.start()
+            val records = RecordingWebSockets()
+            val proxy = TelegramWssProxy(
+                webSockets = records,
+                warpRelay = WarpSocksRelay(endpoint.port, endpoint.username, endpoint.password),
+                closeTransport = {},
+            )
+            proxy.use {
+                val client = ScriptedClient(byteArrayOf(5, 1, 0, 5, 1, 0, 1, 127, 0, 0, 1, 0, 80))
+                proxy.start(0) { ScriptedListener { client } }
+                assertTrue(client.released.await(3, TimeUnit.SECONDS))
+                assertEquals("127.0.0.1", checked.single())
+                assertArrayEquals(byteArrayOf(5, 0) + socksReply(4), client.output.toByteArray())
+                assertTrue(records.sessions.isEmpty())
+            }
+        }
+    }
+
+    private fun telegramClient(): ScriptedClient {
+        val greeting = byteArrayOf(5, 1, 0)
+        val connect = byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte())
+        return ScriptedClient(greeting + connect + encryptedInitAndPacket().first)
+    }
+
+    private class ScriptedListener(private val firstAccept: () -> Socket) : ServerSocket() {
+        private var accepted = false
+        private val stopped = CountDownLatch(1)
+
+        override fun bind(endpoint: SocketAddress) = Unit
+        override fun getLocalPort() = 12_345
+        override fun accept(): Socket {
+            if (!accepted) {
+                accepted = true
+                return firstAccept()
+            }
+            stopped.await(5, TimeUnit.SECONDS)
+            throw IOException("listener closed")
+        }
+
+        override fun close() {
+            stopped.countDown()
+            super.close()
+        }
+    }
+
+    private class ScriptedClient(request: ByteArray) : Socket() {
+        private val input = request.inputStream()
+        val output = ByteArrayOutputStream()
+        val released = CountDownLatch(1)
+
+        override fun getInputStream() = input
+        override fun getOutputStream() = output
+        override fun setSoTimeout(timeout: Int) = Unit
+        override fun close() {
+            super.close()
+            released.countDown()
         }
     }
 

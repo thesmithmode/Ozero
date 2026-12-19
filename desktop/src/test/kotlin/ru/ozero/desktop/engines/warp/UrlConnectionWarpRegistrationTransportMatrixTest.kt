@@ -16,6 +16,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 class UrlConnectionWarpRegistrationTransportMatrixTest {
     @Test
@@ -178,6 +179,72 @@ class UrlConnectionWarpRegistrationTransportMatrixTest {
         listOf("http://mirror.example/api/warp", "https:/missing-host")
             .forEach { url -> assertTrue(transport.postJson(url, "{}", "agent").isFailure) }
         assertFalse(opened)
+    }
+
+    @Test
+    fun `cancellation while opening the connection disconnects the late result without sending a body`() = runBlocking {
+        val opening = CountDownLatch(1)
+        val resume = CountDownLatch(1)
+        val closed = CountDownLatch(1)
+        val writes = AtomicInteger()
+        val transport = UrlConnectionWarpRegistrationTransport { url ->
+            opening.countDown()
+            check(resume.await(5, TimeUnit.SECONDS))
+            object : HttpURLConnection(url) {
+                override fun connect() = Unit
+                override fun usingProxy() = false
+                override fun disconnect() = closed.countDown()
+                override fun getOutputStream() = ByteArrayOutputStream().also { writes.incrementAndGet() }
+            }
+        }
+        val request = launch(start = CoroutineStart.UNDISPATCHED) { transport.postJson(BASE, "{}", "agent") }
+        try {
+            assertTrue(opening.await(3, TimeUnit.SECONDS))
+            request.cancel()
+        } finally {
+            resume.countDown()
+            request.join()
+        }
+        assertTrue(request.isCancelled)
+        assertTrue(closed.await(3, TimeUnit.SECONDS))
+        assertEquals(0, writes.get())
+    }
+
+    @Test
+    fun `cancellation while reading redirect metadata never posts to a second mirror`() = runBlocking {
+        val readingLocation = CountDownLatch(1)
+        val disconnected = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val opens = AtomicInteger()
+        val transport = UrlConnectionWarpRegistrationTransport { url ->
+            opens.incrementAndGet()
+            object : HttpURLConnection(url) {
+                override fun connect() = Unit
+                override fun usingProxy() = false
+                override fun getOutputStream() = ByteArrayOutputStream()
+                override fun getResponseCode() = 307
+                override fun getHeaderField(name: String): String {
+                    check(name == "Location")
+                    readingLocation.countDown()
+                    check(disconnected.await(5, TimeUnit.SECONDS))
+                    finished.countDown()
+                    return "/next"
+                }
+
+                override fun disconnect() = disconnected.countDown()
+            }
+        }
+        val request = launch(start = CoroutineStart.UNDISPATCHED) { transport.postJson(BASE, "{}", "agent") }
+        try {
+            assertTrue(readingLocation.await(3, TimeUnit.SECONDS))
+            request.cancel()
+            assertTrue(finished.await(3, TimeUnit.SECONDS))
+        } finally {
+            disconnected.countDown()
+            request.join()
+        }
+        assertTrue(request.isCancelled)
+        assertEquals(1, opens.get())
     }
 
     private fun transport(connection: FakeConnection) = UrlConnectionWarpRegistrationTransport { connection }
