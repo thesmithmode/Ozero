@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.gfvpn
 
 import java.util.Base64
 import java.util.Locale
+import ru.ozero.desktop.vpn.routing.RouteInputs
 
 /** WireGuard / WARP keys: wireguard:// and wg:// links and [Interface]/[Peer] .conf text. */
 object GfVpnWireGuardLinks {
@@ -88,7 +89,9 @@ object GfVpnWireGuardLinks {
             }
         }
         require(local.isNotEmpty() && local.all(::isCidr)) { "Не указаны адреса интерфейса WireGuard" }
-        val mtuValue = mtu?.trim()?.takeIf(String::isNotEmpty)?.toIntOrNull() ?: 0
+        val mtuValue = mtu?.trim()?.takeIf(String::isNotEmpty)?.let {
+            requireNotNull(it.toIntOrNull()) { "Некорректный MTU WireGuard" }
+        } ?: 0
         require(mtuValue == 0 || mtuValue in MIN_MTU..MAX_MTU) { "Некорректный MTU WireGuard" }
         return GfVpnNode(
             protocol = GfVpnProtocol.WIREGUARD,
@@ -116,13 +119,11 @@ object GfVpnWireGuardLinks {
         return bytes.map { it.toInt() and MAX_BYTE }
     }
 
-    private fun isCidr(value: String): Boolean {
-        val address = value.substringBefore('/')
-        val prefix = value.substringAfter('/').toIntOrNull() ?: return false
-        val v6 = ':' in address
-        return GfVpnShareLinks.HOST.matches(address) &&
-            prefix in 0..(if (v6) 128 else 32) &&
-            (v6 || address.split('.').let { o -> o.size == 4 && o.all { (it.toIntOrNull() ?: -1) in 0..MAX_BYTE } })
+    private fun isCidr(value: String): Boolean = try {
+        RouteInputs.network(value)
+        true
+    } catch (_: IllegalArgumentException) {
+        false
     }
 
     private fun splitHostPort(value: String): Pair<String, Int> {
