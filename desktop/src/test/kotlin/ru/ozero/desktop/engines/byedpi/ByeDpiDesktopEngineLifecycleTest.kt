@@ -298,6 +298,43 @@ class ByeDpiDesktopEngineLifecycleTest {
         assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
     }
 
+    @Test
+    fun `stale session close failures do not replace the new runtime state`() = withExecutable { executable ->
+        val old = FakeManagedProcess(terminateResults = listOf(true, false, true))
+        val current = FakeManagedProcess(terminateResults = listOf(true))
+        val queue = ArrayDeque(listOf(old, current))
+        val engine = engine(executable, ByeDpiProcessLauncher { _, _, _ -> queue.removeFirst() }, 1000)
+        val config = """{"socksPort":0}"""
+        val stale = engine.start(config)
+        old.exitUnexpectedly(1)
+        engine.start(config).use { session ->
+            assertThrows(IllegalStateException::class.java) { stale.close() }
+            assertEquals(ByeDpiDesktopEngine.State.Running(current.pid, session.port), engine.state())
+            stale.close()
+            assertEquals(3, old.terminateCalls)
+            assertEquals(0, current.terminateCalls)
+            assertEquals(ByeDpiDesktopEngine.State.Running(current.pid, session.port), engine.state())
+        }
+        assertEquals(1, current.terminateCalls)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.state())
+    }
+
+    @Test
+    fun `a child which exits before readiness is never probed`() = withExecutable { executable ->
+        val child = FakeManagedProcess(terminateResults = listOf(true))
+        child.exitUnexpectedly(7)
+        val engine = engine(
+            executable,
+            ByeDpiProcessLauncher { _, _, _ -> child },
+            startupTimeoutMillis = 1000,
+            readinessProbe = { error("Unexpected probe") },
+        )
+        val failure = assertThrows(IllegalStateException::class.java) { engine.start("""{"socksPort":0}""") }
+        assertEquals("ByeDPI exited before SOCKS readiness", failure.cause?.message)
+        assertEquals(1, child.terminateCalls)
+        assertEquals(ByeDpiDesktopEngine.State.Stopped, engine.stop())
+    }
+
     private fun engine(
         executable: Path,
         launcher: ByeDpiProcessLauncher,

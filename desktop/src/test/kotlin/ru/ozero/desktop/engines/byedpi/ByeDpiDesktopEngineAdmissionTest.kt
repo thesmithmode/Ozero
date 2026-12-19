@@ -14,6 +14,9 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
+import ru.ozero.desktop.nonExecutableRegularFile
 
 class ByeDpiDesktopEngineAdmissionTest {
     @TempDir
@@ -149,6 +152,105 @@ class ByeDpiDesktopEngineAdmissionTest {
         assertTrue(failure.message.orEmpty().contains("Порт SOCKS для ByeDPI (24001) уже занят"))
         assertFalse(failure.message.orEmpty().contains("The ByeDPI SOCKS port"))
         assertEquals(ByeDpiDesktopEngine.State.Failed(failure.message.orEmpty()), engine.state())
+    }
+
+    @Test
+    fun `timeout limits apply to both startup and shutdown`() {
+        listOf(0L, 60001L).forEach { timeout ->
+            assertThrows(IllegalArgumentException::class.java) {
+                ByeDpiDesktopEngine(directory, startupTimeoutMillis = timeout)
+            }
+            assertThrows(IllegalArgumentException::class.java) {
+                ByeDpiDesktopEngine(directory, shutdownTimeoutMillis = timeout)
+            }
+        }
+        ByeDpiDesktopEngine(directory, 1, 60000).use {
+            assertEquals(ByeDpiDesktopEngine.State.Stopped, it.state())
+        }
+    }
+
+    @Test
+    fun `oversized config host count and numeric overflow fail before launch`() {
+        val arguments = mutableListOf<List<String>>()
+        val engine = engine { _, _, args ->
+            arguments += args
+            FakeProcess()
+        }
+        val invalid = listOf(
+            "{}".padEnd(65537),
+            JSONObject().put("hosts", JSONArray(List(257) { "a.example" })).toString(),
+            """{"socksPort":-1}""",
+            """{"socksPort":4294967296}""",
+            """{"socksPort":9223372036854775808}""",
+        )
+        invalid.forEach { config ->
+            assertThrows(IllegalArgumentException::class.java) { engine.start(config) }
+        }
+        assertTrue(arguments.isEmpty())
+
+        engine.start("""{"socksPort":0.0,"hostsMode":"WHITELIST","hosts":[]}""".padEnd(65536)).use {
+            assertEquals(24001, it.port)
+            assertFalse(arguments.single().any { argument -> argument.startsWith("-H:") })
+        }
+        val maximum = JSONObject().put("hostsMode", "WHITELIST").put("socksPort", 0)
+            .put("hosts", JSONArray(List(256) { "a.example" }))
+        engine.start(maximum.toString()).use {
+            assertEquals("-H:a.example", arguments.last().last())
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `platform gate rejects unsupported systems before launch even if the binary exists`() {
+        val os = System.getProperty("os.name")
+        val arch = System.getProperty("os.arch")
+        val binary = nonExecutableRegularFile()
+        val desktop = ByeDpiDesktopEngine(binary)
+        val admitted = ByeDpiDesktopEngine.forTesting(
+            binary,
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> error("Unexpected launch") },
+            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "available") },
+        )
+        try {
+            System.setProperty("os.name", "Plan9")
+            System.setProperty("os.arch", "amd64")
+            assertFalse(desktop.availability().runtimePlatformSupported)
+            val denial = assertThrows(IllegalStateException::class.java) { desktop.start("{}") }
+            assertEquals(desktop.availability().reason, denial.message)
+            assertThrows(IllegalArgumentException::class.java) { admitted.start("{}") }
+
+            System.setProperty("os.name", "Linux")
+            System.setProperty("os.arch", "aarch64")
+            assertFalse(desktop.availability().runtimePlatformSupported)
+            assertThrows(IllegalArgumentException::class.java) { admitted.start("{}") }
+            System.setProperty("os.arch", "x86_64")
+            val permissions = assertThrows(IllegalArgumentException::class.java) { admitted.start("{}") }
+            assertEquals("ByeDPI executable is not executable", permissions.message)
+
+            System.setProperty("os.name", "Windows 11")
+            val windows = desktop.availability()
+            assertTrue(windows.runtimePlatformSupported)
+            assertTrue(windows.localSocksSupported)
+            assertFalse(windows.availableForFullTunnel)
+            val noSocks = windows.copy(localSocksSupported = false, fullTunnelRoutingSupported = true)
+            assertFalse(noSocks.availableForFullTunnel)
+            assertThrows(IllegalStateException::class.java) { desktop.start("{}") }
+        } finally {
+            System.setProperty("os.name", os)
+            System.setProperty("os.arch", arch)
+        }
+    }
+
+    @Test
+    fun `a missing runtime fails before the port allocator or launcher is called`() {
+        val engine = ByeDpiDesktopEngine.forTesting(
+            directory.resolve("missing"),
+            processLauncher = ByeDpiProcessLauncher { _, _, _ -> error("Unexpected launch") },
+            availabilityProvider = { ByeDpiDesktopCapabilities(true, true, true, "available") },
+            portAllocator = { error("Unexpected allocation") },
+        )
+        val failure = assertThrows(IllegalArgumentException::class.java) { engine.start("""{"socksPort":0}""") }
+        assertEquals("ByeDPI executable is unavailable", failure.message)
     }
 
     private fun engine(

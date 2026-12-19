@@ -11,6 +11,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.parallel.ResourceLock
+import org.junit.jupiter.api.parallel.Resources
 import ru.ozero.desktop.vpn.core.PacketTunnelDevice
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerClient
@@ -171,6 +173,77 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
             assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
             assertFalse(connection.snapshot().cleanupPending)
             assertEquals(listOf("start", "stop", "start", "stop"), requests(process).map { it.getString("operation") })
+        }
+    }
+
+    @Test
+    fun `failed TUN stop retries only the helper after route rollback succeeds`() {
+        assumeLinux()
+        val process = FakeBrokerProcess(stopFailureCount = 1)
+        InstalledBroker(process).use {
+            val events = mutableListOf<String>()
+            val activation = RouteConfigurationException(
+                "partial activation",
+                pendingCleanup = AutoCloseable { events += "route.rollback" },
+            )
+            val host = adapter(events, routePlanFactory = { _, _ -> throw activation })
+            val error = assertThrows(UrnetworkStartupCleanupException::class.java) { host.start(true) }
+            assertSame(activation, error.cause)
+            assertEquals("URnetwork route cleanup failed", activation.suppressed.single().cause?.message)
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+
+            error.pendingCleanup.close()
+            error.pendingCleanup.close()
+            assertEquals(listOf("tunnel.close", "tunnel.cleanup", "route.rollback"), events)
+            val sent = requests(process)
+            assertEquals(listOf("start", "stop", "stop"), sent.map { it.getString("operation") })
+            assertEquals(1, sent.map { it.getString("leaseId") }.distinct().size)
+        }
+    }
+
+    @Test
+    @ResourceLock(Resources.SYSTEM_PROPERTIES)
+    fun `unsupported hosts fail before resolution and supported hosts require x64`() {
+        val os = System.getProperty("os.name")
+        val arch = System.getProperty("os.arch")
+        try {
+            System.setProperty("os.name", "Plan9")
+            System.setProperty("os.arch", "amd64")
+            assertFalse(UrnetworkDesktopHostAdapter.isSupportedPlatform())
+            val adapter = UrnetworkDesktopHostAdapter(
+                Path.of("."), "test",
+                endpointResolver = { error("Unexpected DNS") },
+                routePlanFactory = { _, _ -> error("Unexpected route planning") },
+            )
+            assertThrows(UnsupportedOperationException::class.java) { adapter.start(true) }
+            assertThrows(UnsupportedOperationException::class.java) { adapter.prepareEgressTarget(true) }
+
+            System.setProperty("os.name", "Windows 11")
+            System.setProperty("os.arch", "X64")
+            assertTrue(UrnetworkDesktopHostAdapter.isSupportedPlatform())
+            System.setProperty("os.arch", "arm64")
+            assertFalse(UrnetworkDesktopHostAdapter.isSupportedPlatform())
+            System.setProperty("os.name", "Linux")
+            assertFalse(UrnetworkDesktopHostAdapter.isSupportedPlatform())
+            System.setProperty("os.arch", "X86_64")
+            assertTrue(UrnetworkDesktopHostAdapter.isSupportedPlatform())
+        } finally {
+            System.setProperty("os.name", os)
+            System.setProperty("os.arch", arch)
+        }
+    }
+
+    @Test
+    fun `Windows egress metadata without Linux lease deduplicates shared control plane routes`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints { listOf("192.0.2.1") }
+        val metadata = UrnetworkDesktopHostAdapter.createEgressMetadata("OzeroUrnet", endpoints)
+
+        assertNull(metadata.parentHelperLeaseId)
+        assertEquals(listOf("192.0.2.1/32"), metadata.bypassRoutes)
+        assertEquals(listOf("10.88.0.2/32", "fd88::2/128"), metadata.addresses)
+        assertEquals(1500, metadata.mtu)
+        assertThrows(IllegalArgumentException::class.java) {
+            UrnetworkDesktopHostAdapter.createEgressMetadata("OzeroUrnet", endpoints, "")
         }
     }
 
