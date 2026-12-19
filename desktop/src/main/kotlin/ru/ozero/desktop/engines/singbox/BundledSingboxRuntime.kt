@@ -385,10 +385,11 @@ class SingboxDesktopConnection internal constructor(
                             diagnosticFailure = null
                             startOutcome = DesktopEngineStartOutcome.Cancelled
                         } else {
-                            val failure = IllegalStateException("Sing-box cancellation cleanup is incomplete")
-                            diagnosticFailure = failure
-                            errorMessage = "Не удалось завершить очистку после отмены. Нажмите «Отключить» повторно."
-                            startOutcome = DesktopEngineStartOutcome.Failed(false, errorMessage.orEmpty())
+                            diagnosticFailure = diagnosticFailure
+                                ?: IllegalStateException("Sing-box cancellation cleanup is incomplete")
+                            val message = "Не удалось завершить очистку после отмены. Нажмите «Отключить» повторно."
+                            errorMessage = message
+                            startOutcome = DesktopEngineStartOutcome.Failed(false, message)
                         }
                     } else {
                         startOutcome = DesktopEngineStartOutcome.Started
@@ -400,27 +401,30 @@ class SingboxDesktopConnection internal constructor(
                     val stopState = if (controller.currentState == DesktopVpnController.State.STOPPED) {
                         DesktopVpnController.State.STOPPED
                     } else {
-                        controller.stop()
+                        try {
+                            controller.stop()
+                        } catch (stopFailure: Throwable) {
+                            diagnosticFailure = stopFailure
+                            DesktopVpnController.State.FAILED
+                        }
                     }
                     val cleaned = stopState == DesktopVpnController.State.STOPPED && closeRuntimeIfIdle()
-                    val cleanupFailure = diagnosticFailure?.takeIf { it !== failure }
-                    if (cleanupFailure != null && failure.suppressed.none { it === cleanupFailure }) {
-                        failure.addSuppressed(cleanupFailure)
-                    }
+                    diagnosticFailure?.let { addSuppressedFailure(failure, it) }
                     if (cancelConnectRequested && cleaned) {
                         errorMessage = null
                         diagnosticFailure = null
                         startOutcome = DesktopEngineStartOutcome.Cancelled
                     } else {
                         diagnosticFailure = failure
-                        errorMessage = if (cleaned) {
+                        val message = if (cleaned) {
                             failureMessage
                         } else {
                             "$failureMessage Не удалось завершить очистку; нажмите «Отключить» повторно."
                         }
+                        errorMessage = message
                         startOutcome = DesktopEngineStartOutcome.Failed(
                             cleanupComplete = cleaned,
-                            message = errorMessage.orEmpty(),
+                            message = message,
                             errorCode = helperFailure?.errorCode,
                             conflictInterface = helperFailure?.conflictInterface,
                             conflictOwner = helperFailure?.conflictOwner,

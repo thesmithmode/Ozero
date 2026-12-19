@@ -185,6 +185,48 @@ class BundledSingboxRuntimeCancellationTest {
         }
     }
 
+    @Test
+    fun `cancellation preserves failed engine cleanup until retry`() {
+        val cleanup = IOException("private cleanup failure")
+        var closes = 0
+        val engine = object : DesktopProxyEngine, AutoCloseable {
+            override val id = "singbox"
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) {}
+            override fun close() {
+                if (++closes == 1) throw cleanup
+            }
+        }
+        lateinit var connection: SingboxDesktopConnection
+        connection = SingboxDesktopConnection(BlockingController()) {
+            check(connection.cancelConnect())
+            engine
+        }
+        connection.use {
+            val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+            assertFalse(result.cleanupComplete)
+            assertFalse(result.message.contains("private"))
+            assertSame(cleanup, it.snapshot().diagnosticFailure)
+            assertTrue(it.stopAndClose())
+            assertEquals(2, closes)
+        }
+    }
+
+    @Test
+    fun `cyclic startup failure retains the original diagnostic when rollback throws`() {
+        val failure = IOException("private cause")
+        failure.initCause(IOException("nested", failure))
+        val cleanup = IOException("private stop failure")
+        val controller = BlockingController(failure, stopFailure = cleanup)
+        SingboxDesktopConnection(controller) { StaticSessionEngine() }.use {
+            val result = it.connectWithOutcome(profile()).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+            assertFalse(result.cleanupComplete)
+            assertFalse(result.message.contains("private"))
+            assertSame(failure, it.snapshot().diagnosticFailure)
+            assertSame(cleanup, failure.suppressed.singleOrNull())
+            assertTrue(it.stopAndClose())
+        }
+    }
+
     private fun profile() = SingboxDesktopProfile.parse(
         """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],"outbounds":[{"type":"socks","server":"127.0.0.1","server_port":1080}]}""",
     )
@@ -240,6 +282,7 @@ class BundledSingboxRuntimeCancellationTest {
     private class BlockingController(
         private val connectFailure: Throwable? = null,
         private var refuseStopOnce: Boolean = false,
+        private var stopFailure: Throwable? = null,
     ) : DesktopProxyRuntimeController {
         override var currentState = DesktopVpnController.State.STOPPED
             private set
@@ -271,6 +314,10 @@ class BundledSingboxRuntimeCancellationTest {
         }
 
         override fun stop(): DesktopVpnController.State {
+            stopFailure?.let {
+                stopFailure = null
+                throw it
+            }
             if (refuseStopOnce) {
                 refuseStopOnce = false
                 currentState = DesktopVpnController.State.FAILED

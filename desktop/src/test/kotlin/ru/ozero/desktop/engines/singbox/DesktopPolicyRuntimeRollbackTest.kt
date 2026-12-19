@@ -70,6 +70,7 @@ class DesktopPolicyRuntimeRollbackTest {
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
             assertNull(runtime.snapshot().activeProxyEndpoint)
             assertEquals(DesktopProxyConnection.StartOutcome.Rejected, runtime.start(useEngine))
+            assertSame(removal, primary.suppressed.singleOrNull())
             repeat(2) {
                 assertFalse(runtime.disconnect().get(5, TimeUnit.SECONDS))
                 assertSame(primary, runtime.snapshot().diagnosticFailure)
@@ -171,6 +172,71 @@ class DesktopPolicyRuntimeRollbackTest {
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
             assertEquals(2, releases)
             assertEquals(1, events.count { it == "runtime:close" })
+        }
+    }
+
+    @Test
+    fun `cancellation in one factory prevents acquiring another target`() {
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        runtime(AutoCloseable {}).use { runtime ->
+            val factories = listOf(
+                PolicyTunTargetFactory("masque") {
+                    check(runtime.cancelConnect())
+                    target
+                },
+                PolicyTunTargetFactory("opera") {
+                    events += "opera:start"
+                    DesktopPolicyRuntimeTestTarget("opera", 24002, events)
+                },
+            )
+            val result = runtime.startTargets(emptyList(), false, factories).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, result)
+            assertEquals(listOf("target:masque"), events)
+        }
+    }
+
+    @Test
+    fun `target rollback keeps distinct failures in release order and retries only failed closures`() {
+        val primary = IOException("preparation failed")
+        val first = IOException("first")
+        val second = IOException("second")
+        fun target(id: String, failure: Throwable): PolicyTunTarget {
+            val delegate = DesktopPolicyRuntimeTestTarget(id, 24001, events)
+            return object : PolicyTunTarget by delegate {
+                override fun close() {
+                    delegate.close()
+                    if (delegate.closeCount.get() == 1) throw failure
+                }
+            }
+        }
+        runtime(AutoCloseable {}).use { runtime ->
+            val targets = listOf(target("masque", first), target("opera", second), target("singbox", primary))
+            val factories = listOf(PolicyTunTargetFactory("extra") { throw primary })
+            val failed = runtime.startTargets(targets, false, factories)
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertFalse(failed.cleanupComplete)
+            assertSame(primary, failed.failure)
+            assertEquals(listOf(second, first), primary.suppressed.toList())
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(List(2) { listOf("target:singbox", "target:opera", "target:masque") }.flatten(), events)
+        }
+    }
+
+    @Test
+    fun `unexpected disposal error before handoff remains retryable with the original diagnostic`() {
+        val cleanup = AssertionError("private runtime error")
+        var attempts = 0
+        val owner = AutoCloseable { if (++attempts == 1) throw cleanup }
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        runtime(owner).use { runtime ->
+            val result = runtime.startTargets(listOf(target), false, dnsServerAddress = "invalid")
+                .get(5, TimeUnit.SECONDS) as DesktopProxyConnection.StartOutcome.Failed
+            assertFalse(result.cleanupComplete)
+            assertTrue(result.failure is IllegalArgumentException)
+            assertSame(cleanup, checkNotNull(result.failure).suppressed.single())
+            assertFalse(result.message.contains("private"))
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, attempts)
         }
     }
 

@@ -25,6 +25,12 @@ import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.windows.WintunAdapterLease
 
+internal fun addSuppressedFailure(primary: Throwable, secondary: Throwable) {
+    if (primary !== secondary && primary.suppressed.none { it === secondary }) {
+        primary.addSuppressed(secondary)
+    }
+}
+
 /** Starts pinned sing-box only behind helper-owned TUN and protected route leases. */
 internal class SingboxPolicyTunRunner(
     private val process: PolicyTunProcess,
@@ -41,15 +47,15 @@ internal class SingboxPolicyTunRunner(
     private var routeLease: AutoCloseable? = null
     private var targets: List<PolicyTunTarget> = emptyList()
     private var closed = false
+    private var observedSession = 0L
 
     @Volatile private var currentState: State = State.Stopped
 
     fun state(): State = currentState
 
-    fun hasPendingCleanup(): Boolean = deviceLease != null ||
-        routeLease != null ||
-        targets.isNotEmpty() ||
-        process.state() !is PolicyTunProcess.State.Stopped
+    private fun hasOwnedResources(): Boolean = deviceLease != null || routeLease != null || targets.isNotEmpty()
+
+    fun hasPendingCleanup(): Boolean = hasOwnedResources() || process.state() !is PolicyTunProcess.State.Stopped
 
     /** Takes ownership of the started proxy target and starts it through policy TUN. */
     fun start(
@@ -83,11 +89,10 @@ internal class SingboxPolicyTunRunner(
         ipv6Enabled: Boolean = true,
     ): State = synchronized(lock) {
         check(!closed) { "The sing-box policy TUN runner is closed." }
-        if (currentState is State.Starting ||
-            currentState is State.Active ||
-            (currentState is State.Failed && (deviceLease != null || routeLease != null || this.targets.isNotEmpty()))
-        ) {
-            return@synchronized currentState
+        when (val state = currentState) {
+            State.Starting, State.Active, State.Stopping -> return@synchronized state
+            is State.Failed -> if (hasOwnedResources()) return@synchronized state
+            State.Stopped -> Unit
         }
         require(targets.isNotEmpty()) { "At least one live desktop engine target is required." }
         startLocked(configJson, targets, bypassLan, consentHandover, ipv6Enabled)
@@ -251,18 +256,24 @@ internal class SingboxPolicyTunRunner(
     }
 
     private fun observeExit() {
+        val session = ++observedSession
         process.exitSignal()?.whenComplete { _, _ ->
-            markRuntimeFailed("sing-box exited unexpectedly; protected routes remain leased.")
+            markRuntimeFailed(session, "sing-box exited unexpectedly; protected routes remain leased.")
         }
         targets.forEach { target ->
             target.exitSignal()?.whenComplete { _, _ ->
-                markRuntimeFailed("A selected engine target exited unexpectedly; protected routes remain leased.")
+                markRuntimeFailed(
+                    session,
+                    "A selected engine target exited unexpectedly; protected routes remain leased.",
+                )
             }
         }
     }
 
-    private fun markRuntimeFailed(reason: String) = synchronized(lock) {
-        if (!closed && currentState == State.Active) currentState = State.Failed(reason)
+    private fun markRuntimeFailed(session: Long, reason: String) = synchronized(lock) {
+        if (session == observedSession && !closed && currentState == State.Active) {
+            currentState = State.Failed(reason)
+        }
     }
 
     private fun failStartup(reason: String, cause: Throwable? = null): State {
@@ -333,12 +344,6 @@ internal class SingboxPolicyTunRunner(
 
     private fun failedState(message: String, failure: Throwable): State.Failed =
         State.Failed(message, failure).also { currentState = it }
-
-    private fun addSuppressedFailure(primaryFailure: Throwable, cleanupFailure: Throwable) {
-        if (primaryFailure !== cleanupFailure && primaryFailure.suppressed.none { it === cleanupFailure }) {
-            primaryFailure.addSuppressed(cleanupFailure)
-        }
-    }
 
     private fun closeTargetsInReverse() {
         while (targets.isNotEmpty()) {
@@ -471,7 +476,7 @@ internal class SingboxPolicyTunRunner(
                     runtimeOwner = runtime,
                 )
             } catch (failure: Throwable) {
-                runCatching { runtime.close() }.onFailure(failure::addSuppressed)
+                runCatching { runtime.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
         }
@@ -711,12 +716,12 @@ internal class PolicyTunTargetProxy private constructor(
         try {
             session.close()
         } catch (error: Throwable) {
-            if (failure == null) failure = error else failure?.addSuppressed(error)
+            if (failure == null) failure = error else addSuppressedFailure(failure, error)
         }
         try {
             engineOwner?.close()
         } catch (error: Throwable) {
-            if (failure == null) failure = error else failure?.addSuppressed(error)
+            if (failure == null) failure = error else addSuppressedFailure(failure, error)
         }
         failure?.let { throw IllegalStateException("The selected proxy target did not stop cleanly", it) }
         closed = true
@@ -746,7 +751,7 @@ internal class PolicyTunTargetProxy private constructor(
             val session = try {
                 engine.start(configJson)
             } catch (failure: Throwable) {
-                runCatching { owner?.close() }.onFailure(failure::addSuppressed)
+                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
             val routingTarget = try {
@@ -756,8 +761,8 @@ internal class PolicyTunTargetProxy private constructor(
                     upstreamHosts = upstreamHosts,
                 )
             } catch (failure: Throwable) {
-                runCatching { session.close() }.onFailure(failure::addSuppressed)
-                runCatching { owner?.close() }.onFailure(failure::addSuppressed)
+                runCatching { session.close() }.onFailure { addSuppressedFailure(failure, it) }
+                runCatching { owner?.close() }.onFailure { addSuppressedFailure(failure, it) }
                 throw failure
             }
             return PolicyTunTargetProxy(

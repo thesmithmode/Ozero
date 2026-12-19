@@ -191,6 +191,7 @@ internal class DesktopPolicyRuntime(
             var targetOwnershipTransferred = false
             val startupOutcome = try {
                 targetFactories.forEach { factory ->
+                    if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
                         "A routing engine target was requested more than once."
                     }
@@ -238,15 +239,14 @@ internal class DesktopPolicyRuntime(
                         recordDiagnosticFailure(failed?.failure)
                     }
                 }
-                if (result != SingboxPolicyTunRunner.State.Active && runner == null) {
-                    activeRunner?.close()
-                    if (activeRunner?.state() != SingboxPolicyTunRunner.State.Stopped) {
+                activeRunner?.let { unused ->
+                    if (!releaseRunner(unused, ::recordDiagnosticFailure)) {
                         synchronized(lock) {
-                            runner = activeRunner
+                            runner = unused
                             liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
                         }
-                        activeRunner = null
                     }
+                    activeRunner = null
                 }
                 val snapshot = snapshot()
                 if (result == SingboxPolicyTunRunner.State.Active) {
@@ -281,15 +281,10 @@ internal class DesktopPolicyRuntime(
         activeRunner: SingboxPolicyTunRunner?,
         unownedTargets: List<PolicyTunTarget>,
     ): DesktopProxyConnection.StartOutcome {
-        val retainedRunner = activeRunner?.takeUnless {
-            val closeFailure = runCatching { it.close() }.exceptionOrNull()
-            val runnerFailure = (it.state() as? SingboxPolicyTunRunner.State.Failed)?.failure
-            addSuppressedFailure(failure, closeFailure ?: runnerFailure)
-            closeFailure == null &&
-                it.state() == SingboxPolicyTunRunner.State.Stopped &&
-                !it.hasPendingCleanup()
+        val retainedRunner = activeRunner?.takeUnless { runner ->
+            releaseRunner(runner) { addSuppressedFailure(failure, it) }
         }
-        val retainedTargets = closeUnownedTargets(unownedTargets)
+        val retainedTargets = closeUnownedTargets(unownedTargets) { addSuppressedFailure(failure, it) }
         if (cancelStartRequested && retainedRunner == null && retainedTargets.isEmpty()) {
             return synchronized(lock) {
                 runner = null
@@ -332,11 +327,27 @@ internal class DesktopPolicyRuntime(
         true
     }
 
-    private fun closeUnownedTargets(targets: List<PolicyTunTarget>): List<PolicyTunTarget> =
-        targets.asReversed().filter { target -> runCatching { target.close() }.isFailure }.asReversed()
+    private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable) -> Unit): Boolean {
+        try {
+            runner.close()
+        } catch (failure: Throwable) {
+            onFailure(failure)
+            return false
+        }
+        val state = runner.state()
+        (state as? SingboxPolicyTunRunner.State.Failed)?.failure?.let(onFailure)
+        return state == SingboxPolicyTunRunner.State.Stopped && !runner.hasPendingCleanup()
+    }
 
-    private fun recordDiagnosticFailure(failure: Throwable?) {
-        if (failure == null) return
+    private fun closeUnownedTargets(
+        targets: List<PolicyTunTarget>,
+        onFailure: (Throwable) -> Unit,
+    ): List<PolicyTunTarget> = targets.asReversed().filter { target ->
+        runCatching { target.close() }.onFailure(onFailure).isFailure
+    }.asReversed()
+
+    private fun recordDiagnosticFailure(failure: Throwable?) = synchronized(lock) {
+        if (failure == null) return@synchronized
         val primary = diagnosticFailure
         if (primary == null) {
             diagnosticFailure = failure
@@ -395,7 +406,8 @@ internal class DesktopPolicyRuntime(
                 val active = synchronized(lock) { runner }
                 active?.close()
                 if (active == null || active.state() == SingboxPolicyTunRunner.State.Stopped) {
-                    val retainedTargets = closeUnownedTargets(synchronized(lock) { pendingTargets })
+                    val remaining = synchronized(lock) { pendingTargets }
+                    val retainedTargets = closeUnownedTargets(remaining, ::recordDiagnosticFailure)
                     synchronized(lock) {
                         runner = null
                         pendingTargets = retainedTargets
@@ -410,13 +422,12 @@ internal class DesktopPolicyRuntime(
                     }
                 } else {
                     synchronized(lock) {
+                        val failed = active.state() as? SingboxPolicyTunRunner.State.Failed
                         errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                            (active?.state() as? SingboxPolicyTunRunner.State.Failed)?.message,
+                            failed?.message,
                             "Policy route cleanup failed; retry disconnect.",
                         )
-                        recordDiagnosticFailure(
-                            (active?.state() as? SingboxPolicyTunRunner.State.Failed)?.failure,
-                        )
+                        recordDiagnosticFailure(failed?.failure)
                     }
                 }
             } catch (failure: Throwable) {
@@ -456,12 +467,6 @@ internal class DesktopPolicyRuntime(
 
     override fun close() {
         stopAndClose()
-    }
-}
-
-private fun addSuppressedFailure(primary: Throwable, secondary: Throwable?) {
-    if (secondary != null && primary !== secondary && primary.suppressed.none { it === secondary }) {
-        primary.addSuppressed(secondary)
     }
 }
 
