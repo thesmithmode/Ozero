@@ -86,6 +86,48 @@ class LinuxStartupWmClassTest(unittest.TestCase):
             self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", expected.read_text(encoding="utf-8"))
             self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", generated_entry.read_text(encoding="utf-8"))
 
+    def test_normalizes_jpackage_menu_entries_for_desktop_launch(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            generated = root / "opt/ozero/lib/ozero-Ozero.desktop"
+            generated.parent.mkdir(parents=True)
+            generated.write_text(
+                "[Desktop Entry]\nName=Ozero\nExec=/opt/ozero/bin/Ozero\n"
+                "Icon=/opt/ozero/lib/Ozero.png\nType=Application\nCategories=Unknown\nMimeType=\n",
+                encoding="utf-8",
+            )
+
+            installed = module.set_startup_wm_class(root)
+
+            for entry in (generated, installed):
+                lines = entry.read_text(encoding="utf-8").splitlines()
+                self.assertIn("Categories=Network;", lines)
+                self.assertFalse(any(line.startswith("MimeType=") for line in lines))
+                self.assertIn("Exec=/opt/ozero/bin/Ozero", lines)
+                self.assertIn("Icon=/opt/ozero/lib/Ozero.png", lines)
+                self.assertIn("StartupWMClass=ru-ozero-desktop-MainKt", lines)
+
+    def test_normalizes_both_entries_when_package_already_has_an_installed_copy(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            root = Path(temporary_directory)
+            entries = (
+                root / "usr/share/applications/ozero-Ozero.desktop",
+                root / "opt/ozero/lib/ozero-Ozero.desktop",
+            )
+            for entry in entries:
+                entry.parent.mkdir(parents=True)
+                entry.write_text(
+                    "[Desktop Entry]\nName=Ozero\nType=Application\nCategories=Unknown\nMimeType=\n",
+                    encoding="utf-8",
+                )
+
+            self.assertEqual(entries[0], module.set_startup_wm_class(root))
+
+            for entry in entries:
+                lines = entry.read_text(encoding="utf-8").splitlines()
+                self.assertIn("Categories=Network;", lines)
+                self.assertFalse(any(line.startswith("MimeType=") for line in lines))
+
     def test_rejects_symlinked_trusted_applications_directory(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             package_root = Path(temporary_directory)
