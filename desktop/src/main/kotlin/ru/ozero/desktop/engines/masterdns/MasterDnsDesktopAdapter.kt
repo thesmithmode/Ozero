@@ -650,10 +650,10 @@ private fun socksConnectProbe(
         output.write(byteArrayOf((targetPort ushr 8).toByte(), targetPort.toByte()))
         output.flush()
         if (input.read() != 0x05 || input.read() != 0x00) return false
-        input.read()
+        if (input.read() != 0x00) return false
         val length = when (input.read()) {
             0x01 -> 4
-            0x03 -> input.read().takeIf { it >= 0 } ?: return false
+            0x03 -> input.read().takeIf { it > 0 } ?: return false
             0x04 -> 16
             else -> return false
         }

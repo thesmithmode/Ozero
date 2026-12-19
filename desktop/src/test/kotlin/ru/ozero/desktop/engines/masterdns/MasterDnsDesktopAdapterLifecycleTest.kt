@@ -22,6 +22,110 @@ import org.junit.jupiter.api.io.TempDir
 
 internal class MasterDnsDesktopAdapterLifecycleTest : MasterDnsReadinessContract() {
     @Test
+    fun `oversized SOCKS target fails readiness without publishing a session`() {
+        val root = directory.resolve("sessions")
+        val child = FakeProcess(true)
+        var clock = 0L
+        MasterDnsDesktopAdapter(
+            executable = prepareExecutable(),
+            privateWorkRoot = root,
+            readinessHost = "a".repeat(256),
+            processLauncher = { _, _, _, _ -> child },
+            engineLog = { _, _, _ -> },
+            nanoTime = { clock },
+            waitForStartup = { clock = Long.MAX_VALUE },
+        ).use { adapter ->
+            val failure = adapter.start(config()) as MasterDnsDesktopState.Failed
+            assertEquals("MasterDNS SOCKS readiness timed out", failure.reason)
+        }
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `persistent bind conflicts stop at three launches without leaking any temporary files`() {
+        val root = directory.resolve("sessions")
+        val ports = ArrayDeque(listOf(18_001, 18_002))
+        var launches = 0
+        val adapter = createAdapter(
+            root,
+            processLauncher = { _, configFile, _, _ ->
+                val port = 18_000 + launches++
+                assertTrue(Files.readString(configFile).contains("LISTEN_PORT = $port\n"))
+                FakeProcess(true, "listen tcp 127.0.0.1:$port: bind: address already in use\n")
+                    .apply { exitUnexpectedly() }
+            },
+            allocateRetryPort = { ports.removeFirst() },
+        )
+        val failure = adapter.start(config()) as MasterDnsDesktopState.Failed
+        assertEquals("MasterDNS SOCKS port is already in use", failure.reason)
+        assertEquals(3, launches)
+        assertTrue(ports.isEmpty())
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `missing executable rejects startup without creating a workspace`() {
+        val root = directory.resolve("sessions")
+        val adapter = MasterDnsDesktopAdapter(
+            executable = adapterExecutable(),
+            privateWorkRoot = root,
+            processLauncher = { _, _, _, _ -> error("Unexpected launch") },
+        )
+        val failure = adapter.start(config()) as MasterDnsDesktopState.Failed
+        assertEquals("MasterDNS executable not found: ${adapterExecutable()}", failure.reason)
+        assertFalse(Files.exists(root))
+    }
+
+    @Test
+    fun `malformed success replies cannot mark the proxy ready`() {
+        val replies = listOf(
+            byteArrayOf(5, 0, 1, 1, 127, 0, 0, 1, 0, 80),
+            byteArrayOf(5, 0, 0, 3, 0, 0, 80),
+            byteArrayOf(4, 0, 0, 1, 127, 0, 0, 1, 0, 80),
+        )
+        val target = "a".repeat(255)
+        val root = directory.resolve("sessions")
+        val loopback = java.net.InetAddress.getByName("127.0.0.1")
+        replies.forEach { reply ->
+            java.net.ServerSocket(0, 1, loopback).use { server ->
+                server.soTimeout = 5_000
+                val child = FakeProcess(true)
+                val responder = CompletableFuture.runAsync {
+                    server.accept().use { socket ->
+                        socket.soTimeout = 5_000
+                        val input = socket.getInputStream()
+                        val output = socket.getOutputStream()
+                        assertTrue(input.readNBytes(3).contentEquals(byteArrayOf(5, 1, 0)))
+                        output.write(byteArrayOf(5, 0))
+                        val request = byteArrayOf(5, 1, 0, 3, -1) + target.toByteArray() + byteArrayOf(-1, -1)
+                        assertTrue(input.readNBytes(request.size).contentEquals(request))
+                        output.write(reply)
+                    }
+                }
+                var clock = 0L
+                val state = MasterDnsDesktopAdapter(
+                    executable = prepareExecutable(),
+                    privateWorkRoot = root,
+                    readinessHost = target,
+                    readinessPort = 65535,
+                    processLauncher = { _, _, _, _ -> child },
+                    engineLog = { _, _, _ -> },
+                    nanoTime = { clock },
+                    waitForStartup = { clock = Long.MAX_VALUE },
+                ).use { it.start(config().copy(socksPort = server.localPort)) }
+                responder.get(5, TimeUnit.SECONDS)
+                assertFalse(child.isAlive)
+                assertTrue(
+                    state is MasterDnsDesktopState.Failed,
+                    "Unexpected readiness for ${reply.contentToString()}",
+                )
+            }
+        }
+        assertTrue(Files.list(root).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `strict payload escapes are decoded before writing configuration and validating resolvers`() {
         val workRoot = directory.resolve("work")
         val child = FakeProcess(cooperativeStop = true)
