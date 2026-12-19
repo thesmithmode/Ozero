@@ -1,5 +1,6 @@
 package ru.ozero.desktop.engines.tgwss
 
+import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
@@ -500,10 +501,86 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
-    private fun telegramClient(): ScriptedClient {
+    @Test
+    fun `a second synchronous probe success cannot override the preferred transport`() {
+        val primary = RecordingWebSockets(deferOpen = true)
+        val fallback = RecordingWebSockets()
+        val competing = WebSocket.Factory { request, listener ->
+            fallback.newWebSocket(request, listener).also { primary.sessions.single().open() }
+        }
+        TelegramWssProxy(primary, fallbackWebSockets = competing, closeTransport = {}).use { proxy ->
+            checkNotNull(proxy.probeRemote())
+            checkNotNull(proxy.probeRemote())
+            assertEquals(1, primary.sessions.size)
+            assertEquals(2, fallback.sessions.size)
+            assertTrue(primary.sessions.single().cancelled)
+            assertTrue(fallback.sessions.all { it.cancelled })
+        }
+    }
+
+    @Test
+    fun `the first binary handshake owns the init even when another opens before the factory returns`() {
+        val client = telegramClient()
+        val primary = RecordingWebSockets(deferOpen = true)
+        val fallback = RecordingWebSockets()
+        val competing = WebSocket.Factory { request, listener ->
+            fallback.newWebSocket(request, listener).also { primary.sessions.single().open() }
+        }
+        TelegramWssProxy(primary, fallbackWebSockets = competing, closeTransport = {}).use { proxy ->
+            proxy.start(0) { ScriptedListener { client } }
+            assertTrue(client.released.await(3, TimeUnit.SECONDS))
+            assertTrue(primary.sessions.single().cancelled)
+            assertEquals(0, primary.sessions.single().sendAttempts.get())
+            assertEquals(1, fallback.sessions.single().sendAttempts.get())
+            assertEquals(TelegramInit.SIZE.toLong(), proxy.bytesOut)
+        }
+    }
+
+    @Test
+    fun `shutdown during transport creation cancels pending attempts without launching a fallback`() {
+        val client = telegramClient()
+        val records = RecordingWebSockets(deferOpen = true)
+        val cancelled = CountDownLatch(1)
+        lateinit var proxy: TelegramWssProxy
+        val factory = WebSocket.Factory { request, listener ->
+            val socket = records.newWebSocket(request, listener)
+            proxy.close()
+            object : WebSocket by socket {
+                override fun cancel() {
+                    socket.cancel()
+                    cancelled.countDown()
+                }
+            }
+        }
+        proxy = TelegramWssProxy(factory, fallbackWebSockets = records, closeTransport = {})
+        proxy.use {
+            proxy.start(0) { ScriptedListener { client } }
+            assertTrue(cancelled.await(3, TimeUnit.SECONDS))
+            assertTrue(client.isClosed)
+            assertTrue(records.sessions.single().cancelled)
+            assertEquals(0L, proxy.bytesOut)
+        }
+    }
+
+    @Test
+    fun `closing the proxy or client during the final init read prevents opening transports`() {
+        for (shutdown in listOf(false, true)) {
+            val records = RecordingWebSockets()
+            TelegramWssProxy(webSockets = records, closeTransport = {}).use { proxy ->
+                val client = telegramClient { if (shutdown) proxy.close() else it.close() }
+                proxy.start(0) { ScriptedListener { client } }
+                assertTrue(client.released.await(3, TimeUnit.SECONDS))
+                awaitActiveConnections(proxy, 0)
+                assertTrue(records.sessions.isEmpty())
+                assertEquals(0L, proxy.bytesOut)
+            }
+        }
+    }
+
+    private fun telegramClient(afterInit: (Socket) -> Unit = {}): ScriptedClient {
         val greeting = byteArrayOf(5, 1, 0)
         val connect = byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte())
-        return ScriptedClient(greeting + connect + encryptedInitAndPacket().first)
+        return ScriptedClient(greeting + connect + encryptedInitAndPacket().first, afterInit)
     }
 
     private class ScriptedListener(private val firstAccept: () -> Socket) : ServerSocket() {
@@ -527,8 +604,14 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
-    private class ScriptedClient(request: ByteArray) : Socket() {
-        private val input = request.inputStream()
+    private class ScriptedClient(request: ByteArray, afterInit: (Socket) -> Unit = {}) : Socket() {
+        private val input = object : ByteArrayInputStream(request) {
+            override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
+                val count = super.read(buffer, offset, length)
+                if (count == TelegramInit.SIZE) afterInit(this@ScriptedClient)
+                return count
+            }
+        }
         val output = ByteArrayOutputStream()
         val released = CountDownLatch(1)
 
