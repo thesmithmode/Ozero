@@ -7,6 +7,8 @@ import stat
 import sys
 import tarfile
 import tempfile
+import time
+import urllib.error
 import urllib.request
 import zipfile
 from pathlib import Path, PurePosixPath
@@ -39,31 +41,50 @@ def selected_targets(manifest):
     return arguments.target or list(manifest["targets"])
 
 
+def _is_timeout_failure(error):
+    if isinstance(error, TimeoutError):
+        return True
+    if isinstance(error, urllib.error.URLError):
+        return _is_timeout_failure(error.reason) if isinstance(error.reason, BaseException) else False
+    return False
+
+
 def download_archive(target_name, specification, temporary_directory):
     archive_path = temporary_directory / specification["archive_name"]
     request = urllib.request.Request(
         specification["archive_url"],
         headers={"User-Agent": USER_AGENT},
     )
-    digest = hashlib.sha256()
-    byte_count = 0
-    with urllib.request.urlopen(request, timeout=90) as response:
-        with archive_path.open("wb") as destination:
-            while True:
-                block = response.read(1024 * 1024)
-                if not block:
-                    break
-                destination.write(block)
-                digest.update(block)
-                byte_count += len(block)
-    if byte_count != specification["archive_size"]:
-        fail(
-            f"{target_name} archive size mismatch: expected "
-            f"{specification['archive_size']}, received {byte_count}."
-        )
-    if digest.hexdigest() != specification["archive_sha256"]:
-        fail(f"{target_name} archive SHA-256 mismatch.")
-    return archive_path
+    expected_size = specification["archive_size"]
+    for attempt in range(3):
+        digest = hashlib.sha256()
+        byte_count = 0
+        try:
+            with urllib.request.urlopen(request, timeout=90) as response:
+                with archive_path.open("wb") as destination:
+                    while True:
+                        block = response.read(1024 * 1024)
+                        if not block:
+                            break
+                        byte_count += len(block)
+                        if byte_count > expected_size:
+                            fail(f"{target_name} archive exceeds its manifest size.")
+                        destination.write(block)
+                        digest.update(block)
+        except (TimeoutError, urllib.error.URLError) as error:
+            if not _is_timeout_failure(error) or attempt == 2:
+                raise
+            time.sleep(0.25 * (attempt + 1))
+            continue
+        if byte_count != expected_size:
+            fail(
+                f"{target_name} archive size mismatch: expected "
+                f"{expected_size}, received {byte_count}."
+            )
+        if digest.hexdigest() != specification["archive_sha256"]:
+            fail(f"{target_name} archive SHA-256 mismatch.")
+        return archive_path
+    raise AssertionError("unreachable download retry state")
 
 
 def write_member(stream, output_directory, resource_name, executable):
