@@ -57,10 +57,17 @@ class DesktopPreferencesStoreTest {
     fun legacyFileModesAreIgnoredWithoutLosingPreferencesOrPendingOnboarding() {
         for (mode in listOf("SIMPLE", "EXPERT", "UNKNOWN")) {
             val file = temporaryDirectory.resolve("mode-$mode.properties")
-            Files.writeString(file, "appMode=$mode\nlanguageTag=en\nautoConnect=true\nurNetworkTermsAccepted=true\nonboardingPending=true\n")
+            Files.writeString(
+                file,
+                "appMode=$mode\nlanguageTag=en\nautoConnect=true\n" +
+                    "urNetworkTermsAccepted=true\nonboardingPending=true\n",
+            )
             val store = DesktopPreferencesStore(file)
             val loaded = store.loadMigratingLegacySetup()
-            assertEquals(DesktopUserPreferences(languageTag = "en", autoConnect = true, urNetworkTermsAccepted = true), loaded)
+            assertEquals(
+                DesktopUserPreferences(languageTag = "en", autoConnect = true, urNetworkTermsAccepted = true),
+                loaded,
+            )
             assertEquals(mode, readProperties(file).getProperty("appMode"))
             store.save(loaded, onboardingPending = true)
             assertFalse(readProperties(file).containsKey("appMode"))
@@ -296,6 +303,31 @@ class DesktopPreferencesStoreTest {
         Files.writeString(settingsFile, malformedContents)
         assertEquals(DesktopUserPreferences(), DesktopPreferencesStore(settingsFile).loadMigratingLegacySetup())
         assertEquals(malformedContents, Files.readString(settingsFile))
+    }
+
+    @Test
+    fun legacyMarkerReadFailurePreservesLoadedPreferences() {
+        val file = temporaryDirectory.resolve("unavailable-marker.properties")
+        Files.writeString(file, "appMode=EXPERT\nlanguageTag=en\nautoConnect=true\nonboardingPending=true\n")
+        val store = DesktopPreferencesStore(file)
+        val expected = DesktopUserPreferences(languageTag = "en", autoConnect = true)
+        val legacy = Preferences.userRoot().node("ru/ozero/desktop")
+        val previous = legacy.get("app_mode", null)
+        try {
+            legacy.put("app_mode", "EXPERT")
+            val loaded = store.loadMigratingLegacySetup { throw SecurityException("Unavailable") }
+            assertEquals(expected, loaded)
+            assertEquals("EXPERT", legacy.get("app_mode", null))
+            assertTrue(store.onboardingPending())
+            assertEquals("EXPERT", readProperties(file).getProperty("appMode"))
+            store.save(loaded, onboardingPending = true)
+            assertEquals(expected, store.load())
+            assertTrue(store.onboardingPending())
+            assertFalse(readProperties(file).containsKey("appMode"))
+        } finally {
+            if (previous == null) legacy.remove("app_mode") else legacy.put("app_mode", previous)
+            runCatching { legacy.flush() }
+        }
     }
 
     @Test
