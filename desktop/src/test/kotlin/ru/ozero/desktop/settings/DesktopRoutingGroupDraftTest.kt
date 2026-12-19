@@ -108,6 +108,7 @@ class DesktopRoutingGroupDraftTest {
         assertEquals("Неверный суффикс домена: -", message(draft.copy(domainSuffixes = "-")))
         assertEquals("Неверный IP-адрес или подсеть: 300.1.1.1", message(draft.copy(ipCidrs = "300.1.1.1")))
         assertEquals("Неверный порт: 70000", message(draft.copy(ports = "70000")))
+        assertEquals("Неверный порт: 0", message(draft.copy(ports = "0")))
         assertEquals("Неверный порт: http", message(draft.copy(ports = "http")))
         assertEquals("Неверный UID: -1", message(draft.copy(userIds = "-1")))
         assertEquals("Domain regex is invalid", message(draft.copy(domainRegexes = "(")))

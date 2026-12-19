@@ -21,6 +21,8 @@ class DesktopWarpProfileEditorValidationMatrixTest {
             "IPv4 address" to draft.copy(addressV4 = " "),
             "IPv4 syntax" to draft.copy(addressV4 = "not-an-address"),
             "IPv6 syntax" to draft.copy(addressV6 = "not-an-address"),
+            "IPv6 in IPv4 field" to draft.copy(addressV4 = "2001:db8::1/128"),
+            "IPv4 in IPv6 field" to draft.copy(addressV6 = "192.0.2.1/32"),
             "endpoint syntax" to draft.copy(endpoint = "not-an-endpoint"),
         )
 
