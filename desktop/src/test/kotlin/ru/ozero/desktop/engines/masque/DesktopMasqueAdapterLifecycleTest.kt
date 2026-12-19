@@ -23,6 +23,57 @@ import org.junit.jupiter.api.parallel.Resources
 import org.junit.jupiter.api.io.TempDir
 
 class DesktopMasqueAdapterLifecycleTest {
+    @Test
+    fun `a child that exits during the grace wait never receives a forced stop`() {
+        val children = listOf(true, false).map { waitResult ->
+            object : FakeProcess() {
+                override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                    assertEquals(1L, unit.toSeconds(timeout))
+                    finish()
+                    return waitResult
+                }
+            }
+        }
+        var index = 0
+        val runtime = DesktopMasqueRuntime(
+            launch = { _, _, marker ->
+                Files.writeString(marker, "ready")
+                children[index++]
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = { error("Unexpected readiness delay") },
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+        val config = JSONObject().put("profileJson", PROFILE_JSON).put("transport", "H2")
+            .put("ipv6Enabled", false).toString()
+        children.forEach { child ->
+            val session = adapter.start(config)
+            adapter.stop()
+            session.close()
+            assertFalse(session.isAlive())
+            assertFalse(child.isAlive)
+            assertEquals(0, child.forcibleStops)
+            assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+        }
+    }
+
+    @Test
+    fun `invalid IPv4 octets are rejected in all endpoint fields before workspace creation`() {
+        val process = FakeProcess()
+        val adapter = adapter(runtime(process, ready = true, onLaunch = { error("Unexpected launch") }))
+        for (field in listOf("endpoint_v4", "ipv4", "endpoint_h2_v4")) {
+            for (value in listOf("192.0.2.-1", "192.0.2.256", "192.0.2.01", "192.0.2.x")) {
+                val profile = JSONObject(PROFILE_JSON).put(field, value)
+                assertThrows(IllegalArgumentException::class.java) {
+                    adapter.start(profile.toString(), MasqueTransport.H2, true)
+                }
+            }
+        }
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
     @TempDir
     lateinit var directory: Path
 
@@ -392,7 +443,7 @@ class DesktopMasqueAdapterLifecycleTest {
         readinessProbe = { probe() },
     )
 
-    private class FakeProcess(private val forceAfter: Int = 0, private val output: String = "") : Process() {
+    private open class FakeProcess(private val forceAfter: Int = 0, private val output: String = "") : Process() {
         private val exit = CompletableFuture<Process>()
         private var alive = true
         var forcibleStops = 0
