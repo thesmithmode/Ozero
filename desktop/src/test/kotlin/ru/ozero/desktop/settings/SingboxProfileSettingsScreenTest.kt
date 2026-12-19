@@ -34,108 +34,6 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxProfileSettingsScreenTest {
-    private val stopped = SingboxDesktopConnection.Snapshot(
-        state = DesktopVpnController.State.STOPPED,
-        operationPending = false,
-        disconnecting = false,
-        errorMessage = null,
-    )
-
-    private fun profileJson(server: String, port: Int = 10818) = """
-        {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":$port}],
-         "outbounds":[{"type":"vless","server":"$server","server_port":443,
-         "uuid":"00000000-0000-4000-8000-000000000000"}]}
-    """.trimIndent()
-
-    private fun profileJsonWithServers(servers: List<String>): String {
-        val outbounds = servers.joinToString(",") { server ->
-            """{"type":"vless","server":"$server","server_port":443,"uuid":"00000000-0000-4000-8000-000000000000"}"""
-        }
-        return """
-            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
-             "outbounds":[$outbounds]}
-        """.trimIndent()
-    }
-
-    private data class Model(
-        val profile: SingboxDesktopProfile? = null,
-        val profileId: String? = null,
-        val savedProfileId: String? = null,
-        val importError: String? = null,
-        val preferencesError: String? = null,
-        val snapshot: SingboxDesktopConnection.Snapshot,
-        val subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
-        val storeAvailable: Boolean = true,
-        val refreshing: String? = null,
-        val subscriptionError: String? = null,
-        val anotherSession: Boolean = false,
-        val selectedSubscriptionProfileId: String? = null,
-        val chain: List<String> = emptyList(),
-        val sortByName: Boolean = false,
-    )
-
-    private fun ComposeUiTest.render(
-        initial: Model,
-        events: MutableList<String>,
-        width: Int = 900,
-    ): (Model) -> Unit {
-        var model by mutableStateOf(initial)
-        setContent {
-            Box(Modifier.size(width.dp, 1600.dp)) {
-                OzeroDesktopTheme {
-                    SingboxProfileSettingsScreen(
-                        profile = model.profile,
-                        profileId = model.profileId,
-                        savedProfileId = model.savedProfileId,
-                        importError = model.importError,
-                        preferencesError = model.preferencesError,
-                        connectionSnapshot = model.snapshot,
-                        subscriptionState = SingboxSubscriptionState(
-                            subscriptions = model.subscriptions,
-                            subscriptionStoreAvailable = model.storeAvailable,
-                            refreshingSubscriptionId = model.refreshing,
-                            subscriptionError = model.subscriptionError,
-                            anotherSessionActive = model.anotherSession,
-                        ),
-                        subscriptionActions = SingboxSubscriptionActions(
-                            onAddSubscription = { name, url -> events += "add:$name:$url" },
-                            onEditSubscription = { id, name, url -> events += "edit:$id:$name:$url" },
-                            onRefreshSubscription = { events += "refresh:$it" },
-                            onRefreshAllSubscriptions = { events += "refreshAll" },
-                            onRemoveSubscription = { events += "remove:$it" },
-                            onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
-                            onAllowInsecureTlsRetry = { events += "insecure:$it" },
-                            onDisableInsecureTls = { events += "secure:$it" },
-                            onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
-                        ),
-                        selection = SingboxSubscriptionSelection(
-                            selectedSubscriptionProfileId = model.selectedSubscriptionProfileId,
-                            chainProfileIds = model.chain,
-                            onChainProfileToggle = { id, value -> events += "chain:$id:$value" },
-                            sortSubscriptionProfilesByName = model.sortByName,
-                            onSubscriptionProfileSortChanged = { events += "sort:$it" },
-                            onSelectSubscriptionProfile = { events += "select:${it.id}" },
-                        ),
-                        onSelectImportedProfile = { events += "imported:${it.socksPort}" },
-                        onImport = { events += "import" },
-                        onSaveSelection = { events += "save" },
-                    )
-                }
-            }
-        }
-        return {
-            model = it
-            waitForIdle()
-        }
-    }
-
-    private fun ComposeUiTest.click(text: String, index: Int = 0, substring: Boolean = false) {
-        val node = onAllNodesWithText(text, substring = substring)[index]
-        node.performScrollTo()
-        node.performClick()
-        waitForIdle()
-    }
-
     @Test
     fun `compact subscriptions wrap actions and allow selection by profile name`() = runComposeUiTest {
         val events = mutableListOf<String>()
@@ -740,3 +638,107 @@ private fun group(
     userOrder = order,
     profiles = profiles,
 )
+
+private val stopped = SingboxDesktopConnection.Snapshot(
+    state = DesktopVpnController.State.STOPPED,
+    operationPending = false,
+    disconnecting = false,
+    errorMessage = null,
+)
+
+private fun profileJson(server: String, port: Int = 10818) = """
+    {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":$port}],
+     "outbounds":[{"type":"vless","server":"$server","server_port":443,
+     "uuid":"00000000-0000-4000-8000-000000000000"}]}
+""".trimIndent()
+
+private fun profileJsonWithServers(servers: List<String>): String {
+    val outbounds = servers.joinToString(",") { server ->
+        """{"type":"vless","server":"$server","server_port":443,"uuid":"00000000-0000-4000-8000-000000000000"}"""
+    }
+    return """
+        {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":10818}],
+         "outbounds":[$outbounds]}
+    """.trimIndent()
+}
+
+private data class Model(
+    val profile: SingboxDesktopProfile? = null,
+    val profileId: String? = null,
+    val savedProfileId: String? = null,
+    val importError: String? = null,
+    val preferencesError: String? = null,
+    val snapshot: SingboxDesktopConnection.Snapshot,
+    val subscriptions: List<DesktopSubscriptionGroup> = emptyList(),
+    val storeAvailable: Boolean = true,
+    val refreshing: String? = null,
+    val subscriptionError: String? = null,
+    val anotherSession: Boolean = false,
+    val selectedSubscriptionProfileId: String? = null,
+    val chain: List<String> = emptyList(),
+    val sortByName: Boolean = false,
+)
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.render(
+    initial: Model,
+    events: MutableList<String>,
+    width: Int = 900,
+): (Model) -> Unit {
+    var model by mutableStateOf(initial)
+    setContent {
+        Box(Modifier.size(width.dp, 1600.dp)) {
+            OzeroDesktopTheme {
+                SingboxProfileSettingsScreen(
+                    profile = model.profile,
+                    profileId = model.profileId,
+                    savedProfileId = model.savedProfileId,
+                    importError = model.importError,
+                    preferencesError = model.preferencesError,
+                    connectionSnapshot = model.snapshot,
+                    subscriptionState = SingboxSubscriptionState(
+                        subscriptions = model.subscriptions,
+                        subscriptionStoreAvailable = model.storeAvailable,
+                        refreshingSubscriptionId = model.refreshing,
+                        subscriptionError = model.subscriptionError,
+                        anotherSessionActive = model.anotherSession,
+                    ),
+                    subscriptionActions = SingboxSubscriptionActions(
+                        onAddSubscription = { name, url -> events += "add:$name:$url" },
+                        onEditSubscription = { id, name, url -> events += "edit:$id:$name:$url" },
+                        onRefreshSubscription = { events += "refresh:$it" },
+                        onRefreshAllSubscriptions = { events += "refreshAll" },
+                        onRemoveSubscription = { events += "remove:$it" },
+                        onMoveSubscription = { id, delta -> events += "move:$id:$delta" },
+                        onAllowInsecureTlsRetry = { events += "insecure:$it" },
+                        onDisableInsecureTls = { events += "secure:$it" },
+                        onToggleAutoUpdate = { id, value -> events += "auto:$id:$value" },
+                    ),
+                    selection = SingboxSubscriptionSelection(
+                        selectedSubscriptionProfileId = model.selectedSubscriptionProfileId,
+                        chainProfileIds = model.chain,
+                        onChainProfileToggle = { id, value -> events += "chain:$id:$value" },
+                        sortSubscriptionProfilesByName = model.sortByName,
+                        onSubscriptionProfileSortChanged = { events += "sort:$it" },
+                        onSelectSubscriptionProfile = { events += "select:${it.id}" },
+                    ),
+                    onSelectImportedProfile = { events += "imported:${it.socksPort}" },
+                    onImport = { events += "import" },
+                    onSaveSelection = { events += "save" },
+                )
+            }
+        }
+    }
+    return {
+        model = it
+        waitForIdle()
+    }
+}
+
+@OptIn(ExperimentalTestApi::class)
+private fun ComposeUiTest.click(text: String, index: Int = 0, substring: Boolean = false) {
+    val node = onAllNodesWithText(text, substring = substring)[index]
+    node.performScrollTo()
+    node.performClick()
+    waitForIdle()
+}
