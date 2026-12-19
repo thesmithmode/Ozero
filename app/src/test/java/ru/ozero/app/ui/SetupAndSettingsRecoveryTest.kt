@@ -1,5 +1,7 @@
 package ru.ozero.app.ui
 
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import android.app.Activity
 import android.app.Application
 import android.content.Intent
@@ -40,6 +42,7 @@ import io.mockk.mockk
 import io.mockk.verify
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -102,6 +105,44 @@ class SetupAndSettingsRecoveryTest {
             destinations = emptyMap(),
         )
         rule.setContent { TestScreen { RootNavigationScreens(destination, main) } }
+    }
+
+    @Test
+    @Config(qualifiers = "w420dp-h900dp-mdpi")
+    fun largeTypeStacksNavigationWhileKeepingTheCurrentOnboardingPage() {
+        val backup = mockk<BackupViewModel>()
+        every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
+        register(backup)
+        val scale = mutableStateOf(1f)
+        val page = mutableIntStateOf(0)
+        var skipped = -1
+        rule.setContent {
+            TestScreen {
+                CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
+                    OnboardingContent(
+                        pageIndex = page.intValue,
+                        currentLocaleTag = null,
+                        currentAppMode = AppMode.SIMPLE,
+                        onLocaleSelect = {},
+                        onAppModeSelect = {},
+                        onNext = { page.intValue++ },
+                        onSkip = { skipped = page.intValue },
+                        onFinish = { error("Unexpected finish") },
+                    )
+                }
+            }
+        }
+        val next = rule.onNodeWithTag("onboarding_next")
+        val skip = rule.onNodeWithTag("onboarding_skip")
+        next.performClick()
+        text(R.string.onboarding_title_1).assertIsDisplayed()
+        rule.runOnIdle { scale.value = 1.5f }
+        text(R.string.onboarding_title_1).performScrollTo().assertIsDisplayed()
+        val upper = skip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        val lower = next.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
+        assertTrue(upper.bottom <= lower.top)
+        skip.performClick()
+        rule.runOnIdle { assertEquals(1, skipped) }
     }
 
     @Test

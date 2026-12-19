@@ -1,5 +1,8 @@
 package ru.ozero.app.ui.splittunnel
 
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.emitAll
+import ru.ozero.enginescore.settings.SettingsRepository
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.preferencesOf
@@ -83,6 +86,58 @@ class SplitTunnelReconnectTest {
     fun cleanup() {
         vm.viewModelScope.cancel()
         Dispatchers.resetMain()
+    }
+
+    @Test
+    fun connectingDuringModeReadPreventsAnAppWriteUntilTheNextExplicitToggle() = runTest(dispatcher) {
+        val readStarted = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val repository = settings
+        var pauseReads = false
+        val delayed = object : SettingsRepository by repository {
+            override val settings = flow {
+                if (pauseReads) {
+                    readStarted.complete(Unit)
+                    resume.await()
+                }
+                emitAll(repository.settings)
+            }
+        }
+        val model = SplitTunnelViewModel(apps, dao, delayed, controller)
+        try {
+            runCurrent()
+            pauseReads = true
+            model.onToggleApp("test.c", true)
+            runCurrent()
+            assertTrue(readStarted.isCompleted)
+            controller.onProbing(EngineId.WARP)
+            resume.complete(Unit)
+            runCurrent()
+            assertEquals(setOf("test.a"), rules.allowlistPackages())
+            controller.reset()
+            runCurrent()
+            assertEquals(setOf("test.a"), rules.allowlistPackages())
+            model.onToggleApp("test.c", true)
+            runCurrent()
+            assertEquals(setOf("test.a", "test.c"), rules.allowlistPackages())
+        } finally {
+            model.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun packageOnlySearchIsCaseInsensitiveAndKeepsTheSelectionEvenWhenHidden() = runTest(dispatcher) {
+        runCurrent()
+        vm.onQuery("TEST.")
+        runCurrent()
+        val packageMatch = vm.uiState.value as SplitTunnelUiState.Content
+        assertEquals(listOf("test.a"), packageMatch.apps.map { it.packageName })
+        assertTrue(packageMatch.apps.single().included)
+        vm.onQuery("TEST.B")
+        runCurrent()
+        val hidden = vm.uiState.value as SplitTunnelUiState.Content
+        assertTrue(hidden.apps.isEmpty())
+        assertEquals(1, hidden.selectedCount)
     }
 
     @Test

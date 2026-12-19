@@ -1,5 +1,6 @@
 package ru.ozero.app.ui
 
+import kotlin.test.assertFailsWith
 import android.app.Application
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Column
@@ -38,6 +39,22 @@ import ru.ozero.enginescore.EngineId
 class RootNavigationComposeMatrixTest {
     @get:Rule
     val composeRule = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun unavailableShortcutReportsBothScreensAndLeavesValidNavigationIntact() {
+        val events = mutableListOf<TopScreen>()
+        val destination = RootNavigationDestination(
+            screen = TopScreen.Main,
+            onBack = {},
+            onConnectClick = {},
+            onOpenEngineParams = {},
+            destinations = mapOf(TopScreen.Settings to { events += TopScreen.Settings }),
+        )
+        val failure = assertFailsWith<IllegalStateException> { destination.open(TopScreen.Backup) }
+        assertEquals("No navigation action from Main to Backup", failure.message)
+        destination.open(TopScreen.Settings)
+        assertEquals(listOf(TopScreen.Settings), events)
+    }
 
     @Test
     fun homeSettingsDestinationsEngineRoutesAndSystemBackMatrix() {
