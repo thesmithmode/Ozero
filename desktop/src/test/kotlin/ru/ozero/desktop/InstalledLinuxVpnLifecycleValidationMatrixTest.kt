@@ -314,7 +314,11 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         assertFalse(dependencies.session.connected)
 
         val sudoFallback = FakeRunDependencies().apply { authorizationAvailable = false }
-        InstalledLinuxVpnLifecycleSmoke.run(sudoFallback)
+        InstalledLinuxVpnLifecycleSmoke.run(sudoFallback, "0") { _, _ ->
+            error("A disabled policy lab must only exercise the loopback session")
+        }
+        assertEquals(2, sudoFallback.session.connectCount)
+        assertEquals(1, sudoFallback.session.closeResourcesCount)
         assertFalse(sudoFallback.openedAuthorized)
     }
 

@@ -378,110 +378,66 @@ internal object DesktopLinuxPackageSmoke {
         error("The installed WARP connection did not finish its expected state transition")
     }
 
-    internal fun verifyAuthorizationDeniedStopDoesNotRelaunchHelper(uid: Long) {
-        val launches = AtomicInteger()
-        val client = LinuxHelperSessionBrokerClient(
-            launchBroker = {
-                launches.incrementAndGet()
-                ProcessBuilder("/bin/sh", "-c", "exit 126").start()
-            },
-            expectedUid = { uid },
-            startupTimeoutMillis = 2_000,
-            defaultRequestTimeoutMillis = 2_000,
-        )
-        try {
-            val leaseId = newLeaseId()
-            val failure = runCatching {
-                client.start(leaseId, tgwssRequest(uid), 2_000)
-            }.exceptionOrNull()
-            check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
-                "Authorization denial was not recognized as a helper that never ran"
-            }
+    internal fun verifyAuthorizationDeniedStopDoesNotRelaunchHelper(
+        uid: Long,
+        launch: () -> Process = { ProcessBuilder("/bin/sh", "-c", "exit 126").start() },
+    ) = verifyFailedAuthorization(uid, "Authorization denial", 2_000, 2_000, launch)
 
-            client.stop(leaseId)
-            client.stop(leaseId)
-            check(launches.get() == 1) {
-                "Stopping an authorization-denied start relaunched the privileged helper"
-            }
-        } finally {
-            client.close()
+    internal fun verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid: Long) =
+        verifyFailedAuthorization(uid, "Authorization timeout", 100, 1_000) {
+            ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
         }
-    }
 
-    internal fun verifyAuthorizationTimeoutStopDoesNotRelaunchHelper(uid: Long) {
+    private fun verifyFailedAuthorization(
+        uid: Long,
+        scenario: String,
+        startupTimeoutMillis: Long,
+        requestTimeoutMillis: Long,
+        launch: () -> Process,
+    ) {
         val launches = AtomicInteger()
-        val client = LinuxHelperSessionBrokerClient(
+        LinuxHelperSessionBrokerClient(
             launchBroker = {
                 launches.incrementAndGet()
-                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start()
+                launch()
             },
             expectedUid = { uid },
-            authorizationTimeoutMillis = 100,
-            startupTimeoutMillis = 100,
-            defaultRequestTimeoutMillis = 1_000,
-            shutdownTimeoutMillis = 1_000,
-        )
-        try {
+            authorizationTimeoutMillis = startupTimeoutMillis,
+            startupTimeoutMillis = startupTimeoutMillis,
+            defaultRequestTimeoutMillis = requestTimeoutMillis,
+            shutdownTimeoutMillis = requestTimeoutMillis,
+        ).use { client ->
             val leaseId = newLeaseId()
-            val failure = runCatching {
-                client.start(leaseId, tgwssRequest(uid), 1_000)
-            }.exceptionOrNull()
-            check(failure is LinuxHelperBrokerException && failure.helperDidNotRun) {
-                "A broker readiness timeout was not recognized as a lease that never started"
+            val failure = startCancellationProbe(client, leaseId, uid, requestTimeoutMillis).exceptionOrNull()
+            check(failure is LinuxHelperBrokerException && failure.helperDidNotRun && failure.discardBroker) {
+                "$scenario was not recognized as a helper that never ran"
             }
-
-            client.stop(leaseId)
-            check(launches.get() == 1) {
-                "Stopping a broker readiness timeout relaunched the privileged helper"
-            }
-        } finally {
-            runCatching { client.close() }
+            repeat(2) { client.stop(leaseId) }
+            check(launches.get() == 1) { "$scenario cleanup relaunched the privileged helper" }
         }
     }
 
     internal fun verifyAuthorizationCancellationBeforeReadinessDoesNotRelaunchHelper(uid: Long) {
         val launches = AtomicInteger()
-        val launchStarted = CountDownLatch(1)
-        val process = AtomicReference<Process?>()
-        val startFailure = AtomicReference<Throwable?>()
-        val client = LinuxHelperSessionBrokerClient(
-            launchBroker = {
-                launches.incrementAndGet()
-                ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start().also {
-                    process.set(it)
-                    launchStarted.countDown()
-                }
+        verifyPendingAuthorizationCancellation(
+            uid,
+            createClient = { process, launched ->
+                LinuxHelperSessionBrokerClient(
+                    launchBroker = {
+                        launches.incrementAndGet()
+                        ProcessBuilder("/bin/sh", "-c", "exec sleep 30").start().also {
+                            process.set(it)
+                            launched.countDown()
+                        }
+                    },
+                    expectedUid = { uid },
+                    startupTimeoutMillis = 10_000,
+                    defaultRequestTimeoutMillis = 1_000,
+                    shutdownTimeoutMillis = 1_000,
+                )
             },
-            expectedUid = { uid },
-            startupTimeoutMillis = 10_000,
-            defaultRequestTimeoutMillis = 1_000,
-            shutdownTimeoutMillis = 1_000,
-        )
-        val leaseId = newLeaseId()
-        val start = Thread {
-            runCatching { client.start(leaseId, tgwssRequest(uid), 1_000) }
-                .onFailure(startFailure::set)
-        }.apply {
-            isDaemon = true
-            start()
-        }
-        try {
-            check(launchStarted.await(2, TimeUnit.SECONDS)) { "The pending authorization broker was not launched" }
-            check(client.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
-                "Cancellation did not find the broker waiting for readiness"
-            }
-            start.join(2_000)
-            check(!start.isAlive) { "Cancelling authorization did not finish the connecting operation" }
-            BrokerSmokeChecks.verifyCancellation(startFailure.get(), process.get())
-            client.stop(leaseId)
-            client.stop(leaseId)
-            check(launches.get() == 1) {
-                "Stopping a cancelled authorization relaunched the privileged helper"
-            }
-        } finally {
-            process.get()?.destroyForcibly()
-            runCatching { client.close() }
-            start.join(1_000)
+        ) {
+            check(launches.get() == 1) { "Expected a single authorization broker launch" }
         }
     }
 
@@ -558,62 +514,76 @@ internal object DesktopLinuxPackageSmoke {
         clientFactory: SmokeBrokerClientFactory? = null,
     ) {
         val commands = mutableListOf<List<String>>()
-        val process = AtomicReference<Process?>()
-        val brokerLaunched = CountDownLatch(1)
-        val startFailure = AtomicReference<Throwable?>()
-        var client: LinuxHelperSessionBrokerClient? = null
-        var start: Thread? = null
-        try {
-            val installedClient = clientFactory?.invoke(
-                pkexecPath,
-                helperPath,
-                commands,
-                process,
-                brokerLaunched,
-            ) ?: LinuxHelperSessionBroker.createClient(
-                pkexecPath = pkexecPath,
-                helperPath = helperPath,
-                startupTimeoutMillis = 10_000,
-                defaultRequestTimeoutMillis = 1_000,
-                shutdownTimeoutMillis = 1_000,
-                processLauncher = { command ->
-                    commands += command
-                    ProcessBuilder(command).start().also {
-                        process.set(it)
-                        brokerLaunched.countDown()
-                    }
-                },
-            )
-            client = installedClient
-            val leaseId = newLeaseId()
-            val startThread = Thread {
-                runCatching { installedClient.start(leaseId, tgwssRequest(uid), 1_000) }
-                    .onFailure(startFailure::set)
-            }.apply {
-                isDaemon = true
-                start()
-            }
-            start = startThread
-            check(brokerLaunched.await(2, TimeUnit.SECONDS)) { "The installed pkexec command was not launched" }
+        verifyPendingAuthorizationCancellation(
+            uid,
+            createClient = { process, launched ->
+                clientFactory?.invoke(pkexecPath, helperPath, commands, process, launched)
+                    ?: LinuxHelperSessionBroker.createClient(
+                        pkexecPath = pkexecPath,
+                        helperPath = helperPath,
+                        startupTimeoutMillis = 10_000,
+                        defaultRequestTimeoutMillis = 1_000,
+                        shutdownTimeoutMillis = 1_000,
+                        processLauncher = { command ->
+                            commands += command
+                            ProcessBuilder(command).start().also {
+                                process.set(it)
+                                launched.countDown()
+                            }
+                        },
+                    )
+            },
+        ) {
             check(commands.singleOrNull() == listOf(pkexecPath.toString(), helperPath.toString(), "session")) {
                 "The installed broker did not launch pkexec with the installed helper session command"
             }
-            check(installedClient.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
-                "Cancellation did not find the production pkexec command waiting for readiness"
-            }
-            startThread.join(2_000)
-            check(!startThread.isAlive) {
-                "Cancelling the installed pkexec command did not finish the connecting operation"
-            }
-            BrokerSmokeChecks.verifyCancellation(startFailure.get(), process.get())
-            installedClient.stop(leaseId)
-            installedClient.stop(leaseId)
-            check(commands.size == 1) { "Repeated Stop relaunched the installed pkexec command" }
-        } finally {
-            process.get()?.destroyForcibly()
-            client?.let { runCatching { it.close() } }
-            start?.join(1_000)
         }
+    }
+
+    private fun verifyPendingAuthorizationCancellation(
+        uid: Long,
+        createClient: (AtomicReference<Process?>, CountDownLatch) -> LinuxHelperSessionBrokerClient,
+        verifyLaunch: () -> Unit,
+    ) {
+        val process = AtomicReference<Process?>()
+        val launched = CountDownLatch(1)
+        val startFailure = AtomicReference<Throwable?>()
+        var client: LinuxHelperSessionBrokerClient? = null
+        var start: Thread? = null
+        withSmokeCleanup(
+            { process.get()?.destroyForcibly() },
+            { client?.close() },
+            { start?.join(1_000) },
+        ) {
+            val broker = createClient(process, launched)
+            client = broker
+            val leaseId = newLeaseId()
+            val worker = Thread {
+                startCancellationProbe(broker, leaseId, uid, 1_000).onFailure(startFailure::set)
+            }
+            start = worker
+            worker.isDaemon = true
+            worker.start()
+            check(launched.await(2, TimeUnit.SECONDS)) { "The authorization command was not launched" }
+            verifyLaunch()
+            check(broker.cancelPendingStartsAsync(setOf("tgwss-underlay"), 1_000)) {
+                "Cancellation did not find the broker waiting for readiness"
+            }
+            worker.join(2_000)
+            check(!worker.isAlive) { "Cancelling authorization did not finish the connecting operation" }
+            BrokerSmokeChecks.verifyCancellation(startFailure.get(), process.get())
+            repeat(2) { broker.stop(leaseId) }
+            verifyLaunch()
+        }
+    }
+
+    private fun startCancellationProbe(
+        client: LinuxHelperSessionBrokerClient,
+        leaseId: String,
+        uid: Long,
+        timeoutMillis: Long,
+    ): Result<LinuxHelperSessionLease> = runCatching {
+        client.start(leaseId, tgwssRequest(uid), timeoutMillis).also { it.ready.token?.fill(0) }
     }
 
     private fun cancelPendingSmokeStart(client: LinuxHelperSessionBrokerClient, uid: Long): Boolean {
@@ -632,7 +602,7 @@ internal object DesktopLinuxPackageSmoke {
             executor.submit<Result<LinuxHelperSessionLease>> {
                 ready.countDown()
                 gate.await()
-                runCatching { client.start(newLeaseId(), tgwssRequest(uid), 15_000) }
+                startCancellationProbe(client, newLeaseId(), uid, 15_000)
             }
         }
         try {
