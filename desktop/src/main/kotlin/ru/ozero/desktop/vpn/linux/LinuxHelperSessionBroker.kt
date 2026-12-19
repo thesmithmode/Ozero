@@ -1644,7 +1644,7 @@ internal object LinuxHelperSessionBroker {
         }
     }
 
-    private fun requireTrustedExecutable(path: Path) {
+    internal fun requireTrustedExecutable(path: Path) {
         require(!Files.isSymbolicLink(path) && Files.isRegularFile(path, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             "Installed Linux helper executable is unavailable or unsafe"
         }

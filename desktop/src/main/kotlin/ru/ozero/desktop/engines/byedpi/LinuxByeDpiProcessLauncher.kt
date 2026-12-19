@@ -4,7 +4,6 @@ import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
-import java.nio.file.attribute.PosixFilePermission
 import java.security.MessageDigest
 import java.util.UUID
 import org.json.JSONArray
@@ -98,19 +97,10 @@ internal class LinuxByeDpiProcessLauncher(
 
         private fun isTrustedExecutable(path: Path): Boolean {
             return try {
-                if (Files.isSymbolicLink(path) ||
-                    !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS) ||
-                    !Files.isExecutable(path)
-                ) {
-                    false
-                } else {
-                    val uid = Files.getAttribute(path, "unix:uid", LinkOption.NOFOLLOW_LINKS) as? Number
-                        ?: return false
-                    val permissions = Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)
-                    uid.toInt() == 0 &&
-                        PosixFilePermission.GROUP_WRITE !in permissions &&
-                        PosixFilePermission.OTHERS_WRITE !in permissions
-                }
+                LinuxHelperSessionBroker.requireTrustedExecutable(path)
+                true
+            } catch (_: IllegalArgumentException) {
+                false
             } catch (failure: Exception) {
                 DesktopApplicationExceptionLogging.recordCaught(
                     "ByeDPI",

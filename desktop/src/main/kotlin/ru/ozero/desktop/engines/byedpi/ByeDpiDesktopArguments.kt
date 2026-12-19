@@ -235,7 +235,7 @@ object ByeDpiDesktopArguments {
         return content.isNotEmpty() && content.all(isAllowed)
     }
 
-    private fun isDomain(value: String): Boolean {
+    internal fun isDomain(value: String): Boolean {
         if (value.length !in 1..253 || value.startsWith('.') || value.endsWith('.')) return false
         return value.split('.').all { label ->
             label.length in 1..63 &&
