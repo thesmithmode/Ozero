@@ -21,7 +21,7 @@ import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -233,16 +233,7 @@ internal fun OzeroDesktopBackground(
         OzeroDesktopBackdropState.Connected ->
             OzeroDesktopPalette.LakeConnectedA to OzeroDesktopPalette.LakeConnectedB
     }
-    val transition = rememberInfiniteTransition(label = "desktop-lake-drift")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "desktop-drift",
-    )
+    val driftState = if (state == OzeroDesktopBackdropState.Connecting) rememberDesktopLakeDrift() else null
 
     Box(
         modifier = Modifier
@@ -255,6 +246,7 @@ internal fun OzeroDesktopBackground(
             ),
     ) {
         Canvas(Modifier.fillMaxSize()) {
+            val drift = driftState?.value ?: 0f
             val width = size.width
             val height = size.height
             val firstCenter = Offset(width * (0.25f + drift * 0.06f), height * (0.30f + drift * 0.04f))
@@ -282,6 +274,20 @@ internal fun OzeroDesktopBackground(
         }
         content()
     }
+}
+
+@Composable
+private fun rememberDesktopLakeDrift(): State<Float> {
+    val transition = rememberInfiniteTransition(label = "desktop-lake-drift")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 22_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "desktop-drift",
+    )
 }
 
 internal enum class OzeroDesktopNavigationIcon { Home, Servers, SplitTunnel, Settings }
