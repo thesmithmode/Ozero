@@ -5,7 +5,8 @@ import sys
 LOCAL_PATH = re.compile(
     r"(^|/)(?:\.codex|\.memory|\.agents|\.claude|\.cursor|\.superpowers|\.aws)(?:/|$)"
     r"|^docs/agents(?:/|$)"
-    r"|(^|/)(?:AGENTS|CLAUDE|MEMORY)\.md$"
+    r"|^docs/(?:PRD|SPEC)\.md$"
+    r"|(^|/)(?:CLAUDE|MEMORY)\.md$"
     r"|(^|/)(?:local\.properties|\.env(?:\..*)?|\.passwords|\.gpg-pass)$"
     r"|\.(?:jks|keystore|p12|pfx|key|ppk|session)$",
     re.IGNORECASE,

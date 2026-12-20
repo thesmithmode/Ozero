@@ -150,11 +150,12 @@ singbox-room/schemas/
 .claude/
 .cursor/
 .superpowers/
-AGENTS.md
 CLAUDE.md
 
 # Local credentials and agent documents
 .aws/
 docs/agents/
+/docs/PRD.md
+/docs/SPEC.md
 MEMORY.md
 memory.md
