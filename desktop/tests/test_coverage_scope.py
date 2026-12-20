@@ -52,7 +52,7 @@ class DesktopCoverageScopeTest(unittest.TestCase):
 
     def test_unrelated_changes_do_not_require_coverage(self):
         changes = (
-            "AGENTS.md",
+            "README.md",
             "app/src/main/assets/unrelated.json",
             "docs/architecture.md",
             "desktop/resources/icon.svg",
@@ -78,7 +78,7 @@ class DesktopCoverageScopeTest(unittest.TestCase):
         self.assertFalse(needs_kotlin_coverage([]))
         self.assertTrue(
             needs_kotlin_coverage(
-                ["AGENTS.md", "desktop/src/main/kotlin/ru/ozero/Main.kt"]
+                ["README.md", "desktop/src/main/kotlin/ru/ozero/Main.kt"]
             )
         )
 
