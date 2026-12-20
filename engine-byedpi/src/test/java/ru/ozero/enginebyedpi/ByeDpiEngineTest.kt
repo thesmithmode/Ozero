@@ -611,6 +611,7 @@ class ByeDpiEngineTest {
         verify(exactly = 1) { normalProxy.startProxy(any()) }
     }
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     @Test
     fun `startProxySafely — guard busy does not reset guard or retry`() = runTest {
         val recProxy = mockk<ByeDpiProxy>(relaxed = true)
@@ -618,11 +619,14 @@ class ByeDpiEngineTest {
         val recEngine = ByeDpiEngine(
             recProxy,
             socksProbe = { _, _, _ -> throw IOException("refused") },
+            portFreeChecker = { true },
+            testDispatcherOverride = UnconfinedTestDispatcher(testScheduler),
             readyTotalTimeoutMs = 300,
         )
         val result = recEngine.start(EngineConfig.ByeDpi(socksPort = 1080))
-        assertIs<StartResult.Failure>(result)
+        assertEquals("byedpi не открыл socks порт 1080", assertIs<StartResult.Failure>(result).reason)
         verify(exactly = 1) { recProxy.startProxy(any()) }
+        verify(exactly = 0) { recProxy.stopProxy() }
     }
 
     @Test
