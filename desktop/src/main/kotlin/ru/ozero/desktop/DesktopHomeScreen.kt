@@ -613,31 +613,7 @@ private fun DesktopPowerDisc(
 ) {
     val connectLabel = desktopString("a11y_connect_button")
     val disconnectLabel = desktopString("a11y_disconnect_button")
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
-    val breathScale by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (state == DesktopPowerDiscState.Off) 1.06f else 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = 3_600,
-                easing = androidx.compose.animation.core.LinearEasing,
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "desktop-power-breath",
-    )
-    val haloPulse by transition.animateFloat(
-        initialValue = 1f,
-        targetValue = if (state == DesktopPowerDiscState.Connecting) 1.04f else 1f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = 2_200,
-                easing = androidx.compose.animation.core.LinearEasing,
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "desktop-power-halo",
-    )
+    val haloPulse = if (state.hasAnimatedHalo) rememberDesktopHaloPulse() else null
     val haloColor = when (state) {
         DesktopPowerDiscState.Neutral -> OzeroDesktopPalette.Violet.copy(alpha = 0.35f)
         DesktopPowerDiscState.Off -> Color.Transparent
@@ -661,7 +637,7 @@ private fun DesktopPowerDisc(
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .scale(haloPulse)
+                    .scale(haloPulse?.value ?: 1f)
                     .clip(CircleShape)
                     .background(Brush.radialGradient(colors = listOf(haloColor, Color.Transparent))),
             )
@@ -669,7 +645,6 @@ private fun DesktopPowerDisc(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .scale(if (state == DesktopPowerDiscState.Off) breathScale else 1f)
                 .padding(inset)
                 .fillMaxSize()
                 .clip(CircleShape)
@@ -704,6 +679,26 @@ private fun DesktopPowerDisc(
             )
         }
     }
+}
+
+internal val DesktopPowerDiscState.hasAnimatedHalo: Boolean
+    get() = this == DesktopPowerDiscState.Connecting
+
+@Composable
+private fun rememberDesktopHaloPulse(): androidx.compose.runtime.State<Float> {
+    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
+    return transition.animateFloat(
+        initialValue = 1f,
+        targetValue = 1.04f,
+        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
+            animation = androidx.compose.animation.core.tween(
+                durationMillis = 2_200,
+                easing = androidx.compose.animation.core.LinearEasing,
+            ),
+            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
+        ),
+        label = "desktop-power-halo",
+    )
 }
 
 private class HomeErrorVisibility {
