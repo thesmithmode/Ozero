@@ -23,18 +23,26 @@ class DesktopRoutingRecoveryRoundTripTest {
         assertTrue(state.applyFullTunnelPreset())
         val first = state.add()!!
         val second = state.add()!!
-        assertTrue(state.update(first.copy(
-            name = "First",
-            enabled = true,
-            action = RoutingGroupAction.Block,
-            sources = RoutingGroupSources(domains = listOf("first.example")),
-        )))
-        assertTrue(state.update(second.copy(
-            name = "Second",
-            enabled = true,
-            action = RoutingGroupAction.Auto,
-            sources = RoutingGroupSources(domains = listOf("second.example")),
-        )))
+        assertTrue(
+            state.update(
+                first.copy(
+                    name = "First",
+                    enabled = true,
+                    action = RoutingGroupAction.Block,
+                    sources = RoutingGroupSources(domains = listOf("first.example")),
+                ),
+            ),
+        )
+        assertTrue(
+            state.update(
+                second.copy(
+                    name = "Second",
+                    enabled = true,
+                    action = RoutingGroupAction.Auto,
+                    sources = RoutingGroupSources(domains = listOf("second.example")),
+                ),
+            ),
+        )
         assertTrue(state.move(second.id, -1))
         val expected = state.config
         val bytes = Files.readAllBytes(file)
@@ -70,10 +78,14 @@ class DesktopRoutingRecoveryRoundTripTest {
         val store = DesktopRoutingPolicyStore(file)
         val state = DesktopRoutingEditorState(store, "Windows 11")
         val group = state.add()!!
-        assertTrue(state.update(group.copy(
-            action = RoutingGroupAction.Direct,
-            sources = RoutingGroupSources(domains = listOf("direct.example")),
-        )))
+        assertTrue(
+            state.update(
+                group.copy(
+                    action = RoutingGroupAction.Direct,
+                    sources = RoutingGroupSources(domains = listOf("direct.example")),
+                ),
+            ),
+        )
         val expected = state.config
         val bytes = Files.readAllBytes(file)
         assertFalse(state.setEnabled(group.id, true))
