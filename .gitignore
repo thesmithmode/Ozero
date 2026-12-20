@@ -110,11 +110,16 @@ env/
 
 # Credentials
 .env
+.env.*
 *.env
 *.pem
 *.key
+*.p12
+*.pfx
+*.ppk
 # Public Ed25519 ключ для self-update verifier — должен быть в APK.
 !app/src/main/assets/update-pubkey.pem
+!app/src/main/assets/bootstrap-pubkey.pem
 *.session
 
 # SQLite
@@ -138,3 +143,18 @@ singbox-room/schemas/
 
 # Local brainstorm and session state
 .superpowers/
+
+# Local assistant instructions and workspace state
+.codex/
+.agents/
+.claude/
+.cursor/
+.superpowers/
+AGENTS.md
+CLAUDE.md
+
+# Local credentials and agent documents
+.aws/
+docs/agents/
+MEMORY.md
+memory.md

@@ -10,6 +10,8 @@ set -e
 PROJECT_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$PROJECT_ROOT"
 
+python3 scripts/security/check_repository.py
+
 echo "Running pre-commit checks..."
 echo ""
 

@@ -57,6 +57,8 @@ cd Ozero
 ## Документация
 
 - [Архитектура и жизненный цикл движков](docs/architecture.md)
+- [Контракты Android](docs/android-runtime.md)
+- [Интеграция Desktop](docs/desktop-integration.md)
 - [Сборка, нативные артефакты и выпуск APK](docs/build.md)
 - Движки: [WARP](engine-warp/README.md), [URnetwork](engine-urnetwork/README.md), [FPTN](engine-fptn/README.md), [Opera Proxy](engine-opera/README.md), [WARP 2 (MASQUE)](engine-masque/README.md), [Telegram WSS](engine-tgwss/README.md), [gfVPN](engine-gfvpn/README.md)
 
