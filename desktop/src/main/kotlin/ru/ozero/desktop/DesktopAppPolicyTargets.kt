@@ -14,6 +14,11 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
+internal fun masqueUpstreamHosts(fields: org.json.JSONObject): List<String> =
+    listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
+        .mapNotNull { field -> fields.optString(field).takeIf(String::isNotBlank) }
+        .distinctBy { ru.ozero.desktop.vpn.routing.RouteInputs.ip(it).literal }
+
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
     alreadyPreparedEngineIds: Set<String>,
@@ -101,8 +106,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         if (masqueProfile != null && "masque" in needed) {
             val profileJson = masqueProfile.exportJson()
             val fields = org.json.JSONObject(profileJson)
-            val upstreamHosts = listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
-                .mapNotNull { field -> fields.optString(field).takeIf(String::isNotBlank) }
+            val upstreamHosts = masqueUpstreamHosts(fields)
             val config = org.json.JSONObject()
                 .put("profileJson", profileJson)
                 .put("transport", masqueSettings.transport.name)

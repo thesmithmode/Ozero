@@ -11,6 +11,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.SegmentedButton
@@ -185,6 +186,9 @@ fun DesktopByeDpiSettingsEditor(
     var commandLineMode by remember(settings) {
         mutableStateOf(settings.args != DesktopByeDpiSettings.DEFAULT_ARGS)
     }
+    val filterChanged = mode != settings.hostsMode || hostsText != settings.hosts.joinToString("\n")
+    val argsChanged = args.trim() != settings.args
+    val dirty = filterChanged || argsChanged
     var validationError by remember(settings) { mutableStateOf<String?>(null) }
     Column(
         modifier.fillMaxWidth(),
@@ -219,7 +223,10 @@ fun DesktopByeDpiSettingsEditor(
             )
             OutlinedTextField(
                 args,
-                { args = it },
+                {
+                    args = it
+                    validationError = null
+                },
                 Modifier.fillMaxWidth().testTag("byedpi_args_field"),
                 label = { Text("Параметры") },
                 enabled = enabled,
@@ -242,7 +249,10 @@ fun DesktopByeDpiSettingsEditor(
                             selected = mode == option,
                             enabled = enabled,
                             role = Role.RadioButton,
-                            onClick = { mode = option },
+                            onClick = {
+                                mode = option
+                                validationError = null
+                            },
                         )
                         .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -261,24 +271,51 @@ fun DesktopByeDpiSettingsEditor(
             }
         }
         OutlinedTextField(
-            hostsText, { hostsText = it }, Modifier.fillMaxWidth(), label = { Text("Домены, по одному на строку") },
+            hostsText,
+            {
+                hostsText = it
+                validationError = null
+            },
+            Modifier.fillMaxWidth(),
+            label = { Text("Домены, по одному на строку") },
             enabled = enabled, minLines = 3,
         )
         (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        Button(modifier = Modifier.fillMaxWidth().testTag("byedpi_save_btn"), onClick = {
-            runCatching {
-                val candidate =
-                    DesktopByeDpiSettings(
-                        if (commandLineMode) args.trim() else settings.args,
-                        mode,
-                        hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
-                    )
-                candidate.runtimeConfig()
-                candidate
-            }.onSuccess {
-                validationError = null
-                onSave(it)
-            }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
-        }, enabled = enabled) { Text("Сохранить параметры") }
+        if (dirty) {
+            Text(
+                if (!commandLineMode && argsChanged) "Изменения командной строки сохраняются только в её режиме."
+                else "Есть несохранённые изменения",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                modifier = Modifier.testTag("byedpi_reset_btn"),
+                enabled = enabled && dirty,
+                onClick = {
+                    args = settings.args
+                    hostsText = settings.hosts.joinToString("\n")
+                    mode = settings.hostsMode
+                    validationError = null
+                },
+            ) { Text("Сброс") }
+            Button(modifier = Modifier.weight(1f).testTag("byedpi_save_btn"), onClick = {
+                runCatching {
+                    val candidate =
+                        DesktopByeDpiSettings(
+                            if (commandLineMode) args.trim() else settings.args,
+                            mode,
+                            hostsText.lineSequence().map(String::trim).filter(String::isNotEmpty).toList(),
+                        )
+                    candidate.runtimeConfig()
+                    candidate
+                }.onSuccess {
+                    validationError = null
+                    onSave(it)
+                }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
+            }, enabled = enabled && (filterChanged || (commandLineMode && argsChanged) || error != null)) {
+                Text("Сохранить параметры")
+            }
+        }
     }
 }

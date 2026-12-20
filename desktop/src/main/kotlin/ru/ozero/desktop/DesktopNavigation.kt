@@ -71,8 +71,7 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
 
-    // MASQUE is the second transport of the single «WARP» entry, so its screen is titled WARP too.
-    Masque("WARP", "settings_warp_title"),
+    Masque("WARP 2 (MASQUE)"),
     MasterDns("MasterDNS"),
     Opera("Opera Proxy"),
     TelegramWss("Telegram WSS"),

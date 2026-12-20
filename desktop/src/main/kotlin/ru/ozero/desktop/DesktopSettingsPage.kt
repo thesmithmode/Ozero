@@ -27,7 +27,6 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
-import ru.ozero.desktop.settings.DesktopWarpTransport
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
 import ru.ozero.desktop.settings.desktopString
@@ -63,7 +62,7 @@ internal fun SettingsPage(
             onOpenServers = onOpenServers,
             onNavigate = onNavigate,
         )
-        SettingsEngineDestinationsSection(manualEngineId, onNavigate)
+        SettingsEngineDestinationsSection(onNavigate)
         SettingsNetworkAndSecuritySection(
             networkSettings = networkSettings,
             autoStartEnabled = autoStartEnabled,
@@ -132,16 +131,12 @@ private fun SettingsConnectionSection(
         onClick = { onManualEngineSelect(null) },
         testTag = "desktop-settings-engine-auto",
     )
-    // WARP and MASQUE are one «WARP» row; the transport is picked on the WARP screen.
-    DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASQUE }.forEach { engine ->
-        val warp = engine == DesktopEngineOption.WARP
+    DesktopEngineOption.entries.forEach { engine ->
         SettingsRadioRow(
-            selected = if (warp) manualEngineId in DesktopWarpTransport.ENGINE_IDS else manualEngineId == engine.name,
+            selected = manualEngineId == engine.name,
             label = engine.displayName,
             enabled = engine.name in DESKTOP_SELECTABLE_ENGINE_IDS,
-            onClick = {
-                if (!warp || manualEngineId !in DesktopWarpTransport.ENGINE_IDS) onManualEngineSelect(engine.name)
-            },
+            onClick = { onManualEngineSelect(engine.name) },
             testTag = "desktop-settings-engine-${engine.name.lowercase()}",
         )
     }
@@ -168,7 +163,7 @@ internal fun desktopEngineRowUnavailableNote(
 }
 
 @Composable
-private fun SettingsEngineDestinationsSection(manualEngineId: String?, onNavigate: (SettingsDestination) -> Unit) {
+private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) -> Unit) {
     SettingsDivider()
     SettingsNavRow(
         desktopString("settings_byedpi_title"),
@@ -183,13 +178,15 @@ private fun SettingsEngineDestinationsSection(manualEngineId: String?, onNavigat
     )
     SettingsNavRow(
         desktopString("settings_warp_title"),
-        desktopString("settings_warp_summary") + " · WireGuard / AmneziaWG · MASQUE",
-        // Opens on the transport a manual WARP choice uses.
-        onClick = {
-            val masque = manualEngineId == DesktopEngineOption.MASQUE.name
-            onNavigate(if (masque) SettingsDestination.Masque else SettingsDestination.Warp)
-        },
+        desktopString("settings_warp_summary") + " · WireGuard / AmneziaWG",
+        onClick = { onNavigate(SettingsDestination.Warp) },
         testTag = DesktopSettingsNavTestTags.WARP,
+    )
+    SettingsNavRow(
+        DesktopEngineOption.MASQUE.displayName,
+        "Регистрация профиля и выбор транспорта HTTP/3 или HTTP/2",
+        onClick = { onNavigate(SettingsDestination.Masque) },
+        testTag = DesktopSettingsNavTestTags.MASQUE,
     )
     SettingsNavRow(
         desktopString("settings_masterdns_title"),

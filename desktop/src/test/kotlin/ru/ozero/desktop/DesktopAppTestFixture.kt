@@ -131,6 +131,7 @@ internal class DesktopAppTestFixture(
         policyProbe: DesktopPolicyProbe? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
         useDefaultRoot: Boolean = false,
+        viewport: Modifier = Modifier.size(460.dp, 800.dp),
     ) {
         val ui = DesktopAppUiOverrides(
             settingsScrollState = settingsScrollState,
@@ -153,7 +154,7 @@ internal class DesktopAppTestFixture(
             LocalDesktopPolicyProbe provides policyProbe,
             LocalDesktopAppUiOverrides provides if (useDefaultRoot) DesktopAppUiOverrides() else ui,
         ) {
-            Box(Modifier.size(460.dp, 800.dp)) {
+            Box(viewport) {
                 OzeroDesktopApp(
                     connection,
                     warpConnection,

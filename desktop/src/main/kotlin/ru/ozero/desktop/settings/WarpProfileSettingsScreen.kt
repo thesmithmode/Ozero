@@ -6,7 +6,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
@@ -62,7 +63,10 @@ import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
+import ru.ozero.enginewarp.AwgPreset
+import ru.ozero.enginewarp.AwgPresets
 import ru.ozero.enginewarp.DnsPresets
+import ru.ozero.enginewarp.EndpointPresets
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
 
@@ -158,7 +162,6 @@ internal fun WarpProfileSettingsScreen(
             actions = actions,
             dialogs = dialogs,
         )
-        WarpRuntimeCard(runtimeSupport, connectionSnapshot)
         OutlinedButton(
             onClick = { dialogs.infoDialogVisible = true },
             modifier = Modifier.fillMaxWidth(),
@@ -168,6 +171,7 @@ internal fun WarpProfileSettingsScreen(
             Text("Информация о WARP")
         }
 
+        WarpRuntimeCard(runtimeSupport, connectionSnapshot)
         WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
 
         if (profiles.isNotEmpty()) {
@@ -350,9 +354,12 @@ private fun WarpProfileDialogContent(
     }
 
     dialogs.editDraft?.let { draft ->
-        Dialog(onDismissRequest = { dialogs.editDraft = null }, properties = DialogProperties()) {
+        Dialog(
+            onDismissRequest = { dialogs.editDraft = null },
+            properties = DialogProperties(usePlatformDefaultWidth = false),
+        ) {
             Surface(shape = RoundedCornerShape(20.dp)) {
-                Column(modifier = Modifier.fillMaxWidth().heightIn(max = 640.dp)) {
+                Column(modifier = Modifier.widthIn(max = 760.dp).fillMaxWidth().fillMaxHeight(0.96f)) {
                     Row(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
@@ -428,8 +435,12 @@ private fun WarpInfoLinksDialog(
         onDismissRequest = onDismiss,
         title = { Text("Информация о WARP") },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            Column(
+                modifier = Modifier.verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
                 Text("Внешние информационные ресурсы WARP.")
+                Text("Скачайте файл .conf и выберите «Импорт из файла .conf» на экране WARP. Не передавайте файл другим людям — он содержит закрытый ключ.")
                 WARP_INFO_LINKS.forEach { link ->
                     TextButton(
                         onClick = { runCatching { onOpenLink(URI(link.url)) } },
@@ -450,6 +461,37 @@ private fun WarpInfoLinksDialog(
         },
         confirmButton = { TextButton(onClick = onDismiss) { Text("Закрыть") } },
     )
+}
+
+private fun applyPreset(draft: WarpEditDraft, preset: AwgPreset): WarpEditDraft {
+    val p = preset.params
+    return draft.copy(
+        jc = p.junkPacketCount.toString(),
+        jmin = p.junkPacketMinSize.toString(),
+        jmax = p.junkPacketMaxSize.toString(),
+        s1 = p.initPacketJunkSize.toString(),
+        s2 = p.responsePacketJunkSize.toString(),
+        h1 = p.initPacketMagicHeader.toString(),
+        h2 = p.responsePacketMagicHeader.toString(),
+        h3 = p.cookieReplyMagicHeader.toString(),
+        h4 = p.transportMagicHeader.toString(),
+    )
+}
+
+@Composable
+private fun WarpPresetRow(name: String, detail: String, tag: String, selected: Boolean, onSelect: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .selectable(selected = selected, role = Role.RadioButton, onClick = onSelect)
+            .testTag(tag).padding(vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        RadioButton(selected = selected, onClick = null)
+        Column(Modifier.weight(1f)) {
+            Text(name)
+            Text(detail, style = MaterialTheme.typography.bodySmall)
+        }
+    }
 }
 
 @Composable
@@ -516,9 +558,23 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
             onChange(draft.copy(dns = it))
         }
         WarpDraftSection("Peer") {
+            EndpointPresets.ALL.forEach { preset ->
+                WarpPresetRow(
+                    preset.name,
+                    preset.endpoint,
+                    "warp_tweaks_ep_${preset.id}",
+                    draft.endpoint == preset.endpoint,
+                ) {
+                    onChange(draft.copy(endpoint = preset.endpoint))
+                }
+            }
             WarpDraftField("Endpoint", draft.endpoint, "warp_edit_endpoint") {
                 onChange(draft.copy(endpoint = it))
             }
+            Text(
+                "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
+                style = MaterialTheme.typography.bodySmall,
+            )
             WarpDraftField("PublicKey (Peer)", draft.peerPublicKey, "warp_edit_peer_pub") {
                 onChange(draft.copy(peerPublicKey = it))
             }
@@ -529,6 +585,13 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
             ) { onChange(draft.copy(keepalive = it)) }
         }
         WarpDraftSection("AmneziaWG") {
+            AwgPresets.CLICKABLE.forEach { preset ->
+                val next = applyPreset(draft, preset)
+                WarpPresetRow(
+                    preset.name, "Jc ${next.jc} · Jmin ${next.jmin} · Jmax ${next.jmax}",
+                    "warp_tweaks_awg_${preset.id}", draft == next,
+                ) { onChange(next) }
+            }
             WarpDraftField("Jc", draft.jc, "warp_edit_jc") {
                 onChange(draft.copy(jc = it))
             }
@@ -604,7 +667,7 @@ private fun WarpRuntimeCard(
                 text = if (runtimeSupport.state == DesktopWarpRuntimeState.CHECKING) {
                     runtimeSupport.connectionUnavailableReason
                 } else if (runtimeSupport.canConnect) {
-                    "Новый WARP-профиль можно получить через HTTPS-источники регистрации. Конфигурация проверяется по ключу Cloudflare и маршрутам полного туннеля. Linux runtime подтверждает handshake с peer; доступ внешнего трафика проверяется отдельно."
+                    "Сгенерируйте профиль или импортируйте файл .conf. После подключения Ozero отдельно проверит доступ в интернет."
                 } else {
                     "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. Для подключения не выполнены системные требования."
                 },
@@ -758,6 +821,11 @@ private fun WarpDraftField(label: String, value: String, tag: String, onValueCha
         onValueChange = onValueChange,
         label = { Text(label) },
         modifier = Modifier.fillMaxWidth().testTag(tag),
+        visualTransformation = if (tag == "warp_edit_priv") {
+            androidx.compose.ui.text.input.PasswordVisualTransformation()
+        } else {
+            androidx.compose.ui.text.input.VisualTransformation.None
+        },
         singleLine = true,
     )
 }

@@ -17,10 +17,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 
-/**
- * One «WARP» entry, two Cloudflare transports underneath: WireGuard/AmneziaWG (engine WARP) and
- * HTTP/3 MASQUE (engine MASQUE). The engines stay separate; only the presentation is shared.
- */
 enum class DesktopWarpTransport(val engine: DesktopEngineOption, val label: String, val testTag: String) {
     WIREGUARD(DesktopEngineOption.WARP, "WireGuard / AmneziaWG", "warp_transport_wireguard"),
     MASQUE(DesktopEngineOption.MASQUE, "MASQUE", "warp_transport_masque"),
@@ -33,13 +29,7 @@ enum class DesktopWarpTransport(val engine: DesktopEngineOption, val label: Stri
     }
 }
 
-const val DESKTOP_WARP_TRANSPORT_HINT =
-    "Один WARP — два способа подключения к Cloudflare. Если WARP выбран вручную, " +
-        "подключение идёт через транспорт, выбранный здесь."
-
-/** Manual engine after a transport switch: only a manually chosen WARP follows the toggle. */
-fun desktopWarpTransportManualEngine(current: String?, transport: DesktopWarpTransport): String? =
-    if (current in DesktopWarpTransport.ENGINE_IDS) transport.engine.name else current
+const val DESKTOP_WARP_TRANSPORT_HINT = "Просмотр настроек не меняет выбранный движок."
 
 @Composable
 fun DesktopWarpTransportToggle(

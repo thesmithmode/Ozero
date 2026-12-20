@@ -20,13 +20,12 @@ import ru.ozero.enginewarp.draftFromConfig
 internal class MainProfileBackupContentTest : MainAppContentFixture() {
     @ParameterizedTest
     @ValueSource(strings = ["WARP", "MASQUE"])
-    fun `transport switch retries after a failed manual engine save`(initial: String) {
+    fun `browsing WARP settings never writes the manual engine`(initial: String) {
         val wireguard = "warp_transport_wireguard"
         val masque = "warp_transport_masque"
         val destination = if (initial == "WARP") SettingsDestination.Warp else SettingsDestination.Masque
         val from = if (initial == "WARP") wireguard else masque
         val to = if (initial == "WARP") masque else wireguard
-        val next = if (initial == "WARP") "MASQUE" else "WARP"
         content(destination, configure = {
             userPreferences = userPreferences.copy(manualEngineId = initial)
             preferencesStore.save(userPreferences)
@@ -36,14 +35,14 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
                 click(onNodeWithTag(to))
                 onNodeWithTag(to).assertIsSelected()
                 assertEquals(initial, state.userPreferences.manualEngineId)
-                assertEquals("Не удалось сохранить выбранный движок в настройках ПК.", state.profileSaveError)
+                assertNull(state.profileSaveError)
             }
             assertEquals(initial, state.preferencesStore.load().manualEngineId)
             click(onNodeWithTag(from))
             click(onNodeWithTag(to))
             assertNull(state.profileSaveError)
-            assertEquals(next, state.preferencesStore.load().manualEngineId)
-            assertEquals(next, state.userPreferences.manualEngineId)
+            assertEquals(initial, state.preferencesStore.load().manualEngineId)
+            assertEquals(initial, state.userPreferences.manualEngineId)
             click(onNodeWithTag(from))
             assertEquals(initial, state.preferencesStore.load().manualEngineId)
         }

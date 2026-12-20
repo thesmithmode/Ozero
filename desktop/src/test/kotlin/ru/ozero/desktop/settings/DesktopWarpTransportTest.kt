@@ -16,17 +16,13 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopWarpTransportTest {
     @Test
-    fun `transports map to the two separate engines and only a manual WARP follows the toggle`() {
+    fun `transports map to the two separate engines`() {
         assertEquals(DesktopEngineOption.WARP, DesktopWarpTransport.WIREGUARD.engine)
         assertEquals(DesktopEngineOption.MASQUE, DesktopWarpTransport.MASQUE.engine)
         assertEquals(DesktopWarpTransport.MASQUE, DesktopWarpTransport.ofEngine("MASQUE"))
         assertEquals(DesktopWarpTransport.WIREGUARD, DesktopWarpTransport.ofEngine("WARP"))
         assertNull(DesktopWarpTransport.ofEngine("FPTN"))
         assertNull(DesktopWarpTransport.ofEngine(null))
-        assertEquals("MASQUE", desktopWarpTransportManualEngine("WARP", DesktopWarpTransport.MASQUE))
-        assertEquals("WARP", desktopWarpTransportManualEngine("MASQUE", DesktopWarpTransport.WIREGUARD))
-        assertEquals("FPTN", desktopWarpTransportManualEngine("FPTN", DesktopWarpTransport.MASQUE))
-        assertNull(desktopWarpTransportManualEngine(null, DesktopWarpTransport.MASQUE))
     }
 
     @Test

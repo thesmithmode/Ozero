@@ -315,7 +315,7 @@ internal val DesktopAppState.connectFptn: () -> Unit get() = {
     startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             fptnSnapshot = fptnConnection.snapshot()
-            fptnImportError = engineStartError(
+            fptnConnectionError = engineStartError(
                 result,
                 failure,
                 fallback = "Не удалось подключить FPTN.",

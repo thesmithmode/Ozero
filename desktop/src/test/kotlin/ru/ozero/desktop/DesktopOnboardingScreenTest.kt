@@ -54,6 +54,7 @@ class DesktopOnboardingScreenTest {
         val wideNext = next.fetchSemanticsNode().boundsInRoot
         assertEquals(wideSkip.top, wideNext.top)
         assertTrue(wideSkip.right < wideNext.left)
+        assertTrue(kotlin.math.abs(wideSkip.width - wideNext.width) <= 1f)
         width.value = 340.dp
         val narrowSkip = skip.assertIsDisplayed().fetchSemanticsNode().boundsInRoot
         val narrowNext = next.assertIsDisplayed().fetchSemanticsNode().boundsInRoot

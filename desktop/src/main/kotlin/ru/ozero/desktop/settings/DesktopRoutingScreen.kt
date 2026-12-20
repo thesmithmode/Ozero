@@ -97,14 +97,16 @@ internal fun desktopEngineLabel(id: String): String = when (id) {
     else -> id
 }
 
-internal fun routingCheckMessage(result: RoutingCheckResult): String {
+internal fun routingCheckMessage(result: RoutingCheckResult, config: RoutingConfig? = null): String {
     val target = routingActionLabel(result.action)
     val head =
         result.group?.let { "Группа «${it.name}» → $target" }
             ?: "Ни одна группа не совпала → маршрут по умолчанию: $target"
     val missing = result.missingRuleSets.takeIf { it.isNotEmpty() }
         ?.let { "\nНе загружены списки: ${it.joinToString(", ")} — нажмите «Обновить»." }
-    return head + missing.orEmpty()
+    val priority = result.group?.let { matched -> config?.groups?.indexOfFirst { it.id == matched.id } }
+    val detail = if (priority != null && priority >= 0) "\nПервое совпадение, приоритет ${priority + 1}" else ""
+    return head + detail + missing.orEmpty()
 }
 
 internal fun routingGroupSummary(group: RoutingGroup): String {
@@ -153,6 +155,7 @@ internal fun DesktopRoutingScreen(
     scrollState: ScrollState = rememberScrollState(),
     zone: ZoneId = ZoneId.systemDefault(),
 ) {
+    var creating by remember { mutableStateOf(false) }
     var editing by remember { mutableStateOf<DesktopRoutingGroupDraft?>(null) }
     var editingError by remember { mutableStateOf<String?>(null) }
     var importError by remember { mutableStateOf<String?>(null) }
@@ -193,12 +196,13 @@ internal fun DesktopRoutingScreen(
             groups.forEachIndexed { index, group ->
                 GroupRow(
                     group = group,
-                    first = index == 0,
+                    priority = index + 1,
                     last = index == groups.lastIndex,
                     onToggle = { state.setEnabled(group.id, it) },
                     onMove = { state.move(group.id, it) },
                     onEdit = {
-                        if (editing?.original?.id != group.id) {
+                        if (creating || editing?.original?.id != group.id) {
+                            creating = false
                             editing = DesktopRoutingGroupDraft(group)
                             editingError = null
                         }
@@ -215,11 +219,10 @@ internal fun DesktopRoutingScreen(
             }
             Button(
                 onClick = {
-                    state.add()?.let {
-                        editing = DesktopRoutingGroupDraft(it)
-                        editingError = null
-                        editorOpenRequest++
-                    }
+                    creating = true
+                    editing = state.newDraft()
+                    editingError = null
+                    editorOpenRequest++
                 },
                 modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
             ) { Text("Добавить группу") }
@@ -243,7 +246,9 @@ internal fun DesktopRoutingScreen(
                 onSave = {
                     runCatching { draft.toGroup() }
                         .onSuccess { group ->
-                            if (state.update(group)) {
+                            val saved = if (creating) state.insert(group) else state.update(group)
+                            if (state.config.groups.contains(group)) creating = false
+                            if (saved) {
                                 editing = null
                                 editingError = null
                             } else {
@@ -411,7 +416,7 @@ private fun ActionChips(
 @Composable
 private fun GroupRow(
     group: RoutingGroup,
-    first: Boolean,
+    priority: Int,
     last: Boolean,
     onToggle: (Boolean) -> Unit,
     onMove: (Int) -> Unit,
@@ -427,6 +432,7 @@ private fun GroupRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                Text("Приоритет $priority", style = MaterialTheme.typography.labelSmall)
                 Text(group.name, fontWeight = FontWeight.Medium)
                 Text(
                     routingGroupSummary(group),
@@ -441,7 +447,7 @@ private fun GroupRow(
             )
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { onMove(-1) }, enabled = !first) { Text("↑") }
+            TextButton(onClick = { onMove(-1) }, enabled = priority > 1) { Text("↑") }
             TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
             TextButton(onClick = onEdit) { Text("Изменить") }
             TextButton(onClick = onRemove) { Text("Удалить") }
@@ -548,12 +554,24 @@ private fun GroupEditor(
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
+                val selected = draft.selectedProcesses
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TextButton(onClick = { processQuery = "" }, enabled = processQuery.isNotEmpty()) {
+                        Text("Сбросить поиск")
+                    }
+                    TextButton(
+                        onClick = { onDraftChange(draft.copy(processNames = "")) },
+                        enabled = selected.isNotEmpty(),
+                    ) { Text("Очистить выбор") }
+                }
+                Text("Выбрано имён процессов: ${selected.size}")
+                val query = processQuery.trim()
                 val filtered = list.filter {
-                    processQuery.isBlank() ||
-                        processQuery.trim().lowercase() in it.path.lowercase()
+                    it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true)
                 }
                 filtered.take(MAX_PROCESS_ROWS).forEach { process ->
-                    TextButton(onClick = { onDraftChange(draft.withProcess(process)) }) {
+                    TextButton(onClick = { onDraftChange(draft.toggleProcess(process)) }) {
+                        Checkbox(checked = process.name in selected, onCheckedChange = null)
                         Text("${process.name} — ${process.path}")
                     }
                 }
@@ -620,7 +638,7 @@ private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker, rul
                     val value = input
                     scope.launch {
                         result = withContext(Dispatchers.IO) {
-                            runCatching { routingCheckMessage(checker.check(config, value)) }
+                            runCatching { routingCheckMessage(checker.check(config, value), config) }
                                 .getOrElse { it.message ?: "Не удалось проверить." }
                         }
                         busy = false

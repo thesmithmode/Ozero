@@ -10,6 +10,26 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
     @Test
+    fun `pasted token validates before replacement and restores the server after save`() {
+        saveLocalFptnToken()
+        with(desktop) {
+            val saved = checkNotNull(fptnTokenStore.load())
+            val server = checkNotNull(selectedFptnServer)
+            for (invalid in listOf("", "   ", "other:invalid", "fptn:!", "я".repeat(1_048_577))) {
+                assertFalse(saveFptnTokenText(invalid))
+                assertFalse(fptnImportError.isNullOrBlank())
+                assertEquals(server, selectedFptnServer)
+                assertTrue(saved.rawToken == fptnTokenStore.load()?.rawToken)
+            }
+            fptnTokenStore.clear()
+            assertTrue(saveFptnTokenText("  " + saved.rawToken + "  "))
+            assertNull(fptnImportError)
+            assertEquals(server, selectedFptnServer)
+            assertTrue(saved.rawToken == fptnTokenStore.load()?.rawToken)
+        }
+    }
+
+    @Test
     fun `cancel and unreadable imports preserve the selected FPTN server and token`() {
         saveLocalFptnToken()
         with(desktop) {
