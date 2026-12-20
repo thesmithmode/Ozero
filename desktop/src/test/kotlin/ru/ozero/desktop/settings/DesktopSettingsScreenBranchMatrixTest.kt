@@ -99,18 +99,19 @@ class DesktopSettingsScreenBranchMatrixTest {
         showMasque = true
         waitForIdle()
         onNodeWithText("Зарегистрировать WARP").performClick()
-        onNodeWithText("Регистрация MASQUE").assertIsDisplayed()
+        onNodeWithText("Условия Cloudflare").assertIsDisplayed()
         onNodeWithText("Отмена").performClick()
         onNodeWithText("Зарегистрировать WARP").performClick()
         onNodeWithText("Принять и зарегистрировать").performClick()
         assertTrue("register" in events)
         onNodeWithText("Удалить профиль").performClick()
-        onNodeWithText("Удалить MASQUE-профиль?").assertIsDisplayed()
+        onNodeWithText("Для следующего подключения потребуется новая регистрация.").assertIsDisplayed()
         onNodeWithText("Отмена").performClick()
         masqueBusy = true
         masqueError = "Account diagnostic"
         waitForIdle()
-        onNodeWithText("Регистрация…").assertIsNotEnabled()
+        onNodeWithText("Выполняется операция…").assertExists()
+        onNodeWithText("Зарегистрировать WARP").assertIsNotEnabled()
         onNodeWithText("Account diagnostic").assertIsDisplayed()
         masqueBusy = false
         masqueRegistered = true

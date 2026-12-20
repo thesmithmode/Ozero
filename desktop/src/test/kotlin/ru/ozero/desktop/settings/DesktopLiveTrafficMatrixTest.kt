@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.components.chartNiceMax
+import ru.ozero.app.ui.components.chartTimeAgo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
@@ -27,7 +29,7 @@ class DesktopLiveTrafficMatrixTest {
         val cases = listOf(
             0f to 10_240f,
             -1f to 10_240f,
-            1_000f to 1_000f,
+            1_000f to 1_024f,
             1_030f to 1_030f * 1.05f,
         )
 

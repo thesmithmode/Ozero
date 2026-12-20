@@ -13,7 +13,6 @@ import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
 import ru.ozero.app.ui.theme.OzeroTheme
-import ru.ozero.enginescore.settings.AppMode
 
 @RunWith(AndroidJUnit4::class)
 class OnboardingContentTest {
@@ -40,27 +39,23 @@ class OnboardingContentTest {
     }
 
     @Test
-    fun modeStepSelectsExpertAndFinishes() {
+    fun permissionsStepFinishesWithoutModeSelection() {
         val events = mutableListOf<String>()
 
         render(
-            pageIndex = 4,
-            currentAppMode = AppMode.SIMPLE,
-            onAppModeSelect = { events += "mode:$it" },
+            pageIndex = 3,
             onFinish = { events += "finish" },
         )
 
-        composeRule.onNodeWithTag("onboarding_mode_expert")
-            .assertIsDisplayed()
-            .performClick()
+        composeRule.onNodeWithTag("onboarding_mode_expert").assertDoesNotExist()
         composeRule.onNodeWithTag("onboarding_finish").performClick()
 
-        assertEquals(listOf("mode:EXPERT", "finish"), events)
+        assertEquals(listOf("finish"), events)
     }
 
     @Test
     fun navigationRemainsReachableAtLargeFontScale() {
-        render(pageIndex = 4, fontScale = 2f)
+        render(pageIndex = 3, fontScale = 2f)
 
         composeRule.onNodeWithTag("onboarding_skip").assertIsDisplayed()
         composeRule.onNodeWithTag("onboarding_finish").assertIsDisplayed()
@@ -69,9 +64,7 @@ class OnboardingContentTest {
     private fun render(
         pageIndex: Int,
         currentLocaleTag: String? = null,
-        currentAppMode: AppMode = AppMode.SIMPLE,
         onLocaleSelect: (String?) -> Unit = {},
-        onAppModeSelect: (AppMode) -> Unit = {},
         onNext: () -> Unit = {},
         onSkip: () -> Unit = {},
         onFinish: () -> Unit = {},
@@ -83,9 +76,7 @@ class OnboardingContentTest {
                     OnboardingContent(
                         pageIndex = pageIndex,
                         currentLocaleTag = currentLocaleTag,
-                        currentAppMode = currentAppMode,
                         onLocaleSelect = onLocaleSelect,
-                        onAppModeSelect = onAppModeSelect,
                         onNext = onNext,
                         onSkip = onSkip,
                         onFinish = onFinish,

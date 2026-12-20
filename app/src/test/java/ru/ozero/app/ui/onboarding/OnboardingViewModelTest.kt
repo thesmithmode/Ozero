@@ -67,14 +67,14 @@ class OnboardingViewModelTest {
         vm.onNext()
         assertEquals(3, vm.state.value.pageIndex)
         vm.onNext()
-        assertEquals(4, vm.state.value.pageIndex)
+        assertEquals(3, vm.state.value.pageIndex)
         vm.onNext()
-        assertEquals(4, vm.state.value.pageIndex, "last page index = TOTAL_PAGES - 1")
+        assertEquals(3, vm.state.value.pageIndex, "last page index = TOTAL_PAGES - 1")
     }
 
     @Test
-    fun `TOTAL_PAGES is 5 — language step + 3 info pages + mode pick`() {
-        assertEquals(5, OnboardingViewModel.TOTAL_PAGES)
+    fun `onboarding ends on permissions without a mode picker`() {
+        assertEquals(4, OnboardingViewModel.TOTAL_PAGES)
     }
 
     @Test
@@ -121,41 +121,6 @@ class OnboardingViewModelTest {
         vm.onLocaleSelect(null)
         advanceUntilIdle()
         assertEquals(listOf<String?>(null), settings.localeWrites)
-    }
-
-    @Test
-    fun `onAppModeSelect persists EXPERT`() = runTest {
-        vm.onAppModeSelect(AppMode.EXPERT)
-        advanceUntilIdle()
-        assertEquals(listOf(AppMode.EXPERT), settings.appModeWrites)
-    }
-
-    @Test
-    fun `currentAppMode reflects selected app mode`() = runTest {
-        val collector = backgroundScope.launch(dispatcher) {
-            vm.currentAppMode.collect()
-        }
-        dispatcher.scheduler.advanceUntilIdle()
-
-        vm.onAppModeSelect(AppMode.EXPERT)
-        dispatcher.scheduler.advanceUntilIdle()
-
-        assertEquals(AppMode.EXPERT, vm.currentAppMode.value)
-        collector.cancel()
-    }
-
-    @Test
-    fun `onAppModeSelect round-trip EXPERT then SIMPLE`() = runTest {
-        vm.onAppModeSelect(AppMode.EXPERT)
-        advanceUntilIdle()
-        vm.onAppModeSelect(AppMode.SIMPLE)
-        advanceUntilIdle()
-        assertEquals(listOf(AppMode.EXPERT, AppMode.SIMPLE), settings.appModeWrites)
-    }
-
-    @Test
-    fun `currentAppMode default is SIMPLE`() = runTest {
-        assertEquals(AppMode.SIMPLE, vm.currentAppMode.value)
     }
 
     private class FakeUserFlags : UserFlagsRepository {

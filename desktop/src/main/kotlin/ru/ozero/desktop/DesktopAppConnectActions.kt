@@ -312,6 +312,7 @@ internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
 }
 
 internal val DesktopAppState.connectFptn: () -> Unit get() = {
+    fptnConnectionError = null
     startDesktopEngine(DesktopEngineOption.FPTN.name).whenComplete { result, failure ->
         SwingUtilities.invokeLater {
             fptnSnapshot = fptnConnection.snapshot()

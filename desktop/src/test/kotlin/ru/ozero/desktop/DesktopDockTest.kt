@@ -22,7 +22,6 @@ import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertPositionInRootIsEqualTo
 import androidx.compose.ui.test.captureToImage
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -92,7 +91,7 @@ class DesktopDockTest {
         fun assertLabels(vararg titles: String) {
             titles.forEach { title ->
                 val layouts = mutableListOf<TextLayoutResult>()
-                onNodeWithText(title, useUnmergedTree = true).assertIsDisplayed()
+                onNodeWithText(title, useUnmergedTree = true).performScrollTo().assertIsDisplayed()
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val layout = layouts.single()
                 assertEquals(1, layout.lineCount, title)
@@ -100,12 +99,12 @@ class DesktopDockTest {
             }
         }
 
-        assertLabels("Главная", "Серверы", "Трафик", "Настройки")
-        onNodeWithText("Серверы").assertIsSelected()
-        onNodeWithContentDescription("Разделение трафика").assertIsDisplayed()
-        onNodeWithText("Трафик").performClick()
+        assertLabels("Главная", "Параметры", "Туннелирование", "Настройки")
+        onNodeWithText("Параметры").assertIsSelected()
+        onNodeWithText("Трафик").assertDoesNotExist()
+        onNodeWithText("Туннелирование").performClick()
         scale.value = 1.3f
-        assertLabels("Главная", "Серверы", "Трафик", "Настройки")
+        assertLabels("Главная", "Параметры", "Туннелирование", "Настройки")
         scale.value = 1f
         for (size in listOf(422.dp, 460.dp, 780.dp)) {
             width.value = size
@@ -171,6 +170,7 @@ class DesktopDockTest {
                 }
                 titles["home"] = desktopScreenTitle(DesktopTab.Home, null)
                 titles["settings"] = desktopScreenTitle(DesktopTab.Settings, null)
+                titles["tunnel"] = desktopScreenTitle(DesktopTab.SplitTunnel, null)
                 titles["servers"] = desktopScreenTitle(DesktopTab.Servers, null)
                 titles["logs"] = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.Logs)
                 titles["opera"] = desktopScreenTitle(DesktopTab.Settings, SettingsDestination.Opera)
@@ -184,6 +184,7 @@ class DesktopDockTest {
         runOnIdle {
             assertEquals(en("tab_main"), titles["home"])
             assertEquals(en("settings_title"), titles["settings"])
+            assertEquals(en("tab_tunneling"), titles["tunnel"])
             assertEquals("Серверы", titles["servers"])
             assertEquals(en("logs_title"), titles["logs"])
             assertEquals("Opera Proxy", titles["opera"])

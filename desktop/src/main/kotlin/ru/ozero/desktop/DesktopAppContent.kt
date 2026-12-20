@@ -39,11 +39,10 @@ import ru.ozero.desktop.settings.DesktopServersScreen
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.DesktopUserPreferences
-import ru.ozero.desktop.settings.DesktopWarpTransport
-import ru.ozero.desktop.settings.DesktopWarpTransportToggle
 import ru.ozero.desktop.settings.FptnDesktopSettingsScreen
 import ru.ozero.desktop.settings.FptnSniEditorUiActions
 import ru.ozero.desktop.settings.FptnSniEditorUiState
+import ru.ozero.desktop.settings.FptnTokenActions
 import ru.ozero.desktop.settings.SingboxProfileSettingsScreen
 import ru.ozero.desktop.settings.SingboxSubscriptionActions
 import ru.ozero.desktop.settings.SingboxSubscriptionSelection
@@ -163,10 +162,6 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
     userPreferences.copy(manualEngineId = engineId),
     "Не удалось сохранить выбранный движок в настройках ПК.",
 )
-
-private fun DesktopAppState.selectWarpTransport(transport: DesktopWarpTransport) {
-    settingsDestination = desktopHomeEngineSettingsDestination(transport.engine.name)
-}
 
 private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
     val saved = saveManualEngine(engineId)
@@ -303,7 +298,8 @@ internal fun DesktopAppState.DesktopAppContent() {
                     )
                 }
                 Column(modifier = Modifier.fillMaxSize()) {
-                    if (selectedTab != DesktopTab.Home) {
+                    val warpPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Warp
+                    if (selectedTab != DesktopTab.Home && !warpPage) {
                         DesktopHeader(
                             title = desktopScreenTitle(selectedTab, settingsDestination),
                             onBack = navigationState::back,
@@ -529,11 +525,14 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         ),
         state = fptnSnapshot.state,
         operationPending = fptnSnapshot.operationPending,
-        failure = fptnServerPreferenceError ?: fptnConnectionError ?: fptnSnapshot.errorMessage,
+        failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
         importError = fptnImportError,
         onImport = importFptnToken,
-        onSaveToken = { saveFptnTokenText(it) },
-        onClearImportError = { fptnImportError = null },
+        tokenActions = FptnTokenActions(
+            save = { saveFptnTokenText(it) },
+            clearError = { fptnImportError = null },
+            connectionError = fptnConnectionError,
+        ),
         onSelectServer = selectFptnServer,
         onConnect = connectFptn,
         onDisconnect = disconnectFptn,
@@ -575,11 +574,8 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
-    DesktopWarpTransportToggle(
-        selected = DesktopWarpTransport.WIREGUARD,
-        onSelect = ::selectWarpTransport,
-    )
     WarpProfileSettingsScreen(
+        onBack = navigationState::back,
         runtimeSupport = warpRuntimeSupport,
         modifier = modifier,
         scrollState = warpSettingsScrollState,
@@ -713,10 +709,6 @@ private fun DesktopAppState.AppSettingsOpera(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsMasque(modifier: Modifier) {
-    DesktopWarpTransportToggle(
-        selected = DesktopWarpTransport.MASQUE,
-        onSelect = ::selectWarpTransport,
-    )
     DesktopMasqueSettingsScreen(
         modifier = modifier,
         scrollState = masqueSettingsScrollState,

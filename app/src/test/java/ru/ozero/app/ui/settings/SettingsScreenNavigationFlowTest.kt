@@ -99,20 +99,14 @@ class SettingsScreenNavigationFlowTest {
     }
 
     @Test
-    fun loadingToSimpleToExpertRoundTripEnablesAutoModeShortcut() {
+    fun legacySimplePreferenceKeepsAutoModeAvailableWithoutRewritingSettings() {
         render(null)
         rule.onNodeWithTag(SettingsTestTags.LOADING).assertIsDisplayed()
         rule.runOnIdle { repository.state.value = expert.copy(appMode = AppMode.SIMPLE) }
         rule.onNodeWithTag(SettingsTestTags.LOADING).assertDoesNotExist()
-        row(SettingsTestTags.APP_MODE_SIMPLE).assertIsSelected()
+        rule.onNodeWithTag(SettingsTestTags.APP_MODE_SECTION).assertDoesNotExist()
         row(SettingsTestTags.SERVERS_ROW)
-        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertDoesNotExist()
-        row(SettingsTestTags.APP_MODE_EXPERT).performClick()
-        row(SettingsTestTags.APP_MODE_EXPERT).assertIsSelected()
         row(SettingsTestTags.AUTO_MODE_OPEN_ROW).performClick()
-        row(SettingsTestTags.APP_MODE_SIMPLE).performClick()
-        row(SettingsTestTags.SERVERS_ROW)
-        rule.onNodeWithTag(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertDoesNotExist()
         assertEquals(listOf("auto"), routes)
         assertEquals(AppMode.SIMPLE, repository.current.appMode)
     }

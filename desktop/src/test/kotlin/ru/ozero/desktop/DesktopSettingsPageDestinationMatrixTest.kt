@@ -4,17 +4,18 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 @OptIn(ExperimentalTestApi::class)
@@ -43,16 +44,21 @@ class DesktopSettingsPageDestinationMatrixTest {
         }
 
         onNodeWithText("Auto-режим").performScrollTo().performClick()
-        onNodeWithText("ByeDPI args").performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK).performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.WARP).performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.MASQUE).performScrollTo().performClick()
-        onAllNodesWithText("MasterDNS")[1].performScrollTo().performClick()
-        onAllNodesWithText("FPTN")[1].performScrollTo().performClick()
-        onNodeWithTag(DesktopSettingsNavTestTags.SINGBOX).performScrollTo().performClick()
-        onAllNodesWithText("Telegram WSS")[1].performScrollTo().performClick()
-        onAllNodesWithText("Opera Proxy")[1].performScrollTo().performClick()
-        onAllNodesWithText("gfVPN")[1].performScrollTo().performClick()
+        val engineRows = listOf(
+            "settings_byedpi_engine_row",
+            "settings_urnetwork_row",
+            "settings_warp_row",
+            "settings_masque_row",
+            "settings_masterdns_row",
+            "settings_fptn_row",
+            "settings_singbox_row",
+            "settings_tgwss_row",
+            "settings_opera_row",
+            "settings_gfvpn_row",
+        ).map { onNodeWithTag(it) }
+        val positions = engineRows.map { it.fetchSemanticsNode().positionInRoot.y }
+        assertTrue(positions.zipWithNext().all { (first, second) -> first < second })
+        engineRows.forEach { it.performScrollTo().assertIsDisplayed().performClick() }
         onNodeWithText("DNS для TUN").performScrollTo().performClick()
         onNodeWithText("История сессий").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()

@@ -144,33 +144,6 @@ fun bucketizeTimeAligned(
     }
 }
 
-private val CHART_NICE_LEVELS: FloatArray = floatArrayOf(
-    1_000f,
-    1_024f,
-    1_000_000f,
-    1_048_576f,
-    1_000_000_000f,
-    1_073_741_824f,
-    1_000_000_000_000f,
-    1_099_511_627_776f,
-)
-    .flatMap { unit ->
-        listOf(1f, 2f, 2.5f, 5f, 10f, 20f, 25f, 30f, 50f, 100f, 200f, 250f, 500f, 1_000f).map { unit * it }
-    }
-    .toFloatArray()
-
-fun chartNiceMax(bps: Float): Float {
-    if (bps <= 0f) return 10_240f
-    val maxAllowed = bps * 1.05f
-    return CHART_NICE_LEVELS.firstOrNull { it >= bps && it <= maxAllowed } ?: maxAllowed
-}
-
-fun chartTimeAgo(seconds: Int): String = when {
-    seconds >= 3_600 -> "-${seconds / 3_600}h"
-    seconds >= 60 -> "-${seconds / 60}m"
-    else -> "-${seconds}s"
-}
-
 private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 
 fun formatTrafficTotal(bytes: Long): String {

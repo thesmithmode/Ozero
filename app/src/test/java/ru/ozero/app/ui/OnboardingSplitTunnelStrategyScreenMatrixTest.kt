@@ -8,7 +8,6 @@ import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import io.mockk.coEvery
 import io.mockk.every
@@ -35,7 +34,6 @@ import ru.ozero.app.ui.strategy.EvolutionUiState
 import ru.ozero.app.ui.strategy.StrategyTestScreen
 import ru.ozero.app.ui.strategy.StrategyTestSettings
 import ru.ozero.app.ui.strategy.StrategyTestViewModel
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.SplitTunnelMode
 
 @RunWith(RobolectricTestRunner::class)
@@ -49,11 +47,9 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
     fun onboardingScreenRoutesLocaleModeNavigationAndCompletion() {
         val state = MutableStateFlow(OnboardingState())
         val locale = MutableStateFlow<String?>(null)
-        val appMode = MutableStateFlow(AppMode.SIMPLE)
         val viewModel = mockk<OnboardingViewModel>(relaxed = true)
         every { viewModel.state } returns state
         every { viewModel.currentLocale } returns locale
-        every { viewModel.currentAppMode } returns appMode
         var completions = 0
 
         composeRule.setContent {
@@ -72,8 +68,7 @@ class OnboardingSplitTunnelStrategyScreenMatrixTest {
             state.value = OnboardingState(pageIndex = OnboardingViewModel.TOTAL_PAGES - 1)
         }
         composeRule.waitForIdle()
-        composeRule.onNodeWithTag("onboarding_mode_expert").performScrollTo().performClick()
-        verify(exactly = 1) { viewModel.onAppModeSelect(AppMode.EXPERT) }
+        composeRule.onNodeWithTag("onboarding_mode_expert").assertDoesNotExist()
         composeRule.onNodeWithTag("onboarding_finish").performClick()
         verify(exactly = 1) { viewModel.onFinish() }
 

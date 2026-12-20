@@ -137,7 +137,7 @@ class MainScreenUrnetworkTogglesSentinelTest {
 
     @Test
     fun `MainScreenTestTags НЕ содержит URNETWORK_TOGGLE_ констант`() {
-        val tagsSource = locateFile("app/src/main/java/ru/ozero/app/ui/MainScreenTestTags.kt").readText()
+        val tagsSource = locateFile("shared-ui/src/main/kotlin/ru/ozero/app/ui/MainScreenTestTags.kt").readText()
         assertFalse(
             tagsSource.contains("URNETWORK_TOGGLE_FIXED_IP"),
             "URNETWORK_TOGGLE_FIXED_IP удалён — тумблер не на main",

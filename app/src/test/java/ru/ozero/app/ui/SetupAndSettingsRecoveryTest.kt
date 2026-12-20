@@ -64,7 +64,6 @@ import ru.ozero.app.ui.splittunnel.SplitTunnelUiState
 import ru.ozero.app.ui.splittunnel.SplitTunnelViewModel
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.corebackup.BackupCategory
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SplitTunnelMode
 
@@ -122,9 +121,7 @@ class SetupAndSettingsRecoveryTest {
                     OnboardingContent(
                         pageIndex = page.intValue,
                         currentLocaleTag = null,
-                        currentAppMode = AppMode.SIMPLE,
                         onLocaleSelect = {},
-                        onAppModeSelect = {},
                         onNext = { page.intValue++ },
                         onSkip = { skipped = page.intValue },
                         onFinish = { error("Unexpected finish") },
@@ -146,12 +143,11 @@ class SetupAndSettingsRecoveryTest {
     }
 
     @Test
-    fun onboardingSelectionRestoresSystemLanguageAndFollowsTheLatestModeAfterReturning() {
+    fun onboardingRestoresSystemLanguageAndFinishesAfterPermissions() {
         val backup = mockk<BackupViewModel>()
         every { backup.uiState } returns MutableStateFlow(BackupUiState.Idle)
         register(backup)
         val locale = mutableStateOf<String?>(null)
-        val mode = mutableStateOf(AppMode.SIMPLE)
         val page = mutableIntStateOf(0)
         val events = mutableListOf<String>()
         val restoration = StateRestorationTester(rule)
@@ -160,23 +156,17 @@ class SetupAndSettingsRecoveryTest {
                 OnboardingContent(
                     pageIndex = page.intValue,
                     currentLocaleTag = locale.value,
-                    currentAppMode = mode.value,
                     onLocaleSelect = {
                         locale.value = it
                         events += "locale:$it"
                     },
-                    onAppModeSelect = {
-                        mode.value = it
-                        events += "mode:$it"
-                    },
                     onNext = { page.intValue++ },
                     onSkip = { events += "skip" },
-                    onFinish = { events += "finish:${mode.value}" },
+                    onFinish = { events += "finish" },
                 )
             }
         }
         fun language(value: String) = rule.onNodeWithTag("onboarding_locale_$value")
-        fun card(value: String) = rule.onNodeWithTag("onboarding_mode_$value")
         language("system").assertIsSelected()
         language("zh-CN").performScrollTo().performClick()
         language("zh-CN").assertIsSelected()
@@ -188,21 +178,14 @@ class SetupAndSettingsRecoveryTest {
         language("system").assertIsSelected()
         rule.onNodeWithTag("onboarding_next").performClick()
         text(R.string.onboarding_title_1).assertIsDisplayed()
-        rule.runOnIdle { page.intValue = 4 }
-        card("simple").assertIsSelected()
-        card("expert").performScrollTo().performClick()
-        card("expert").assertIsSelected()
-        card("simple").assertIsNotSelected()
         rule.runOnIdle { page.intValue = 3 }
         text(R.string.onboarding_title_3).assertIsDisplayed()
-        rule.onNodeWithTag("onboarding_next").performClick()
-        card("expert").assertIsSelected()
-        card("simple").performScrollTo().performClick()
+        rule.onNodeWithTag("onboarding_mode_simple").assertDoesNotExist()
         rule.onNodeWithTag("onboarding_next").assertDoesNotExist()
         rule.onNodeWithTag("onboarding_finish").performClick()
         rule.runOnIdle {
             assertEquals(
-                listOf("locale:zh-CN", "locale:ja", "locale:null", "mode:EXPERT", "mode:SIMPLE", "finish:SIMPLE"),
+                listOf("locale:zh-CN", "locale:ja", "locale:null", "finish"),
                 events,
             )
         }
@@ -223,9 +206,7 @@ class SetupAndSettingsRecoveryTest {
                 OnboardingContent(
                     pageIndex = page.intValue,
                     currentLocaleTag = "en",
-                    currentAppMode = AppMode.EXPERT,
                     onLocaleSelect = {},
-                    onAppModeSelect = {},
                     onNext = {
                         next++
                         page.intValue++
@@ -266,9 +247,7 @@ class SetupAndSettingsRecoveryTest {
                 OnboardingContent(
                     pageIndex = page.intValue,
                     currentLocaleTag = null,
-                    currentAppMode = AppMode.SIMPLE,
                     onLocaleSelect = {},
-                    onAppModeSelect = {},
                     onNext = { page.intValue++ },
                     onSkip = { skips++ },
                     onFinish = { error("Early completion") },

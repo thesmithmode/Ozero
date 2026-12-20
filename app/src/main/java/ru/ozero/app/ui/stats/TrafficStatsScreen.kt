@@ -32,7 +32,6 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -259,22 +258,7 @@ private fun TimeframeRow(
     current: TrafficTimeframe,
     onSelect: (TrafficTimeframe) -> Unit,
 ) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        TrafficTimeframe.entries.forEach { tf ->
-            FilterChip(
-                selected = tf == current,
-                onClick = { onSelect(tf) },
-                label = { Text(stringResource(tf.labelRes)) },
-                colors = FilterChipDefaults.filterChipColors(),
-                modifier = Modifier.testTag("tf_${tf.name.lowercase()}"),
-            )
-        }
-    }
+    StatsPeriods(TrafficTimeframe.entries, current, onSelect) { stringResource(it.labelRes) }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -319,39 +303,11 @@ private fun EngineFilterRow(
 
 @Composable
 private fun SummaryRow(summary: TrafficSummary) {
-    val content: @Composable () -> Unit = {
-        Text(
-            text = "↓ ${BytesFormatter.humanReadable(summary.totalRx)}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroPalette.Aqua,
-        )
-        Text(
-            text = "↑ ${BytesFormatter.humanReadable(summary.totalTx)}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroPalette.Amber,
-        )
-        Text(
-            text = "${summary.sessionCount} ${stringResource(R.string.stats_traffic_sessions)}",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroPalette.Text3,
-        )
-    }
-    if (LocalDensity.current.fontScale > 1f) {
-        Column(
-            modifier = Modifier.fillMaxWidth(),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            content()
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(16.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            content()
-        }
-    }
+    StatsSummary(
+        BytesFormatter.humanReadable(summary.totalRx),
+        BytesFormatter.humanReadable(summary.totalTx),
+        "${summary.sessionCount} ${stringResource(R.string.stats_traffic_sessions)}",
+    )
 }
 
 @Composable

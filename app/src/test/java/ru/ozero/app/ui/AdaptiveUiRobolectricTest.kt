@@ -64,7 +64,6 @@ import ru.ozero.commonvpn.TunnelState
 import ru.ozero.corebackup.BackupCategory
 import ru.ozero.corestorage.entity.ServerEntity
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.settings.AppMode
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w320dp-h700dp")
@@ -153,56 +152,15 @@ class AdaptiveUiRobolectricTest {
     }
 
     @Test
-    fun `simple main invokes all compact actions at large font scale`() {
-        val connectCalls = AtomicInteger()
-        val splitCalls = AtomicInteger()
-        val settingsCalls = AtomicInteger()
-        composeRule.setContent {
-            ScaledViewport {
-                SimpleMainContent(
-                    state = SimpleMainState(
-                        tunnelState = TunnelState.Idle,
-                        switching = null,
-                        powerState = PowerDiscState.Off,
-                        isConnected = false,
-                        manualEngine = EngineId.BYEDPI,
-                        urnetworkPeerCount = 0,
-                        urnetworkPeerSearchSeconds = 0,
-                    ),
-                    callbacks = SimpleMainCallbacks(
-                        onConnectClick = { connectCalls.incrementAndGet() },
-                        onOpenSplitTunnel = { splitCalls.incrementAndGet() },
-                        onOpenSettings = { settingsCalls.incrementAndGet() },
-                    ),
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag(POWER_DISC_TEST_TAG)
-            .assertContentDescriptionEquals(
-                ApplicationProvider.getApplicationContext<Application>()
-                    .getString(R.string.a11y_connect_button),
-            )
-            .performClick()
-        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").performClick()
-        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        assertEquals(1, connectCalls.get())
-        assertEquals(1, splitCalls.get())
-        assertEquals(1, settingsCalls.get())
-    }
-
-    @Test
     fun `onboarding actions remain reachable at large font scale`() {
         val skipCalls = AtomicInteger()
         val finishCalls = AtomicInteger()
         composeRule.setContent {
             ScaledViewport {
                 OnboardingContent(
-                    pageIndex = 4,
+                    pageIndex = 3,
                     currentLocaleTag = null,
-                    currentAppMode = AppMode.SIMPLE,
                     onLocaleSelect = {},
-                    onAppModeSelect = {},
                     onNext = {},
                     onSkip = { skipCalls.incrementAndGet() },
                     onFinish = { finishCalls.incrementAndGet() },

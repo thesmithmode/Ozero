@@ -9,8 +9,6 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -31,7 +29,6 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -50,25 +47,23 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
+import ru.ozero.app.ui.components.ConnectionStatus
+import ru.ozero.app.ui.components.ExitNodeCard
+import ru.ozero.app.ui.components.ExitNodeValue
+import ru.ozero.app.ui.components.PowerDiscSurface
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -371,56 +366,21 @@ internal class DesktopHomePageActions(
 
 @Composable
 private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
-    Card(
-        modifier = modifier.fillMaxWidth(),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopPalette.GlassFill),
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(2.dp),
-        ) {
+    ExitNodeCard(title = desktopString("ip_card_title"), modifier = modifier) {
+        if (info == null) {
             Text(
-                desktopString("ip_card_title"),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text3,
+                "IP не определён",
+                style = MaterialTheme.typography.titleMedium,
+                color = OzeroDesktopPalette.Text,
             )
-            if (info == null) {
-                Text(
-                    "IP не определён",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                    color = OzeroDesktopPalette.Text,
-                )
-            } else {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                ) {
-                    info.countryCode?.let { code ->
-                        Text(
-                            text = desktopCountryFlag(code),
-                            style = MaterialTheme.typography.titleMedium,
-                        )
-                    }
-                    Text(
-                        text = info.ip,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = OzeroDesktopPalette.Text,
-                    )
-                }
-            }
-            // Android IpCardExitNodeValue: «город, страна» with «Страна неизвестна» when the country is missing.
-            if (info != null) {
-                Text(
-                    listOfNotNull(
-                        info.city,
-                        info.country ?: desktopString("ip_card_country_unknown"),
-                    ).joinToString(", "),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OzeroDesktopPalette.Text3,
-                )
-            }
+        } else {
+            ExitNodeValue(
+                ip = info.ip,
+                country = info.country,
+                city = info.city,
+                flag = info.countryCode?.let(::desktopCountryFlag),
+                unknown = desktopString("ip_card_country_unknown"),
+            )
         }
     }
 }
@@ -514,23 +474,11 @@ private fun HomeDesktopConnectionStatus(
             transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
             label = "desktop-home-status",
         ) { (title, subtitle) ->
-            Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                Text(
-                    text = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-                    color = OzeroDesktopPalette.Text,
-                )
-                if (subtitle != null) {
-                    Text(
-                        text = subtitle,
-                        modifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroDesktopPalette.Text3,
-                    )
-                }
-            }
+            ConnectionStatus(
+                title = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
+                subtitle = subtitle,
+                subtitleModifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
+            )
         }
         if (otherSessionLabel == "WARP" &&
             otherSessionState in setOf(
@@ -626,48 +574,26 @@ private fun DesktopPowerDisc(
     ) {
         val discSize = minOf(maxWidth, maxHeight)
         val inset = ((discSize - 96.dp) / 2).coerceIn(0.dp, OzeroDesktopTokens.PowerDiscInset)
-        if (state != DesktopPowerDiscState.Off) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scale(haloPulse?.value ?: 1f)
-                    .clip(CircleShape)
-                    .background(Brush.radialGradient(colors = listOf(haloColor, Color.Transparent))),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(inset)
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.18f),
-                            Color.White.copy(alpha = 0.04f),
-                            Color.Black.copy(alpha = 0.25f),
-                        ),
-                        radius = discSize.value * 1.2f,
-                    ),
-                )
-                .background(Brush.linearGradient(colors = listOf(edgeColor, Color.Transparent)))
-                .clickable(enabled = enabled, onClick = onClick)
-                .semantics {
-                    contentDescription = when {
-                        willCancel -> "Отменить подключение"
-                        localOnly && willDisconnect -> "Остановить ByeDPI"
-                        willDisconnect -> disconnectLabel
-                        else -> connectLabel
-                    }
-                    role = Role.Button
-                },
-            contentAlignment = Alignment.Center,
-        ) {
+        PowerDiscSurface(
+            diameter = discSize,
+            inset = inset,
+            haloColor = haloColor,
+            edgeColor = edgeColor,
+            haloPulse = haloPulse?.value ?: 1f,
+            breathScale = 1f,
+            enabled = enabled,
+            onClick = onClick,
+            contentDescription = when {
+                willCancel -> "Отменить подключение"
+                localOnly && willDisconnect -> "Остановить ByeDPI"
+                willDisconnect -> disconnectLabel
+                else -> connectLabel
+            },
+        ) { logoModifier ->
             Image(
                 bitmap = OzeroDesktopLogo.bitmap,
                 contentDescription = null,
-                modifier = Modifier.size((discSize.value * 0.46f).toInt().dp),
+                modifier = logoModifier,
                 contentScale = ContentScale.Fit,
             )
         }
@@ -780,8 +706,11 @@ private fun HomeConnectionControls(
         if (manualEngineId != null && manualEngineId in supportedEngineIds) {
             TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
                 Text(
-                    if (manualEngineId in engineIdsNeedingConfiguration) "Открыть настройки движка"
-                    else "Параметры движка",
+                    if (manualEngineId in engineIdsNeedingConfiguration) {
+                        "Открыть настройки движка"
+                    } else {
+                        "Параметры движка"
+                    },
                 )
             }
         }

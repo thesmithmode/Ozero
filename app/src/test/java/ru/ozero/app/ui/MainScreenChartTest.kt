@@ -22,7 +22,7 @@ class MainScreenChartTest {
     private val chartUtilsSource by lazy {
         val f = File(
             System.getProperty("user.dir") ?: ".",
-            "src/main/java/ru/ozero/app/ui/components/ChartUtils.kt",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/ChartUtils.kt",
         )
         assertTrue(f.exists(), "ChartUtils.kt не найден: $f")
         f.readText()
@@ -106,17 +106,18 @@ class MainScreenChartTest {
     }
 
     @Test
-    fun `MainScreen использует AnimatedContent для переключения режима`() {
-        assertTrue(
-            screenSource.contains("AnimatedContent") && screenSource.contains("mode_switch"),
-            "MainScreen обязан использовать AnimatedContent с label=\"mode_switch\" для переключения режимов",
-        )
+    fun `MainScreen opens expert controls without switching modes`() {
+        assertTrue(screenSource.contains("ExpertMainContent("))
+        assertTrue(!screenSource.contains("mode_switch"))
+        assertTrue(!screenSource.contains("SimpleMainContent"))
     }
 
     @Test
     fun `LiveTrafficChart проходит через реальные точки без занижения пиков`() {
-        val chartBody = screenSource.substringAfter("private fun LiveTrafficChart")
-            .substringBefore("private const val DOCK_TAB_HOME")
+        val chartBody = File(
+            System.getProperty("user.dir") ?: ".",
+            "../shared-ui/src/main/kotlin/ru/ozero/app/ui/components/TrafficCard.kt",
+        ).readText().substringAfter("private fun LiveTrafficChart")
         assertTrue(
             chartBody.contains("addPolyline"),
             "LiveTrafficChart обязан проводить линию через реальные точки графика",

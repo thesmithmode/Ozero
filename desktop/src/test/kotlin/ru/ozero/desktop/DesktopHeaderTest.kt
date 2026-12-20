@@ -46,7 +46,7 @@ class DesktopHeaderTest {
         for ((mode, color) in listOf(DesktopColorMode.DARK to 0xff0d1c3a, DesktopColorMode.LIGHT to 0xffffffff)) {
             theme.value = mode
             header.assertHeightIsEqualTo(64.dp)
-            title.assertLeftPositionInRootIsEqualTo(56.dp)
+            title.assertLeftPositionInRootIsEqualTo(64.dp)
             val pixel = IntArray(1)
             header.captureToImage().readPixels(pixel, width = 1, height = 1)
             assertEquals(color.toInt(), pixel.single())

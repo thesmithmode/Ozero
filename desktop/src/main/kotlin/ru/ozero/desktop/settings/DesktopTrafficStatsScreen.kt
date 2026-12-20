@@ -17,8 +17,8 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -55,13 +55,15 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import ru.ozero.app.ui.stats.StatsPeriods
+import ru.ozero.app.ui.stats.StatsSummary
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceTextButtonColors
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 private val ENGINE_ORDER =
     listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
@@ -125,7 +127,6 @@ internal fun DesktopTrafficStatsScreen(
             }
         }
         error?.let { message -> item { TrafficInfoCard(message) } }
-        item { TrafficCounterScopeNote() }
         item {
             TimeframeRow(timeframe) { selected ->
                 timeframe = selected
@@ -145,6 +146,7 @@ internal fun DesktopTrafficStatsScreen(
             }
         }
         item { SummaryRow(stats) }
+        item { TrafficCounterScopeNote() }
         trafficCoverageNotes(stats)
         if (stats.chartBuckets.size >= 2) {
             item {
@@ -196,18 +198,8 @@ private fun TrafficCounterScopeNote() {
 
 @Composable
 private fun TimeframeRow(current: DesktopTrafficTimeframe, onSelect: (DesktopTrafficTimeframe) -> Unit) {
-    Row(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        DesktopTrafficTimeframe.entries.forEach { timeframe ->
-            FilterChip(
-                selected = timeframe == current,
-                onClick = { onSelect(timeframe) },
-                label = { Text(timeframeLabel(timeframe)) },
-                colors = FilterChipDefaults.filterChipColors(),
-            )
-        }
+    StatsPeriods(DesktopTrafficTimeframe.entries, current, onSelect) {
+        desktopString("stats_tf_" + it.name.lowercase())
     }
 }
 
@@ -265,23 +257,11 @@ private fun AdaptiveTrafficRow(
 
 @Composable
 private fun SummaryRow(stats: DesktopTrafficStats) {
-    AdaptiveTrafficRow(Arrangement.spacedBy(16.dp)) {
-        Text(
-            "↓ ${formatTrafficBytes(stats.totalRxBytes)}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Aqua,
-        )
-        Text(
-            "↑ ${formatTrafficBytes(stats.totalTxBytes)}",
-            style = MaterialTheme.typography.bodyMedium,
-            color = OzeroDesktopPalette.Amber,
-        )
-        Text(
-            "${stats.sessionCount} сессий",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroDesktopPalette.Text3,
-        )
-    }
+    StatsSummary(
+        formatTrafficBytes(stats.totalRxBytes),
+        formatTrafficBytes(stats.totalTxBytes),
+        "${stats.sessionCount} ${desktopString("stats_traffic_sessions")}",
+    )
 }
 
 @Composable
@@ -575,14 +555,6 @@ internal fun niceMaximum(value: Double): Double {
         else -> 10.0
     }
     return step * power
-}
-
-private fun timeframeLabel(timeframe: DesktopTrafficTimeframe): String = when (timeframe) {
-    DesktopTrafficTimeframe.DAY -> "День"
-    DesktopTrafficTimeframe.WEEK -> "Неделя"
-    DesktopTrafficTimeframe.MONTH -> "Месяц"
-    DesktopTrafficTimeframe.YEAR -> "Год"
-    DesktopTrafficTimeframe.ALL -> "Всё время"
 }
 
 private fun sortLabel(sort: DesktopSessionSort): String = when (sort) {

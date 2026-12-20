@@ -5,10 +5,10 @@ import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -36,8 +36,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -54,13 +54,14 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
-import java.awt.Desktop
-import java.net.URI
+import ru.ozero.app.ui.settings.engines.WarpEmptyActions
+import ru.ozero.app.ui.settings.engines.WarpEmptyCard
+import ru.ozero.app.ui.settings.engines.WarpHeader
 import ru.ozero.desktop.LocalDesktopSessionStatus
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
-import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.enginewarp.AwgPreset
@@ -69,6 +70,8 @@ import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.EndpointPresets
 import ru.ozero.enginewarp.WarpEditDraft
 import ru.ozero.enginewarp.draftFromConfig
+import java.awt.Desktop
+import java.net.URI
 
 internal const val WARP_SELECTED_ENDPOINT_TEST_TAG = "warp-selected-endpoint-value"
 internal const val DESKTOP_WARP_RUNTIME_TITLE = "Работа WARP на компьютере"
@@ -123,6 +126,7 @@ internal fun WarpProfileSettingsScreen(
     registrationTotal: Int,
     cooldownRemainingMs: Long,
     actions: WarpProfileActions,
+    onBack: () -> Unit = {},
 ) {
     val selectedSlot = resolveDesktopWarpProfile(profiles, selectedProfileId)
     val inactiveStates = setOf(DesktopWarpConnection.State.STOPPED, DesktopWarpConnection.State.FAILED)
@@ -134,57 +138,61 @@ internal fun WarpProfileSettingsScreen(
     val infoLinkEnvironment = LocalWarpInfoLinkEnvironment.current
     val dialogs = remember { WarpProfileDialogs() }
 
-    Column(
-        modifier = modifier
-            .fillMaxWidth()
-            .verticalScroll(scrollState)
-            .testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
-            .padding(horizontal = 16.dp, vertical = 8.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp),
-    ) {
-        (connectionSnapshot.errorMessage ?: importError)?.let { message ->
-            Text(
-                text = message,
-                modifier = Modifier.padding(horizontal = 4.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-        }
-        WarpProfileList(
-            profiles = profiles,
-            selectedSlot = selectedSlot,
-            canManageProfiles = canManageProfiles,
-            cooldownRemainingMs = cooldownRemainingMs,
-            registrationInProgress = registrationInProgress,
-            registrationProgress = registrationProgress,
-            registrationCurrent = registrationCurrent,
-            registrationTotal = registrationTotal,
-            actions = actions,
-            dialogs = dialogs,
+    Column(modifier = modifier.fillMaxWidth()) {
+        WarpHeader(
+            title = desktopString("warp_settings_title"),
+            backLabel = desktopString("settings_back"),
+            infoLabel = desktopString("warp_info_button"),
+            onBack = onBack,
+            onInfo = { dialogs.infoDialogVisible = true },
         )
-        OutlinedButton(
-            onClick = { dialogs.infoDialogVisible = true },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(20.dp),
-            colors = desktopSurfaceOutlinedButtonColors(),
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(scrollState)
+                .testTag(DESKTOP_WARP_SETTINGS_SCROLL_TEST_TAG)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
-            Text("Информация о WARP")
-        }
-
-        WarpRuntimeCard(runtimeSupport, connectionSnapshot)
-        WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
-
-        if (profiles.isNotEmpty()) {
-            OutlinedButton(
-                onClick = actions.onCreateCopy,
-                enabled = selectedSlot != null && canManageProfiles,
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(20.dp),
-                colors = desktopSurfaceOutlinedButtonColors(),
-            ) {
-                Text("Создать копию")
+            val error = connectionSnapshot.errorMessage ?: importError
+            error?.takeIf { profiles.isNotEmpty() }?.let { message ->
+                Text(
+                    text = message,
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
             }
-            selectedSlot?.let { WarpSelectedProfileCard(it) }
+            WarpProfileList(
+                profiles = profiles,
+                selectedSlot = selectedSlot,
+                canManageProfiles = canManageProfiles,
+                cooldownRemainingMs = cooldownRemainingMs,
+                registrationInProgress = registrationInProgress,
+                registrationProgress = registrationProgress,
+                registrationCurrent = registrationCurrent,
+                registrationTotal = registrationTotal,
+                actions = actions,
+                dialogs = dialogs,
+                error = error,
+            )
+            if (profiles.isNotEmpty() || !noSession || connectionSnapshot.errorMessage != null) {
+                WarpRuntimeCard(runtimeSupport, connectionSnapshot)
+                WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
+            }
+
+            if (profiles.isNotEmpty()) {
+                OutlinedButton(
+                    onClick = actions.onCreateCopy,
+                    enabled = selectedSlot != null && canManageProfiles,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(20.dp),
+                    colors = desktopSurfaceOutlinedButtonColors(),
+                ) {
+                    Text("Создать копию")
+                }
+                selectedSlot?.let { WarpSelectedProfileCard(it) }
+            }
         }
     }
 
@@ -210,6 +218,7 @@ private fun WarpProfileList(
     registrationTotal: Int,
     actions: WarpProfileActions,
     dialogs: WarpProfileDialogs,
+    error: String?,
 ) {
     val generationControls: @Composable () -> Unit = {
         if (cooldownRemainingMs > 0L) {
@@ -237,15 +246,7 @@ private fun WarpProfileList(
         }
     }
     if (profiles.isEmpty()) {
-        Card(modifier = Modifier.fillMaxWidth()) {
-            Column(
-                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-            ) {
-                Text("Конфиг ещё не добавлен", style = MaterialTheme.typography.titleMedium)
-                generationControls()
-            }
-        }
+        WarpEmptyCard(desktopString("warp_no_config"), error, actions = generationControls)
     } else {
         Text(
             text = "Профили",
@@ -440,7 +441,10 @@ private fun WarpInfoLinksDialog(
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Text("Внешние информационные ресурсы WARP.")
-                Text("Скачайте файл .conf и выберите «Импорт из файла .conf» на экране WARP. Не передавайте файл другим людям — он содержит закрытый ключ.")
+                Text(
+                    "Скачайте файл .conf и выберите «Импорт из файла .conf» на экране WARP. " +
+                        "Не передавайте файл другим людям — он содержит закрытый ключ.",
+                )
                 WARP_INFO_LINKS.forEach { link ->
                     TextButton(
                         onClick = { runCatching { onOpenLink(URI(link.url)) } },
@@ -557,33 +561,7 @@ private fun WarpDraftFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> U
         WarpDraftField("DNS (через запятую)", draft.dns, "warp_edit_dns") {
             onChange(draft.copy(dns = it))
         }
-        WarpDraftSection("Peer") {
-            EndpointPresets.ALL.forEach { preset ->
-                WarpPresetRow(
-                    preset.name,
-                    preset.endpoint,
-                    "warp_tweaks_ep_${preset.id}",
-                    draft.endpoint == preset.endpoint,
-                ) {
-                    onChange(draft.copy(endpoint = preset.endpoint))
-                }
-            }
-            WarpDraftField("Endpoint", draft.endpoint, "warp_edit_endpoint") {
-                onChange(draft.copy(endpoint = it))
-            }
-            Text(
-                "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
-                style = MaterialTheme.typography.bodySmall,
-            )
-            WarpDraftField("PublicKey (Peer)", draft.peerPublicKey, "warp_edit_peer_pub") {
-                onChange(draft.copy(peerPublicKey = it))
-            }
-            WarpDraftField(
-                "PersistentKeepalive",
-                draft.keepalive,
-                "warp_edit_keepalive",
-            ) { onChange(draft.copy(keepalive = it)) }
-        }
+        WarpPeerFields(draft, onChange)
         WarpDraftSection("AmneziaWG") {
             AwgPresets.CLICKABLE.forEach { preset ->
                 val next = applyPreset(draft, preset)
@@ -916,13 +894,20 @@ private fun WarpGenerationActions(
         OutlinedButton(
             onClick = onImport,
             enabled = canImport,
-            modifier = modifier.testTag(if (empty) "warp_import_button_empty" else "warp_import_button"),
+            modifier = modifier.testTag("warp_import_button"),
         ) {
             Text("Импорт из файла .conf")
         }
     }
     if (empty) {
-        buttons(Modifier.fillMaxWidth())
+        WarpEmptyActions(
+            generate = desktopString("warp_generate"),
+            importFile = desktopString("warp_import_file"),
+            canGenerate = canGenerate,
+            canImport = canImport,
+            onGenerate = onGenerate,
+            onImport = onImport,
+        )
     } else {
         Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             buttons(Modifier.weight(1f))
@@ -963,3 +948,34 @@ private fun DesktopWarpConnection.Snapshot.statusLabel(sessionStatus: String?): 
 }
 
 private fun maskSecret(value: String): String = if (value.isBlank()) "—" else "••••••••"
+
+@Composable
+private fun WarpPeerFields(draft: WarpEditDraft, onChange: (WarpEditDraft) -> Unit) {
+    WarpDraftSection("Peer") {
+        EndpointPresets.ALL.forEach { preset ->
+            WarpPresetRow(
+                preset.name,
+                preset.endpoint,
+                "warp_tweaks_ep_${preset.id}",
+                draft.endpoint == preset.endpoint,
+            ) {
+                onChange(draft.copy(endpoint = preset.endpoint))
+            }
+        }
+        WarpDraftField("Endpoint", draft.endpoint, "warp_edit_endpoint") {
+            onChange(draft.copy(endpoint = it))
+        }
+        Text(
+            "На ПК нельзя выбрать отдельный DNS для адреса узла. Поле DNS выше относится к туннелю.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        WarpDraftField("PublicKey (Peer)", draft.peerPublicKey, "warp_edit_peer_pub") {
+            onChange(draft.copy(peerPublicKey = it))
+        }
+        WarpDraftField(
+            "PersistentKeepalive",
+            draft.keepalive,
+            "warp_edit_keepalive",
+        ) { onChange(draft.copy(keepalive = it)) }
+    }
+}

@@ -8,6 +8,7 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
@@ -49,7 +50,7 @@ class DesktopSessionContentTest {
             onNodeWithText("Подключено").assertDoesNotExist()
             runOnIdle { access = DesktopHomeAccess.Unconfirmed }
             onNodeWithText("Доступ в интернет не подтверждён").assertIsDisplayed()
-            onNodeWithText("Отключить ByeDPI").assertIsEnabled().performClick()
+            onNodeWithText("Отключить ByeDPI").performScrollTo().assertIsEnabled().performClick()
             runOnIdle {
                 assertEquals(1, stops)
                 access = DesktopHomeAccess.Confirmed

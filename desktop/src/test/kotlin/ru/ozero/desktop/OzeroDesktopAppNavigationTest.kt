@@ -1,8 +1,5 @@
 package ru.ozero.desktop
 
-import ru.ozero.desktop.settings.DesktopStrings
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -11,6 +8,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnySibling
@@ -19,20 +17,16 @@ import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.isSelectable
-import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onAllNodesWithContentDescription
+import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
-import java.nio.file.Files
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicInteger
-import javax.swing.SwingUtilities
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
@@ -40,14 +34,20 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
-import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DESKTOP_WARP_RUNTIME_TITLE
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import java.nio.file.Files
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import javax.swing.SwingUtilities
 
 /**
  * Renders the real desktop application root against a temporary user home and walks every
@@ -168,9 +168,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     println("navigation: $destination at ${System.currentTimeMillis()}")
                     clickDock("Настройки")
                     clickText(if (destination == "Статистика трафика") "История сессий" else destination)
-                    onAllNodesWithText(destination).fetchSemanticsNodes().let {
-                        assertTrue(it.isNotEmpty(), "$destination page must render its title")
-                    }
+                    val title = if (destination == "ByeDPI args") "ByeDPI" else destination
+                    assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
                     if (destination == "gfVPN") {
                         onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
                         onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
@@ -315,17 +314,18 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             clickDock("Настройки")
             onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
             clickText("WARP 2 (MASQUE)")
-            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            onNodeWithText("Зарегистрировать WARP").assertExists()
             back()
             onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
             onNodeWithTag("desktop-settings-engine-masque").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
             clickText("WARP")
-            onNodeWithTag("warp_transport_wireguard").assertIsSelected()
-            onNodeWithTag("warp_transport_masque").performClick()
-            settle()
-            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            onNodeWithTag("warp_info_button").assertExists()
+            onNodeWithTag("warp_transport").assertDoesNotExist()
+            back()
+            clickText("WARP 2 (MASQUE)")
+            onNodeWithText("Зарегистрировать WARP").assertExists()
             back()
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
         }
@@ -333,9 +333,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             clickDock("Настройки")
             clickText("WARP")
-            onNodeWithTag("warp_transport_masque").performClick()
-            settle()
-            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            onNodeWithTag("warp_info_button").assertExists()
+            onNodeWithTag("warp_transport").assertDoesNotExist()
+            back()
+            clickText("WARP 2 (MASQUE)")
+            onNodeWithText("Зарегистрировать WARP").assertExists()
             // Auto mode is not switched to a manual engine by browsing transports.
             assertEquals(null, DesktopPreferencesStore().load().manualEngineId)
         }
@@ -358,7 +360,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             singboxChip.assertIsSelected().performClick()
             settle()
             onNodeWithText("Импортировать JSON-профиль").assertDoesNotExist()
-            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+            onNodeWithText("Открыть настройки движка")
+                .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
             settle()
 
             onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()
@@ -451,7 +454,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     fun `expert server dock resolves each manual engine destination and back returns home`() {
         val dockDestinations = listOf(
             null to "Auto-режим",
-            DesktopEngineOption.BYEDPI.name to "ByeDPI args",
+            DesktopEngineOption.BYEDPI.name to "ByeDPI",
             DesktopEngineOption.URNETWORK.name to "URnetwork",
             DesktopEngineOption.WARP.name to "WARP",
             DesktopEngineOption.MASTERDNS.name to "MasterDNS",

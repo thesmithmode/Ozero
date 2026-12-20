@@ -32,7 +32,6 @@ import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.TrafficMode
 import kotlin.test.assertEquals
 
@@ -49,7 +48,6 @@ class MainScreenStateFlowMatrixTest {
         val tunnel = MutableStateFlow<TunnelState>(TunnelState.Idle)
         val switching = MutableStateFlow<SwitchingTransition?>(null)
         val reconnecting = MutableStateFlow(false)
-        val mode = MutableStateFlow(AppMode.SIMPLE)
         val manualEngine = MutableStateFlow<EngineId?>(null)
         val peerCount = MutableStateFlow(0)
         val peerSearch = MutableStateFlow(0)
@@ -57,7 +55,6 @@ class MainScreenStateFlowMatrixTest {
         every { viewModel.state } returns tunnel
         every { viewModel.switching } returns switching
         every { viewModel.isReconnecting } returns reconnecting
-        every { viewModel.appMode } returns mode
         every { viewModel.manualEngine } returns manualEngine
         every { viewModel.urnetworkPeerCount } returns peerCount
         every { viewModel.urnetworkPeerSearchSeconds } returns peerSearch
@@ -97,7 +94,6 @@ class MainScreenStateFlowMatrixTest {
         assertEquals(1, splitTunnelOpens)
         assertEquals(1, settingsOpens)
 
-        composeRule.runOnIdle { mode.value = AppMode.EXPERT }
         composeRule.waitForIdle()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIP_PREFIX + EngineId.OPERA.name).performClick()
@@ -153,14 +149,13 @@ class MainScreenStateFlowMatrixTest {
             .onAllNodesWithText(context.getString(R.string.engine_status_peers_searching_value, 25))
             .assertCountEquals(0)
 
-        assertRestoredDock(restoration, context, mode, openedEngineParams)
+        assertRestoredDock(restoration, context, openedEngineParams)
         assertEquals(1, connectClicks)
     }
 
     private fun assertRestoredDock(
         restoration: StateRestorationTester,
         context: Context,
-        mode: MutableStateFlow<AppMode>,
         openedEngineParams: List<EngineId?>,
     ) {
         restoration.emulateSavedInstanceStateRestore()
@@ -168,9 +163,7 @@ class MainScreenStateFlowMatrixTest {
             .assertContentDescriptionEquals(context.getString(R.string.a11y_disconnect_button))
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").performClick()
         assertEquals(listOf<EngineId?>(EngineId.OPERA, EngineId.URNETWORK), openedEngineParams)
-        composeRule.runOnIdle { mode.value = AppMode.SIMPLE }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").assertDoesNotExist()
+        composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertExists()
         composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT)
             .assertTextEquals(context.getString(R.string.urnetwork_peer_count_label, 4))
     }

@@ -28,7 +28,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -134,21 +133,12 @@ fun WarpEngineSettingsScreen(
     Scaffold(
         modifier = Modifier.testTag("warp_settings"),
         topBar = {
-            TopAppBar(
-                title = { Text(stringResource(R.string.warp_settings_title)) },
-                navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null)
-                    }
-                },
-                actions = {
-                    IconButton(
-                        onClick = { infoDialogVisible = true },
-                        modifier = Modifier.testTag("warp_info_button"),
-                    ) {
-                        Icon(Icons.Filled.Info, contentDescription = stringResource(R.string.warp_info_button))
-                    }
-                },
+            WarpHeader(
+                title = stringResource(R.string.warp_settings_title),
+                backLabel = stringResource(R.string.settings_back),
+                infoLabel = stringResource(R.string.warp_info_button),
+                onBack = onBack,
+                onInfo = { infoDialogVisible = true },
             )
         },
     ) { padding ->
@@ -792,50 +782,28 @@ private fun EmptyConfigCard(
     onImportFile: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Card(modifier = modifier.fillMaxWidth()) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
+    WarpEmptyCard(stringResource(R.string.warp_no_config), errorMessage, modifier) {
+        if (cooldownRemainingMs > 0) {
             Text(
-                text = stringResource(R.string.warp_no_config),
-                style = MaterialTheme.typography.titleMedium,
+                text = stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs)),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (errorMessage != null) {
-                Text(
-                    text = errorMessage,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.error,
-                )
-            }
-            if (cooldownRemainingMs > 0) {
-                Text(
-                    text = stringResource(R.string.warp_next_generation_in_fmt, formatCooldown(cooldownRemainingMs)),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            if (isRegistering) {
-                WarpProgressCard(
-                    progressText = progressText ?: stringResource(R.string.warp_registering),
-                    progressCurrent = progressCurrent,
-                    progressTotal = progressTotal,
-                    onCancel = onCancelGenerate,
-                )
-            } else {
-                Button(
-                    onClick = onGenerate,
-                    modifier = Modifier.fillMaxWidth().testTag("warp_generate_button"),
-                ) {
-                    Text(stringResource(R.string.warp_generate))
-                }
-                OutlinedButton(
-                    onClick = onImportFile,
-                    modifier = Modifier.fillMaxWidth().testTag("warp_import_button_empty"),
-                ) {
-                    Text(stringResource(R.string.warp_import_file))
-                }
-            }
+        }
+        if (isRegistering) {
+            WarpProgressCard(
+                progressText = progressText ?: stringResource(R.string.warp_registering),
+                progressCurrent = progressCurrent,
+                progressTotal = progressTotal,
+                onCancel = onCancelGenerate,
+            )
+        } else {
+            WarpEmptyActions(
+                generate = stringResource(R.string.warp_generate),
+                importFile = stringResource(R.string.warp_import_file),
+                onGenerate = onGenerate,
+                onImport = onImportFile,
+            )
         }
     }
 }

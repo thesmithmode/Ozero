@@ -5,31 +5,23 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -41,31 +33,28 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.drawscope.Stroke
-import ru.ozero.app.ui.components.addPolyline
-import ru.ozero.app.ui.components.chartNiceMax
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlinx.coroutines.delay
 import ru.ozero.app.R
 import ru.ozero.app.ui.components.BottomDock
+import ru.ozero.app.ui.components.ConnectionStatus
 import ru.ozero.app.ui.components.DockTab
 import ru.ozero.app.ui.components.EngineChipsRow
+import ru.ozero.app.ui.components.ExitNodeCard
+import ru.ozero.app.ui.components.ExitNodeValue
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.components.PowerDisc
 import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.components.ProxyEndpointCard
+import ru.ozero.app.ui.components.TrafficCard
+import ru.ozero.app.ui.components.TrafficPeriods
 import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.commonnet.CountryFlag
@@ -75,7 +64,6 @@ import ru.ozero.commonvpn.SwitchingTransition
 import ru.ozero.commonvpn.TunnelState
 import ru.ozero.commonvpn.TunnelStats
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.TrafficMode
 
 @Composable
@@ -90,7 +78,6 @@ fun MainScreen(
     val stats by viewModel.stats.collectAsStateWithLifecycle()
     val stagnant by viewModel.stagnant.collectAsStateWithLifecycle()
     val healthStatus by viewModel.healthStatus.collectAsStateWithLifecycle()
-    val appMode by viewModel.appMode.collectAsStateWithLifecycle()
     val trafficMode by viewModel.trafficMode.collectAsStateWithLifecycle()
     val manualEngine by viewModel.manualEngine.collectAsStateWithLifecycle()
     val engineAutoPriority by viewModel.engineAutoPriority.collectAsStateWithLifecycle()
@@ -106,60 +93,34 @@ fun MainScreen(
     val backgroundState = powerState.toBackgroundState()
     val isConnected = state is TunnelState.Connected
     OzeroBackground(state = backgroundState) {
-        AnimatedContent(
-            targetState = appMode,
-            transitionSpec = { fadeIn() togetherWith fadeOut() },
-            label = "mode_switch",
-        ) { mode ->
-            when (mode) {
-                AppMode.SIMPLE -> SimpleMainContent(
-                    state = SimpleMainState(
-                        tunnelState = state,
-                        switching = switching,
-                        powerState = powerState,
-                        isConnected = isConnected,
-                        manualEngine = manualEngine,
-                        trafficMode = trafficMode,
-                        urnetworkPeerCount = urnetworkPeerCount,
-                        urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
-                        isReconnecting = isReconnecting,
-                    ),
-                    callbacks = SimpleMainCallbacks(
-                        onConnectClick = onConnectClick,
-                        onOpenSplitTunnel = onOpenSplitTunnel,
-                        onOpenSettings = onOpenSettings,
-                    ),
-                )
-                AppMode.EXPERT -> ExpertMainContent(
-                    state = ExpertMainState(
-                        tunnelState = state,
-                        switching = switching,
-                        stats = stats,
-                        speedHistory = speedHistory,
-                        stagnant = stagnant,
-                        healthStatus = healthStatus,
-                        powerState = powerState,
-                        isConnected = isConnected,
-                        manualEngine = manualEngine,
-                        trafficMode = trafficMode,
-                        engineAutoPriority = selectableEngines,
-                        urnetworkPeerCount = urnetworkPeerCount,
-                        urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
-                        ipInfo = ipInfo,
-                        killswitchActive = killswitchActive,
-                        isReconnecting = isReconnecting,
-                    ),
-                    callbacks = ExpertMainCallbacks(
-                        onConnectClick = onConnectClick,
-                        onManualEngineSelect = viewModel::onManualEngineSelect,
-                        onRefreshIpInfo = viewModel::refreshIpInfo,
-                        onOpenEngineParams = onOpenEngineParams,
-                        onOpenSplitTunnel = onOpenSplitTunnel,
-                        onOpenSettings = onOpenSettings,
-                    ),
-                )
-            }
-        }
+        ExpertMainContent(
+            state = ExpertMainState(
+                tunnelState = state,
+                switching = switching,
+                stats = stats,
+                speedHistory = speedHistory,
+                stagnant = stagnant,
+                healthStatus = healthStatus,
+                powerState = powerState,
+                isConnected = isConnected,
+                manualEngine = manualEngine,
+                trafficMode = trafficMode,
+                engineAutoPriority = selectableEngines,
+                urnetworkPeerCount = urnetworkPeerCount,
+                urnetworkPeerSearchSeconds = urnetworkPeerSearchSeconds,
+                ipInfo = ipInfo,
+                killswitchActive = killswitchActive,
+                isReconnecting = isReconnecting,
+            ),
+            callbacks = ExpertMainCallbacks(
+                onConnectClick = onConnectClick,
+                onManualEngineSelect = viewModel::onManualEngineSelect,
+                onRefreshIpInfo = viewModel::refreshIpInfo,
+                onOpenEngineParams = onOpenEngineParams,
+                onOpenSplitTunnel = onOpenSplitTunnel,
+                onOpenSettings = onOpenSettings,
+            ),
+        )
     }
 }
 
@@ -169,192 +130,6 @@ internal fun isCompactMainLayout(
     fontScale: Float,
 ): Boolean =
     width < 360.dp || height < 720.dp || fontScale > 1f
-
-data class SimpleMainState(
-    val tunnelState: TunnelState,
-    val switching: SwitchingTransition?,
-    val powerState: PowerDiscState,
-    val isConnected: Boolean,
-    val manualEngine: EngineId?,
-    val urnetworkPeerCount: Int,
-    val urnetworkPeerSearchSeconds: Int,
-    val isReconnecting: Boolean = false,
-    val trafficMode: TrafficMode = TrafficMode.TUN,
-)
-
-data class SimpleMainCallbacks(
-    val onConnectClick: () -> Unit,
-    val onOpenSplitTunnel: () -> Unit,
-    val onOpenSettings: () -> Unit,
-)
-
-@Composable
-internal fun SimpleMainContent(
-    state: SimpleMainState,
-    callbacks: SimpleMainCallbacks,
-) {
-    val tunnelState = state.tunnelState
-    val switching = state.switching
-    val powerState = state.powerState
-    val isConnected = state.isConnected
-    val manualEngine = state.manualEngine
-    val urnetworkPeerCount = state.urnetworkPeerCount
-    val urnetworkPeerSearchSeconds = state.urnetworkPeerSearchSeconds
-    val isReconnecting = state.isReconnecting
-    val onConnectClick = callbacks.onConnectClick
-    val onOpenSplitTunnel = callbacks.onOpenSplitTunnel
-    val onOpenSettings = callbacks.onOpenSettings
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        if (isCompactMainLayout(maxWidth, maxHeight, LocalDensity.current.fontScale)) {
-            CompactSimpleMainContent(state = state, callbacks = callbacks)
-            return@BoxWithConstraints
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = 16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween,
-        ) {
-            Spacer(modifier = Modifier.height(20.dp))
-
-            AnimatedContent(
-                targetState = switching to tunnelState,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                label = "status",
-            ) { (sw, s) ->
-                StatusLabel(s, sw, urnetworkPeerCount, isReconnecting)
-            }
-
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                PowerDisc(
-                    state = powerState,
-                    onClick = onConnectClick,
-                    contentDescription = stringResource(
-                        if (isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                    ),
-                )
-            }
-
-            ProxyEndpointCard(
-                trafficMode = state.trafficMode,
-                tunnelState = tunnelState,
-                switching = switching,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-
-            val visualConnected = isConnected || switching != null
-            if (
-                visualConnected &&
-                resolveUiSelectedEngine(tunnelState, switching, manualEngine) == EngineId.URNETWORK
-            ) {
-                UrnetworkPeerBadge(
-                    count = urnetworkPeerCount,
-                    searchSeconds = urnetworkPeerSearchSeconds,
-                )
-            }
-
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalAlignment = Alignment.CenterHorizontally,
-            ) {
-                BottomDock(
-                    tabs = simpleDockTabs(),
-                    activeTabId = DOCK_TAB_HOME,
-                    onTabSelected = { id ->
-                        when (id) {
-                            DOCK_TAB_SPLIT_TUNNEL -> onOpenSplitTunnel()
-                            DOCK_TAB_SETTINGS -> onOpenSettings()
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun CompactSimpleMainContent(
-    state: SimpleMainState,
-    callbacks: SimpleMainCallbacks,
-) {
-    val scrollState = rememberScrollState()
-    Column(modifier = Modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .verticalScroll(scrollState)
-                .padding(horizontal = 16.dp, vertical = 8.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            AnimatedContent(
-                targetState = state.switching to state.tunnelState,
-                transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-                label = "compact_status",
-            ) { (switching, tunnelState) ->
-                StatusLabel(
-                    state = tunnelState,
-                    switching = switching,
-                    urnetworkPeerCount = state.urnetworkPeerCount,
-                    isReconnecting = state.isReconnecting,
-                )
-            }
-            Box(
-                modifier = Modifier.fillMaxWidth(),
-                contentAlignment = Alignment.Center,
-            ) {
-                PowerDisc(
-                    state = state.powerState,
-                    onClick = callbacks.onConnectClick,
-                    contentDescription = stringResource(
-                        if (state.isConnected) R.string.a11y_disconnect_button else R.string.a11y_connect_button,
-                    ),
-                    diameterDp = 204,
-                )
-            }
-            ProxyEndpointCard(
-                trafficMode = state.trafficMode,
-                tunnelState = state.tunnelState,
-                switching = state.switching,
-                modifier = Modifier.padding(horizontal = 16.dp),
-            )
-            if (
-                (state.isConnected || state.switching != null) &&
-                resolveUiSelectedEngine(
-                    state.tunnelState,
-                    state.switching,
-                    state.manualEngine,
-                ) == EngineId.URNETWORK
-            ) {
-                UrnetworkPeerBadge(
-                    count = state.urnetworkPeerCount,
-                    searchSeconds = state.urnetworkPeerSearchSeconds,
-                )
-            }
-        }
-        BottomDock(
-            tabs = simpleDockTabs(),
-            activeTabId = DOCK_TAB_HOME,
-            onTabSelected = { id ->
-                when (id) {
-                    DOCK_TAB_SPLIT_TUNNEL -> callbacks.onOpenSplitTunnel()
-                    DOCK_TAB_SETTINGS -> callbacks.onOpenSettings()
-                }
-            },
-            adaptiveLabels = true,
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 4.dp),
-        )
-    }
-}
 
 @Composable
 private fun UrnetworkPeerBadge(count: Int, searchSeconds: Int) {
@@ -746,20 +521,6 @@ private fun IpCardPeerValue(count: Int?, searchSeconds: Int?) {
 }
 
 @Composable
-private fun simpleDockTabs(): List<DockTab> {
-    val labelHome = stringResource(R.string.tab_main)
-    val labelSplit = stringResource(R.string.tab_split_tunnel)
-    val labelSettings = stringResource(R.string.tab_settings)
-    return remember(labelHome, labelSplit, labelSettings) {
-        listOf(
-            DockTab(DOCK_TAB_HOME, Icons.Filled.Home, labelHome),
-            DockTab(DOCK_TAB_SPLIT_TUNNEL, OzeroIcons.CallSplit, labelSplit),
-            DockTab(DOCK_TAB_SETTINGS, Icons.Filled.Settings, labelSettings),
-        )
-    }
-}
-
-@Composable
 private fun expertDockTabs(): List<DockTab> {
     val labelHome = stringResource(R.string.tab_main)
     val labelServers = stringResource(R.string.tab_servers)
@@ -790,52 +551,13 @@ internal fun IpInfoCard(
     urnetworkSearchSeconds: Int? = null,
 ) {
     val showPeerColumn = urnetworkPeerCount != null || urnetworkSearchSeconds != null
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .clickable { onRefresh() }
-            .testTag(MainScreenTestTags.IP_CARD),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.GlassFill),
-        shape = RoundedCornerShape(20.dp),
+    ExitNodeCard(
+        title = stringResource(R.string.ip_card_title),
+        modifier = modifier.clickable { onRefresh() }.testTag(MainScreenTestTags.IP_CARD),
+        peerTitle = if (showPeerColumn) stringResource(R.string.engine_status_peers_title) else null,
+        peers = { IpCardPeerValue(count = urnetworkPeerCount, searchSeconds = urnetworkSearchSeconds) },
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(
-                modifier = Modifier.weight(1f),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-            ) {
-                Text(
-                    text = stringResource(R.string.ip_card_title),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OzeroPalette.Text3,
-                )
-                IpCardExitNodeValue(state = state)
-            }
-            if (showPeerColumn) {
-                Column(
-                    modifier = Modifier.weight(1f),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    Text(
-                        text = stringResource(R.string.engine_status_peers_title),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = OzeroPalette.Text3,
-                    )
-                    IpCardPeerValue(
-                        count = urnetworkPeerCount,
-                        searchSeconds = urnetworkSearchSeconds,
-                    )
-                }
-            } else {
-                Spacer(modifier = Modifier.weight(1f))
-            }
-        }
+        IpCardExitNodeValue(state = state)
     }
 }
 
@@ -852,44 +574,13 @@ private fun IpCardExitNodeValue(state: IpInfoState) {
             style = MaterialTheme.typography.titleMedium,
             color = OzeroPalette.Text,
         )
-        is IpInfoState.Loaded -> {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
-                val hasFlag = state.info.countryCode?.length == 2
-                if (hasFlag) {
-                    Text(
-                        text = CountryFlag.emoji(state.info.countryCode),
-                        style = MaterialTheme.typography.titleMedium,
-                    )
-                }
-                if (state.info.ip.isNotBlank()) {
-                    Text(
-                        text = state.info.ip,
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = OzeroPalette.Text,
-                    )
-                } else {
-                    Text(
-                        text = state.info.country?.takeIf { it.isNotBlank() }
-                            ?: stringResource(R.string.ip_card_country_unknown),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = OzeroPalette.Text,
-                    )
-                }
-            }
-            if (state.info.ip.isNotBlank()) {
-                val country = state.info.country
-                    ?: stringResource(R.string.ip_card_country_unknown)
-                val location = listOfNotNull(state.info.city, country).joinToString(", ")
-                Text(
-                    text = location,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = OzeroPalette.Text3,
-                )
-            }
-        }
+        is IpInfoState.Loaded -> ExitNodeValue(
+            ip = state.info.ip,
+            country = state.info.country,
+            city = state.info.city,
+            flag = if (state.info.countryCode?.length == 2) CountryFlag.emoji(state.info.countryCode) else null,
+            unknown = stringResource(R.string.ip_card_country_unknown),
+        )
         is IpInfoState.Error -> {
             Text(
                 text = stringResource(R.string.ip_card_error, state.message),
@@ -927,7 +618,6 @@ private fun TrafficStatsCard(
     val rxTotal = BytesFormatter.humanReadable(stats?.rxBytes ?: 0L)
     val txTotal = BytesFormatter.humanReadable(stats?.txBytes ?: 0L)
     val uptime = BytesFormatter.durationHms(sessionMs)
-    val chartHeight = if (LocalDensity.current.fontScale > 1f) 120.dp else 96.dp
 
     var selectedTf by remember { mutableStateOf(TimeframeOption.M1) }
     val displayHistory = remember(speedHistory, selectedTf) {
@@ -938,107 +628,19 @@ private fun TrafficStatsCard(
         )
     }
 
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .testTag(MainScreenTestTags.TRAFFIC_STATS),
-        colors = CardDefaults.cardColors(containerColor = OzeroPalette.GlassFill),
-        shape = RoundedCornerShape(20.dp),
-    ) {
-        Column(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp),
-        ) {
-            TrafficStatsHeader(
-                rxSpeed = rxSpeed,
-                txSpeed = txSpeed,
-                uptime = uptime,
-                compact = compactVertical,
-            )
-            LiveTrafficChart(
-                history = displayHistory,
-                selectedTf = selectedTf,
-                compact = compactVertical,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(chartHeight)
-                    .testTag(MainScreenTestTags.TRAFFIC_CHART),
-            )
-            TrafficStatsFooter(
-                selectedTf = selectedTf,
-                onTimeframeSelected = { selectedTf = it },
-                rxTotal = rxTotal,
-                txTotal = txTotal,
-                compact = compactVertical,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TrafficStatsHeader(
-    rxSpeed: String,
-    txSpeed: String,
-    uptime: String,
-    compact: Boolean,
-) {
-    val speed = "↓ $rxSpeed  ↑ $txSpeed"
-    if (compact) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Text(
-                text = speed,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroPalette.Text,
-            )
-            Text(
-                text = stringResource(R.string.stats_uptime, uptime),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroPalette.Text3,
-                modifier = Modifier.align(Alignment.End),
-            )
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = speed,
-                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                color = OzeroPalette.Text,
-            )
-            Text(
-                text = stringResource(R.string.stats_uptime, uptime),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroPalette.Text3,
-            )
-        }
-    }
-}
-
-@Composable
-private fun TrafficStatsFooter(
-    selectedTf: TimeframeOption,
-    onTimeframeSelected: (TimeframeOption) -> Unit,
-    rxTotal: String,
-    txTotal: String,
-    compact: Boolean,
-) {
-    if (compact) {
-        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            TimeframeRow(selectedTf, onTimeframeSelected)
-            TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
-        }
-    } else {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            TimeframeRow(selectedTf, onTimeframeSelected, Modifier.weight(1f))
-            TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
-        }
+    TrafficCard(
+        rxSpeed = rxSpeed,
+        txSpeed = txSpeed,
+        uptime = stringResource(R.string.stats_uptime, uptime),
+        rxTotal = rxTotal,
+        txTotal = txTotal,
+        history = displayHistory,
+        seconds = selectedTf.points,
+        formatSpeed = { BytesFormatter.humanReadablePerSec(it) },
+        compact = compactVertical,
+        modifier = modifier.testTag(MainScreenTestTags.TRAFFIC_STATS),
+    ) { row ->
+        TimeframeRow(selectedTf, { selectedTf = it }, row)
     }
 }
 
@@ -1048,156 +650,13 @@ private fun TimeframeRow(
     onTimeframeSelected: (TimeframeOption) -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
-        horizontalArrangement = Arrangement.spacedBy(4.dp),
-    ) {
-        TimeframeOption.entries.forEach { timeframe ->
-            TimeframeChip(
-                timeframe = timeframe,
-                selected = selectedTf == timeframe,
-                onClick = { onTimeframeSelected(timeframe) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun TimeframeChip(
-    timeframe: TimeframeOption,
-    selected: Boolean,
-    onClick: () -> Unit,
-) {
-    FilterChip(
-        selected = selected,
-        onClick = onClick,
-        label = { Text(stringResource(timeframe.labelRes), style = MaterialTheme.typography.labelSmall) },
+    TrafficPeriods(
+        options = TimeframeOption.entries,
+        selected = selectedTf,
+        label = { stringResource(it.labelRes) },
+        onSelect = onTimeframeSelected,
+        modifier = modifier,
     )
-}
-
-@Composable
-private fun TotalsRow(rxTotal: String, txTotal: String) {
-    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(
-            text = "↓ $rxTotal",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroPalette.Aqua,
-        )
-        Text(
-            text = "↑ $txTotal",
-            style = MaterialTheme.typography.bodySmall,
-            color = OzeroPalette.Amber,
-        )
-    }
-}
-
-@Composable
-private fun LiveTrafficChart(
-    history: List<Pair<Float, Float>>,
-    selectedTf: TimeframeOption,
-    compact: Boolean,
-    modifier: Modifier = Modifier,
-) {
-    val colorRx = OzeroPalette.Aqua
-    val colorTx = OzeroPalette.Amber
-    val gridColor = OzeroPalette.Text3.copy(alpha = 0.25f)
-    val borderColor = OzeroPalette.Text3.copy(alpha = 0.35f)
-    val density = LocalDensity.current
-    val largeText = density.fontScale > 1f
-    val axisWidth = if (largeText) 56.dp else 44.dp
-
-    val niceMax = remember(history) {
-        val raw = if (history.isEmpty()) 0f else history.maxOf { maxOf(it.first, it.second) }
-        chartNiceMax(raw)
-    }
-    val maxLabel = BytesFormatter.humanReadablePerSec(niceMax.toDouble())
-    val midLabel = BytesFormatter.humanReadablePerSec((niceMax / 2).toDouble())
-    val axisStyle = MaterialTheme.typography.labelSmall.copy(
-        color = OzeroPalette.Text3,
-        fontSize = 8.sp,
-        lineHeight = 9.sp,
-    )
-
-    Column(modifier = modifier) {
-        Row(modifier = Modifier.weight(1f)) {
-            Column(
-                modifier = Modifier
-                    .width(axisWidth)
-                    .fillMaxHeight()
-                    .testTag(MainScreenTestTags.TRAFFIC_CHART_Y_AXIS),
-                verticalArrangement = Arrangement.SpaceBetween,
-                horizontalAlignment = Alignment.End,
-            ) {
-                Text(maxLabel, style = axisStyle)
-                Text(midLabel, style = axisStyle)
-                Text("0", style = axisStyle)
-            }
-            Spacer(modifier = Modifier.width(4.dp))
-            Canvas(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxHeight()
-                    .testTag(MainScreenTestTags.TRAFFIC_CHART_PLOT),
-            ) {
-                val w = size.width
-                val h = size.height
-                val linePx = with(density) { 1.dp.toPx() }
-                val gridDivs = 4
-                for (i in 1 until gridDivs) {
-                    val y = h * i / gridDivs
-                    drawLine(gridColor, Offset(0f, y), Offset(w, y), linePx)
-                }
-                val timeDivs = 4
-                for (i in 1 until timeDivs) {
-                    val x = w * i / timeDivs
-                    drawLine(gridColor, Offset(x, 0f), Offset(x, h), linePx)
-                }
-                drawRect(borderColor, style = Stroke(width = linePx))
-                if (history.size < 2 || niceMax <= 0f) return@Canvas
-                val step = w / (history.size - 1)
-                val curvePx = with(density) { 2.dp.toPx() }
-                val stroke = Stroke(width = curvePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)
-                val pathRx = Path()
-                pathRx.addPolyline(history.map { it.first }, step, h, niceMax)
-                drawPath(pathRx, colorRx, style = stroke)
-                val pathTx = Path()
-                pathTx.addPolyline(history.map { it.second }, step, h, niceMax)
-                drawPath(pathTx, colorTx, style = stroke)
-            }
-        }
-        val timeLabels = if (compact || largeText) {
-            listOf(
-                chartTimeAgo(selectedTf.points),
-                chartTimeAgo(selectedTf.points / 2),
-                "now",
-            )
-        } else {
-            listOf(
-                chartTimeAgo(selectedTf.points),
-                chartTimeAgo(selectedTf.points * 3 / 4),
-                chartTimeAgo(selectedTf.points / 2),
-                chartTimeAgo(selectedTf.points / 4),
-                "now",
-            )
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(start = axisWidth + 4.dp)
-                .testTag(MainScreenTestTags.TRAFFIC_CHART_X_AXIS),
-            horizontalArrangement = Arrangement.SpaceBetween,
-        ) {
-            timeLabels.forEach { label ->
-                Text(label, style = axisStyle)
-            }
-        }
-    }
-}
-
-private fun chartTimeAgo(seconds: Int): String = when {
-    seconds >= 3_600 -> "-${seconds / 3_600}h"
-    seconds >= 60 -> "-${seconds / 60}m"
-    else -> "-${seconds}s"
 }
 
 internal fun pickStatusLabelRes(
@@ -1260,21 +719,7 @@ private fun StatusLabel(
     isReconnecting: Boolean = false,
 ) {
     val labelRes = pickStatusLabelRes(state, switching, urnetworkPeerCount, isReconnecting)
-    val engine = pickStatusEngine(state, switching)
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = stringResource(labelRes),
-            style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.SemiBold),
-            color = OzeroPalette.Text,
-        )
-        if (engine != null) {
-            Text(
-                text = engine,
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroPalette.Text3,
-            )
-        }
-    }
+    ConnectionStatus(stringResource(labelRes), pickStatusEngine(state, switching))
 }
 
 private const val DOCK_TAB_HOME = "home"

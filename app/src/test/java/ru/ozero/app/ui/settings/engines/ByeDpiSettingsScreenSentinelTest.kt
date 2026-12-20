@@ -14,7 +14,10 @@ class ByeDpiSettingsScreenSentinelTest {
         )
         val f = candidates.firstOrNull { it.exists() }
             ?: error("ByeDpiEngineSettingsScreen.kt не найден. candidates=$candidates")
-        f.readText()
+        val root = if (moduleRoot.name == "app") moduleRoot.parentFile else moduleRoot
+        val selector = File(root, "shared-ui/src/main/kotlin/ru/ozero/app/ui/settings/engines/ByeDpiModeSelector.kt")
+        assertTrue(f.readText().contains("onChange = viewModel::onToggleUiMode"))
+        f.readText() + selector.readText()
     }
 
     @Test
@@ -44,16 +47,16 @@ class ByeDpiSettingsScreenSentinelTest {
     @Test
     fun `UI-сегмент выбирает useUiMode true CMD-сегмент false`() {
         assertTrue(
-            source.contains("viewModel.onToggleUiMode(true)"),
+            source.contains("onChange(true)"),
             "UI-сегмент обязан переключать в UI-режим (useUiMode=true)",
         )
         assertTrue(
-            source.contains("viewModel.onToggleUiMode(false)"),
+            source.contains("onChange(false)"),
             "CMD-сегмент обязан переключать в CMD-режим (useUiMode=false)",
         )
         assertTrue(
-            source.contains("selected = s.useUiMode,") &&
-                source.contains("selected = !s.useUiMode,"),
+            source.contains("selected = useUiMode,") &&
+                source.contains("selected = !useUiMode,"),
             "selected-флаги обоих сегментов должны быть инверсиями друг друга — гарантия mutual exclusion",
         )
     }

@@ -5,16 +5,39 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import kotlin.test.Test
-import kotlin.test.assertTrue
 import ru.ozero.desktop.OzeroDesktopTheme
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLiveTrafficCardTest {
+    @Test
+    fun `all chart periods stay on one line on narrow screens`() = runComposeUiTest {
+        setContent {
+            Box(Modifier.size(320.dp, 400.dp)) {
+                OzeroDesktopTheme {
+                    DesktopLiveTrafficCard(DesktopLiveTraffic.EMPTY, compact = true, showIdleChart = true)
+                }
+            }
+        }
+        val periods = DesktopChartTimeframe.entries.map { onNodeWithText(it.label) }
+        val bounds = periods.map { it.fetchSemanticsNode().boundsInRoot }
+        assertEquals(4, bounds.size)
+        bounds.zipWithNext().forEach { (left, right) ->
+            assertEquals(left.center.y, right.center.y)
+            assertTrue(left.right < right.left)
+        }
+        periods.forEach { it.performScrollTo().performClick().assertIsSelected() }
+    }
+
     @Test
     fun `card reports unavailable counters instead of idle zeros`() = runComposeUiTest {
         setContent {

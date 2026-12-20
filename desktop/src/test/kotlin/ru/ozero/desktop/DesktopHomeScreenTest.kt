@@ -278,6 +278,7 @@ class DesktopHomeScreenTest {
         setContent {
             home(
                 profileError = setupMessage.value,
+                platformSupportedEngineIds = setOf("SINGBOX"),
                 manualEngineId = DesktopEngineOption.SINGBOX.name,
                 selectedEngineAvailable = false,
                 onConnect = {

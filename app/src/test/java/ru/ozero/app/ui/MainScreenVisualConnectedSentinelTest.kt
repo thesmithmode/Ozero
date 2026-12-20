@@ -27,14 +27,6 @@ class MainScreenVisualConnectedSentinelTest {
             "ExpertMainContent не должен использовать `if (isConnected) {` для условного контента — " +
                 "должен быть `if (visualConnected) {`. Найдено $expertRawCount сырых isConnected block-branch",
         )
-
-        val simpleBlock = extractFunBody(source, "SimpleMainContent")
-        val simpleRawCount = blockBranchPattern.findAll(simpleBlock).count()
-        assertTrue(
-            simpleRawCount == 0,
-            "SimpleMainContent не должен использовать `if (isConnected) {` для условного контента — " +
-                "должен быть `if (visualConnected) {`. Найдено $simpleRawCount сырых isConnected block-branch",
-        )
     }
 
     @Test

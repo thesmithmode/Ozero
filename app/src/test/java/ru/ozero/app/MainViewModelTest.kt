@@ -425,18 +425,6 @@ class MainViewModelTest {
     }
 
     @Test
-    fun appModeDefaultIsSimple() {
-        assertEquals(AppMode.SIMPLE, viewModel.appMode.value)
-    }
-
-    @Test
-    fun appModeMirrorsSettingsRepository() = runTest {
-        settingsRepository.emit(SettingsModel.DEFAULT.copy(appMode = AppMode.EXPERT))
-        advanceUntilIdle()
-        assertEquals(AppMode.EXPERT, viewModel.appMode.value)
-    }
-
-    @Test
     fun trafficModeMirrorsSettingsRepository() = runTest {
         settingsRepository.emit(SettingsModel.DEFAULT.copy(trafficMode = TrafficMode.PROXY))
         advanceUntilIdle()

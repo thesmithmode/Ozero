@@ -1,5 +1,7 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.components.chartNiceMax
+import ru.ozero.app.ui.components.chartTimeAgo
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue

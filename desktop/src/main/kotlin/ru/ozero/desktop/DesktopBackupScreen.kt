@@ -116,7 +116,10 @@ internal fun DesktopBackupScreen(
             onDismissRequest = { confirmImport = false },
             title = { Text("Заменить текущие настройки?") },
             text = {
-                Text("Импорт заменит данные категорий из файла. Полная копия заменит все настройки, профили и подписки.")
+                Text(
+                    "Импорт заменит данные категорий из файла. " +
+                        "Полная копия заменит все настройки, профили и подписки.",
+                )
             },
             confirmButton = {
                 TextButton(onClick = {

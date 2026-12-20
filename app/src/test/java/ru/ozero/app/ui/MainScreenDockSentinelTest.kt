@@ -10,22 +10,10 @@ class MainScreenDockSentinelTest {
     private val source: String by lazy { locateMainScreen().readText() }
 
     @Test
-    fun `simpleDockTabs не содержит DOCK_TAB_SERVERS — Параметры скрыты в простом режиме`() {
-        val body = extractFunBody(source, "simpleDockTabs")
-        assertFalse(
-            body.contains("DOCK_TAB_SERVERS"),
-            "simpleDockTabs не должна включать DOCK_TAB_SERVERS (вкладка Параметры) — " +
-                "она должна быть скрыта в простом режиме",
-        )
-    }
-
-    @Test
-    fun `simpleDockTabs содержит DOCK_TAB_SPLIT_TUNNEL`() {
-        val body = extractFunBody(source, "simpleDockTabs")
-        assertTrue(
-            body.contains("DOCK_TAB_SPLIT_TUNNEL"),
-            "simpleDockTabs обязана содержать DOCK_TAB_SPLIT_TUNNEL — Split Tunneling должен быть в простом режиме",
-        )
+    fun `main screen always exposes engine controls and the full dock`() {
+        assertFalse(source.contains("SimpleMainContent"))
+        assertFalse(source.contains("simpleDockTabs"))
+        assertTrue(extractFunBody(source, "MainScreen").contains("ExpertMainContent("))
     }
 
     @Test
@@ -42,14 +30,8 @@ class MainScreenDockSentinelTest {
     }
 
     @Test
-    fun `expertDockTabs uses tab_tunneling while simple keeps tab_split_tunnel`() {
-        val simpleBody = extractFunBody(source, "simpleDockTabs")
+    fun `dock uses tab_tunneling`() {
         val expertBody = extractFunBody(source, "expertDockTabs")
-        assertTrue(
-            simpleBody.contains("R.string.tab_split_tunnel") &&
-                !simpleBody.contains("R.string.tab_tunneling"),
-            "simpleDockTabs должен сохранить короткий split label, иначе простой dock снова переполнится.",
-        )
         assertTrue(
             expertBody.contains("R.string.tab_tunneling") &&
                 !expertBody.contains("R.string.tab_split_tunnel"),
@@ -77,19 +59,6 @@ class MainScreenDockSentinelTest {
     }
 
     @Test
-    fun `SimpleMainContent использует simpleDockTabs а не expertDockTabs`() {
-        val body = extractFunBody(source, "SimpleMainContent")
-        assertTrue(
-            body.contains("simpleDockTabs()"),
-            "SimpleMainContent обязана вызывать simpleDockTabs() — без вкладки Параметры",
-        )
-        assertFalse(
-            body.contains("expertDockTabs()"),
-            "SimpleMainContent не должна вызывать expertDockTabs()",
-        )
-    }
-
-    @Test
     fun `ExpertMainContent использует expertDockTabs а не simpleDockTabs`() {
         val body = extractFunBody(source, "ExpertMainContent")
         assertTrue(
@@ -107,7 +76,8 @@ class MainScreenDockSentinelTest {
         val match = pattern.find(source) ?: error("$funName не найдена в MainScreen.kt")
         val start = match.range.first
         var depth = 0
-        var i = source.indexOf('{', start)
+        val bodyStart = if (funName == "MainScreen") source.indexOf("\n) {", start) else start
+        var i = source.indexOf('{', bodyStart)
         val open = i
         while (i < source.length) {
             when (source[i]) {

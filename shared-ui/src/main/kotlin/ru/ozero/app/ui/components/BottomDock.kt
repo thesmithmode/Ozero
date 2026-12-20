@@ -54,6 +54,8 @@ fun BottomDock(
     onTabSelected: (String) -> Unit,
     modifier: Modifier = Modifier,
     adaptiveLabels: Boolean = false,
+    edge: Color = OzeroPalette.GlassEdge,
+    inactive: Color = OzeroPalette.Text2,
 ) {
     BoxWithConstraints(
         modifier = modifier
@@ -69,7 +71,7 @@ fun BottomDock(
             )
             .border(
                 width = 0.5.dp,
-                color = OzeroPalette.GlassEdge,
+                color = edge,
                 shape = RoundedCornerShape(DOCK_RADIUS_DP.dp),
             )
             .padding(vertical = DOCK_PADDING_VERTICAL_DP.dp),
@@ -109,6 +111,7 @@ fun BottomDock(
                     tab = tab,
                     isActive = tab.id == activeTabId,
                     onClick = { onTabSelected(tab.id) },
+                    inactive = inactive,
                     scale = scale,
                     labelStyle = labelStyle,
                     modifier = Modifier
@@ -125,11 +128,12 @@ private fun DockButton(
     tab: DockTab,
     isActive: Boolean,
     onClick: () -> Unit,
+    inactive: Color,
     scale: Float,
     labelStyle: TextStyle,
     modifier: Modifier = Modifier,
 ) {
-    val tint = if (isActive) MaterialTheme.colorScheme.onSurface else OzeroPalette.Text2
+    val tint = if (isActive) MaterialTheme.colorScheme.onSurface else inactive
     val background = if (isActive) Color.White.copy(alpha = 0.10f) else Color.Transparent
     val iconSize = (DOCK_ICON_SIZE_DP * scale).dp
     val verticalPadding = (DOCK_BUTTON_VERTICAL_PADDING_DP * scale).dp

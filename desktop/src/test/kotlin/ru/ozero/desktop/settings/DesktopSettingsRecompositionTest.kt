@@ -14,9 +14,6 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import java.net.URI
-import java.nio.file.Files
-import java.nio.file.Path
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -25,6 +22,9 @@ import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.shared.routingui.RoutingPolicyModel
+import java.net.URI
+import java.nio.file.Files
+import java.nio.file.Path
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopSettingsRecompositionTest {
@@ -42,6 +42,7 @@ class DesktopSettingsRecompositionTest {
         }
 
         val disabled = onNodeWithText("Система не позволяет открывать ссылки из Ozero.")
+        onNodeWithText("Версия 1.0").performClick()
         val project = onNodeWithText("Открыть страницу проекта")
         val releases = onNodeWithText("Версии и обновления")
         val telegram = onNodeWithText("Telegram-канал Ozero")

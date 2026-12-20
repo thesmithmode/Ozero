@@ -1,47 +1,14 @@
 package ru.ozero.desktop.settings
 
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertIsNotSelected
-import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.onNodeWithTag
-import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.OzeroDesktopTheme
+import ru.ozero.desktop.SettingsDestination
+import ru.ozero.desktop.desktopHomeEngineSettingsDestination
 
-@OptIn(ExperimentalTestApi::class)
 class DesktopWarpTransportTest {
     @Test
-    fun `transports map to the two separate engines`() {
-        assertEquals(DesktopEngineOption.WARP, DesktopWarpTransport.WIREGUARD.engine)
-        assertEquals(DesktopEngineOption.MASQUE, DesktopWarpTransport.MASQUE.engine)
-        assertEquals(DesktopWarpTransport.MASQUE, DesktopWarpTransport.ofEngine("MASQUE"))
-        assertEquals(DesktopWarpTransport.WIREGUARD, DesktopWarpTransport.ofEngine("WARP"))
-        assertNull(DesktopWarpTransport.ofEngine("FPTN"))
-        assertNull(DesktopWarpTransport.ofEngine(null))
-    }
-
-    @Test
-    fun `toggle shows both transports and reports only a change`() = runComposeUiTest {
-        val selected = mutableStateOf(DesktopWarpTransport.WIREGUARD)
-        val calls = mutableListOf<DesktopWarpTransport>()
-        setContent {
-            OzeroDesktopTheme {
-                DesktopWarpTransportToggle(selected.value, onSelect = {
-                    calls += it
-                    selected.value = it
-                })
-            }
-        }
-        onNodeWithText(DESKTOP_WARP_TRANSPORT_HINT).assertExists()
-        onNodeWithText("WireGuard / AmneziaWG").assertExists()
-        onNodeWithTag("warp_transport_wireguard").assertIsSelected().performClick()
-        onNodeWithTag("warp_transport_masque").assertIsNotSelected().performClick()
-        onNodeWithTag("warp_transport_masque").assertIsSelected()
-        runOnIdle { assertEquals(listOf(DesktopWarpTransport.MASQUE), calls) }
+    fun `each transport opens its own settings from home`() {
+        assertEquals(SettingsDestination.Warp, desktopHomeEngineSettingsDestination(DesktopEngineOption.WARP.name))
+        assertEquals(SettingsDestination.Masque, desktopHomeEngineSettingsDestination(DesktopEngineOption.MASQUE.name))
     }
 }

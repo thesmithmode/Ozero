@@ -1,10 +1,8 @@
 package ru.ozero.app.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.material.icons.Icons
@@ -12,7 +10,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -76,20 +73,7 @@ private fun AutoModeBody(
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
         if (manualEngineActive) {
-            item {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 8.dp)
-                        .testTag(SettingsTestTags.AUTO_MODE_INACTIVE_WARNING),
-                ) {
-                    Text(
-                        text = stringResource(R.string.auto_mode_inactive_warning),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.tertiary,
-                    )
-                }
-            }
+            item { AutoModeWarning(stringResource(R.string.auto_mode_inactive_warning)) }
         }
         item {
             AutoPriorityContent(

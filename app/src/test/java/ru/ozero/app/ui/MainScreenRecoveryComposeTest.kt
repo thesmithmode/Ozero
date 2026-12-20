@@ -150,9 +150,9 @@ class MainScreenRecoveryComposeTest {
     }
 
     @Test
-    fun simpleLayoutRetainsPendingEngineAndMovesActionsToNewHostAfterResizing() {
+    fun layoutRetainsPendingEngineAndMovesActionsToNewHostAfterResizing() {
         val owner = mutableStateOf("original")
-        val simple = SimpleMainState(
+        val pending = initial.copy(
             tunnelState = TunnelState.Connected(EngineId.WARP, 1080),
             switching = SwitchingTransition(EngineId.WARP, EngineId.URNETWORK),
             powerState = PowerDiscState.Switching,
@@ -163,13 +163,16 @@ class MainScreenRecoveryComposeTest {
         )
         compose.setContent {
             val current = owner.value
-            val callbacks = SimpleMainCallbacks(
+            val callbacks = ExpertMainCallbacks(
+                onManualEngineSelect = {},
+                onRefreshIpInfo = {},
+                onOpenEngineParams = {},
                 onConnectClick = { events += "$current:power" },
                 onOpenSplitTunnel = { events += "$current:split" },
                 onOpenSettings = { events += "$current:settings" },
             )
             CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
-                OzeroTheme { SimpleMainContent(simple, callbacks) }
+                OzeroTheme { ExpertMainContent(pending, callbacks) }
             }
         }
         dock("settings").performClick()
@@ -182,7 +185,7 @@ class MainScreenRecoveryComposeTest {
         compose.runOnIdle { owner.value = "latest" }
         dock("split_tunnel").performClick()
         dock("settings").performClick()
-        dock("servers").assertDoesNotExist()
+        dock("servers").assertExists()
         compose.runOnIdle {
             assertEquals(
                 listOf("original:settings", "next:split", "next:settings", "latest:split", "latest:settings"),
@@ -249,27 +252,8 @@ class MainScreenRecoveryComposeTest {
     }
 
     @Test
-    fun peerSearchThresholdAndSwitchingTargetControlBothSimpleLayouts() {
-        val actions = SimpleMainCallbacks({ events += "power" }, { events += "split" }, { events += "settings" })
-        compose.setContent {
-            val current = state.value
-            CompositionLocalProvider(LocalDensity provides Density(1f, scale.value)) {
-                OzeroTheme {
-                    SimpleMainContent(
-                        SimpleMainState(
-                            current.tunnelState,
-                            current.switching,
-                            current.powerState,
-                            current.isConnected,
-                            current.manualEngine,
-                            current.urnetworkPeerCount,
-                            current.urnetworkPeerSearchSeconds,
-                        ),
-                        actions,
-                    )
-                }
-            }
-        }
+    fun peerSearchThresholdAndSwitchingTargetControlBothLayouts() {
+        renderExpert()
         for (fontScale in listOf(1f, 1.4f)) {
             compose.runOnIdle { scale.value = fontScale }
             update(initial)
@@ -287,7 +271,7 @@ class MainScreenRecoveryComposeTest {
             update(state.value.copy(switching = SwitchingTransition(EngineId.URNETWORK, EngineId.WARP)))
             tag(MainScreenTestTags.URNETWORK_PEER_COUNT).assertDoesNotExist()
             text(R.string.main_status_switching).assertIsDisplayed()
-            dock("servers").assertDoesNotExist()
+            dock("servers").assertExists()
             dock("split_tunnel").performClick()
             dock("settings").performClick()
         }

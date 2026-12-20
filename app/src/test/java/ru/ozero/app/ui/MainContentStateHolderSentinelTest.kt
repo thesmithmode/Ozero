@@ -32,17 +32,6 @@ class MainContentStateHolderSentinelTest {
     }
 
     @Test
-    fun `SimpleMainContent принимает state и callbacks data class — не 10 параметров`() {
-        val sig = Regex("""(?:private|internal) fun SimpleMainContent\(([^)]*)\)""", RegexOption.DOT_MATCHES_ALL)
-            .find(source)?.groupValues?.get(1).orEmpty()
-        val params = sig.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-        assertTrue(
-            params.size == 2,
-            "SimpleMainContent обязан принимать ровно 2 параметра (state, callbacks). Найдено: ${params.size}\n$sig",
-        )
-    }
-
-    @Test
     fun `ExpertMainContent не использует Suppress LongParameterList — антипаттерн убран`() {
         val funBlock = source.substringAfter("data class ExpertMainCallbacks")
             .substringAfter("fun ExpertMainContent")
@@ -57,22 +46,10 @@ class MainContentStateHolderSentinelTest {
     }
 
     @Test
-    fun `SimpleMainContent не использует Suppress LongParameterList — антипаттерн убран`() {
-        val headerBlock = source.substringBefore("fun SimpleMainContent")
-            .takeLast(200)
-        assertFalse(
-            headerBlock.contains("@Suppress(\"LongParameterList\")"),
-            "SimpleMainContent больше не должен иметь @Suppress(\"LongParameterList\"). Header:\n$headerBlock",
-        )
-    }
-
-    @Test
     fun `state holder data classes объявлены`() {
         val required = listOf(
             "data class ExpertMainState(",
             "data class ExpertMainCallbacks(",
-            "data class SimpleMainState(",
-            "data class SimpleMainCallbacks(",
         )
         for (decl in required) {
             assertTrue(source.contains(decl), "Не найдено объявление: $decl")
