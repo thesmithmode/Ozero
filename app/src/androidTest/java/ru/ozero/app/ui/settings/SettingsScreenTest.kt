@@ -118,33 +118,10 @@ class SettingsScreenTest {
     }
 
     @Test
-    fun appModeSectionIsDisplayedWithSimpleSelected() {
-        renderContent(SettingsModel.DEFAULT)
-
-        composeRule.onNodeWithTag(SettingsTestTags.APP_MODE_SECTION).assertIsDisplayed()
-        composeRule.onNodeWithTag(SettingsTestTags.APP_MODE_SIMPLE).assertIsDisplayed()
-        composeRule.onNodeWithTag(SettingsTestTags.APP_MODE_EXPERT).assertIsDisplayed()
-    }
-
-    @Test
-    fun appModeSelectExpertInvokesCallback() {
-        val captured = mutableListOf<AppMode>()
-        composeRule.setContent {
-            OzeroTheme {
-                SettingsScreenContent(
-                    state = SettingsUiState.Content(SettingsModel.DEFAULT),
-                    onBack = {},
-                    onIpv6Toggle = {},
-                    onAutoStartToggle = {},
-                    onManualEngineSelect = {},
-                    onAppModeSelect = { captured += it },
-                )
-            }
-        }
-
-        composeRule.onNodeWithTag(SettingsTestTags.APP_MODE_EXPERT).performClick()
-
-        assertEquals(listOf(AppMode.EXPERT), captured)
+    fun legacyModeDoesNotHideManualEngineControls() {
+        renderContent(SettingsModel.DEFAULT.copy(appMode = AppMode.SIMPLE))
+        composeRule.onNodeWithTag(SettingsTestTags.APP_MODE_SECTION).assertDoesNotExist()
+        composeRule.onNodeWithTag(SettingsTestTags.TRAFFIC_MODE_TUN).assertExists()
     }
 
     @Test

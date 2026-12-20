@@ -10,18 +10,19 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import java.net.URI
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopPalette
 import ru.ozero.desktop.OzeroDesktopTheme
+import java.net.URI
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopAboutScreenTest {
@@ -35,6 +36,7 @@ class DesktopAboutScreenTest {
 
         onNodeWithText("Версия 1.2.3").assertIsDisplayed()
         onNodeWithText("Telegram-канал Ozero").assertIsDisplayed()
+        onNodeWithTag("about_version").performClick()
         onNodeWithText("Версии и обновления").performScrollTo().assertIsDisplayed()
     }
 
@@ -73,6 +75,7 @@ class DesktopAboutScreenTest {
             }
         }
 
+        onNodeWithTag("about_version").performClick()
         onNodeWithText("Открыть страницу проекта")
             .assertIsDisplayed()
             .assertIsEnabled()
@@ -92,6 +95,7 @@ class DesktopAboutScreenTest {
             }
         }
 
+        onNodeWithTag("about_version").performClick()
         onNodeWithText("Версии и обновления")
             .assertIsDisplayed()
             .assertIsEnabled()
@@ -111,6 +115,12 @@ class DesktopAboutScreenTest {
         }
 
         onNodeWithText("Версия 1.2.3").assertExists()
+        onNodeWithText("Открыть страницу проекта").assertDoesNotExist()
+        onNodeWithText("Версии и обновления").assertDoesNotExist()
+        onNodeWithTag("about_version").performClick()
+        onNodeWithText("Версии и обновления").assertIsDisplayed()
+        onNodeWithTag("about_version").performClick()
+        onNodeWithText("Версии и обновления").assertDoesNotExist()
     }
 
     @Test
@@ -152,6 +162,7 @@ class DesktopAboutScreenTest {
             }
         }
 
+        onNodeWithTag("about_version").performClick()
         listOf(
             "Открыть страницу проекта",
             "Telegram-канал Ozero",

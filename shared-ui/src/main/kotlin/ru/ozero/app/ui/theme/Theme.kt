@@ -16,7 +16,7 @@ private val LightColors =
         error = OzeroPalette.StateDanger,
     )
 
-private val DarkColors =
+internal val OzeroDarkColors =
     darkColorScheme(
         primary = OzeroPalette.StateConnected,
         onPrimary = OzeroPalette.Ink,
@@ -32,7 +32,7 @@ private val DarkColors =
 @Composable
 fun OzeroTheme(darkTheme: Boolean = true, content: @Composable () -> Unit) {
     MaterialTheme(
-        colorScheme = if (darkTheme) DarkColors else LightColors,
+        colorScheme = if (darkTheme) OzeroDarkColors else LightColors,
         content = content,
     )
 }

@@ -1,25 +1,19 @@
 package ru.ozero.desktop
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.Button
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -27,21 +21,21 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import java.nio.file.Files
-import java.nio.file.LinkOption.NOFOLLOW_LINKS
 import kotlinx.coroutines.launch
+import ru.ozero.app.ui.onboarding.OnboardingLanguage
+import ru.ozero.app.ui.onboarding.OnboardingNavigation
+import ru.ozero.app.ui.onboarding.SetupExplanation
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
 import ru.ozero.desktop.settings.desktopString
+import java.nio.file.Files
+import java.nio.file.LinkOption.NOFOLLOW_LINKS
 
 internal fun shouldShowDesktopOnboarding(
     paths: DesktopPaths = DesktopPaths.current,
@@ -117,57 +111,18 @@ internal fun DesktopOnboardingScreen(
         }
         val finish = pager.currentPage == SetupPage.Permissions.ordinal
         val complete = { saveFailed = !onComplete() }
-        SetupNavigation(
+        OnboardingNavigation(
+            skipLabel = desktopString("onboarding_skip"),
+            nextLabel = desktopString("onboarding_next"),
+            finishLabel = desktopString("onboarding_finish"),
+            onFinish = complete,
             finish = finish,
             enabled = !importBusy && !pager.isScrollInProgress,
             onSkip = complete,
-            onContinue = {
-                if (finish) {
-                    complete()
-                } else {
-                    scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
-                }
+            onNext = {
+                scope.launch { pager.animateScrollToPage(pager.currentPage + 1) }
             },
         )
-    }
-}
-
-@Composable
-private fun SetupNavigation(finish: Boolean, enabled: Boolean, onSkip: () -> Unit, onContinue: () -> Unit) {
-    BoxWithConstraints(Modifier.fillMaxWidth()) {
-        val buttons: @Composable (Modifier) -> Unit = { modifier ->
-            OutlinedButton(onClick = onSkip, enabled = enabled, modifier = modifier.testTag("onboarding_skip")) {
-                Text(desktopString("onboarding_skip"))
-            }
-            Button(
-                onClick = onContinue,
-                enabled = enabled,
-                modifier = modifier.testTag(if (finish) "onboarding_finish" else "onboarding_next"),
-            ) {
-                Text(desktopString(if (finish) "onboarding_finish" else "onboarding_next"))
-            }
-        }
-        if (maxWidth < 360.dp || LocalDensity.current.fontScale > 1f) {
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) { buttons(Modifier.fillMaxWidth()) }
-        } else {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) { buttons(Modifier.weight(1f)) }
-        }
-    }
-}
-
-@Composable
-private fun SetupExplanation(title: String, description: String) {
-    Column(
-        modifier = Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text(title, style = MaterialTheme.typography.headlineMedium)
-        Text(description, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 16.dp))
     }
 }
 
@@ -242,31 +197,14 @@ private fun backupSetupText(language: String): Pair<String, String> = when (lang
 
 @Composable
 private fun SetupLanguage(currentTag: String?, onSelect: (String?) -> Unit) {
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState())) {
-        Text(desktopString("onboarding_language_title"), style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            desktopString("onboarding_language_body"),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        Spacer(Modifier.height(16.dp))
-        DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }.forEach { tag ->
-            Row(
-                modifier = Modifier.fillMaxWidth()
-                    .selectable(selected = currentTag == tag, onClick = { onSelect(tag) }, role = Role.RadioButton)
-                    .padding(vertical = 8.dp)
-                    .testTag("onboarding_locale_" + (tag ?: "system")),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = currentTag == tag, onClick = { onSelect(tag) })
-                Spacer(Modifier.width(12.dp))
-                Text(
-                    desktopString(desktopLanguageLabelKey(tag)),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            }
-        }
-    }
+    OnboardingLanguage(
+        title = desktopString("onboarding_language_title"),
+        description = desktopString("onboarding_language_body"),
+        locales = DesktopStrings.SUPPORTED_TAGS.map {
+            val tag = it.ifEmpty { null }
+            tag to desktopString(desktopLanguageLabelKey(tag))
+        },
+        currentTag = currentTag,
+        onSelect = onSelect,
+    )
 }

@@ -316,13 +316,6 @@
     <string name="warp_section_interface">Interface</string>
     <string name="warp_section_peer">Peer</string>
     <string name="warp_section_awg">AmneziaWG</string>
-    <string name="settings_app_mode_title">Interface mode</string>
-    <string name="settings_app_mode_simple">Simple</string>
-    <string name="settings_app_mode_simple_hint">One button and a country. Ozero picks the engine automatically.</string>
-    <string name="settings_app_mode_expert">Expert</string>
-    <string name="settings_app_mode_expert_hint">Manual engine selection, traffic stats, advanced settings.</string>
-    <string name="onboarding_mode_title">Choose a mode</string>
-    <string name="onboarding_mode_body">You can change this any time in Settings.</string>
     <string name="engine_chip_auto">Auto</string>
     <string name="mode_expert_badge">EXPERT</string>
     <string name="backup_title">Export / Import</string>

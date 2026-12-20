@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
+import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
@@ -80,7 +81,7 @@ class FptnDesktopSettingsScreenTest {
                         operationPending = operationPending,
                         failure = null,
                         importError = importError,
-                        onSaveToken = { it == "valid-draft" },
+                        tokenActions = FptnTokenActions(save = { it == "valid-draft" }),
                         onImport = {
                             events += "import"
                             servers = listOf(server)
@@ -103,6 +104,7 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText(FPTN_DESKTOP_TUN_NOTE).assertExists()
         onNodeWithText("runtime", substring = true, ignoreCase = true).assertDoesNotExist()
         onNodeWithTag("fptn_token_card").assertIsDisplayed()
+        onNodeWithTag("fptn_bot_hint").assertExists()
         onNodeWithTag("fptn_server_list").assertDoesNotExist()
         onNodeWithText("Не удалось прочитать токен FPTN.").assertExists()
         onNodeWithText("Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.")
@@ -110,17 +112,7 @@ class FptnDesktopSettingsScreenTest {
         onNodeWithText("Импортировать токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
         onNodeWithText("SNI-домен").assertIsEnabled()
-        val tokenField = onNodeWithTag("fptn_token_input")
-        val saveToken = onNodeWithTag("fptn_token_save")
-        saveToken.assertIsNotEnabled()
-        tokenField.performScrollTo().performTextReplacement("   ")
-        saveToken.assertIsNotEnabled()
-        tokenField.performTextReplacement("invalid-draft")
-        saveToken.performScrollTo().assertIsEnabled().performClick()
-        saveToken.assertIsEnabled()
-        tokenField.performTextReplacement("  valid-draft  ")
-        saveToken.performClick()
-        saveToken.assertIsNotEnabled()
+        checkTokenDraft()
         onNodeWithText("Импортировать токен").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
 
@@ -234,6 +226,7 @@ class FptnDesktopSettingsScreenTest {
                         state = DesktopVpnController.State.FAILED,
                         operationPending = false,
                         failure = "Не удалось поднять системный TUN",
+                        tokenActions = FptnTokenActions(connectionError = "Не удалось запустить FPTN."),
                         importError = null,
                         onImport = {},
                         onSelectServer = {},
@@ -244,10 +237,25 @@ class FptnDesktopSettingsScreenTest {
             }
         }
 
+        onNodeWithText("Не удалось запустить FPTN.").assertExists()
         onNodeWithText("Не удалось поднять системный TUN").assertExists()
         onNodeWithText("Импортировать токен").assertIsNotEnabled()
         onNodeWithText("Отключить FPTN").assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         waitForIdle()
         assertEquals(1, disconnectCalls)
+    }
+
+    private fun ComposeUiTest.checkTokenDraft() {
+        val tokenField = onNodeWithTag("fptn_token_field")
+        val saveToken = onNodeWithTag("fptn_token_save")
+        saveToken.assertIsNotEnabled()
+        tokenField.performScrollTo().performTextReplacement("   ")
+        saveToken.assertIsNotEnabled()
+        tokenField.performTextReplacement("invalid-draft")
+        saveToken.performScrollTo().assertIsEnabled().performClick()
+        saveToken.assertIsEnabled()
+        tokenField.performTextReplacement("  valid-draft  ")
+        saveToken.performClick()
+        saveToken.assertIsNotEnabled()
     }
 }

@@ -134,15 +134,6 @@ class SettingsViewModelTest {
     }
 
     @Test
-    fun `onAppModeSelect persists EXPERT then round-trips back to SIMPLE`() = runTest(dispatcher) {
-        viewModel.onAppModeSelect(AppMode.EXPERT)
-        advanceUntilIdle()
-        viewModel.onAppModeSelect(AppMode.SIMPLE)
-        advanceUntilIdle()
-        assertEquals(listOf(AppMode.EXPERT, AppMode.SIMPLE), repository.appModeUpdates)
-    }
-
-    @Test
     fun `onMoveAutoPriority moves engine up by one position`() = runTest(dispatcher) {
         val current = listOf(EngineId.BYEDPI, EngineId.WARP, EngineId.URNETWORK)
         viewModel.onMoveAutoPriority(current, EngineId.WARP, -1)

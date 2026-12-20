@@ -57,6 +57,7 @@ plugins {
 
 android {
     namespace = "ru.ozero.app"
+    sourceSets.named("main") { java.srcDir("../shared-ui/src/main/kotlin") }
 
     buildFeatures {
         buildConfig = true

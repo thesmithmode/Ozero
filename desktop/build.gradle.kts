@@ -47,6 +47,7 @@ kotlin {
     jvmToolchain(17)
     sourceSets {
         main {
+            kotlin.srcDir("../shared-ui/src/main/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/main/kotlin")
             kotlin.srcDir("../singbox-fmt/src/main/java")
             kotlin.srcDir("../singbox-config/src/main/java")
@@ -158,6 +159,7 @@ tasks.test {
 evaluationDependsOn(":shared-routing-ui")
 val sharedRoutingUi = project(":shared-routing-ui")
 val desktopCoverageSources = files(
+    layout.projectDirectory.dir("../shared-ui/src/main/kotlin"),
     layout.projectDirectory.dir("src/main/kotlin"),
     layout.projectDirectory.dir("src/main/java"),
     layout.projectDirectory.dir("../shared-warp-settings/src/main/kotlin"),

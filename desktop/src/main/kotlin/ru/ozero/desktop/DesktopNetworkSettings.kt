@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import java.util.Locale
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,8 +25,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.NavRow
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.enginewarp.DnsPresets
+import java.util.Locale
 
 internal fun desktopIpv6Available(manualEngineId: String?): Boolean = manualEngineId == null ||
     manualEngineId in setOf(
@@ -70,7 +71,7 @@ internal data class DesktopNetworkSettings(
 @Composable
 internal fun DesktopDnsSettingsEntry(selectedPresetId: String, onOpen: () -> Unit) {
     val selected = DnsPresets.ALL.first { it.id == selectedPresetId }
-    SettingsNavRow(
+    NavRow(
         "DNS для TUN",
         "${selected.name} · ${selected.servers.first { '.' in it }}",
         onClick = onOpen,
@@ -97,7 +98,7 @@ internal fun DesktopDnsSettingsScreen(
         preferencesError?.let { error ->
             Text(error, color = MaterialTheme.colorScheme.error)
         }
-        SettingsNavRow(
+        NavRow(
             "DNS-сервер",
             DnsPresets.ALL.first { it.id == settings.selectedPresetId }.let { preset ->
                 "${preset.name} · ${preset.servers.first { '.' in it }}"

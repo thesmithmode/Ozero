@@ -1,30 +1,22 @@
 package ru.ozero.app.ui.settings.engines
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Lock
-import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -52,18 +44,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.text.style.TextDecoration
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -74,10 +57,6 @@ import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
 import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnToken
-
-private object FptnLinks {
-    const val BOT = "https://t.me/fptn_bot"
-}
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -123,10 +102,19 @@ fun FptnEngineSettingsScreen(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
-            FptnAboutCard()
+            FptnAboutCard(stringResource(R.string.fptn_about_description))
+            val invalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid
             FptnTokenCard(
                 tokenDraft = tokenDraft,
-                tokenInvalid = if (tokenEditing) tokenDraftInvalid else state.tokenInvalid,
+                error = if (invalid) stringResource(R.string.fptn_token_invalid) else null,
+                labels = FptnTokenLabels(
+                    title = stringResource(R.string.fptn_section_token),
+                    description = stringResource(R.string.fptn_section_token_description),
+                    hint = stringResource(R.string.fptn_token_hint),
+                    save = stringResource(R.string.fptn_token_save),
+                    edit = stringResource(R.string.fptn_token_edit),
+                    botHint = stringResource(R.string.fptn_bot_hint),
+                ),
                 tokenEditing = tokenEditing,
                 tokenSaving = tokenSaving,
                 onDraftChange = {
@@ -200,102 +188,6 @@ fun FptnEngineSettingsScreen(
     }
 }
 
-@Composable
-private fun FptnAboutCard() {
-    SettingsCard(testTag = "fptn_about_card") {
-        Text(
-            text = stringResource(R.string.fptn_about_description),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-    }
-}
-
-@Composable
-private fun FptnTokenCard(
-    tokenDraft: String,
-    tokenInvalid: Boolean,
-    tokenEditing: Boolean,
-    tokenSaving: Boolean,
-    onDraftChange: (String) -> Unit,
-    onEdit: () -> Unit,
-    onSave: () -> Unit,
-) {
-    val uriHandler = LocalUriHandler.current
-    SettingsCard(testTag = "fptn_token_card") {
-        CardHeader(icon = Icons.Filled.Refresh, title = stringResource(R.string.fptn_section_token))
-        Text(
-            text = stringResource(R.string.fptn_section_token_description),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(top = 8.dp),
-        )
-        OutlinedTextField(
-            value = tokenDraft,
-            onValueChange = onDraftChange,
-            label = { Text(stringResource(R.string.fptn_token_hint)) },
-            enabled = tokenEditing && !tokenSaving,
-            visualTransformation = if (tokenEditing) {
-                VisualTransformation.None
-            } else {
-                PasswordVisualTransformation()
-            },
-            isError = tokenInvalid,
-            supportingText = if (tokenInvalid) {
-                { Text(stringResource(R.string.fptn_token_invalid)) }
-            } else {
-                null
-            },
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 12.dp)
-                .testTag("fptn_token_field"),
-            singleLine = true,
-        )
-        if (tokenEditing) {
-            TextButton(
-                onClick = onSave,
-                enabled = !tokenSaving,
-                modifier = Modifier.fillMaxWidth().testTag("fptn_token_save"),
-            ) {
-                Text(stringResource(R.string.fptn_token_save))
-            }
-        } else {
-            TextButton(
-                onClick = onEdit,
-                modifier = Modifier.fillMaxWidth().testTag("fptn_token_edit"),
-            ) {
-                Text(stringResource(R.string.fptn_token_edit))
-            }
-        }
-        val botHint = stringResource(R.string.fptn_bot_hint)
-        val linkSpan = SpanStyle(
-            color = MaterialTheme.colorScheme.primary,
-            textDecoration = TextDecoration.Underline,
-        )
-        Text(
-            text = buildAnnotatedString {
-                val linkText = "t.me/fptn_bot"
-                val idx = botHint.indexOf(linkText)
-                if (idx >= 0) {
-                    append(botHint.substring(0, idx))
-                    withStyle(linkSpan) { append(linkText) }
-                    if (idx + linkText.length < botHint.length) {
-                        append(botHint.substring(idx + linkText.length))
-                    }
-                } else {
-                    withStyle(linkSpan) { append(botHint) }
-                }
-            },
-            style = MaterialTheme.typography.bodySmall,
-            modifier = Modifier
-                .padding(top = 4.dp)
-                .clickable { uriHandler.openUri(FptnLinks.BOT) }
-                .testTag("fptn_bot_hint"),
-        )
-    }
-}
-
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun FptnBypassCard(
@@ -309,9 +201,9 @@ private fun FptnBypassCard(
     var sniDraft by remember(sniDomain) { mutableStateOf(sniDomain) }
     val scrollState = rememberScrollState()
 
-    SettingsCard(testTag = "fptn_bypass_card", onClick = { showSheet = true }) {
+    FptnCard(testTag = "fptn_bypass_card", onClick = { showSheet = true }) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            CardHeader(
+            FptnCardHeader(
                 icon = Icons.Filled.Lock,
                 title = stringResource(R.string.fptn_section_bypass),
                 modifier = Modifier.weight(1f),
@@ -518,12 +410,12 @@ private fun FptnServersCard(
         else -> selectedServerName ?: stringResource(R.string.fptn_server_auto)
     }
 
-    SettingsCard(
+    FptnCard(
         testTag = "fptn_server_list",
         onClick = if (hasToken) ({ showSheet = true }) else null,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-            CardHeader(
+            FptnCardHeader(
                 icon = Icons.Filled.LocationOn,
                 title = stringResource(R.string.fptn_section_servers),
                 modifier = Modifier.weight(1f),
@@ -727,54 +619,6 @@ private fun FptnSwitchRow(
             modifier = Modifier.weight(1f),
         )
         Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun SettingsCard(
-    testTag: String,
-    onClick: (() -> Unit)? = null,
-    content: @Composable () -> Unit,
-) {
-    val baseModifier = Modifier.fillMaxWidth().testTag(testTag)
-    val clickModifier = if (onClick != null) baseModifier.clickable(onClick = onClick) else baseModifier
-    Card(
-        modifier = clickModifier,
-        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant),
-    ) {
-        Column(modifier = Modifier.padding(16.dp)) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun CardHeader(
-    icon: ImageVector,
-    title: String,
-    modifier: Modifier = Modifier,
-) {
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = modifier) {
-        Box(
-            modifier = Modifier
-                .size(28.dp)
-                .clip(CircleShape)
-                .background(MaterialTheme.colorScheme.primaryContainer),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                modifier = Modifier.size(18.dp),
-            )
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleMedium,
-            fontWeight = FontWeight.SemiBold,
-            modifier = Modifier.padding(start = 12.dp),
-        )
     }
 }
 

@@ -1,22 +1,18 @@
 package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.LanguageRow
 
 /** Android string resource with the language name shown in the «Язык» list, per supported tag. */
 internal fun desktopLanguageLabelKey(tag: String?): String = when (tag) {
@@ -62,21 +58,13 @@ internal fun DesktopLanguageScreen(
             )
         }
         DesktopStrings.SUPPORTED_TAGS.map { it.ifEmpty { null } }.forEach { tag ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .selectable(selected = currentTag == tag, role = Role.RadioButton, onClick = { onSelect(tag) })
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-                    .testTag(DesktopLanguageScreenTestTags.rowTag(tag)),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                RadioButton(selected = currentTag == tag, onClick = null)
-                Text(
-                    text = desktopString(desktopLanguageLabelKey(tag)),
-                    style = MaterialTheme.typography.bodyLarge,
-                    modifier = Modifier.padding(start = 12.dp),
-                )
-            }
+            LanguageRow(
+                tag = tag,
+                label = desktopString(desktopLanguageLabelKey(tag)),
+                currentTag = currentTag,
+                rowTag = DesktopLanguageScreenTestTags.rowTag(tag),
+                onSelect = onSelect,
+            )
         }
     }
 }

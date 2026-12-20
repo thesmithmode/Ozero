@@ -37,7 +37,12 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
 
     private val cases = listOf(
         PriorityCase(SettingsDestination.MasterDns, "MASTERDNS", "Не удалось сохранить Auto-приоритет MasterDNS."),
-        PriorityCase(SettingsDestination.Masque, "MASQUE", "Не удалось сохранить Auto-приоритет MASQUE."),
+        PriorityCase(
+            SettingsDestination.Masque,
+            "MASQUE",
+            "Не удалось сохранить Auto-приоритет MASQUE.",
+            "Использовать в авторежиме",
+        ),
         PriorityCase(
             SettingsDestination.Opera,
             "OPERA",
@@ -156,13 +161,13 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
             assertEquals(profile.exportJson(), store.load().profile?.exportJson())
             blockWrites(DesktopPaths.current.masqueProfile()) {
                 click("Удалить профиль")
-                click("Удалить")
+                click(onNodeWithTag("masque_confirm_clear"))
                 awaitMessage("Не удалось удалить MASQUE-профиль.")
                 onNodeWithText("Профиль зарегистрирован").assertExists()
             }
             assertEquals(profile.exportJson(), store.load().profile?.exportJson())
             click("Удалить профиль")
-            click("Удалить")
+            click(onNodeWithTag("masque_confirm_clear"))
             awaitMessage("Профиль не зарегистрирован")
             assertNull(store.load().profile)
             assertEquals(MasqueTransport.H2, store.load().transport)

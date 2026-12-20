@@ -9,26 +9,13 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.R
 import ru.ozero.app.ui.theme.OzeroPalette
@@ -81,63 +68,29 @@ fun PowerDisc(
         ),
         label = "halo",
     )
-    Box(
-        modifier = modifier
-            .size(diameterDp.dp),
-        contentAlignment = Alignment.Center,
-    ) {
-        if (state != PowerDiscState.Off) {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .scale(haloPulse)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.radialGradient(
-                            colors = listOf(haloColor, Color.Transparent),
-                        ),
-                    ),
-            )
-        }
-        Box(
-            modifier = Modifier
-                .scale(if (state == PowerDiscState.Off) breathScale else 1.0f)
-                .padding(POWER_DISC_INSET_DP.dp)
-                .fillMaxSize()
-                .clip(CircleShape)
-                .background(
-                    Brush.radialGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.18f),
-                            Color.White.copy(alpha = 0.04f),
-                            Color.Black.copy(alpha = 0.25f),
-                        ),
-                        radius = diameterDp.dp.value * 1.2f,
-                    ),
-                )
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(edgeColor, Color.Transparent),
-                    ),
-                )
-                .clickable(onClick = onClick)
-                .semantics { this.contentDescription = contentDescription }
-                .testTag(POWER_DISC_TEST_TAG),
-            contentAlignment = Alignment.Center,
-        ) {
-            Image(
-                painter = painterResource(R.drawable.ozero_logo_white),
-                contentDescription = null,
-                modifier = Modifier.size((diameterDp * LOGO_RATIO).toInt().dp),
-                contentScale = ContentScale.Fit,
-            )
-        }
+    PowerDiscSurface(
+        diameter = diameterDp.dp,
+        inset = POWER_DISC_INSET_DP.dp,
+        haloColor = haloColor,
+        edgeColor = edgeColor,
+        haloPulse = haloPulse,
+        breathScale = if (state == PowerDiscState.Off) breathScale else 1f,
+        contentDescription = contentDescription,
+        onClick = onClick,
+        modifier = modifier,
+        buttonModifier = Modifier.testTag(POWER_DISC_TEST_TAG),
+    ) { logoModifier ->
+        Image(
+            painter = painterResource(R.drawable.ozero_logo_white),
+            contentDescription = null,
+            modifier = logoModifier,
+            contentScale = ContentScale.Fit,
+        )
     }
 }
 
 private const val POWER_DISC_DIAMETER_DP: Int = 256
 private const val POWER_DISC_INSET_DP: Int = 22
-private const val LOGO_RATIO: Float = 0.46f
 private const val BREATHE_DURATION_MS: Int = 3600
 private const val HALO_PULSE_DURATION_MS: Int = 2200
 private const val BREATHE_PEAK: Float = 1.06f

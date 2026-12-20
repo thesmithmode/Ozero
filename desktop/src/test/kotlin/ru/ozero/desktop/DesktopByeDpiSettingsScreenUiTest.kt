@@ -44,7 +44,7 @@ class DesktopByeDpiSettingsScreenUiTest {
         }
 
         onNodeWithText(reason).assertIsDisplayed()
-        onNodeWithText("Отключено").assertIsDisplayed()
+        onNodeWithText("Отключено").performScrollTo().assertIsDisplayed()
         onNodeWithText("Подключить ByeDPI").assertIsNotEnabled()
         assertEquals(0, connectCalls.get())
     }
@@ -70,7 +70,7 @@ class DesktopByeDpiSettingsScreenUiTest {
             }
         }
 
-        onNodeWithText("Подключить ByeDPI").assertIsDisplayed().performClick()
+        onNodeWithText("Подключить ByeDPI").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, actions.get())
     }
 
@@ -100,7 +100,7 @@ class DesktopByeDpiSettingsScreenUiTest {
 
         waitForIdle()
         onNodeWithText("Подключить ByeDPI").assertIsNotDisplayed()
-        onNodeWithText("Параметры ByeDPI").assertIsDisplayed()
+        onNodeWithText("Режим настройки").performScrollTo().assertIsDisplayed()
         onNodeWithText("Подключить ByeDPI").performScrollTo().assertIsDisplayed().performClick()
         assertEquals(1, connectCalls.get())
     }

@@ -3,7 +3,6 @@
 package ru.ozero.app.ui.settings
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,7 +12,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.selection.selectable
 import android.content.Intent
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -21,13 +19,10 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -38,13 +33,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
 
@@ -103,7 +96,6 @@ fun SettingsScreen(
         onAlwaysOnBannerDismissed = viewModel::onAlwaysOnBannerDismissed,
         onManualEngineSelect = viewModel::onManualEngineSelect,
         onTrafficModeSelect = viewModel::onTrafficModeSelect,
-        onAppModeSelect = viewModel::onAppModeSelect,
     )
 }
 
@@ -120,7 +112,6 @@ fun SettingsScreenContent(
     onAlwaysOnBannerDismissed: () -> Unit = {},
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
-    onAppModeSelect: (AppMode) -> Unit = {},
 ) {
     Scaffold(
         modifier = Modifier.testTag(SettingsTestTags.SCREEN),
@@ -154,7 +145,6 @@ fun SettingsScreenContent(
                     onAlwaysOnBannerDismissed = onAlwaysOnBannerDismissed,
                     onManualEngineSelect = onManualEngineSelect,
                     onTrafficModeSelect = onTrafficModeSelect,
-                    onAppModeSelect = onAppModeSelect,
                 )
         }
     }
@@ -184,19 +174,11 @@ private fun ContentBody(
     onAlwaysOnBannerDismissed: () -> Unit = {},
     onManualEngineSelect: (EngineId?) -> Unit,
     onTrafficModeSelect: (TrafficMode) -> Unit = {},
-    onAppModeSelect: (AppMode) -> Unit = {},
 ) {
     LazyColumn(
         modifier = Modifier.fillMaxSize().padding(padding),
         contentPadding = PaddingValues(vertical = 8.dp),
     ) {
-        item {
-            AppModeSection(
-                currentMode = model.appMode,
-                onSelect = onAppModeSelect,
-            )
-        }
-        item { SectionDivider() }
         item {
             ConnectionSection(
                 manualEngine = model.manualEngine,
@@ -206,24 +188,60 @@ private fun ContentBody(
                 onOpenServers = nav.onOpenServers,
             )
         }
-        if (model.appMode == AppMode.EXPERT) {
-            item {
-                AutoModeRow(onOpen = nav.onOpenAutoModeSettings)
-            }
-        }
+        item { AutoModeRow(onOpen = nav.onOpenAutoModeSettings) }
         item { SectionDivider() }
         item {
-            EnginesSection(
-                onOpenByeDpi = nav.onOpenByeDpiEngineSettings,
-                onOpenUrnetwork = nav.onOpenUrnetworkSettings,
-                onOpenWarp = nav.onOpenWarpSettings,
-                onOpenMasque = nav.onOpenMasqueSettings,
-                onOpenMasterDns = nav.onOpenMasterDnsSettings,
-                onOpenFptn = nav.onOpenFptnSettings,
-                onOpenSingbox = nav.onOpenSingboxSettings,
-                onOpenTelegramWss = nav.onOpenTelegramWssSettings,
-                onOpenOpera = nav.onOpenOperaSettings,
-                onOpenGfVpn = nav.onOpenGfVpnSettings,
+            EngineSettingsList(
+                byeDpi = EngineSettingsLink(
+                    stringResource(R.string.settings_byedpi_title),
+                    stringResource(R.string.settings_byedpi_summary),
+                    onOpen = nav.onOpenByeDpiEngineSettings,
+                ),
+                urnetwork = EngineSettingsLink(
+                    stringResource(R.string.settings_urnetwork_title),
+                    stringResource(R.string.settings_urnetwork_summary),
+                    onOpen = nav.onOpenUrnetworkSettings,
+                ),
+                warp = EngineSettingsLink(
+                    stringResource(R.string.settings_warp_title),
+                    stringResource(R.string.settings_warp_summary),
+                    onOpen = nav.onOpenWarpSettings,
+                ),
+                masque = EngineSettingsLink(
+                    stringResource(R.string.masque_title),
+                    stringResource(R.string.masque_summary),
+                    onOpen = nav.onOpenMasqueSettings,
+                ),
+                masterDns = EngineSettingsLink(
+                    stringResource(R.string.settings_masterdns_title),
+                    stringResource(R.string.settings_masterdns_summary),
+                    onOpen = nav.onOpenMasterDnsSettings,
+                ),
+                fptn = EngineSettingsLink(
+                    stringResource(R.string.settings_fptn_title),
+                    stringResource(R.string.settings_fptn_summary),
+                    onOpen = nav.onOpenFptnSettings,
+                ),
+                singbox = EngineSettingsLink(
+                    stringResource(R.string.settings_singbox_title),
+                    stringResource(R.string.settings_singbox_summary),
+                    onOpen = nav.onOpenSingboxSettings,
+                ),
+                telegramWss = EngineSettingsLink(
+                    "Telegram WSS",
+                    stringResource(R.string.tgwss_summary),
+                    onOpen = nav.onOpenTelegramWssSettings,
+                ),
+                opera = EngineSettingsLink(
+                    "Opera Proxy",
+                    stringResource(R.string.settings_opera_summary),
+                    onOpen = nav.onOpenOperaSettings,
+                ),
+                gfVpn = EngineSettingsLink(
+                    EngineId.GFVPN.displayName,
+                    stringResource(R.string.gfvpn_summary),
+                    onOpen = nav.onOpenGfVpnSettings,
+                ),
             )
         }
         item { SectionDivider() }
@@ -265,92 +283,12 @@ private fun ContentBody(
 
 @Composable
 private fun AutoModeRow(onOpen: () -> Unit) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onOpen)
-            .testTag(SettingsTestTags.AUTO_MODE_OPEN_ROW)
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_auto_mode_open_title),
-            style = MaterialTheme.typography.bodyLarge,
-        )
-        Text(
-            text = stringResource(R.string.settings_auto_mode_open_summary),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-        )
-    }
-}
-
-@Composable
-private fun AppModeSection(
-    currentMode: AppMode,
-    onSelect: (AppMode) -> Unit,
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .testTag(SettingsTestTags.APP_MODE_SECTION),
-    ) {
-        Text(
-            text = stringResource(R.string.settings_app_mode_title),
-            style = MaterialTheme.typography.titleMedium,
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-        )
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = currentMode == AppMode.SIMPLE,
-                    onClick = { onSelect(AppMode.SIMPLE) },
-                    role = Role.RadioButton,
-                )
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag(SettingsTestTags.APP_MODE_SIMPLE),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = currentMode == AppMode.SIMPLE, onClick = null)
-            Column(modifier = Modifier.padding(start = 12.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_app_mode_simple),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = stringResource(R.string.settings_app_mode_simple_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-            }
-        }
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .selectable(
-                    selected = currentMode == AppMode.EXPERT,
-                    onClick = { onSelect(AppMode.EXPERT) },
-                    role = Role.RadioButton,
-                )
-                .padding(horizontal = 16.dp, vertical = 8.dp)
-                .testTag(SettingsTestTags.APP_MODE_EXPERT),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = currentMode == AppMode.EXPERT, onClick = null)
-            Column(modifier = Modifier.padding(start = 12.dp)) {
-                Text(
-                    text = stringResource(R.string.settings_app_mode_expert),
-                    style = MaterialTheme.typography.bodyLarge,
-                )
-                Text(
-                    text = stringResource(R.string.settings_app_mode_expert_hint),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                )
-            }
-        }
-    }
+    NavRow(
+        title = stringResource(R.string.settings_auto_mode_open_title),
+        summary = stringResource(R.string.settings_auto_mode_open_summary),
+        tag = SettingsTestTags.AUTO_MODE_OPEN_ROW,
+        onClick = onOpen,
+    )
 }
 
 @Composable
@@ -403,92 +341,6 @@ private fun BackupSection(onOpenBackup: () -> Unit) {
     )
 }
 
-@Suppress("LongParameterList")
-@Composable
-private fun EnginesSection(
-    onOpenByeDpi: () -> Unit,
-    onOpenUrnetwork: () -> Unit,
-    onOpenWarp: () -> Unit,
-    onOpenMasque: () -> Unit,
-    onOpenMasterDns: () -> Unit,
-    onOpenFptn: () -> Unit,
-    onOpenSingbox: () -> Unit,
-    onOpenOpera: () -> Unit,
-    onOpenGfVpn: () -> Unit,
-    onOpenTelegramWss: () -> Unit,
-) {
-    NavRow(
-        title = stringResource(R.string.settings_byedpi_title),
-        summary = stringResource(R.string.settings_byedpi_summary),
-        tag = "settings_byedpi_engine_row",
-        onClick = onOpenByeDpi,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_urnetwork_title),
-        summary = stringResource(R.string.settings_urnetwork_summary),
-        tag = "settings_urnetwork_row",
-        onClick = onOpenUrnetwork,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_warp_title),
-        summary = stringResource(R.string.settings_warp_summary),
-        tag = "settings_warp_row",
-        onClick = onOpenWarp,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.masque_title),
-        summary = stringResource(R.string.masque_summary),
-        tag = "settings_masque_row",
-        onClick = onOpenMasque,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_masterdns_title),
-        summary = stringResource(R.string.settings_masterdns_summary),
-        tag = "settings_masterdns_row",
-        onClick = onOpenMasterDns,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_fptn_title),
-        summary = stringResource(R.string.settings_fptn_summary),
-        tag = "settings_fptn_row",
-        onClick = onOpenFptn,
-        enabled = true,
-    )
-    NavRow(
-        title = stringResource(R.string.settings_singbox_title),
-        summary = stringResource(R.string.settings_singbox_summary),
-        tag = "settings_singbox_row",
-        onClick = onOpenSingbox,
-        enabled = true,
-    )
-    NavRow(
-        title = "Telegram WSS",
-        summary = stringResource(R.string.tgwss_summary),
-        tag = "settings_tgwss_row",
-        onClick = onOpenTelegramWss,
-        enabled = true,
-    )
-    NavRow(
-        title = "Opera Proxy",
-        summary = stringResource(R.string.settings_opera_summary),
-        tag = "settings_opera_row",
-        onClick = onOpenOpera,
-        enabled = true,
-    )
-    NavRow(
-        title = EngineId.GFVPN.displayName,
-        summary = stringResource(R.string.gfvpn_summary),
-        tag = "settings_gfvpn_row",
-        onClick = onOpenGfVpn,
-        enabled = true,
-    )
-}
-
 @Composable
 private fun LogsSection(onOpenLogs: () -> Unit) {
     androidx.compose.material3.OutlinedButton(
@@ -507,7 +359,7 @@ private fun ConnectionSection(
     onTrafficModeSelect: (TrafficMode) -> Unit,
     onOpenServers: () -> Unit,
 ) {
-    SectionHeader(R.string.settings_section_connection, SettingsTestTags.SECTION_CONNECTION)
+    SectionHeader(stringResource(R.string.settings_section_connection), SettingsTestTags.SECTION_CONNECTION)
     SubsectionLabel(stringResource(R.string.settings_traffic_mode_title))
     Text(
         text = stringResource(R.string.settings_traffic_mode_summary),
@@ -561,7 +413,7 @@ private fun NetworkSection(
     onIpv6Toggle: (Boolean) -> Unit,
     onOpenAllowedApps: () -> Unit,
 ) {
-    SectionHeader(R.string.settings_section_network, SettingsTestTags.SECTION_NETWORK)
+    SectionHeader(stringResource(R.string.settings_section_network), SettingsTestTags.SECTION_NETWORK)
     SwitchRow(
         title = stringResource(R.string.settings_ipv6_title),
         summary = stringResource(R.string.settings_ipv6_summary),
@@ -587,7 +439,7 @@ private fun SecuritySection(
     onKillswitchToggle: (Boolean) -> Unit,
     onAlwaysOnBannerDismiss: () -> Unit,
 ) {
-    SectionHeader(R.string.settings_section_security, SettingsTestTags.SECTION_SECURITY)
+    SectionHeader(stringResource(R.string.settings_section_security), SettingsTestTags.SECTION_SECURITY)
     SwitchRow(
         title = stringResource(R.string.settings_auto_start_title),
         summary = stringResource(R.string.settings_auto_start_summary),
@@ -661,7 +513,7 @@ private fun AlwaysOnVpnBanner(onDismiss: () -> Unit) {
 
 @Composable
 private fun AboutSection(onOpenAbout: () -> Unit) {
-    SectionHeader(R.string.settings_section_about, SettingsTestTags.SECTION_ABOUT)
+    SectionHeader(stringResource(R.string.settings_section_about), SettingsTestTags.SECTION_ABOUT)
     NavRow(
         title = stringResource(R.string.about_title),
         summary = "",
@@ -669,110 +521,4 @@ private fun AboutSection(onOpenAbout: () -> Unit) {
         onClick = onOpenAbout,
         enabled = true,
     )
-}
-
-@Composable
-private fun SectionHeader(
-    @androidx.annotation.StringRes titleRes: Int,
-    tag: String,
-) {
-    Text(
-        text = stringResource(titleRes),
-        style = MaterialTheme.typography.titleMedium,
-        color = MaterialTheme.colorScheme.primary,
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(tag),
-    )
-}
-
-@Composable
-private fun SubsectionLabel(text: String) {
-    Text(
-        text = text,
-        style = MaterialTheme.typography.bodyLarge,
-        modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-    )
-}
-
-@Composable
-private fun RadioRow(
-    selected: Boolean,
-    label: String,
-    tag: String,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .selectable(selected = selected, role = Role.RadioButton, onClick = onClick)
-            .padding(horizontal = 16.dp, vertical = 8.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        RadioButton(selected = selected, onClick = null)
-        Text(text = label, modifier = Modifier.padding(start = 12.dp))
-    }
-}
-
-@Composable
-private fun SwitchRow(
-    title: String,
-    summary: String,
-    checked: Boolean,
-    tag: String,
-    onCheckedChange: (Boolean) -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
-            .testTag(tag),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
-    ) {
-        Column(modifier = Modifier.fillMaxWidth(0.78f)) {
-            Text(text = title, style = MaterialTheme.typography.bodyLarge)
-            Text(
-                text = summary,
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-            )
-        }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
-    }
-}
-
-@Composable
-private fun NavRow(
-    title: String,
-    summary: String,
-    tag: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val rowModifier = Modifier
-        .fillMaxWidth()
-        .let { if (enabled) it.clickable(onClick = onClick) else it }
-        .padding(horizontal = 16.dp, vertical = 12.dp)
-        .testTag(tag)
-    val alpha = if (enabled) 1f else 0.5f
-    Column(modifier = rowModifier) {
-        Text(
-            text = title,
-            style = MaterialTheme.typography.bodyLarge,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
-        )
-        Text(
-            text = summary,
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha * 0.6f),
-        )
-    }
-}
-
-@Composable
-private fun SectionDivider() {
-    HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
 }

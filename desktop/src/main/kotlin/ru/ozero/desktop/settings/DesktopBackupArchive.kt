@@ -69,7 +69,6 @@ internal data class DesktopBackupData(
         )
     }
 
-
     override fun toString(): String =
         "DesktopBackupData(warpProfiles=${warpProfiles.size}, " +
             "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +

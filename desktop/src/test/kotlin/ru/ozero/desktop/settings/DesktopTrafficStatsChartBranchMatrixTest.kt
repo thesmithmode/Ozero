@@ -127,7 +127,7 @@ class DesktopTrafficStatsChartBranchMatrixTest {
             }
         }
 
-        onNodeWithText("Всё время").performClick()
+        onNodeWithText("Всё").performClick()
         onNodeWithText(firstLabel).assertExists()
     }
 }

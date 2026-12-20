@@ -1,37 +1,29 @@
 package ru.ozero.desktop
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.LocationOn
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.State
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.graphics.vector.path
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.components.LakeColors
+import ru.ozero.app.ui.components.OzeroBackground
+import ru.ozero.app.ui.components.OzeroBackgroundState
+import ru.ozero.app.ui.icons.OzeroIcons
+import ru.ozero.app.ui.theme.OzeroDarkColors
+import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.desktop.settings.DesktopColorMode
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 
@@ -48,17 +40,7 @@ internal fun OzeroDesktopTheme(
     }
     val palette = if (dark) DesktopPalette.Dark else DesktopPalette.Light
     val colorScheme = if (dark) {
-        darkColorScheme(
-            primary = palette.StateConnected,
-            onPrimary = palette.Ink,
-            secondary = palette.Aqua,
-            background = palette.Bg0,
-            surface = palette.Bg1,
-            onSurface = palette.Text,
-            surfaceVariant = palette.Ink2,
-            onSurfaceVariant = palette.Text2,
-            error = palette.StateDanger,
-        )
+        OzeroDarkColors
     } else {
         lightColorScheme(
             primary = palette.StateConnected,
@@ -78,7 +60,7 @@ internal fun OzeroDesktopTheme(
         )
     }
     CompositionLocalProvider(LocalDesktopPalette provides palette, LocalDesktopLanguageTag provides languageTag) {
-        MaterialTheme(colorScheme = colorScheme, content = content)
+        MaterialTheme(colorScheme = colorScheme, typography = desktopTypography, content = content)
     }
 }
 
@@ -127,34 +109,34 @@ internal val OzeroDesktopShellPalette: DesktopPaletteColors
 
 internal object DesktopPalette {
     val Dark = DesktopPaletteColors(
-        Ink = Color(0xFF0A1220),
-        Ink2 = Color(0xFF131E34),
-        Bg0 = Color(0xFF061021),
-        Bg1 = Color(0xFF0D1C3A),
-        Bg2 = Color(0xFF1A2F5C),
-        Text = Color(0xFFF4F7FB),
-        Text2 = Color(0xB8F4F7FB),
-        Text3 = Color(0x7AF4F7FB),
-        Line = Color(0x1AFFFFFF),
-        Line2 = Color(0x2EFFFFFF),
-        StateOff = Color(0xFF6B7A93),
-        StateConnecting = Color(0xFFF0B75A),
-        StateConnected = Color(0xFF5FDCC1),
-        StateDanger = Color(0xFFFF6B6B),
-        Aqua = Color(0xFF5AD6FF),
-        Teal = Color(0xFF2FB4A8),
-        Violet = Color(0xFF8A6BFF),
-        Amber = Color(0xFFFFB86B),
-        LakeOffA = Color(0xFF1A2C52),
-        LakeOffB = Color(0xFF2A4878),
-        LakeConnectingA = Color(0xFFC97A2E),
-        LakeConnectingB = Color(0xFF7A4EC9),
-        LakeConnectedA = Color(0xFF1E6F9B),
-        LakeConnectedB = Color(0xFF2D9A8A),
-        GlassFill = Color(0x0BFFFFFF),
-        GlassFillStrong = Color(0x10FFFFFF),
-        GlassEdge = Color(0x1AFFFFFF),
-        GlassHighlight = Color(0x6BFFFFFF),
+        Ink = OzeroPalette.Ink,
+        Ink2 = OzeroPalette.Ink2,
+        Bg0 = OzeroPalette.Bg0,
+        Bg1 = OzeroPalette.Bg1,
+        Bg2 = OzeroPalette.Bg2,
+        Text = OzeroPalette.Text,
+        Text2 = OzeroPalette.Text2,
+        Text3 = OzeroPalette.Text3,
+        Line = OzeroPalette.Line,
+        Line2 = OzeroPalette.Line2,
+        StateOff = OzeroPalette.StateOff,
+        StateConnecting = OzeroPalette.StateConnecting,
+        StateConnected = OzeroPalette.StateConnected,
+        StateDanger = OzeroPalette.StateDanger,
+        Aqua = OzeroPalette.Aqua,
+        Teal = OzeroPalette.Teal,
+        Violet = OzeroPalette.Violet,
+        Amber = OzeroPalette.Amber,
+        LakeOffA = OzeroPalette.LakeOffA,
+        LakeOffB = OzeroPalette.LakeOffB,
+        LakeConnectingA = OzeroPalette.LakeConnectingA,
+        LakeConnectingB = OzeroPalette.LakeConnectingB,
+        LakeConnectedA = OzeroPalette.LakeConnectedA,
+        LakeConnectedB = OzeroPalette.LakeConnectedB,
+        GlassFill = OzeroPalette.GlassFill,
+        GlassFillStrong = OzeroPalette.GlassFillStrong,
+        GlassEdge = OzeroPalette.GlassEdge,
+        GlassHighlight = OzeroPalette.GlassHighlight,
         ShellPanel = Color(0xFF13233F),
         ShellMuted = Color(0xB8F4F7FB),
         ShellGlassEdge = Color(0x2EFFFFFF),
@@ -218,75 +200,32 @@ internal object OzeroDesktopTokens {
     val DockButtonVerticalPadding: Dp = 8.dp
 }
 
-internal enum class OzeroDesktopBackdropState { Off, Connecting, Connected }
+internal typealias OzeroDesktopBackdropState = OzeroBackgroundState
 
 @Composable
 internal fun OzeroDesktopBackground(
     state: OzeroDesktopBackdropState,
     content: @Composable () -> Unit,
 ) {
-    val (auraA, auraB) = when (state) {
-        OzeroDesktopBackdropState.Off ->
-            OzeroDesktopPalette.LakeOffA to OzeroDesktopPalette.LakeOffB
-        OzeroDesktopBackdropState.Connecting ->
-            OzeroDesktopPalette.LakeConnectingA to OzeroDesktopPalette.LakeConnectingB
-        OzeroDesktopBackdropState.Connected ->
-            OzeroDesktopPalette.LakeConnectedA to OzeroDesktopPalette.LakeConnectedB
-    }
-    val driftState = if (state == OzeroDesktopBackdropState.Connecting) rememberDesktopLakeDrift() else null
-
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.radialGradient(
-                    colors = listOf(OzeroDesktopPalette.Bg2, OzeroDesktopPalette.Bg0),
-                    radius = 1500f,
-                ),
-            ),
-    ) {
-        Canvas(Modifier.fillMaxSize()) {
-            val drift = driftState?.value ?: 0f
-            val width = size.width
-            val height = size.height
-            val firstCenter = Offset(width * (0.25f + drift * 0.06f), height * (0.30f + drift * 0.04f))
-            val secondCenter = Offset(width * (0.78f - drift * 0.05f), height * (0.78f - drift * 0.04f))
-            val firstRadius = width * 0.6f
-            val secondRadius = width * 0.55f
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(auraA.copy(alpha = 0.85f), Color.Transparent),
-                    center = firstCenter,
-                    radius = firstRadius,
-                ),
-                radius = firstRadius,
-                center = firstCenter,
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(auraB.copy(alpha = 0.7f), Color.Transparent),
-                    center = secondCenter,
-                    radius = secondRadius,
-                ),
-                radius = secondRadius,
-                center = secondCenter,
-            )
-        }
-        content()
-    }
-}
-
-@Composable
-private fun rememberDesktopLakeDrift(): State<Float> {
-    val transition = rememberInfiniteTransition(label = "desktop-lake-drift")
-    return transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "desktop-drift",
+    val palette = OzeroDesktopPalette
+    OzeroBackground(
+        state = state,
+        animate = state == OzeroDesktopBackdropState.Connecting,
+        colors = remember(palette) {
+            with(palette) {
+                LakeColors(
+                    LakeOffA,
+                    LakeOffB,
+                    LakeConnectingA,
+                    LakeConnectingB,
+                    LakeConnectedA,
+                    LakeConnectedB,
+                    Bg2,
+                    Bg0,
+                )
+            }
+        },
+        content = content,
     )
 }
 
@@ -298,42 +237,13 @@ internal fun OzeroDesktopNavigationIcon(
     tint: Color,
     modifier: Modifier = Modifier,
 ) {
-    val vector = when (icon) {
-        OzeroDesktopNavigationIcon.Home -> Icons.Filled.Home
-        OzeroDesktopNavigationIcon.Servers -> Icons.Filled.LocationOn
-        OzeroDesktopNavigationIcon.SplitTunnel -> desktopCallSplit
-        OzeroDesktopNavigationIcon.Settings -> Icons.Filled.Settings
-    }
-    Icon(imageVector = vector, contentDescription = null, modifier = modifier, tint = tint)
+    Icon(imageVector = icon.vector, contentDescription = null, modifier = modifier, tint = tint)
 }
 
-private val desktopCallSplit by lazy {
-    ImageVector.Builder(
-        name = "OzeroCallSplit",
-        defaultWidth = 24.dp,
-        defaultHeight = 24.dp,
-        viewportWidth = 24f,
-        viewportHeight = 24f,
-    ).path(fill = SolidColor(Color.Black)) {
-        moveTo(14f, 4f)
-        lineToRelative(2.29f, 2.29f)
-        lineToRelative(-2.88f, 2.88f)
-        lineToRelative(1.42f, 1.42f)
-        lineToRelative(2.88f, -2.88f)
-        lineTo(20f, 10f)
-        verticalLineTo(4f)
-        horizontalLineTo(14f)
-        close()
-        moveTo(10f, 4f)
-        horizontalLineTo(4f)
-        verticalLineToRelative(6f)
-        lineToRelative(2.29f, -2.29f)
-        lineToRelative(4.71f, 4.7f)
-        verticalLineTo(20f)
-        horizontalLineToRelative(2f)
-        verticalLineToRelative(-8.41f)
-        lineToRelative(-5.29f, -5.3f)
-        lineTo(10f, 4f)
-        close()
-    }.build()
-}
+internal val OzeroDesktopNavigationIcon.vector: ImageVector
+    get() = when (this) {
+        OzeroDesktopNavigationIcon.Home -> Icons.Filled.Home
+        OzeroDesktopNavigationIcon.Servers -> Icons.Filled.LocationOn
+        OzeroDesktopNavigationIcon.SplitTunnel -> OzeroIcons.CallSplit
+        OzeroDesktopNavigationIcon.Settings -> Icons.Filled.Settings
+    }

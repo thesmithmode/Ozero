@@ -55,7 +55,6 @@ import ru.ozero.app.R
 import ru.ozero.app.settings.SettingsRepositoryImpl
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.EngineId
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
@@ -169,7 +168,7 @@ class SettingsPersistenceComposeTest {
             SettingsKeys.UI_LOCALE_TAG to "unknown",
         )
         val restoration = render(initial)
-        row(SettingsTestTags.APP_MODE_SIMPLE).assertIsSelected()
+        rule.onNodeWithTag(SettingsTestTags.APP_MODE_SIMPLE).assertDoesNotExist()
         row(SettingsTestTags.TRAFFIC_MODE_TUN).assertIsSelected()
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
         row(SettingsTestTags.LANGUAGE_ROW)
@@ -181,7 +180,6 @@ class SettingsPersistenceComposeTest {
         row(SettingsTestTags.TRAFFIC_MODE_PROXY).assertIsSelected()
         assertEquals("retired", store.data.value[SettingsKeys.MANUAL_ENGINE])
         assertEquals("legacy", store.data.value[SettingsKeys.APP_MODE])
-        row(SettingsTestTags.APP_MODE_EXPERT).performClick()
         row(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertIsDisplayed()
         for (engine in listOf(
             EngineId.TGWSS, EngineId.MASQUE, EngineId.GFVPN, EngineId.SINGBOX,
@@ -200,7 +198,7 @@ class SettingsPersistenceComposeTest {
         row(SettingsTestTags.MANUAL_ENGINE_AUTO).assertIsSelected()
         assertEquals(
             preferencesOf(
-                SettingsKeys.APP_MODE to AppMode.EXPERT.name,
+                SettingsKeys.APP_MODE to "legacy",
                 SettingsKeys.TRAFFIC_MODE to TrafficMode.PROXY.name,
                 SettingsKeys.UI_LOCALE_TAG to "unknown",
             ),

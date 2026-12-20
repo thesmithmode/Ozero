@@ -2,10 +2,8 @@ package ru.ozero.app.ui
 
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.unit.Density
@@ -27,35 +25,6 @@ import ru.ozero.enginescore.EngineId
 class MainContentTest {
     @get:Rule
     val composeRule = createComposeRule()
-
-    @Test
-    fun simpleContentConnectsAndNavigatesWithoutServerTab() {
-        val events = mutableListOf<String>()
-
-        renderSimple(
-            state = SimpleMainState(
-                tunnelState = TunnelState.Idle,
-                switching = null,
-                powerState = PowerDiscState.Off,
-                isConnected = false,
-                manualEngine = null,
-                urnetworkPeerCount = 0,
-                urnetworkPeerSearchSeconds = 0,
-            ),
-            callbacks = SimpleMainCallbacks(
-                onConnectClick = { events += "connect" },
-                onOpenSplitTunnel = { events += "split" },
-                onOpenSettings = { events += "settings" },
-            ),
-        )
-
-        composeRule.onNodeWithTag(POWER_DISC_TEST_TAG).performClick()
-        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").performClick()
-        composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        composeRule.onAllNodesWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").assertCountEquals(0)
-
-        assertEquals(listOf("connect", "split", "settings"), events)
-    }
 
     @Test
     fun expertContentRoutesDockAndRefreshesIpCard() {
@@ -139,17 +108,6 @@ class MainContentTest {
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "split_tunnel").assertIsDisplayed()
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").assertIsDisplayed()
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertIsDisplayed()
-    }
-
-    private fun renderSimple(
-        state: SimpleMainState,
-        callbacks: SimpleMainCallbacks,
-    ) {
-        composeRule.setContent {
-            OzeroTheme {
-                SimpleMainContent(state = state, callbacks = callbacks)
-            }
-        }
     }
 
     private fun renderExpert(

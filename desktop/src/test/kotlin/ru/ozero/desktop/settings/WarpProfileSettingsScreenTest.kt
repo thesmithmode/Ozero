@@ -1,13 +1,9 @@
 package ru.ozero.desktop.settings
 
-import ru.ozero.desktop.windowsWarpSupport
-import java.net.URI
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
@@ -31,7 +27,9 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpPlatform
+import ru.ozero.desktop.windowsWarpSupport
 import ru.ozero.enginewarp.DnsPresets
+import java.net.URI
 
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
@@ -58,7 +56,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         mainClock.autoAdvance = false
 
         assertTrue(calls.openedInfoLinks.isEmpty())
-        click("Информация о WARP")
+        onNodeWithTag("warp_info_button").performClick()
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
         onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
         onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()
@@ -78,7 +76,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val calls = Calls()
         render(State(emptyList(), null, stopped), calls, canOpenInfoLinks = false)
 
-        click("Информация о WARP")
+        onNodeWithTag("warp_info_button").performClick()
         onNodeWithTag("warp_info_wireguard").assertIsNotEnabled()
         onNodeWithTag("warp_info_mirrors").assertIsNotEnabled()
         onNodeWithText("Система не позволяет открывать ссылки из Ozero.").assertIsDisplayed()
@@ -195,12 +193,13 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         val profile = slot("only", "Only WARP", ipv6 = true)
         val update = render(State(emptyList(), null, stopped), calls)
 
-        onNodeWithText("Конфиг ещё не добавлен").assertIsDisplayed()
+        onNodeWithText("Конфиг не сгенерирован").assertIsDisplayed()
         val generate = onNodeWithTag("warp_generate_button").fetchSemanticsNode().boundsInRoot
         val importFile = onNodeWithTag("warp_import_button_empty").fetchSemanticsNode().boundsInRoot
         assertTrue(importFile.top >= generate.bottom)
         assertEquals(generate.width, importFile.width, 0.1f)
-        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Подключить").assertDoesNotExist()
+        onNodeWithText(DESKTOP_WARP_RUNTIME_TITLE).assertDoesNotExist()
 
         update(
             State(
@@ -431,7 +430,7 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
             },
         )
 
-        click("Информация о WARP")
+        onNodeWithTag("warp_info_button").performClick()
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
         onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
         onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()

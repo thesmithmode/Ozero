@@ -13,22 +13,24 @@ internal class DesktopTrayTest {
             {}, {}, { true }, { calls += "cancel" }, { calls += "connect" },
             { calls += "stop" }, { calls += "other" }, {},
         )
-        for (idle in listOf(false, true)) {
-            for (other in listOf(false, true)) {
-                for (pending in listOf(false, true)) {
-                    val cancel = desktopPowerAction(idle, other, pending, true, false)
-                    assertTrue(cancel.enabled)
-                    cancel.perform(actions)
-                    assertEquals("cancel", calls.removeLast())
-                    val normal = desktopPowerAction(idle, other, pending, false, true)
-                    assertEquals(!pending, normal.enabled)
-                    normal.perform(actions)
-                    if (!pending) {
-                        val expected = if (!idle) "stop" else if (other) "other" else "connect"
-                        assertEquals(expected, calls.removeLast())
+        for ((idle, other) in listOf(false to false, false to true, true to false, true to true)) {
+            for (pending in listOf(false, true)) {
+                val cancel = desktopPowerAction(idle, other, pending, true, false)
+                assertTrue(cancel.enabled)
+                cancel.perform(actions)
+                assertEquals("cancel", calls.removeLast())
+                val normal = desktopPowerAction(idle, other, pending, false, true)
+                assertEquals(!pending, normal.enabled)
+                normal.perform(actions)
+                if (!pending) {
+                    val expected = when {
+                        !idle -> "stop"
+                        other -> "other"
+                        else -> "connect"
                     }
-                    assertTrue(calls.isEmpty())
+                    assertEquals(expected, calls.removeLast())
                 }
+                assertTrue(calls.isEmpty())
             }
         }
         assertFalse(desktopPowerAction(true, false, false, false, false).enabled)

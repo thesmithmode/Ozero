@@ -285,23 +285,9 @@
     <string name="settings_always_on_banner_body">Activa VPN siempre activa en ajustes de Android para evitar fugas al reiniciar</string>
     <string name="settings_always_on_banner_configure">Configurar</string>
 
-    <!-- App mode -->
-    <string name="settings_app_mode_title">Modo de interfaz</string>
-    <string name="settings_app_mode_simple">Simple</string>
-    <string name="settings_app_mode_simple_hint">Un botón y un país. Ozero elige el motor automáticamente.</string>
-    <string name="settings_app_mode_expert">Experto</string>
-    <string name="settings_app_mode_expert_hint">Selección manual de motor, estadísticas y ajustes avanzados.</string>
     <string name="mode_expert_badge">EXPERTO</string>
 
     <!-- Onboarding mode -->
-    <string name="onboarding_mode_title">Elige un modo</string>
-    <string name="onboarding_mode_body">Puedes cambiarlo en Ajustes cuando quieras.</string>
-    <string name="onboarding_mode_simple_feature_auto">Selección automática de rutas</string>
-    <string name="onboarding_mode_simple_feature_default">Óptimo para la mayoría de usuarios</string>
-    <string name="onboarding_mode_expert_feature_manual">Configuración manual de reglas y rutas</string>
-    <string name="onboarding_mode_expert_feature_advanced">Para usuarios avanzados</string>
-    <string name="onboarding_mode_hint_title">Consejo</string>
-    <string name="onboarding_mode_hint_body">Puedes cambiar el modo en cualquier momento en los Ajustes de la aplicación.</string>
 
     <!-- Engine chip / misc -->
     <string name="engine_chip_auto">Auto</string>

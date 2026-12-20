@@ -136,7 +136,6 @@ class RootNavigationScreensFlowTest {
         every { main.state } returns MutableStateFlow(TunnelState.Idle)
         every { main.switching } returns MutableStateFlow<SwitchingTransition?>(null)
         every { main.isReconnecting } returns MutableStateFlow(false)
-        every { main.appMode } returns MutableStateFlow(AppMode.EXPERT)
         every { main.manualEngine } returns MutableStateFlow(EngineId.FPTN)
         every { main.urnetworkPeerCount } returns MutableStateFlow(0)
         every { main.urnetworkPeerSearchSeconds } returns MutableStateFlow(0)

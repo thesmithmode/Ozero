@@ -7,6 +7,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.isToggleable
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -79,7 +80,7 @@ class DesktopMasqueSettingsScreenTest {
         onNodeWithText("Удалить профиль").assertExists()
         onNodeWithText("Отмена").performClick()
 
-        onNodeWithText("Регистрация MASQUE").assertDoesNotExist()
+        onNodeWithText("Условия Cloudflare").assertDoesNotExist()
         assertEquals(emptyList<Unit>(), registrations)
     }
 
@@ -109,7 +110,7 @@ class DesktopMasqueSettingsScreenTest {
         onNodeWithText("Зарегистрировать WARP").performClick()
         onNodeWithText("Принять и зарегистрировать").assertIsDisplayed().performClick()
 
-        onNodeWithText("Регистрация MASQUE").assertDoesNotExist()
+        onNodeWithText("Условия Cloudflare").assertDoesNotExist()
         assertEquals(listOf(Unit), registrations)
     }
 
@@ -141,8 +142,8 @@ class DesktopMasqueSettingsScreenTest {
         onNodeWithText("HTTP/2").performClick()
         onNode(isToggleable()).performClick()
         onNodeWithText("Удалить профиль").performClick()
-        onNodeWithText("Удалить MASQUE-профиль?").assertIsDisplayed()
-        onNodeWithText("Удалить").performClick()
+        onNodeWithText("Для следующего подключения потребуется новая регистрация.").assertIsDisplayed()
+        onNodeWithTag("masque_confirm_clear").performClick()
 
         assertEquals(listOf(MasqueTransport.H2), transports)
         assertEquals(true, autoEnabled)
@@ -175,7 +176,8 @@ class DesktopMasqueSettingsScreenTest {
         }
 
         onNodeWithText("Регистрация ещё выполняется").assertIsDisplayed()
-        onNodeWithText("Регистрация…").assertIsNotEnabled()
+        onNodeWithText("Выполняется операция…").assertExists()
+        onNodeWithText("Зарегистрировать WARP").assertIsNotEnabled()
         onNodeWithText("Удалить профиль").assertIsNotEnabled()
         onNodeWithText("HTTP/2").assertIsNotEnabled()
         onNode(isToggleable()).assertIsNotEnabled()

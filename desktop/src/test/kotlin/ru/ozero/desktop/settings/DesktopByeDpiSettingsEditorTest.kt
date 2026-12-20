@@ -43,7 +43,7 @@ class DesktopByeDpiSettingsEditorTest {
 
         val commandLine = onNode(hasText("Командная строка") and isSelectable())
         val simple = onNode(hasText("Простой") and isSelectable())
-        val argsField = onNode(hasSetTextAction() and hasText("Параметры", substring = false))
+        val argsField = onNode(hasSetTextAction() and hasText("ByeDPI args", substring = false))
         val simpleBounds = onNodeWithTag("byedpi_mode_ui_segment").fetchSemanticsNode().boundsInRoot
         val commandBounds = onNodeWithTag("byedpi_mode_cmd_segment").fetchSemanticsNode().boundsInRoot
         assertEquals(simpleBounds.top, commandBounds.top, 0.1f)

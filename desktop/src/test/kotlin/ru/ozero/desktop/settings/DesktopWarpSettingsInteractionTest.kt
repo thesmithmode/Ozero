@@ -25,7 +25,7 @@ internal class DesktopWarpSettingsInteractionTest : WarpProfileSettingsScreenTes
     fun `closing WARP information without choosing a link leaves the profile unchanged`() = runComposeUiTest {
         val calls = Calls()
         render(State(listOf(slot("a", "Travel", ipv6 = false)), "a", stopped), calls)
-        click("Информация о WARP")
+        onNodeWithTag("warp_info_button").performClick()
         onNodeWithText("Закрыть").performClick()
         waitForIdle()
         onNodeWithText("Внешние информационные ресурсы WARP.").assertDoesNotExist()

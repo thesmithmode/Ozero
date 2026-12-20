@@ -35,7 +35,7 @@ internal enum class DesktopTab(
 ) {
     Home(OzeroDesktopNavigationIcon.Home, "Главная"),
     Servers(OzeroDesktopNavigationIcon.Servers, "Серверы"),
-    SplitTunnel(OzeroDesktopNavigationIcon.SplitTunnel, "Разделение трафика"),
+    SplitTunnel(OzeroDesktopNavigationIcon.SplitTunnel, "Туннелирование"),
     Settings(OzeroDesktopNavigationIcon.Settings, "Настройки"),
 }
 
@@ -61,17 +61,18 @@ private val DesktopTab.screenTitleKey: String?
     get() = when (this) {
         DesktopTab.Home -> "tab_main"
         DesktopTab.Settings -> "settings_title"
-        DesktopTab.Servers, DesktopTab.SplitTunnel -> null
+        DesktopTab.SplitTunnel -> "tab_tunneling"
+        DesktopTab.Servers -> null
     }
 
 internal enum class SettingsDestination(val title: String, val titleKey: String? = null) {
     AutoMode("Auto-режим", "auto_mode_screen_title"),
-    ByeDpi("ByeDPI args"),
+    ByeDpi("ByeDPI"),
     Dns("DNS для TUN"),
     Fptn("FPTN", "fptn_settings_title"),
     GfVpn("gfVPN"),
 
-    Masque("WARP 2 (MASQUE)"),
+    Masque("WARP 2 (MASQUE)", "masque_title"),
     MasterDns("MasterDNS"),
     Opera("Opera Proxy"),
     TelegramWss("Telegram WSS"),

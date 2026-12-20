@@ -2,7 +2,6 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -21,29 +20,25 @@ internal class MainProfileBackupContentTest : MainAppContentFixture() {
     @ParameterizedTest
     @ValueSource(strings = ["WARP", "MASQUE"])
     fun `browsing WARP settings never writes the manual engine`(initial: String) {
-        val wireguard = "warp_transport_wireguard"
-        val masque = "warp_transport_masque"
         val destination = if (initial == "WARP") SettingsDestination.Warp else SettingsDestination.Masque
-        val from = if (initial == "WARP") wireguard else masque
-        val to = if (initial == "WARP") masque else wireguard
+        val other = if (initial == "WARP") SettingsDestination.Masque else SettingsDestination.Warp
         content(destination, configure = {
             userPreferences = userPreferences.copy(manualEngineId = initial)
             preferencesStore.save(userPreferences)
         }) { state ->
-            onNodeWithTag(from).assertIsSelected()
             blockWrites(DesktopPaths.current.preferences()) {
-                click(onNodeWithTag(to))
-                onNodeWithTag(to).assertIsSelected()
-                assertEquals(initial, state.userPreferences.manualEngineId)
-                assertNull(state.profileSaveError)
+                for (page in listOf(other, destination)) {
+                    runOnIdle { state.settingsDestination = page }
+                    settle()
+                    if (page == SettingsDestination.Warp) {
+                        onNodeWithTag("warp_info_button").assertExists()
+                    } else {
+                        onNodeWithText("Зарегистрировать WARP").assertExists()
+                    }
+                    assertNull(state.profileSaveError)
+                }
             }
-            assertEquals(initial, state.preferencesStore.load().manualEngineId)
-            click(onNodeWithTag(from))
-            click(onNodeWithTag(to))
-            assertNull(state.profileSaveError)
-            assertEquals(initial, state.preferencesStore.load().manualEngineId)
             assertEquals(initial, state.userPreferences.manualEngineId)
-            click(onNodeWithTag(from))
             assertEquals(initial, state.preferencesStore.load().manualEngineId)
         }
     }

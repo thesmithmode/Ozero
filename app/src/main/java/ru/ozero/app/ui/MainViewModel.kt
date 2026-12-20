@@ -33,7 +33,6 @@ import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.EnginePlugin
 import ru.ozero.enginescore.ExitNodeStrategy
 import ru.ozero.enginescore.PersistentLoggers
-import ru.ozero.enginescore.settings.AppMode
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.enginescore.settings.TrafficMode
@@ -121,15 +120,6 @@ class MainViewModel @Inject constructor(
             started = SharingStarted.Eagerly,
             initialValue = HealthMonitor.Status.UNKNOWN,
         )
-
-    val appMode: StateFlow<AppMode> =
-        settingsRepository.settings
-            .map { it.appMode }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.Eagerly,
-                initialValue = AppMode.SIMPLE,
-            )
 
     val manualEngine: StateFlow<EngineId?> =
         settingsRepository.settings

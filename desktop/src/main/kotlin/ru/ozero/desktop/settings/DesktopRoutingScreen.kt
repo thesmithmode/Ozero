@@ -244,25 +244,8 @@ internal fun DesktopRoutingScreen(
                     editingError = null
                 },
                 onSave = {
-                    runCatching { draft.toGroup() }
-                        .onSuccess { group ->
-                            val saved = if (creating) state.insert(group) else state.update(group)
-                            if (state.config.groups.contains(group)) creating = false
-                            if (saved) {
-                                editing = null
-                                editingError = null
-                            } else {
-                                editingError = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
-                                state.showMessage(null)
-                            }
-                        }
-                        .onFailure {
-                            editingError = if (it is RoutingDraftFailure) {
-                                it.message
-                            } else {
-                                routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE)
-                            }
-                        }
+                    editingError = saveDraft(state, draft, creating) { creating = false }
+                    if (editingError == null) editing = null
                 },
             )
         }
@@ -469,8 +452,6 @@ private fun GroupEditor(
     onSave: () -> Unit,
 ) {
     var catalogQuery by remember { mutableStateOf("") }
-    var processes by remember { mutableStateOf<List<DesktopRunningProcess>?>(null) }
-    var processQuery by remember { mutableStateOf("") }
     Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text("Группа", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
@@ -543,40 +524,7 @@ private fun GroupEditor(
             ListField("Процессы (имя файла)", draft.processNames) { onDraftChange(draft.copy(processNames = it)) }
             ListField("Процессы (полный путь)", draft.processPaths) { onDraftChange(draft.copy(processPaths = it)) }
             ListField("UID пользователей Linux", draft.userIds) { onDraftChange(draft.copy(userIds = it)) }
-            TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
-                Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
-            }
-            processes?.let { list ->
-                OutlinedTextField(
-                    value = processQuery,
-                    onValueChange = { processQuery = it },
-                    label = { Text("Поиск процесса") },
-                    singleLine = true,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                val selected = draft.selectedProcesses
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { processQuery = "" }, enabled = processQuery.isNotEmpty()) {
-                        Text("Сбросить поиск")
-                    }
-                    TextButton(
-                        onClick = { onDraftChange(draft.copy(processNames = "")) },
-                        enabled = selected.isNotEmpty(),
-                    ) { Text("Очистить выбор") }
-                }
-                Text("Выбрано имён процессов: ${selected.size}")
-                val query = processQuery.trim()
-                val filtered = list.filter {
-                    it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true)
-                }
-                filtered.take(MAX_PROCESS_ROWS).forEach { process ->
-                    TextButton(onClick = { onDraftChange(draft.toggleProcess(process)) }) {
-                        Checkbox(checked = process.name in selected, onCheckedChange = null)
-                        Text("${process.name} — ${process.path}")
-                    }
-                }
-                if (filtered.isEmpty()) Text("Процессы не найдены", color = OzeroDesktopPalette.Text2)
-            }
+            ProcessPicker(draft, runningProcesses, onDraftChange)
             Text(
                 "Правила по процессам работают для программ текущего пользователя; службы других пользователей " +
                     "выбирайте по UID.",
@@ -725,3 +673,69 @@ internal fun ruleSetStatusLine(status: RuleSetStatus): String {
 
 private const val MAX_CATALOG_ROWS = 12
 private const val MAX_PROCESS_ROWS = 30
+
+private fun saveDraft(
+    state: DesktopRoutingEditorState,
+    draft: DesktopRoutingGroupDraft,
+    creating: Boolean,
+    onInserted: () -> Unit,
+): String? {
+    val group = runCatching { draft.toGroup() }.getOrElse {
+        return if (it is RoutingDraftFailure) {
+            it.message ?: DesktopRoutingEditorState.INVALID_CHANGE
+        } else {
+            routingFailureMessage(it, DesktopRoutingEditorState.INVALID_CHANGE)
+        }
+    }
+    val saved = if (creating) state.insert(group) else state.update(group)
+    if (creating && state.config.groups.contains(group)) onInserted()
+    if (saved) return null
+    val error = state.error ?: DesktopRoutingEditorState.INVALID_CHANGE
+    state.showMessage(null)
+    return error
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ProcessPicker(
+    draft: DesktopRoutingGroupDraft,
+    runningProcesses: () -> List<DesktopRunningProcess>,
+    onDraftChange: (DesktopRoutingGroupDraft) -> Unit,
+) {
+    var processes by remember { mutableStateOf<List<DesktopRunningProcess>?>(null) }
+    var processQuery by remember { mutableStateOf("") }
+    TextButton(onClick = { processes = if (processes == null) runningProcesses() else null }) {
+        Text(if (processes == null) "Выбрать из запущенных процессов" else "Скрыть список процессов")
+    }
+    processes?.let { list ->
+        OutlinedTextField(
+            value = processQuery,
+            onValueChange = { processQuery = it },
+            label = { Text("Поиск процесса") },
+            singleLine = true,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        val selected = draft.selectedProcesses
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            TextButton(onClick = { processQuery = "" }, enabled = processQuery.isNotEmpty()) {
+                Text("Сбросить поиск")
+            }
+            TextButton(
+                onClick = { onDraftChange(draft.copy(processNames = "")) },
+                enabled = selected.isNotEmpty(),
+            ) { Text("Очистить выбор") }
+        }
+        Text("Выбрано имён процессов: ${selected.size}")
+        val query = processQuery.trim()
+        val filtered = list.filter {
+            it.name.contains(query, ignoreCase = true) || it.path.contains(query, ignoreCase = true)
+        }
+        filtered.take(MAX_PROCESS_ROWS).forEach { process ->
+            TextButton(onClick = { onDraftChange(draft.toggleProcess(process)) }) {
+                Checkbox(checked = process.name in selected, onCheckedChange = null)
+                Text("${process.name} — ${process.path}")
+            }
+        }
+        if (filtered.isEmpty()) Text("Процессы не найдены", color = OzeroDesktopPalette.Text2)
+    }
+}

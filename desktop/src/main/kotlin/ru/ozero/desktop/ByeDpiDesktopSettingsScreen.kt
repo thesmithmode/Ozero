@@ -39,6 +39,14 @@ internal fun ByeDpiDesktopSettingsScreen(
             .verticalScroll(rememberScrollState()),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
+        if (!available) InfoCard(unavailableReason)
+        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
+        DesktopByeDpiSettingsEditor(
+            settings = settings,
+            error = settingsError,
+            enabled = settingsEditable,
+            onSave = onSaveSettings,
+        )
         Text(
             text = when (state) {
                 DesktopVpnController.State.STOPPED -> "Отключено"
@@ -51,19 +59,11 @@ internal fun ByeDpiDesktopSettingsScreen(
             color = OzeroDesktopPalette.Aqua,
             style = MaterialTheme.typography.titleMedium,
         )
-        if (!available) InfoCard(unavailableReason)
-        failure?.takeIf(String::isNotBlank)?.let { InfoCard(it) }
         Text(
             "ByeDPI запускается через системный туннель. " +
                 "Цепочку с Sing-box можно включить в настройках Auto-режима.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-        )
-        DesktopByeDpiSettingsEditor(
-            settings = settings,
-            error = settingsError,
-            enabled = settingsEditable,
-            onSave = onSaveSettings,
         )
         if (state == DesktopVpnController.State.STOPPED) {
             Button(

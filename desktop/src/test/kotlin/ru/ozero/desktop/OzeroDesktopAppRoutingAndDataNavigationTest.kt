@@ -90,6 +90,9 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             before = policies.loadConfig().groups
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
+            assertEquals(before, policies.loadConfig().groups)
+            onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             val added = policies.loadConfig().groups.last()
             original = added
             assertEquals(before, policies.loadConfig().groups.dropLast(1))
@@ -126,6 +129,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             onNodeWithTag(DesktopRoutingScreenTags.GROUP + added.id).assertExists()
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
+            onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             val groups = policies.loadConfig().groups
             assertEquals(before.size + 2, groups.size)
             assertEquals(added, groups[before.size])
@@ -144,9 +149,13 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             Files.createDirectory(path)
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
             settle()
+            onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             val message = "Не удалось сохранить правила маршрутизации."
             onNodeWithText(message).assertExists()
             Files.delete(path)
+            onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
             onNodeWithTag(
                 DesktopRoutingScreenTags.FINAL_ACTION + "block",
             ).performSemanticsAction(SemanticsActions.OnClick)
@@ -165,6 +174,8 @@ internal class OzeroDesktopAppRoutingAndDataNavigationTest : OzeroDesktopAppNavi
             onNodeWithText(message).assertExists()
             Files.delete(path)
             onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            onNodeWithText("Сохранить").performSemanticsAction(SemanticsActions.OnClick)
             settle()
             onNodeWithText(message).assertDoesNotExist()
             val recovered = DesktopRoutingPolicyStore().loadConfig()

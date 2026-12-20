@@ -173,7 +173,7 @@ class DesktopTrafficStatsScreenTest {
         scrollToStart(listState)
         onNodeWithText("История сессий", substring = true).performClick()
         scrollToStart(listState)
-        for (label in listOf("День", "Месяц", "Год", "Всё время", "Неделя")) {
+        for (label in listOf("1д", "30д", "1г", "Всё", "7д")) {
             onNodeWithText(label).performClick()
             waitForIdle()
         }
@@ -266,7 +266,7 @@ class DesktopTrafficStatsScreenTest {
 
         onNode(hasText("BYEDPI") and hasClickAction()).performClick()
         onNodeWithText("1 сессий").assertExists()
-        onNodeWithText("Месяц").performClick()
+        onNodeWithText("30д").performClick()
 
         onNodeWithText("2 сессий").assertExists()
         onNodeWithText("Сбросить фильтры").assertDoesNotExist()
@@ -310,7 +310,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("Текущий WARP-сеанс").assertExists()
         onNodeWithText("1 сессий").assertExists()
 
-        onNodeWithText("Всё время").performClick()
+        onNodeWithText("Всё").performClick()
         onNodeWithText("2 сессий").assertExists()
         onNodeWithText("Счётчики трафика доступны для 1 из 2 сессий", substring = true).assertExists()
 
@@ -318,7 +318,7 @@ class DesktopTrafficStatsScreenTest {
         onNodeWithText("История содержит 1 сессий, но runtime не предоставил счётчики трафика", substring = true)
             .assertExists()
 
-        onNodeWithText("День").performClick()
+        onNodeWithText("1д").performClick()
         onNodeWithText("1 сессий").assertExists()
         onNodeWithText("Сбросить фильтры").assertDoesNotExist()
         onNodeWithText("Счётчики трафика доступны для 1 из 2 сессий", substring = true).assertDoesNotExist()

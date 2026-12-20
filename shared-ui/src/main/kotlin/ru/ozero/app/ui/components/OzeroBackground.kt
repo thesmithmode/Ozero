@@ -13,12 +13,23 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.State
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import ru.ozero.app.ui.theme.OzeroPalette
+
+class LakeColors(
+    val LakeOffA: Color = OzeroPalette.LakeOffA,
+    val LakeOffB: Color = OzeroPalette.LakeOffB,
+    val LakeConnectingA: Color = OzeroPalette.LakeConnectingA,
+    val LakeConnectingB: Color = OzeroPalette.LakeConnectingB,
+    val LakeConnectedA: Color = OzeroPalette.LakeConnectedA,
+    val LakeConnectedB: Color = OzeroPalette.LakeConnectedB,
+    val Bg2: Color = OzeroPalette.Bg2,
+    val Bg0: Color = OzeroPalette.Bg0,
+)
 
 enum class OzeroBackgroundState { Off, Connecting, Connected }
 
@@ -26,29 +37,23 @@ enum class OzeroBackgroundState { Off, Connecting, Connected }
 fun OzeroBackground(
     state: OzeroBackgroundState,
     modifier: Modifier = Modifier,
+    animate: Boolean = true,
+    colors: LakeColors = LakeColors(),
     content: @Composable () -> Unit,
 ) {
     val (auraA, auraB) = when (state) {
-        OzeroBackgroundState.Off -> OzeroPalette.LakeOffA to OzeroPalette.LakeOffB
-        OzeroBackgroundState.Connecting -> OzeroPalette.LakeConnectingA to OzeroPalette.LakeConnectingB
-        OzeroBackgroundState.Connected -> OzeroPalette.LakeConnectedA to OzeroPalette.LakeConnectedB
+        OzeroBackgroundState.Off -> colors.LakeOffA to colors.LakeOffB
+        OzeroBackgroundState.Connecting -> colors.LakeConnectingA to colors.LakeConnectingB
+        OzeroBackgroundState.Connected -> colors.LakeConnectedA to colors.LakeConnectedB
     }
     val baseBrush = Brush.radialGradient(
-        colors = listOf(OzeroPalette.Bg2, OzeroPalette.Bg0),
+        colors = listOf(colors.Bg2, colors.Bg0),
         radius = 1500f,
     )
-    val transition = rememberInfiniteTransition(label = "lake-drift")
-    val drift by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 22_000, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "drift",
-    )
+    val animation = if (animate) rememberLakeDrift() else null
     Box(modifier = modifier.fillMaxSize().background(baseBrush)) {
         Canvas(modifier = Modifier.fillMaxSize()) {
+            val drift = animation?.value ?: 0f
             val w = size.width
             val h = size.height
             drawCircle(
@@ -72,4 +77,18 @@ fun OzeroBackground(
         }
         content()
     }
+}
+
+@Composable
+private fun rememberLakeDrift(): State<Float> {
+    val transition = rememberInfiniteTransition(label = "lake-drift")
+    return transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 22_000, easing = LinearEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "drift",
+    )
 }

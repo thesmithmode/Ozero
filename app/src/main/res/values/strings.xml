@@ -367,23 +367,6 @@
     <string name="warp_section_peer">Peer</string>
     <string name="warp_section_awg">AmneziaWG</string>
 
-    <!-- App mode -->
-    <string name="settings_app_mode_title">Режим интерфейса</string>
-    <string name="settings_app_mode_simple">Простой</string>
-    <string name="settings_app_mode_simple_hint">Одна кнопка и страна. Ozero выберет протокол сам.</string>
-    <string name="settings_app_mode_expert">Экспертный</string>
-    <string name="settings_app_mode_expert_hint">Ручной выбор движка, статистика трафика, расширенные настройки.</string>
-
-    <!-- Onboarding mode pick -->
-    <string name="onboarding_mode_title">Выберите режим</string>
-    <string name="onboarding_mode_body">Можно изменить в любой момент в Настройках.</string>
-    <string name="onboarding_mode_simple_feature_auto">Автоматический выбор маршрутов</string>
-    <string name="onboarding_mode_simple_feature_default">Оптимально для большинства пользователей</string>
-    <string name="onboarding_mode_expert_feature_manual">Ручная настройка правил и маршрутов</string>
-    <string name="onboarding_mode_expert_feature_advanced">Для опытных пользователей</string>
-    <string name="onboarding_mode_hint_title">Подсказка</string>
-    <string name="onboarding_mode_hint_body">В любой момент вы можете сменить режим в Настройках приложения.</string>
-
     <!-- Traffic stats -->
     <string name="stats_traffic_title">Статистика трафика</string>
     <string name="stats_tf_day">1д</string>

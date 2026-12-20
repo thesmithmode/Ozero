@@ -8,15 +8,11 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.material3.Button
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -28,6 +24,10 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
+import org.json.JSONArray
+import org.json.JSONObject
+import ru.ozero.app.ui.settings.engines.ByeDpiModeSelector
+import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -37,9 +37,6 @@ import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
 import java.nio.file.StandardOpenOption
-import org.json.JSONArray
-import org.json.JSONObject
-import ru.ozero.desktop.engines.byedpi.ByeDpiDesktopArguments
 
 enum class DesktopByeDpiHostsMode { DISABLED, WHITELIST, BLACKLIST }
 
@@ -171,7 +168,6 @@ internal class DesktopByeDpiSettingsStore(
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DesktopByeDpiSettingsEditor(
     settings: DesktopByeDpiSettings,
@@ -194,28 +190,17 @@ fun DesktopByeDpiSettingsEditor(
         modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Text("Параметры ByeDPI", style = MaterialTheme.typography.titleMedium)
-        Text("Режим настройки", style = MaterialTheme.typography.titleSmall)
-        SingleChoiceSegmentedButtonRow(
-            modifier = Modifier.fillMaxWidth().testTag("byedpi_mode_segmented"),
-        ) {
-            listOf("Простой", "Командная строка").forEachIndexed { index, label ->
-                val isCommandLine = index == 1
-                val tag = if (isCommandLine) "byedpi_mode_cmd_segment" else "byedpi_mode_ui_segment"
-                SegmentedButton(
-                    selected = commandLineMode == isCommandLine,
-                    enabled = enabled,
-                    onClick = {
-                        commandLineMode = isCommandLine
-                        validationError = null
-                    },
-                    shape = SegmentedButtonDefaults.itemShape(index = index, count = 2),
-                    modifier = Modifier.testTag(tag),
-                ) {
-                    Text(label)
-                }
-            }
-        }
+        ByeDpiModeSelector(
+            title = "Режим настройки",
+            simple = "Простой",
+            command = "Командная строка",
+            useUiMode = !commandLineMode,
+            onChange = {
+                commandLineMode = !it
+                validationError = null
+            },
+            enabled = enabled,
+        )
         if (commandLineMode) {
             Text(
                 "Поддерживаются только безопасные аргументы движка; listener и порт задаёт приложение.",
@@ -228,9 +213,9 @@ fun DesktopByeDpiSettingsEditor(
                     validationError = null
                 },
                 Modifier.fillMaxWidth().testTag("byedpi_args_field"),
-                label = { Text("Параметры") },
+                label = { Text("ByeDPI args") },
                 enabled = enabled,
-                singleLine = true,
+                minLines = 2,
             )
         } else {
             Text(
@@ -240,35 +225,9 @@ fun DesktopByeDpiSettingsEditor(
         }
         HorizontalDivider()
         Text("Фильтр hosts", style = MaterialTheme.typography.titleSmall)
-        Column(Modifier.selectableGroup()) {
-            DesktopByeDpiHostsMode.entries.forEach { option ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .selectable(
-                            selected = mode == option,
-                            enabled = enabled,
-                            role = Role.RadioButton,
-                            onClick = {
-                                mode = option
-                                validationError = null
-                            },
-                        )
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    RadioButton(selected = mode == option, onClick = null, enabled = enabled)
-                    Text(
-                        when (option) {
-                            DesktopByeDpiHostsMode.DISABLED -> "Выключен"
-                            DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
-                            DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
-                        },
-                        modifier = Modifier.padding(start = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                }
-            }
+        HostsModeSelector(mode, enabled) {
+            mode = it
+            validationError = null
         }
         OutlinedTextField(
             hostsText,
@@ -283,8 +242,11 @@ fun DesktopByeDpiSettingsEditor(
         (validationError ?: error)?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         if (dirty) {
             Text(
-                if (!commandLineMode && argsChanged) "Изменения командной строки сохраняются только в её режиме."
-                else "Есть несохранённые изменения",
+                if (!commandLineMode && argsChanged) {
+                    "Изменения командной строки сохраняются только в её режиме."
+                } else {
+                    "Есть несохранённые изменения"
+                },
                 style = MaterialTheme.typography.bodySmall,
             )
         }
@@ -315,6 +277,41 @@ fun DesktopByeDpiSettingsEditor(
                 }.onFailure { validationError = it.message ?: "Параметры ByeDPI некорректны." }
             }, enabled = enabled && (filterChanged || (commandLineMode && argsChanged) || error != null)) {
                 Text("Сохранить параметры")
+            }
+        }
+    }
+}
+
+@Composable
+private fun HostsModeSelector(
+    mode: DesktopByeDpiHostsMode,
+    enabled: Boolean,
+    onChange: (DesktopByeDpiHostsMode) -> Unit,
+) {
+    Column(Modifier.selectableGroup()) {
+        DesktopByeDpiHostsMode.entries.forEach { option ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .selectable(
+                        selected = mode == option,
+                        enabled = enabled,
+                        role = Role.RadioButton,
+                        onClick = { onChange(option) },
+                    )
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                RadioButton(selected = mode == option, onClick = null, enabled = enabled)
+                Text(
+                    when (option) {
+                        DesktopByeDpiHostsMode.DISABLED -> "Выключен"
+                        DesktopByeDpiHostsMode.WHITELIST -> "Только указанные домены"
+                        DesktopByeDpiHostsMode.BLACKLIST -> "Исключить указанные домены"
+                    },
+                    modifier = Modifier.padding(start = 8.dp),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
             }
         }
     }

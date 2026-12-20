@@ -103,6 +103,7 @@ internal val DesktopAppState.updateFptnSniDraft: (String) -> Unit get() = { draf
 }
 
 internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
+    fptnConnectionError = null
     cancelDesktopIpMetadataLookup()
     val disconnect = policyRuntime.disconnectIfOwnedBy("fptn")
     if (disconnect != null) {
