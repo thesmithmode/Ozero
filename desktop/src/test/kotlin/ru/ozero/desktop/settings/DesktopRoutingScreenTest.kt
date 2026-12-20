@@ -118,6 +118,21 @@ class DesktopRoutingScreenTest {
     }
 
     @Test
+    fun `cancel a new group without touching priority or storage`() = runComposeUiTest {
+        val state = DesktopRoutingEditorState(store(), "Linux")
+        assertTrue(state.applyRussiaPreset())
+        val original = state.config
+        show(state)
+        onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
+        field("Название").performScrollTo().performTextReplacement("Draft")
+        assertEquals(original, store().loadConfig())
+        onNodeWithText("Отмена").performScrollTo().performClick()
+        waitForIdle()
+        assertEquals(original, state.config)
+        assertEquals(original, store().loadConfig())
+    }
+
+    @Test
     fun `advanced route fields survive saving together`() = runComposeUiTest {
         val state = DesktopRoutingEditorState(store(), "Linux")
         assertTrue(state.applyFullTunnelPreset())
@@ -298,6 +313,10 @@ class DesktopRoutingScreenTest {
         field("Поиск процесса").performScrollTo().performTextInput("telegram")
         waitForIdle()
         onNodeWithText("curl — /usr/bin/curl").assertDoesNotExist()
+        onNodeWithText("telegram-desktop — /opt/Telegram/telegram-desktop").performScrollTo().performClick()
+        onNodeWithText("Очистить выбор").performScrollTo().performClick()
+        onNodeWithText("Выбрано имён процессов: 0").assertExists()
+        field("Поиск процесса").assertTextContains("telegram")
         onNodeWithText("telegram-desktop — /opt/Telegram/telegram-desktop").performScrollTo().performClick()
         field("Поиск процесса").performScrollTo().performTextReplacement("nothing")
         waitForIdle()
@@ -535,6 +554,9 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(DesktopRoutingScreenTags.ADD_GROUP).performScrollTo().performClick()
         waitForIdle()
         inside(DesktopRoutingScreenTags.EDITOR, "Напрямую").assertDoesNotExist()
+        assertTrue(state.config.groups.isEmpty())
+        onNodeWithText("Сохранить").performScrollTo().performClick()
+        waitForIdle()
         val added = state.config.groups.single()
         onNodeWithTag(DesktopRoutingScreenTags.GROUP_SWITCH + added.id).performScrollTo().performClick()
         waitForIdle()

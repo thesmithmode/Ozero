@@ -19,6 +19,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfile
 import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
@@ -184,8 +185,8 @@ internal fun CoroutineScope.launchWithPassword(password: CharArray, block: suspe
         job.invokeOnCompletion { Arrays.fill(password, '\u0000') }
     }
 
-internal val DesktopAppState.exportDesktopBackup get() = {
-    if (loadedSubscriptionGroups.isFailure) {
+internal val DesktopAppState.exportDesktopBackup get() = { categories: Set<BackupCategory> ->
+    if (BackupCategory.CORE in categories && loadedSubscriptionGroups.isFailure) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
         val target = backupDialogLauncher.chooseBackupFile(save = true)
@@ -193,6 +194,7 @@ internal val DesktopAppState.exportDesktopBackup get() = {
             val password = backupDialogLauncher.requestPassword(confirm = true)
             if (password != null) {
                 val backup = DesktopBackupData(
+                    categories = categories,
                     preferences = userPreferences,
                     warpProfiles = warpProfiles,
                     singboxProfileJson = profile?.sourceJson,
@@ -315,37 +317,61 @@ internal val DesktopAppState.importDesktopBackup get() = {
                             preferences = preferences.copy(selectedServerId = null)
                         }
                         try {
-                            warpProfileStore.save(backup.warpProfiles)
-                            subscriptionStore.save(backup.subscriptionGroups)
-                            masqueProfileStore.save(restoredMasqueSettings)
-                            if (backup.fptnToken == null) {
-                                fptnTokenStore.clear()
-                            } else {
-                                fptnTokenStore.save(backup.fptnToken)
+                            if (BackupCategory.CORE in backup.categories) {
+                                warpProfileStore.save(backup.warpProfiles)
+                                subscriptionStore.save(backup.subscriptionGroups)
                             }
-                            masterDnsConfigStore.save(restoredMasterDnsConfig)
-                            preferencesStore.save(preferences, onboardingPending = onboardingImport)
-                            byeDpiSettingsStore.save(backup.byeDpiSettings)
+                            if (BackupCategory.MASQUE in backup.categories) {
+                                masqueProfileStore.save(restoredMasqueSettings)
+                            }
+                            if (BackupCategory.CORE in backup.categories) {
+                                if (backup.fptnToken == null) {
+                                    fptnTokenStore.clear()
+                                } else {
+                                    fptnTokenStore.save(backup.fptnToken)
+                                }
+                            }
+                            if (BackupCategory.MASTER_DNS in backup.categories) {
+                                masterDnsConfigStore.save(restoredMasterDnsConfig)
+                            }
+                            if (BackupCategory.CORE in backup.categories) {
+                                preferencesStore.save(preferences, onboardingPending = onboardingImport)
+                            }
+                            if (BackupCategory.BYEDPI in backup.categories) {
+                                byeDpiSettingsStore.save(backup.byeDpiSettings)
+                            }
                         } catch (failure: Exception) {
                             val rollbackFailures = mutableListOf<Throwable>()
                             fun rollback(action: () -> Unit) {
                                 runCatching(action).onFailure(rollbackFailures::add)
                             }
-                            rollback { warpProfileStore.save(originalProfiles) }
-                            rollback { subscriptionStore.save(originalSubscriptionGroups) }
-                            rollback { masqueProfileStore.save(originalMasqueSettings) }
-                            rollback {
-                                if (originalFptnToken == null) {
-                                    fptnTokenStore.clear()
-                                } else {
-                                    fptnTokenStore.save(originalFptnToken)
+                            if (BackupCategory.CORE in backup.categories) {
+                                rollback { warpProfileStore.save(originalProfiles) }
+                                rollback { subscriptionStore.save(originalSubscriptionGroups) }
+                            }
+                            if (BackupCategory.MASQUE in backup.categories) {
+                                rollback { masqueProfileStore.save(originalMasqueSettings) }
+                            }
+                            if (BackupCategory.CORE in backup.categories) {
+                                rollback {
+                                    if (originalFptnToken == null) {
+                                        fptnTokenStore.clear()
+                                    } else {
+                                        fptnTokenStore.save(originalFptnToken)
+                                    }
                                 }
                             }
-                            rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
-                            rollback {
-                                preferencesStore.save(originalUserPreferences, onboardingPending = onboardingImport)
+                            if (BackupCategory.MASTER_DNS in backup.categories) {
+                                rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
                             }
-                            rollback { byeDpiSettingsStore.save(originalByeDpiSettings) }
+                            if (BackupCategory.CORE in backup.categories) {
+                                rollback {
+                                    preferencesStore.save(originalUserPreferences, onboardingPending = onboardingImport)
+                                }
+                            }
+                            if (BackupCategory.BYEDPI in backup.categories) {
+                                rollback { byeDpiSettingsStore.save(originalByeDpiSettings) }
+                            }
                             if (rollbackFailures.isNotEmpty()) {
                                 rollbackFailures.forEach(failure::addSuppressed)
                                 throw DesktopBackupRollbackException(failure, rollbackFailures.size)
@@ -368,45 +394,58 @@ internal val DesktopAppState.importDesktopBackup get() = {
                             val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) =
                                 restoredProfiles
                             val (restoredFptnToken, restoredMasterDnsConfig) = restoredTokenAndDns
-                            warpProfiles = backup.warpProfiles
-                            subscriptionGroups = backup.subscriptionGroups
-                            subscriptionError = null
-                            masqueSettings = restoredMasqueSettings
-                            masqueError = null
-                            fptnRawToken = backup.fptnToken
-                            fptnToken = restoredFptnToken
-                            val restoredFptnSniEditor = DesktopFptnSniSettings.restoredEditorState(preferences)
-                            fptnSni = restoredFptnSniEditor.saved
-                            fptnSniDraft = restoredFptnSniEditor.draft
-                            fptnSniError = restoredFptnSniEditor.error
-                            selectedFptnServer = FptnDesktopServerSelection.resolve(
-                                preferences.fptnServerId,
-                                restoredFptnToken?.servers.orEmpty(),
-                            ).server
-                            fptnImportError = null
-                            fptnServerPreferenceError = null
-                            masterDnsConfig = restoredMasterDnsConfig
-                            masterDnsError = null
-                            byeDpiSettings = backup.byeDpiSettings
-                            byeDpiSettingsError = null
-                            userPreferences = preferences
-                            profile = restoredSingboxProfile
-                            profileError = null
-                            profileSaveError = null
-                            selectedDesktopServerId = preferences.selectedServerId
-                                ?.takeIf {
-                                    preferences.lastEngineId == GFVPN_ENGINE_ID &&
-                                        desktopGfVpnServers.any { server -> server.id == it }
-                                }
-                            val selectedId = preferences.selectedServerId
-                                ?.takeIf {
-                                    preferences.lastEngineId == WARP_ENGINE_ID &&
-                                        it.startsWith(WARP_PROFILE_ID_PREFIX)
-                                }
-                                ?.removePrefix(WARP_PROFILE_ID_PREFIX)
-                            preferredWarpProfileId = selectedId
-                                ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
-                                ?: backup.warpProfiles.firstOrNull()?.id
+                            if (BackupCategory.CORE in backup.categories) {
+                                warpProfiles = backup.warpProfiles
+                                subscriptionGroups = backup.subscriptionGroups
+                                subscriptionError = null
+                            }
+                            if (BackupCategory.MASQUE in backup.categories) {
+                                masqueSettings = restoredMasqueSettings
+                                masqueError = null
+                            }
+                            if (BackupCategory.CORE in backup.categories) {
+                                fptnRawToken = backup.fptnToken
+                                fptnToken = restoredFptnToken
+                                val restoredFptnSniEditor = DesktopFptnSniSettings.restoredEditorState(preferences)
+                                fptnSni = restoredFptnSniEditor.saved
+                                fptnSniDraft = restoredFptnSniEditor.draft
+                                fptnSniError = restoredFptnSniEditor.error
+                                selectedFptnServer = FptnDesktopServerSelection.resolve(
+                                    preferences.fptnServerId,
+                                    restoredFptnToken?.servers.orEmpty(),
+                                ).server
+                                fptnImportError = null
+                                fptnConnectionError = null
+                                fptnServerPreferenceError = null
+                            }
+                            if (BackupCategory.MASTER_DNS in backup.categories) {
+                                masterDnsConfig = restoredMasterDnsConfig
+                                masterDnsError = null
+                            }
+                            if (BackupCategory.BYEDPI in backup.categories) {
+                                byeDpiSettings = backup.byeDpiSettings
+                                byeDpiSettingsError = null
+                            }
+                            if (BackupCategory.CORE in backup.categories) {
+                                userPreferences = preferences
+                                profile = restoredSingboxProfile
+                                profileError = null
+                                profileSaveError = null
+                                selectedDesktopServerId = preferences.selectedServerId
+                                    ?.takeIf {
+                                        preferences.lastEngineId == GFVPN_ENGINE_ID &&
+                                            desktopGfVpnServers.any { server -> server.id == it }
+                                    }
+                                val selectedId = preferences.selectedServerId
+                                    ?.takeIf {
+                                        preferences.lastEngineId == WARP_ENGINE_ID &&
+                                            it.startsWith(WARP_PROFILE_ID_PREFIX)
+                                    }
+                                    ?.removePrefix(WARP_PROFILE_ID_PREFIX)
+                                preferredWarpProfileId = selectedId
+                                    ?.takeIf { id -> backup.warpProfiles.any { it.id == id } }
+                                    ?: backup.warpProfiles.firstOrNull()?.id
+                            }
                             desktopBackupMessage = "Резервная копия восстановлена."
                         }.onFailure { failure ->
                             desktopBackupMessage = if (failure is DesktopBackupRollbackException) {

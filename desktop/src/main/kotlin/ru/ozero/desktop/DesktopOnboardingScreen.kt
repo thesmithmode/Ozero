@@ -152,9 +152,9 @@ private fun SetupNavigation(finish: Boolean, enabled: Boolean, onSkip: () -> Uni
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
-            ) { buttons(Modifier) }
+            ) { buttons(Modifier.weight(1f)) }
         }
     }
 }

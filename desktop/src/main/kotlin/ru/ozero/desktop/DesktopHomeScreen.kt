@@ -224,6 +224,14 @@ private fun HomeAutoConnect(
     }
 }
 
+internal fun DesktopHomePageModel.powerAction() = desktopPowerAction(
+    idle = session.connection.snapshot.state == DesktopVpnController.State.STOPPED,
+    otherActive = session.otherSession.active,
+    pending = session.connection.snapshot.operationPending || session.otherSession.operationPending,
+    cancel = showCancelConnect,
+    canStart = controls.selectedEngineAvailable || controls.selectedEngineSupported,
+)
+
 @Composable
 private fun HomePowerControl(
     model: DesktopHomePageModel,
@@ -237,15 +245,7 @@ private fun HomePowerControl(
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
     val showCancelConnect = model.showCancelConnect
-    val onCancelConnect = actions.onCancelConnect
-    val onDisconnect = actions.onDisconnect
-    val onDisconnectOther = actions.onDisconnectOther
-    val operationPending = connectionSnapshot.operationPending
-    val idlePowerAvailable = !operationPending && !otherSessionOperationPending
-    val selectedEngineCanStart = model.controls.selectedEngineAvailable || model.controls.selectedEngineSupported
-    val powerActionCanDisconnect = !idle || otherSessionActive
-    val powerDiscEnabled = showCancelConnect ||
-        (idlePowerAvailable && (powerActionCanDisconnect || selectedEngineCanStart))
+    val action = model.powerAction()
     val powerDiscState = if (!otherSessionActive) {
         connectionSnapshot.powerDiscState()
     } else {
@@ -254,17 +254,10 @@ private fun HomePowerControl(
     DesktopPowerDisc(
         state = model.session.access.powerState(powerDiscState),
         localOnly = model.session.access == DesktopHomeAccess.Local,
-        enabled = powerDiscEnabled,
+        enabled = action.enabled,
         willDisconnect = !idle || otherSessionActive,
         willCancel = showCancelConnect,
-        onClick = {
-            when {
-                showCancelConnect -> onCancelConnect()
-                otherSessionActive && idle -> onDisconnectOther()
-                idle -> onConnect()
-                else -> onDisconnect()
-            }
-        },
+        onClick = { action.perform(actions, onConnect) },
         diameter = if (compact) 204.dp else OzeroDesktopTokens.PowerDiscDiameter,
     )
 }
@@ -773,9 +766,6 @@ private fun HomeConnectionControls(
                         errorVisibility.suppressedEngineErrors = engineId to currentErrors
                     }
                 }
-                if (engineId != null && engineId in engineIdsNeedingConfiguration) {
-                    onOpenManualEngineSettings(engineId)
-                }
             },
             modifier = Modifier.fillMaxWidth(),
         )
@@ -787,9 +777,12 @@ private fun HomeConnectionControls(
                 Text("Переключить движок")
             }
         }
-        if (manualEngineId != null && manualEngineId in engineIdsNeedingConfiguration) {
+        if (manualEngineId != null && manualEngineId in supportedEngineIds) {
             TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
-                Text("Открыть настройки движка")
+                Text(
+                    if (manualEngineId in engineIdsNeedingConfiguration) "Открыть настройки движка"
+                    else "Параметры движка",
+                )
             }
         }
     }

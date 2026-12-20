@@ -27,6 +27,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Timeout
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.settings.DesktopBackupArchive
+import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -50,6 +51,27 @@ class DesktopAppBackupRestoreMatrixTest {
     @AfterEach
     fun restoreUserHome() {
         originalHome?.let { System.setProperty("user.home", it) }
+    }
+
+    @Test
+    @Timeout(value = 240, unit = TimeUnit.SECONDS)
+    fun `partial export omits credentials and restore leaves unselected preferences untouched`() {
+        val archive = home.resolve("partial.ozbk")
+        val categories = setOf(BackupCategory.BYEDPI, BackupCategory.MASTER_DNS)
+        val data = DesktopBackupData(
+            DesktopUserPreferences(), emptyList(), fptnToken = "must-not-be-exported", categories = categories,
+        )
+        DesktopBackupArchive.write(archive, data, PASSWORD.toCharArray())
+        val decoded = DesktopBackupArchive.read(archive, PASSWORD.toCharArray())
+        assertEquals(categories, decoded.categories)
+        assertEquals(null, decoded.fptnToken)
+        val current = DesktopUserPreferences(autoConnect = true)
+        DesktopPreferencesStore().save(current)
+        openBackupScreen(FakeBackupDialogLauncher(archive, PASSWORD.toCharArray())) {
+            confirmBackupImport()
+            waitForText("Резервная копия восстановлена.")
+        }
+        assertEquals(current, DesktopPreferencesStore().load())
     }
 
     @Test

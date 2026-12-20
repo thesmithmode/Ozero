@@ -246,6 +246,7 @@ internal class DesktopAppState(
     var fptnSni by run { mutableStateOf(userPreferences.fptnSniDomain) }
     var fptnSniDraft by run { mutableStateOf(userPreferences.fptnSniDomain) }
     var fptnSniError by run { mutableStateOf<String?>(null) }
+    var fptnConnectionError by run { mutableStateOf<String?>(null) }
     var fptnImportError by run {
         mutableStateOf(if (loadedFptnToken.isFailure) "Не удалось загрузить сохранённый FPTN-токен." else null)
     }

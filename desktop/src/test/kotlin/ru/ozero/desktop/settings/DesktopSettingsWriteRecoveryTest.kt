@@ -12,7 +12,6 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
-import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.onNodeWithTag
@@ -86,7 +85,7 @@ class DesktopSettingsWriteRecoveryTest {
                 }
             }
         }
-        val field = onNode(hasSetTextAction())
+        val field = onNodeWithText("SNI-домен")
         val submit = onNodeWithText("Сохранить SNI")
         field.performScrollTo().performTextReplacement("bad..example")
         submit.performScrollTo().performClick()

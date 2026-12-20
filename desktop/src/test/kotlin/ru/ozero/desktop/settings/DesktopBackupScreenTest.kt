@@ -26,6 +26,26 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopBackupScreenTest {
     @Test
+    fun `category selection rejects empty export and cancellation preserves the applied set`() = runComposeUiTest {
+        val exports = mutableListOf<Set<BackupCategory>>()
+        setContent {
+            OzeroDesktopTheme {
+                DesktopBackupScreen(message = null, busy = false, onExport = { exports.add(it) }, onImport = {})
+            }
+        }
+        onNodeWithTag("backup-categories").performScrollTo().performClick()
+        BackupCategory.entries.forEach { onNodeWithTag("backup-${it.name}").performScrollTo().performClick() }
+        onNodeWithText("Применить").assertIsNotEnabled()
+        onNodeWithTag("backup-BYEDPI").performScrollTo().performClick()
+        onNodeWithText("Применить").assertIsEnabled().performClick()
+        onNodeWithTag("backup-categories").performScrollTo().performClick()
+        onNodeWithTag("backup-CORE").performScrollTo().performClick()
+        onNodeWithText("Отмена").performClick()
+        onNodeWithText("Экспортировать настройки в зашифрованную копию").performScrollTo().performClick()
+        runOnIdle { assertEquals(listOf(setOf(BackupCategory.BYEDPI)), exports) }
+    }
+
+    @Test
     fun `busy backup actions unlock after a failed operation for retry`() = runComposeUiTest {
         var busy by mutableStateOf(true)
         var message by mutableStateOf<String?>(null)
@@ -90,12 +110,12 @@ class DesktopBackupScreenTest {
 
         onNodeWithText("Резервная копия настроек ПК").assertExists()
         onNodeWithText(
-            "В копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
+            "В полную копию входят настройки приложения, профили WARP, sing-box и MASQUE, токен FPTN, " +
                 "настройки MasterDNS и ByeDPI, а также группы подписок с URL, профилями и учётными данными. " +
                 "Журналы и история сеансов не включаются. Файл целиком, включая токен FPTN и учётные данные, " +
                 "шифруется паролем. Восстановить пароль нельзя, " +
-                "поэтому храните его отдельно от файла. Импорт заменяет сохранённые настройки, профили " +
-                "и группы подписок данными из копии.",
+                "поэтому храните его отдельно от файла. Импорт заменяет только те категории, " +
+                "которые включены в файл.",
         ).assertExists()
         onNodeWithText("Экспортировать настройки в зашифрованную копию")
             .performScrollTo()

@@ -57,8 +57,9 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
             }
             assertEquals(reason, gfVpnError)
             connectFptn()
-            awaitUi { fptnImportError != null }
-            assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", fptnImportError)
+            awaitUi { fptnConnectionError != null }
+            assertEquals(null, fptnImportError)
+            assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", fptnConnectionError)
             connectMasterDns()
             awaitUi { masterDnsError != null }
             assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", masterDnsError)
@@ -153,7 +154,7 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
         "GFVPN" -> gfVpnError
         "MASTERDNS" -> masterDnsError
         "BYEDPI" -> byeDpiFailure
-        "FPTN" -> fptnImportError
+        "FPTN" -> fptnConnectionError
         else -> error("Unknown engine")
     }
 }

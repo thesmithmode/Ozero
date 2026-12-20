@@ -154,7 +154,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "Sing-box", "Логи",
+                    "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "WARP 2 (MASQUE)",
+                    "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
                 clickDock("Настройки")
@@ -308,31 +309,25 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
     }
 
     @Test
-    fun `WARP and MASQUE share one settings entry whose transport toggle moves a manual WARP choice`() {
+    fun `WARP and MASQUE open independently and browsing never changes selection`() {
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = DesktopEngineOption.WARP.name))
         withApp {
             clickDock("Настройки")
-            assertTrue(onAllNodesWithText("WARP 2 (MASQUE)").fetchSemanticsNodes().isEmpty())
-            assertTrue(onAllNodesWithTag("desktop-settings-engine-masque").fetchSemanticsNodes().isEmpty())
             onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            clickText("WARP 2 (MASQUE)")
+            onNodeWithTag("warp_transport_masque").assertIsSelected()
+            back()
+            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected()
+            onNodeWithTag("desktop-settings-engine-masque").performSemanticsAction(SemanticsActions.OnClick)
+            settle()
+            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
             clickText("WARP")
             onNodeWithTag("warp_transport_wireguard").assertIsSelected()
             onNodeWithTag("warp_transport_masque").performClick()
             settle()
             onNodeWithTag("warp_transport_masque").assertIsSelected()
-            assertTrue(onAllNodesWithText("WARP 2 (MASQUE)").fetchSemanticsNodes().isNotEmpty())
-            assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
             back()
-            // The single WARP row stays selected and clicking it keeps the MASQUE transport.
-            onNodeWithTag("desktop-settings-engine-warp").assertIsSelected().performClick()
-            settle()
             assertEquals(DesktopEngineOption.MASQUE.name, DesktopPreferencesStore().load().manualEngineId)
-            clickText("WARP")
-            // The WARP entry opens on the transport the manual choice uses.
-            onNodeWithTag("warp_transport_masque").assertIsSelected()
-            onNodeWithTag("warp_transport_wireguard").performClick()
-            settle()
-            assertEquals(DesktopEngineOption.WARP.name, DesktopPreferencesStore().load().manualEngineId)
         }
         DesktopPreferencesStore().save(DesktopUserPreferences(manualEngineId = null))
         withApp {
@@ -359,6 +354,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             val singboxChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}${DesktopEngineOption.SINGBOX.name}")
             singboxChip.assertIsDisplayed().performClick()
+            settle()
+            singboxChip.assertIsSelected().performClick()
+            settle()
+            onNodeWithText("Импортировать JSON-профиль").assertDoesNotExist()
+            onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
             settle()
 
             onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()
@@ -458,8 +458,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",
-            // MASQUE opens the shared WARP screen on its transport.
-            DesktopEngineOption.MASQUE.name to "WARP",
+            DesktopEngineOption.MASQUE.name to "WARP 2 (MASQUE)",
         )
 
         // The Servers dock item is a context-sensitive route: it opens the selected engine's

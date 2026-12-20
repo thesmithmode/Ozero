@@ -264,6 +264,7 @@ jobs:
           name: desktop-kotlin-linux-test-reports
           path: |
             desktop/build/reports/tests/test/**
+            desktop/build/reports/ui-screens/**
             shared-routing-ui/build/reports/tests/jvmTest/**
           if-no-files-found: warn
           retention-days: 7

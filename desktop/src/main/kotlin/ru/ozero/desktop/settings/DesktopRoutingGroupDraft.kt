@@ -32,6 +32,15 @@ internal data class DesktopRoutingGroupDraft(
         processNames = appendLine(processNames, process.name),
     )
 
+    val selectedProcesses: List<String> get() = RoutingGroupOps.lines(processNames)
+
+    fun toggleProcess(process: DesktopRunningProcess): DesktopRoutingGroupDraft =
+        if (process.name in selectedProcesses) {
+            copy(processNames = (selectedProcesses - process.name).joinToString("\n"))
+        } else {
+            withProcess(process)
+        }
+
     fun toggleRuleSet(id: String): DesktopRoutingGroupDraft =
         copy(ruleSets = if (id in ruleSets) ruleSets - id else ruleSets + id)
 

@@ -22,6 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DefaultWindowExceptionHandlerFactory
 import androidx.compose.ui.window.LocalWindowExceptionHandlerFactory
 import androidx.compose.ui.window.Window
+import androidx.compose.ui.graphics.toComposeImageBitmap
 import androidx.compose.ui.window.WindowExceptionHandlerFactory
 import androidx.compose.ui.window.application
 import androidx.compose.ui.window.rememberWindowState
@@ -258,7 +259,7 @@ internal fun runDesktopApplication(
             )
         }
     }
-    val windowIcon = remember { BitmapPainter(OzeroDesktopLogo.bitmap) }
+    val windowIcon = remember { BitmapPainter(desktopLauncherIcon().toComposeImageBitmap()) }
 
     fun requestShutdown() {
         if (shutdownState == DesktopShutdownUiState.STOPPING) return
@@ -328,7 +329,9 @@ internal fun runDesktopApplication(
             title = "Ozero VPN",
             state = rememberWindowState(width = 460.dp, height = 800.dp),
         ) {
-            androidx.compose.foundation.layout.Box {
+            val exit by rememberUpdatedState(::requestShutdown)
+            val host = remember(window) { DesktopTrayHost(window) { exit() } }
+            CompositionLocalProvider(LocalDesktopTray provides host) {
                 OzeroDesktopApp(
                     connection,
                     warpConnection,

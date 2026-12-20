@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelectable
 import androidx.compose.ui.test.assertIsSelected
@@ -52,6 +53,8 @@ class DesktopByeDpiSettingsEditorTest {
             action(AnnotatedString("-Kt,h -o2"))
         }
         simple.performClick().assertIsSelected()
+        onNode(hasText("Сохранить параметры")).assertIsNotEnabled()
+        onNode(hasText("Исключить указанные домены") and isSelectable()).performClick()
 
         onNode(hasText("Сохранить параметры")).performClick()
         assertEquals(original.args, saved?.args)
@@ -79,6 +82,13 @@ class DesktopByeDpiSettingsEditorTest {
         val disabledOption = onNode(hasText("Выключен") and isSelectable())
         val blacklistOption = onNode(hasText("Исключить указанные домены") and isSelectable())
         disabledOption.assertIsSelectable().assertIsSelected()
+        onNodeWithTag("byedpi_save_btn").assertIsNotEnabled()
+        onNodeWithTag("byedpi_reset_btn").assertIsNotEnabled()
+        blacklistOption.performClick()
+        onNodeWithTag("byedpi_reset_btn").performClick()
+        disabledOption.assertIsSelected()
+        assertEquals(null, saved)
+        onNodeWithTag("byedpi_save_btn").assertIsNotEnabled()
         blacklistOption.performClick().assertIsSelected()
         disabledOption.assertIsNotSelected()
 

@@ -62,6 +62,14 @@ internal class DesktopRoutingEditorState(
         return added
     }
 
+    fun newDraft(): DesktopRoutingGroupDraft = DesktopRoutingGroupDraft(RoutingGroupOps.addGroup(config).second)
+
+    fun insert(group: RoutingGroup): Boolean = commit {
+        require(config.groups.none { it.id == group.id })
+        DesktopRoutingConfigJson.validateGroup(group)
+        config.copy(groups = config.groups + group)
+    }
+
     fun update(group: RoutingGroup): Boolean = commit {
         DesktopRoutingConfigJson.validateGroup(group)
         RoutingGroupOps.update(config, group)

@@ -29,6 +29,10 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,6 +40,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -65,12 +70,15 @@ fun FptnDesktopSettingsScreen(
     onConnect: () -> Unit,
     onDisconnect: () -> Unit,
     scrollState: ScrollState = rememberScrollState(),
+    onSaveToken: (String) -> Boolean = { false },
+    onClearImportError: () -> Unit = {},
 ) {
     val active = state in setOf(
         DesktopVpnController.State.ACTIVE_UNVERIFIED,
         DesktopVpnController.State.VERIFIED,
     )
     val connected = state == DesktopVpnController.State.VERIFIED
+    var tokenDraft by remember(servers) { mutableStateOf("") }
     val canSelectServer = canSelectFptnServer(state, operationPending)
     val canConnect = servers.isNotEmpty() &&
         selectedServer != null &&
@@ -102,7 +110,38 @@ fun FptnDesktopSettingsScreen(
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(
+            OutlinedTextField(
+                value = tokenDraft,
+                onValueChange = {
+                    tokenDraft = it
+                    onClearImportError()
+                },
+                modifier = Modifier.fillMaxWidth().testTag("fptn_token_input"),
+                label = { Text("Токен FPTN") },
+                enabled = canSelectServer,
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                isError = importError != null,
+                supportingText = { importError?.let { Text(it) } },
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(
+                    onClick = { if (onSaveToken(tokenDraft.trim())) tokenDraft = "" },
+                    enabled = canSelectServer && tokenDraft.isNotBlank(),
+                    modifier = Modifier.testTag("fptn_token_save"),
+                ) { Text("Сохранить") }
+                if (tokenDraft.isNotEmpty()) {
+                    OutlinedButton(
+                        enabled = canSelectServer,
+                        onClick = {
+                            tokenDraft = ""
+                            onClearImportError()
+                        },
+                    ) { Text("Отмена") }
+                }
+            }
+            Text("Из файла", style = MaterialTheme.typography.labelMedium)
+            OutlinedButton(
                 onClick = onImport,
                 enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
                 modifier = Modifier.padding(top = 12.dp),
@@ -110,16 +149,15 @@ fun FptnDesktopSettingsScreen(
                 Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
             }
         }
-        importError?.let { StatusCard(it) }
+        FptnCard("fptn_bypass_card") {
+            FptnCardHeader(Icons.Filled.Lock, "SNI")
+            FptnSniEditor(
+                state = sniEditorState,
+                actions = sniEditorActions,
+                enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
+            )
+        }
         if (servers.isNotEmpty()) {
-            FptnCard("fptn_bypass_card") {
-                FptnCardHeader(Icons.Filled.Lock, "SNI")
-                FptnSniEditor(
-                    state = sniEditorState,
-                    actions = sniEditorActions,
-                    enabled = state == DesktopVpnController.State.STOPPED && !operationPending,
-                )
-            }
             FptnCard("fptn_server_list") {
                 FptnCardHeader(Icons.Filled.LocationOn, "Ваши VPN-серверы")
                 servers.forEach { server ->

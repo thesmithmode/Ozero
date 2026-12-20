@@ -60,7 +60,8 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         assertTrue(calls.openedInfoLinks.isEmpty())
         click("Информация о WARP")
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
-        onNodeWithTag("warp_info_wireguard").performClick()
+        onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
+        onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()
         onNodeWithTag("warp_info_mirrors").performClick()
 
         assertEquals(
@@ -177,10 +178,15 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithTag("warp_dns_presets").assertExists()
         onNodeWithTag("warp_edit_dns").assertExists()
         onNodeWithTag("warp_dns_preset_google").performScrollTo().performClick()
+        onNodeWithText("отдельный DNS для адреса узла", substring = true).assertExists()
+        onNodeWithTag("warp_tweaks_ep_engage_4500").performScrollTo().performClick()
+        onNodeWithTag("warp_tweaks_awg_off").performScrollTo().performClick()
         onNodeWithText("Сохранить").performClick()
         waitForIdle()
 
         assertEquals(DnsPresets.ALL.first { it.id == "google" }.servers.joinToString(", "), calls.edits.single().dns)
+        assertEquals("engage.cloudflareclient.com:4500", calls.edits.single().endpoint)
+        assertEquals("0", calls.edits.single().jc)
     }
 
     @Test
@@ -427,7 +433,8 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
 
         click("Информация о WARP")
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
-        onNodeWithTag("warp_info_wireguard").performClick()
+        onNodeWithText("Скачайте файл .conf", substring = true).assertExists()
+        onNodeWithTag("warp_info_wireguard").performScrollTo().performClick()
         assertEquals(1, openAttempts)
         onNodeWithText("Внешние информационные ресурсы WARP.").assertIsDisplayed()
     }

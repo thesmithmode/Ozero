@@ -25,6 +25,34 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.routing.RoutingConfigInspector
 
+internal fun DesktopAppState.saveFptnTokenText(raw: String): Boolean {
+    if (raw.length > MAX_FPTN_TOKEN_BYTES || raw.toByteArray().size > MAX_FPTN_TOKEN_BYTES) {
+        fptnImportError = "Токен слишком большой."
+        return false
+    }
+    try {
+        when (FptnDesktopTokenParser.parse(raw.trim())) {
+            is FptnTokenParseResult.Parsed -> {
+                val storedToken = fptnTokenStore.save(raw.trim())
+                fptnRawToken = storedToken.rawToken
+                fptnToken = storedToken.token
+                selectedFptnServer = FptnDesktopServerSelection.resolve(
+                    userPreferences.fptnServerId,
+                    storedToken.token.servers,
+                ).server
+                fptnImportError = null
+                fptnConnectionError = null
+                fptnServerPreferenceError = null
+            }
+            FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
+            FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
+        }
+    } catch (_: Exception) {
+        fptnImportError = "Не удалось сохранить токен FPTN."
+    }
+    return fptnImportError == null
+}
+
 internal val DesktopAppState.importFptnToken: () -> Unit get() = {
     val file = ui.chooseFptnTokenFile()
     if (file != null) {
@@ -35,21 +63,7 @@ internal val DesktopAppState.importFptnToken: () -> Unit get() = {
                 require(bytes.size <= MAX_FPTN_TOKEN_BYTES) { "Файл токена слишком большой." }
                 String(bytes, Charsets.UTF_8)
             }
-            when (FptnDesktopTokenParser.parse(raw.trim())) {
-                is FptnTokenParseResult.Parsed -> {
-                    val storedToken = fptnTokenStore.save(raw.trim())
-                    fptnRawToken = storedToken.rawToken
-                    fptnToken = storedToken.token
-                    selectedFptnServer = FptnDesktopServerSelection.resolve(
-                        userPreferences.fptnServerId,
-                        storedToken.token.servers,
-                    ).server
-                    fptnImportError = null
-                    fptnServerPreferenceError = null
-                }
-                FptnTokenParseResult.UnsupportedScheme -> fptnImportError = "Поддерживаются токены fptn: и fptnb:."
-                FptnTokenParseResult.InvalidToken -> fptnImportError = "Не удалось прочитать токен FPTN."
-            }
+            saveFptnTokenText(raw)
         } catch (failure: Exception) {
             fptnImportError = failure.message ?: "Не удалось импортировать токен FPTN."
         }

@@ -38,7 +38,7 @@ internal fun DesktopLogEntryRow(
         DesktopLogStore.Level.INFO -> OzeroDesktopPalette.Aqua
     }
     BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (maxWidth < 480.dp || LocalDensity.current.fontScale > 1f) {
+        if (maxWidth < 620.dp || LocalDensity.current.fontScale > 1f) {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),

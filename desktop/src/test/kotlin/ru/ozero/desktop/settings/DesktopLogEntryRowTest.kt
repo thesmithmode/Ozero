@@ -37,6 +37,21 @@ class DesktopLogEntryRowTest {
     }
 
     @Test
+    fun `portrait log uses full width below metadata at 540 dp`() = runComposeUiTest {
+        setContent {
+            OzeroDesktopTheme {
+                Box(Modifier.width(540.dp)) {
+                    DesktopLogEntryRow("2026-12-06T14:00:00Z", "Desktop", DesktopLogStore.Level.ERROR, "failed")
+                }
+            }
+        }
+        val component = onNodeWithText("Desktop").fetchSemanticsNode().boundsInRoot
+        val message = onNodeWithTag(DESKTOP_LOG_ENTRY_MESSAGE_TAG).fetchSemanticsNode().boundsInRoot
+        assertTrue(message.top >= component.bottom)
+        assertTrue(message.width > component.width * 3)
+    }
+
+    @Test
     fun `wide log row aligns the message with its metadata`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {

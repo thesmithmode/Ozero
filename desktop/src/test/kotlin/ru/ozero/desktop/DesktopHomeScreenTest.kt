@@ -596,7 +596,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `manual chips outside Auto stay enabled and unconfigured ones open their own settings after selection`() =
+    fun `manual chips outside Auto stay enabled and selection never opens settings`() =
         runComposeUiTest {
             val events = mutableListOf<String>()
             unconfiguredEngineFixture = UnconfiguredEngineFixture(
@@ -621,10 +621,10 @@ class DesktopHomeScreenTest {
 
             assertEquals(
                 listOf(
-                    "select:OPERA", "settings:OPERA",
-                    "select:MASQUE", "settings:MASQUE",
-                    "select:MASTERDNS", "settings:MASTERDNS",
-                    "select:FPTN", "settings:FPTN",
+                    "select:OPERA",
+                    "select:MASQUE",
+                    "select:MASTERDNS",
+                    "select:FPTN",
                     "select:SINGBOX",
                 ),
                 events,
@@ -655,6 +655,9 @@ class DesktopHomeScreenTest {
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA").performScrollTo().performClick()
 
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
+        assertEquals("OPERA", selected.value)
+        assertEquals(emptyList<String>(), actions)
+        onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
         assertEquals("OPERA", selected.value)
         assertEquals(listOf("settings:OPERA"), actions)
     }

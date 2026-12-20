@@ -80,6 +80,7 @@ class FptnDesktopSettingsScreenTest {
                         operationPending = operationPending,
                         failure = null,
                         importError = importError,
+                        onSaveToken = { it == "valid-draft" },
                         onImport = {
                             events += "import"
                             servers = listOf(server)
@@ -108,7 +109,18 @@ class FptnDesktopSettingsScreenTest {
             .assertExists()
         onNodeWithText("Импортировать токен").assertIsEnabled()
         onNodeWithText("Подключить FPTN").assertIsNotEnabled()
-        onNodeWithText("SNI-домен").assertDoesNotExist()
+        onNodeWithText("SNI-домен").assertIsEnabled()
+        val tokenField = onNodeWithTag("fptn_token_input")
+        val saveToken = onNodeWithTag("fptn_token_save")
+        saveToken.assertIsNotEnabled()
+        tokenField.performScrollTo().performTextReplacement("   ")
+        saveToken.assertIsNotEnabled()
+        tokenField.performTextReplacement("invalid-draft")
+        saveToken.performScrollTo().assertIsEnabled().performClick()
+        saveToken.assertIsEnabled()
+        tokenField.performTextReplacement("  valid-draft  ")
+        saveToken.performClick()
+        saveToken.assertIsNotEnabled()
         onNodeWithText("Импортировать токен").performScrollTo().assertIsDisplayed().performClick()
         waitForIdle()
 
