@@ -27,6 +27,49 @@ class KaringHandoverTest {
     }
 
     @Test
+    fun `external cancellation prevents disconnect and retry`() = runBlocking {
+        val commands = mutableListOf<Boolean>()
+        var cancelled = true
+        val routes = ArrayDeque(listOf(setOf(karing), emptySet()))
+        val handover = KaringHandover(
+            { routes.removeFirst() },
+            { connect -> commands += connect; if (!connect) cancelled = true; true },
+            { false },
+            {},
+        )
+        assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) {
+            error("unexpected start")
+        })
+        assertEquals(emptyList<Boolean>(), commands)
+        cancelled = false
+        var attempts = 0
+        assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) {
+            attempts++
+            conflict
+        })
+        assertEquals(1, attempts)
+        assertEquals(listOf(false, true), commands)
+    }
+
+    @Test
+    fun `failed rollback during handover reports failure`() = runBlocking {
+        val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet()))
+        var cancelled = false
+        var reported = false
+        val handover = KaringHandover(
+            { routes.removeFirst() },
+            { connect -> if (!connect) cancelled = true; !connect },
+            { false },
+            {},
+        )
+        assertEquals(
+            DesktopEngineStartOutcome.Cancelled,
+            handover.start(true, true, { cancelled }, { reported = true }) { conflict },
+        )
+        assertEquals(true, reported)
+    }
+
+    @Test
     fun `unknown or changed owner cannot be disconnected`() = runBlocking {
         val handover = KaringHandover(
             { setOf(DesktopVpnRouteOwner("tun1", "Other VPN")) },

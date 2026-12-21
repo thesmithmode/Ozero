@@ -27,6 +27,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
+import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
 
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = attempt@{
@@ -120,8 +121,19 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
                 try {
-                    val started = startWithKaringHandover(consentHandover, systemVpn = expectedPolicyEngineId != null) {
-                        startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
+                    val started = startWithKaringHandover(
+                        consentHandover,
+                        systemVpn = expectedPolicyEngineId != null,
+                        isCancelled = { warpCancellation?.get() == true },
+                        onRestoreFailed = {
+                            recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
+                        },
+                    ) {
+                        if (warpCancellation?.get() == true) {
+                            DesktopEngineStartOutcome.Cancelled
+                        } else {
+                            startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
+                        }
                     }
                     if (started != DesktopEngineStartOutcome.Started) {
                         handoverCleanupComplete = (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
@@ -234,7 +246,9 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     handoverSucceeded = true
                     finalized
                 } finally {
-                    finishKaringHandover(handoverSucceeded, handoverCleanupComplete)
+                    if (finishKaringHandover(handoverSucceeded, handoverCleanupComplete) == KaringRestoreResult.FAILED) {
+                        recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
+                    }
                 }
             }
         }
