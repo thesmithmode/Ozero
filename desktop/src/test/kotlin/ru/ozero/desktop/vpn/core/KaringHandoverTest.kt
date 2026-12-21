@@ -224,8 +224,16 @@ class KaringHandoverTest {
     @Test
     fun `Windows preflight requires an identifiable Karing tunnel`() = runBlocking {
         val commands = mutableListOf<Boolean>()
-        val routes = ArrayDeque(listOf(setOf(karing), setOf(karing), emptySet(), emptySet()))
-        val handover = KaringHandover({ routes.removeFirst() }, { commands += it; true }, { true }, {})
+        val verified = DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel")
+        val routes = ArrayDeque(listOf(setOf(verified), setOf(verified), emptySet(), emptySet()))
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { routes.removeFirst() },
+            send = { commands += it; true },
+            windows = { true },
+            windowsOwnerVerified = { true },
+            pause = {},
+        )
         var starts = 0
         assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
             starts++
@@ -241,6 +249,24 @@ class KaringHandoverTest {
             {},
         )
         assertEquals(DesktopEngineStartOutcome.Started, unknown.start(true, true) { DesktopEngineStartOutcome.Started })
+    }
+
+    @Test
+    fun `Windows rejects partial branding and unverified running owner`() = runBlocking {
+        for ((route, verified) in listOf(
+            DesktopVpnRouteOwner("tun0", "Karing Tunnel") to true,
+            DesktopVpnRouteOwner("Karing TUN", "sing-tun") to true,
+            DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel") to false,
+        )) {
+            val handover = KaringHandover(
+                linuxPreflight = null,
+                snapshot = { setOf(route) },
+                send = { error("unexpected command") },
+                windows = { true },
+                windowsOwnerVerified = { verified },
+            )
+            assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) { DesktopEngineStartOutcome.Started })
+        }
     }
 
     @Test

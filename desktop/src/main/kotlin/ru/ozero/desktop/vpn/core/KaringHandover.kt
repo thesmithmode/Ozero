@@ -62,7 +62,10 @@ internal object KaringScheme {
                     )
                 },
                 fileExists = { Files.isRegularFile(Path.of(it)) },
-                launch = { uri -> Shell32.INSTANCE.ShellExecute(null, "open", uri, null, null, 4).toLong() },
+                running = ::windowsRunning,
+                launch = { executable, uri ->
+                    Shell32.INSTANCE.ShellExecute(null, "open", executable, uri, null, 4).toLong()
+                },
             )
             else -> false
         }
@@ -124,32 +127,66 @@ internal object KaringScheme {
         return process.exitValue() == 0
     }
 
-    private fun windowsChoice(): String? {
-        val choiceKey = """Software\Microsoft\Windows\Shell\Associations\UrlAssociations\karing\UserChoice"""
+    private fun windowsChoice(scheme: String): String? {
+        val choiceKey = """Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$scheme\UserChoice"""
         return if (Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, choiceKey)) {
             Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, choiceKey, "ProgId")
         } else null
     }
 
+    private fun windowsRunning(executable: String): Boolean = ProcessHandle.allProcesses().use { processes ->
+        processes.anyMatch { process ->
+            runCatching {
+                val command = process.info().command().orElse(null) ?: return@runCatching false
+                Files.isSameFile(Path.of(executable), Path.of(command))
+            }.getOrDefault(false)
+        }
+    }
+
     internal fun windows(
         connect: Boolean,
-        choice: () -> String?,
+        choice: (String) -> String?,
         command: (String) -> String,
         fileExists: (String) -> Boolean,
-        launch: (String) -> Long,
+        running: (String) -> Boolean,
+        launch: (String, String) -> Long,
     ): Boolean {
         return runCatching {
-            val progId = choice() ?: "karing"
-            if (!Regex("[A-Za-z0-9._-]+").matches(progId)) return false
-            val executable = Regex("""^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)""").find(command(progId))
-                ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
-            val absolute = Regex("""^[A-Za-z]:[\\/].+|^\\\\[^\\/]+[\\/][^\\/]+[\\/].+""").matches(executable)
-            if (!absolute || !executable.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) ||
-                !fileExists(executable)
-            ) return false
-            launch(if (connect) CONNECT else DISCONNECT) > 32
+            val executable = windowsExecutable(choice, command, fileExists, running) ?: return false
+            // Karing forwards the URI argument to its running instance. Never invoke the URL handler.
+            launch(executable, if (connect) CONNECT else DISCONNECT) > 32
         }.getOrDefault(false)
     }
+
+    private fun windowsExecutable(
+        choice: (String) -> String?,
+        command: (String) -> String,
+        fileExists: (String) -> Boolean,
+        running: (String) -> Boolean,
+    ): String? = sequenceOf("karing", "clash").mapNotNull { scheme ->
+        runCatching candidate@{
+            val progId = choice(scheme) ?: scheme
+            if (!Regex("[A-Za-z0-9._-]+").matches(progId)) return@candidate null
+            val path = Regex("""^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)""").find(command(progId))
+                ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return@candidate null
+            val absolute = Regex("""^[A-Za-z]:[\\/].+|^\\\\[^\\/]+[\\/][^\\/]+[\\/].+""").matches(path)
+            path.takeIf {
+                absolute && it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
+                    fileExists(it) && running(it)
+            }
+        }.getOrNull()
+    }.firstOrNull()
+
+    fun windowsReady(): Boolean = runCatching {
+        windowsExecutable(
+            ::windowsChoice,
+            { progId ->
+                Advapi32Util.registryGetStringValue(WinReg.HKEY_CLASSES_ROOT, """$progId\shell\open\command""", "")
+            },
+            { Files.isRegularFile(Path.of(it)) },
+            ::windowsRunning,
+        ) != null
+    }.getOrDefault(false)
 }
 
 internal enum class KaringRestoreResult { SKIPPED, RESTORED, FAILED }
@@ -196,6 +233,7 @@ internal class KaringHandover(
     private val snapshot: () -> Set<DesktopVpnRouteOwner>?,
     private val send: (Boolean) -> Boolean,
     private val windows: () -> Boolean,
+    private val windowsOwnerVerified: () -> Boolean = { false },
     private val pause: suspend () -> Unit = { delay(1_000) },
     private val restorePause: suspend () -> Unit = { delay(1_000) },
 ) {
@@ -204,7 +242,7 @@ internal class KaringHandover(
         send: (Boolean) -> Boolean,
         windows: () -> Boolean,
         pause: suspend () -> Unit = { delay(1_000) },
-    ) : this(null, snapshot, send, windows, pause)
+    ) : this(null, snapshot, send, windows, pause = pause)
 
     private val owner = AtomicReference<Job?>(null)
 
@@ -368,13 +406,16 @@ internal class KaringHandover(
         Regex("""\bkaring\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
 
     private fun isVerifiedKaring(route: DesktopVpnRouteOwner): Boolean =
-        if (windows()) isKaringAdapter(route.displayName) else isKaringOwner(route.displayName)
+        if (windows()) {
+            isKaringAdapter(route.interfaceName) && isKaringAdapter(route.displayName) && windowsOwnerVerified()
+        } else isKaringOwner(route.displayName)
 }
 
 internal val defaultKaringHandover = KaringHandover(
     snapshot = DesktopVpnRoutes::snapshot,
     send = KaringScheme::send,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
+    windowsOwnerVerified = KaringScheme::windowsReady,
     linuxPreflight = if (System.getProperty("os.name").startsWith("Linux", true)) {
         {
             val result = LinuxHelperSessionBroker.karingPreflight()
