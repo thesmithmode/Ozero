@@ -20,6 +20,11 @@ WG_JOURNAL = {"unit": WG_UNIT, "device": "wg0"}
 
 
 class SystemdVpnHandoverTest(unittest.TestCase):
+    def setUp(self):
+        selected = mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set())
+        selected.start()
+        self.addCleanup(selected.stop)
+
     def test_missing_nmcli_is_accepted_only_when_networkmanager_is_inactive(self):
         with (
             mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError),
@@ -82,7 +87,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper, "run_systemctl") as command,
             mock.patch.object(helper, "write_state"),
         ):
-            state = {"handoffConnections": [JOURNAL]}
+            state = {"uid": 1000, "handoffConnections": [JOURNAL]}
             helper.restore_managed_vpns(state)
 
         command.assert_called_once_with(["start", "--", UNIT])
@@ -283,7 +288,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper, "run_systemctl") as command,
             mock.patch.object(helper, "write_state"),
         ):
-            state = {"handoffConnections": [WG_JOURNAL]}
+            state = {"uid": 1000, "handoffConnections": [WG_JOURNAL]}
             helper.restore_managed_vpns(state)
 
         command.assert_called_once_with(["start", "--", WG_UNIT])
@@ -301,7 +306,7 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper, "run_systemctl") as command,
             mock.patch.object(helper, "write_state") as write_state,
         ):
-            state = {"handoffConnections": [WG_JOURNAL]}
+            state = {"uid": 1000, "handoffConnections": [WG_JOURNAL]}
             with self.assertRaises(helper.WireGuardObservationError):
                 helper.restore_managed_vpns(state)
 
@@ -318,6 +323,6 @@ class SystemdVpnHandoverTest(unittest.TestCase):
             mock.patch.object(helper, "run_systemctl") as command,
         ):
             with self.assertRaisesRegex(helper.HelperError, "Another tunnel now owns"):
-                helper.restore_managed_vpns({"handoffConnections": [WG_JOURNAL]})
+                helper.restore_managed_vpns({"uid": 1000, "handoffConnections": [WG_JOURNAL]})
 
         command.assert_not_called()

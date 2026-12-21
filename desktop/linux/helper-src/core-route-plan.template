@@ -76,8 +76,7 @@ def validate_route_network_state(
             return True
         if allow_managed_vpn_handover:
             if recognition_status == "ambiguous":
-                message = "More than one active NetworkManager VPN uses this interface; no unique active VPN "
-                message += "can be handed over. "
+                message = "The NetworkManager VPN identity is ambiguous; no unique active VPN can be handed over. "
             elif recognition_status == "unavailable":
                 message = "The active VPN manager could not be safely inspected. "
             elif recognition_status == "dependency_missing":
@@ -165,7 +164,7 @@ def validate_route_network_state(
             return validate_route_network_state(interface_name)
 
 
-def karing_preflight_route(uid):
+def selected_full_tunnel_devices(uid, exclude_ozero=False):
     links = query_ip_json(["-d", "link", "show"])
     if not isinstance(links, list):
         raise HelperError("The local link state could not be inspected")
@@ -175,17 +174,17 @@ def karing_preflight_route(uid):
         if isinstance(link, dict)
         and isinstance(link.get("ifname"), str)
         and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
-        and not link["ifname"].lower().startswith("ozero")
+        and (not exclude_ozero or not link["ifname"].lower().startswith("ozero"))
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
         and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
     }
     if not tunnels:
-        return {}
+        return set()
     candidates = set()
     for family, destinations, halves in (
         (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
+        (6, ("2606:4700:4700::1111", "9000::1"), {"::/1", "8000::/1"}),
     ):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
         if not isinstance(routes, list):
@@ -215,6 +214,11 @@ def karing_preflight_route(uid):
             selected.update(row["dev"] for row in lookup)
         if len(selected) == 1:
             candidates.update(eligible & selected)
+    return candidates
+
+
+def karing_preflight_route(uid):
+    candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))

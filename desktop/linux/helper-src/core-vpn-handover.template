@@ -353,8 +353,12 @@ def network_manager_service_active():
 def network_manager_vpn_for_device(device):
     if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
         return None
-    matches = [row for row in active_network_manager_vpns() if row[2] == device]
+    active = active_network_manager_vpns()
+    matches = [row for row in active if row[2] == device]
     if len(matches) != 1:
+        return None
+    # nmcli down uuid cannot safely select one of several active instances.
+    if sum(row[0] == matches[0][0] for row in active) != 1:
         return None
     return matches[0]
 
@@ -393,11 +397,13 @@ def restore_network_manager_vpns(state):
         active = active_network_manager_vpns()
         matching = [row for row in active if row[0] == connection["uuid"]]
         if matching:
-            if matching != [(connection["uuid"], connection["type"], connection["device"])]:
+            if len(matching) != 1 or matching[0][1] != connection["type"]:
                 raise HelperError("The handed-off NetworkManager VPN identity changed")
             continue
         if any(row[2] == connection["device"] for row in active):
             raise HelperError("another NetworkManager VPN is active on the handed-off interface")
+        if os.path.exists("/sys/class/net/" + connection["device"]):
+            raise HelperError("Another tunnel now owns the handed-off interface")
         try:
             result = subprocess.run(
                 [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
@@ -418,7 +424,8 @@ def restore_network_manager_vpns(state):
             or result.returncode != 0
         ):
             raise HelperError("The handed-off NetworkManager VPN could not be restored")
-        if (connection["uuid"], connection["type"], connection["device"]) not in active_network_manager_vpns():
+        restored = [row for row in active_network_manager_vpns() if row[0] == connection["uuid"]]
+        if len(restored) != 1 or restored[0][1] != connection["type"]:
             raise HelperError("The handed-off NetworkManager VPN was not restored")
     state["handoffConnections"] = []
     write_state(state)
@@ -609,6 +616,19 @@ def disconnect_wgquick_unit(connection):
 
 def restore_managed_vpns(state):
     connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if connections:
+        uid = state.get("uid")
+        if type(uid) is not int or uid <= 0:
+            raise HelperError("The VPN handover owner is unavailable")
+        devices = selected_full_tunnel_devices(uid)
+        interface_name = state.get("interfaceName") or (state.get("plan") or {}).get("interfaceName")
+        if interface_name and tunnel_link_matches(interface_name, state.get("linkIndex")):
+            devices.discard(interface_name)
+        # A newer full tunnel owns the route. Do not bring an older VPN up over it.
+        if devices:
+            state["handoffConnections"] = []
+            write_state(state)
+            return
     if not connections or "unit" not in connections[0]:
         restore_network_manager_vpns(state)
         return

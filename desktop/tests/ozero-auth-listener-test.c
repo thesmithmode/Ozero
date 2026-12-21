@@ -35,6 +35,19 @@ static void await_result(Result *r) {
     while (!r->callbacks) g_main_context_iteration(NULL, TRUE);
 }
 
+static void check_identity_matching(void) {
+    PolkitIdentity *own = getuid() <= (uid_t)G_MAXINT ? polkit_unix_user_new((gint)getuid()) : NULL;
+    PolkitIdentity *other = polkit_unix_user_new(getuid() == 0 ? 1 : 0);
+    PolkitIdentity *invalid = polkit_unix_user_new(-2);
+    g_assert_cmpint(identity_is_current_user(own), ==, getuid() <= (uid_t)G_MAXINT);
+    g_assert_false(identity_is_current_user(other));
+    g_assert_false(identity_is_current_user(invalid));
+    g_assert_false(identity_is_current_user(NULL));
+    if (own) g_object_unref(own);
+    g_object_unref(other);
+    g_object_unref(invalid);
+}
+
 static void assert_error(Result *r, PolkitError code) {
     await_result(r);
     g_assert_false(r->success);
@@ -100,6 +113,7 @@ static void check_gtk_form(void) {
 }
 
 int main(int argc, char **argv) {
+    check_identity_matching();
     if (argc == 2 && strcmp(argv[1], "--gtk") == 0) {
         g_assert_true(gtk_init_check(NULL, NULL));
         check_gtk_form();

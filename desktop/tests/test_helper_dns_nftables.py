@@ -25,25 +25,21 @@ def completed(returncode=0, stdout=b"", stderr=b""):
 
 
 class DnsBackendSelectionTest(unittest.TestCase):
-    def test_resolved_backend_requires_resolvectl_runtime_and_resolv_conf_link(self):
+    def test_resolved_backend_requires_resolvectl_runtime_and_stub_configuration(self):
         cases = [
-            # resolvectl, runtime file, resolv.conf target, nss-resolve, expected
-            (False, True, "/run/systemd/resolve/stub-resolv.conf", True, "nftables"),
-            (True, False, "/run/systemd/resolve/stub-resolv.conf", True, "nftables"),
-            (True, True, "/run/systemd/resolve/stub-resolv.conf", False, "resolved"),
-            (True, True, "/run/systemd/resolve/resolv.conf", False, "resolved"),
-            (True, True, "/etc/resolv.conf", True, "resolved"),
-            (True, True, "/etc/resolv.conf", False, "nftables"),
+            (False, True, ["nameserver 127.0.0.53"], "nftables"),
+            (True, False, ["nameserver 127.0.0.53"], "nftables"),
+            (True, True, ["nameserver 127.0.0.53"], "resolved"),
+            (True, True, ["nameserver 192.168.1.1"], "nftables"),
         ]
-        for has_resolvectl, runtime, target, nss, expected in cases:
-            with self.subTest(has_resolvectl=has_resolvectl, runtime=runtime, target=target, nss=nss):
-                with (
-                    mock.patch.object(helper.os.path, "lexists", side_effect=lambda path: has_resolvectl if path == helper.RESOLVECTL_PATH else False),
-                    mock.patch.object(helper.os.path, "isfile", return_value=runtime),
-                    mock.patch.object(helper.os.path, "realpath", return_value=target),
-                    mock.patch.object(helper, "uses_nss_resolve", return_value=nss),
-                ):
-                    self.assertEqual(expected, helper.warp_dns_backend())
+        for has_resolvectl, runtime, lines, expected in cases:
+            with (
+                self.subTest(has_resolvectl=has_resolvectl, runtime=runtime, lines=lines),
+                mock.patch.object(helper.os.path, "lexists", return_value=has_resolvectl),
+                mock.patch.object(helper.os.path, "isfile", return_value=runtime),
+                mock.patch.object(helper, "read_resolver_config", return_value=lines),
+            ):
+                self.assertEqual(expected, helper.warp_dns_backend())
 
     def test_installation_requires_the_tool_of_the_selected_backend(self):
         with (
@@ -111,7 +107,8 @@ class NftDnsRulesetTest(unittest.TestCase):
         ruleset = helper.nft_dns_redirect_ruleset(["1.1.1.1", "2606:4700:4700::1111"], tunnel_ipv6=True)
         self.assertIn("dnat ip6 to 2606:4700:4700::1111", ruleset)
         self.assertIn("ip6 daddr { 2606:4700:4700::1111 } return", ruleset)
-        self.assertNotIn("reject", ruleset)
+        self.assertIn('meta oifname != "ozero0" reject', ruleset)
+        self.assertNotIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
 
     def test_ipv6_only_resolver_rejects_ipv4_queries_instead_of_leaking(self):
         ruleset = helper.nft_dns_redirect_ruleset(["2606:4700:4700::1111"], tunnel_ipv6=True)
@@ -235,7 +232,7 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
         ):
             helper.apply_warp_dns("ozero0", ["1.1.1.1"], "nftables", 42, self.owner)
             helper.revert_warp_dns("ozero0", "nftables", 42, self.owner)
-        apply.assert_called_once_with(["1.1.1.1"], tunnel_ipv6=True, owner=self.owner)
+        apply.assert_called_once_with(["1.1.1.1"], tunnel_ipv6=True, owner=self.owner, interface_name="ozero0")
         remove.assert_called_once_with(self.owner)
         resolvectl.assert_not_called()
 
@@ -311,11 +308,11 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             # A TUN link held open by this process stands in for the physical uplink:
             # anything routed there is silently lost, like a blocked LAN resolver.
             tun = os.open("/dev/net/tun", os.O_RDWR)
-            fcntl.ioctl(tun, 0x400454CA, struct.pack("16sH", b"ozt0", 0x0001 | 0x1000))
-            ip("address", "add", "10.77.0.2/24", "dev", "ozt0")
+            fcntl.ioctl(tun, 0x400454CA, struct.pack("16sH", b"ozero42", 0x0001 | 0x1000))
+            ip("address", "add", "10.77.0.2/24", "dev", "ozero42")
             ip("address", "add", "10.77.0.53/32", "dev", "lo")
-            ip("link", "set", "ozt0", "up")
-            ip("route", "add", "default", "via", "10.77.0.1", "dev", "ozt0")
+            ip("link", "set", "ozero42", "up")
+            ip("route", "add", "default", "via", "10.77.0.1", "dev", "ozero42")
             server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
             server.bind(("10.77.0.53", 53))
             server.settimeout(5)
@@ -344,7 +341,7 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     client.close()
 
             owner = NftDnsRedirectLifecycleTest.owner
-            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner)
+            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
             redirected = query(b"one")
             present = helper.nft_dns_redirect_present()
             helper.remove_nft_dns_redirect(owner)

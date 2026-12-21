@@ -42,9 +42,9 @@ class HandoffIdentityTest(unittest.TestCase):
                     helper.disconnect_network_manager_vpn(VPN_ID, "tun0")
                 self.assertEqual(run.call_args.args[0], [helper.NMCLI_PATH, "connection", "down", "uuid", VPN_ID])
 
-    def test_restoration_rejects_reassigned_connection(self):
+    def test_restoration_rejects_changed_connection_type(self):
         state = {"handoffConnections": [{"uuid": VPN_ID, "type": "vpn", "device": "tun0"}]}
-        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[(VPN_ID, "vpn", "tun1")]), \
+        with mock.patch.object(helper, "active_network_manager_vpns", return_value=[(VPN_ID, "wireguard", "tun1")]), \
                 mock.patch.object(helper.subprocess, "run") as run:
             with self.assertRaisesRegex(helper.HelperError, "identity changed"):
                 helper.restore_network_manager_vpns(state)

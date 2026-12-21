@@ -2761,14 +2761,17 @@ def safe_tunnel_owner_name(owner):
 
 def recognize_vpn_handover(device, owner):
     try:
+        active = active_network_manager_vpns()
         network_manager_matches = [
-            row for row in active_network_manager_vpns() if row[2] == device
+            row for row in active if row[2] == device
         ]
     except MissingHelperDependency:
         return None, None, None, "dependency_missing"
     except HelperError:
         return None, None, None, "unavailable"
-    if len(network_manager_matches) > 1:
+    if len(network_manager_matches) > 1 or (
+        network_manager_matches and sum(row[0] == network_manager_matches[0][0] for row in active) != 1
+    ):
         return None, None, None, "ambiguous"
     if network_manager_matches:
         return "network-manager", network_manager_matches[0], None, "confirmed"
@@ -3197,8 +3200,12 @@ def network_manager_service_active():
 def network_manager_vpn_for_device(device):
     if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
         return None
-    matches = [row for row in active_network_manager_vpns() if row[2] == device]
+    active = active_network_manager_vpns()
+    matches = [row for row in active if row[2] == device]
     if len(matches) != 1:
+        return None
+    # nmcli down uuid cannot safely select one of several active instances.
+    if sum(row[0] == matches[0][0] for row in active) != 1:
         return None
     return matches[0]
 
@@ -3237,11 +3244,13 @@ def restore_network_manager_vpns(state):
         active = active_network_manager_vpns()
         matching = [row for row in active if row[0] == connection["uuid"]]
         if matching:
-            if matching != [(connection["uuid"], connection["type"], connection["device"])]:
+            if len(matching) != 1 or matching[0][1] != connection["type"]:
                 raise HelperError("The handed-off NetworkManager VPN identity changed")
             continue
         if any(row[2] == connection["device"] for row in active):
             raise HelperError("another NetworkManager VPN is active on the handed-off interface")
+        if os.path.exists("/sys/class/net/" + connection["device"]):
+            raise HelperError("Another tunnel now owns the handed-off interface")
         try:
             result = subprocess.run(
                 [NMCLI_PATH, "connection", "up", "uuid", connection["uuid"]],
@@ -3262,7 +3271,8 @@ def restore_network_manager_vpns(state):
             or result.returncode != 0
         ):
             raise HelperError("The handed-off NetworkManager VPN could not be restored")
-        if (connection["uuid"], connection["type"], connection["device"]) not in active_network_manager_vpns():
+        restored = [row for row in active_network_manager_vpns() if row[0] == connection["uuid"]]
+        if len(restored) != 1 or restored[0][1] != connection["type"]:
             raise HelperError("The handed-off NetworkManager VPN was not restored")
     state["handoffConnections"] = []
     write_state(state)
@@ -3453,6 +3463,19 @@ def disconnect_wgquick_unit(connection):
 
 def restore_managed_vpns(state):
     connections = validate_handoff_connections(state.get("handoffConnections", []))
+    if connections:
+        uid = state.get("uid")
+        if type(uid) is not int or uid <= 0:
+            raise HelperError("The VPN handover owner is unavailable")
+        devices = selected_full_tunnel_devices(uid)
+        interface_name = state.get("interfaceName") or (state.get("plan") or {}).get("interfaceName")
+        if interface_name and tunnel_link_matches(interface_name, state.get("linkIndex")):
+            devices.discard(interface_name)
+        # A newer full tunnel owns the route. Do not bring an older VPN up over it.
+        if devices:
+            state["handoffConnections"] = []
+            write_state(state)
+            return
     if not connections or "unit" not in connections[0]:
         restore_network_manager_vpns(state)
         return
@@ -3608,8 +3631,7 @@ def validate_route_network_state(
             return True
         if allow_managed_vpn_handover:
             if recognition_status == "ambiguous":
-                message = "More than one active NetworkManager VPN uses this interface; no unique active VPN "
-                message += "can be handed over. "
+                message = "The NetworkManager VPN identity is ambiguous; no unique active VPN can be handed over. "
             elif recognition_status == "unavailable":
                 message = "The active VPN manager could not be safely inspected. "
             elif recognition_status == "dependency_missing":
@@ -3697,7 +3719,7 @@ def validate_route_network_state(
             return validate_route_network_state(interface_name)
 
 
-def karing_preflight_route(uid):
+def selected_full_tunnel_devices(uid, exclude_ozero=False):
     links = query_ip_json(["-d", "link", "show"])
     if not isinstance(links, list):
         raise HelperError("The local link state could not be inspected")
@@ -3707,17 +3729,17 @@ def karing_preflight_route(uid):
         if isinstance(link, dict)
         and isinstance(link.get("ifname"), str)
         and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
-        and not link["ifname"].lower().startswith("ozero")
+        and (not exclude_ozero or not link["ifname"].lower().startswith("ozero"))
         and "UP" in link.get("flags", [])
         and isinstance(link.get("linkinfo"), dict)
         and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
     }
     if not tunnels:
-        return {}
+        return set()
     candidates = set()
     for family, destinations, halves in (
         (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
+        (6, ("2606:4700:4700::1111", "9000::1"), {"::/1", "8000::/1"}),
     ):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
         if not isinstance(routes, list):
@@ -3747,6 +3769,11 @@ def karing_preflight_route(uid):
             selected.update(row["dev"] for row in lookup)
         if len(selected) == 1:
             candidates.update(eligible & selected)
+    return candidates
+
+
+def karing_preflight_route(uid):
+    candidates = selected_full_tunnel_devices(uid, exclude_ozero=True)
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))
@@ -4685,29 +4712,7 @@ def read_resolver_config(path):
         raise ResolverInspectionError("System resolver configuration is unavailable") from None
 
 
-def uses_nss_resolve():
-    # Debian's nss-resolve can precede nss-dns, leaving resolv.conf as fallback only.
-    try:
-        lines = read_resolver_config(NSSWITCH_CONF)
-    except ResolverInspectionError:
-        return False
-    for line in lines:
-        database, _, services = line.partition("#")[0].partition(":")
-        if database.strip().lower() != "hosts":
-            continue
-        for service in re.sub(r"\[[^]]*\]", "", services.lower()).split():
-            if service == "dns":
-                return False
-            if service == "resolve":
-                arch = getattr(sys.implementation, "_multiarch", "")
-                return any(os.path.isfile(f"{base}/{arch}/libnss_resolve.so.2") for base in ("/usr/lib", "/lib"))
-        break
-    return False
-
-
-def verify_system_dns(dns_servers):
-    if uses_nss_resolve():
-        return
+def system_resolver_nameservers():
     servers = set()
     for line in read_resolver_config(RESOLV_CONF):
         fields = line.partition("#")[0].partition(";")[0].split()
@@ -4717,12 +4722,14 @@ def verify_system_dns(dns_servers):
             servers.add(ipaddress.ip_address(fields[1]).compressed)
         except (IndexError, ValueError):
             raise ResolverInspectionError("Invalid system DNS server") from None
-    # The non-stub systemd file lists upstreams directly. A LAN fallback in
-    # that list bypasses resolved's per-link ~. routing, even after a successful set.
-    permitted = {"127.0.0.53", "127.0.0.54"}
-    if os.path.realpath(RESOLV_CONF) == "/run/systemd/resolve/resolv.conf":
-        permitted.update(dns_servers)
-    if not servers or not servers <= permitted:
+    return servers
+
+
+def verify_system_dns(dns_servers):
+    # Applications may read resolv.conf directly even when NSS uses resolve.
+    # Per-link routing cannot protect those applications from upstream DNS.
+    servers = system_resolver_nameservers()
+    if not servers or not servers <= {"127.0.0.53", "127.0.0.54"}:
         raise ResolverInspectionError("System DNS does not use the VPN resolver")
 
 
@@ -4740,9 +4747,13 @@ def systemd_resolved_manages_dns():
         return False
     if not any(os.path.isfile(path) for path in SYSTEMD_RESOLVED_RUNTIME_FILES):
         return False
-    if os.path.realpath(RESOLV_CONF) in SYSTEMD_RESOLVED_RUNTIME_FILES:
-        return True
-    return uses_nss_resolve()
+    # The non-stub systemd file lists upstreams without per-link routing.
+    # NSS alone cannot cover programs that read resolv.conf directly.
+    try:
+        servers = system_resolver_nameservers()
+    except ResolverInspectionError:
+        return False
+    return bool(servers) and servers <= {"127.0.0.53", "127.0.0.54"}
 
 
 def warp_dns_backend():
@@ -4763,12 +4774,18 @@ def validate_dns_backend_installation():
         raise failure
 
 
-def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False):
-    """Build an nftables table that sends every local DNS query to the tunnel resolver.
+def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="ozero0"):
+    """Redirect local DNS over our tunnel, leaving other tunnel traffic alone.
 
     Loopback stubs (systemd-resolved, dnsmasq, unbound) stay reachable; their upstream
     queries are rewritten like any other, so /etc/resolv.conf is never edited.
     """
+    if not isinstance(interface_name, str) or not re.fullmatch(r"(?i:ozero)[A-Za-z0-9_.-]{0,10}", interface_name):
+        raise DnsRedirectError("The DNS redirect tunnel identity is invalid")
+    foreign_tunnel = (
+        'meta oifname != "' + interface_name + '" '
+        'meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
+    )
     ipv4 = []
     ipv6 = []
     for server in dns_servers:
@@ -4782,6 +4799,7 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False):
         "    type nat hook output priority -100; policy accept;",
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
+        "    " + foreign_tunnel,
     ]
     if ipv4:
         lines.append("    ip daddr { " + ", ".join(ipv4) + " } return")
@@ -4793,7 +4811,12 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False):
     lines.extend([
         "  chain output_filter {",
         "    type filter hook output priority 0; policy accept;",
+        "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
+        "    " + foreign_tunnel,
+        # Existing conntrack entries can bypass the NAT hook. Never allow their
+        # DNS packets to escape over the physical link while this lease is active.
+        '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" reject',
     ])
     if not ipv4:
         lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject")
@@ -4872,11 +4895,11 @@ def nft_dns_redirect_handle(owner):
         raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
 
 
-def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None):
+def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None, interface_name="ozero0"):
     if owner is None:
         raise DnsRedirectError("The DNS redirect lease identity is unavailable")
     owner = validate_uuid(owner)
-    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6)
+    ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6, interface_name)
     # Exclusive creation preserves any existing table owned by another process.
     script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
               + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
@@ -4986,7 +5009,8 @@ def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, o
     if link_index is not None and tunnel_link_index(interface_name) != link_index:
         raise HelperError("The tunnel link identity changed")
     if (backend or warp_dns_backend()) != "resolved":
-        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner)
+        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner,
+                               interface_name=interface_name)
         return
     link = str(link_index) if link_index is not None else interface_name
     run_resolvectl(["dns", link, *dns_servers])

@@ -426,14 +426,17 @@ def safe_tunnel_owner_name(owner):
 
 def recognize_vpn_handover(device, owner):
     try:
+        active = active_network_manager_vpns()
         network_manager_matches = [
-            row for row in active_network_manager_vpns() if row[2] == device
+            row for row in active if row[2] == device
         ]
     except MissingHelperDependency:
         return None, None, None, "dependency_missing"
     except HelperError:
         return None, None, None, "unavailable"
-    if len(network_manager_matches) > 1:
+    if len(network_manager_matches) > 1 or (
+        network_manager_matches and sum(row[0] == network_manager_matches[0][0] for row in active) != 1
+    ):
         return None, None, None, "ambiguous"
     if network_manager_matches:
         return "network-manager", network_manager_matches[0], None, "confirmed"

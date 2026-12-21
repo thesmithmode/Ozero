@@ -72,13 +72,13 @@ class WarpLabTest(unittest.TestCase):
                                      SYSTEMD_RESOLVED_RUNTIME_FILES=(str(stub),)):
                     self.assertEqual("resolved", helper.warp_dns_backend())
 
-    def test_existing_resolved_link_needs_no_overlay(self):
+    def test_existing_resolved_stub_link_needs_no_overlay(self):
         with tempfile.TemporaryDirectory() as root:
             runtime = Path(root) / "run"
             runtime.mkdir()
             etc = Path(root) / "etc"
             etc.mkdir()
-            (etc / "resolv.conf").symlink_to(runtime / "systemd/resolve/resolv.conf")
+            (etc / "resolv.conf").symlink_to(runtime / "systemd/resolve/stub-resolv.conf")
             with mock.patch.dict(smoke.prepare_resolver.__globals__, command=mock.Mock()) as env:
                 smoke.prepare_resolver(runtime, etc)
                 env["command"].assert_not_called()

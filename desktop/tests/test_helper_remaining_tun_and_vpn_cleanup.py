@@ -80,15 +80,20 @@ class HelperExternalTunStartTest(unittest.TestCase):
 
 
 class HelperManagedVpnRestoreTest(unittest.TestCase):
+    def setUp(self):
+        selected = mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set())
+        selected.start()
+        self.addCleanup(selected.stop)
+
     def test_empty_and_openvpn_journal_restore_paths(self):
-        state = {"handoffConnections": []}
+        state = {"uid": 1000, "handoffConnections": []}
         with mock.patch.object(helper, "validate_handoff_connections", return_value=[]), \
                 mock.patch.object(helper, "restore_network_manager_vpns") as restore:
             helper.restore_managed_vpns(state)
         restore.assert_called_once_with(state)
 
         connection = {"unit": "openvpn-client@work.service", "device": "tun9"}
-        state = {"handoffConnections": [connection]}
+        state = {"uid": 1000, "handoffConnections": [connection]}
         properties = {"ActiveState": "inactive"}
         with mock.patch.object(helper, "validate_handoff_connections", return_value=[connection]), \
                 mock.patch.object(helper, "vpn_unit_properties", return_value=properties), \
@@ -105,7 +110,7 @@ class HelperManagedVpnRestoreTest(unittest.TestCase):
                 mock.patch.object(helper, "vpn_unit_properties", return_value={"ActiveState": "active"}), \
                 mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
                 self.assertRaisesRegex(helper.HelperError, "could not be restored"):
-            helper.restore_managed_vpns({"handoffConnections": [connection]})
+            helper.restore_managed_vpns({"uid": 1000, "handoffConnections": [connection]})
 
     def test_openvpn_and_wireguard_restore_refuse_interface_or_identity_conflicts(self):
         openvpn = {"unit": "openvpn-client@work.service", "device": "tun9"}
@@ -113,7 +118,7 @@ class HelperManagedVpnRestoreTest(unittest.TestCase):
                 mock.patch.object(helper, "vpn_unit_properties", return_value={"ActiveState": "failed"}), \
                 mock.patch.object(helper.os.path, "exists", return_value=True), \
                 self.assertRaisesRegex(helper.HelperError, "Another tunnel now owns"):
-            helper.restore_managed_vpns({"handoffConnections": [openvpn]})
+            helper.restore_managed_vpns({"uid": 1000, "handoffConnections": [openvpn]})
 
         wireguard = {"unit": "wg-quick@wg0.service", "device": "wg0"}
         with mock.patch.object(helper, "validate_handoff_connections", return_value=[wireguard]), \
@@ -123,7 +128,7 @@ class HelperManagedVpnRestoreTest(unittest.TestCase):
                 mock.patch.object(helper, "run_systemctl") as systemctl, \
                 mock.patch.object(helper, "wgquick_unit_for_device", return_value=None), \
                 self.assertRaisesRegex(helper.HelperError, "could not be restored"):
-            helper.restore_managed_vpns({"handoffConnections": [wireguard]})
+            helper.restore_managed_vpns({"uid": 1000, "handoffConnections": [wireguard]})
         systemctl.assert_called_once_with(["start", "--", wireguard["unit"]])
 
         with mock.patch.object(helper, "validate_handoff_connections", return_value=[wireguard]), \
@@ -132,7 +137,7 @@ class HelperManagedVpnRestoreTest(unittest.TestCase):
                 mock.patch.object(helper, "wgquick_unit_for_device", return_value=wireguard), \
                 mock.patch.object(helper.os.path, "exists", return_value=False), \
                 self.assertRaisesRegex(helper.HelperError, "interface is unavailable"):
-            helper.restore_managed_vpns({"handoffConnections": [wireguard]})
+            helper.restore_managed_vpns({"uid": 1000, "handoffConnections": [wireguard]})
 
 
 if __name__ == "__main__":

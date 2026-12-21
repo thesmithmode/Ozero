@@ -57,6 +57,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             ],
         }
         with (
+            mock.patch.object(helper.os.path, "exists", return_value=False),
             mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(connection_uuid, "vpn", "karing0")]]),
             mock.patch.object(helper.subprocess, "run", return_value=subprocess.CompletedProcess([], 0, b"", b"")) as run,
             mock.patch.object(helper, "write_state"),
@@ -114,6 +115,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         with (
             mock.patch.object(helper, "write_state"),
             mock.patch.object(helper, "remove_route_operation", side_effect=lambda *_: events.append("routes")),
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set()),
             mock.patch.object(helper, "restore_network_manager_vpns", side_effect=lambda *_: events.append("vpn")),
             mock.patch.object(helper, "remove_state", side_effect=lambda *_: events.append("lease")),
         ):
@@ -144,6 +146,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
             mock.patch.object(helper, "validate_bridge_route_tables_available"),
             mock.patch.object(helper, "validate_route_network_state", side_effect=preflight),
             mock.patch.object(helper, "write_state", side_effect=lambda state, create=False: events.append("journalled")),
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set()),
             mock.patch.object(helper, "restore_network_manager_vpns", side_effect=lambda state: events.append("restored")),
             mock.patch.object(helper, "remove_state", side_effect=lambda _lease_id: events.append("lease removed")),
         ):
@@ -172,6 +175,7 @@ class SplitTunnelRouteTest(unittest.TestCase):
         }
         with (
             mock.patch.object(helper, "write_state"),
+            mock.patch.object(helper, "selected_full_tunnel_devices", return_value=set()),
             mock.patch.object(helper, "restore_network_manager_vpns", side_effect=helper.HelperError("restore failed")),
             mock.patch.object(helper, "remove_state") as remove_state,
         ):

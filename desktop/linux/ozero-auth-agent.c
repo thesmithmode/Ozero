@@ -69,17 +69,27 @@ static void clear_entry(OzeroListener *self) {
     if (self->entry) gtk_entry_set_text(GTK_ENTRY(self->entry), "");
 }
 
+static gboolean identity_is_current_user(PolkitIdentity *identity) {
+    if (!identity || !POLKIT_IS_UNIX_USER(identity)) return FALSE;
+    gint uid = polkit_unix_user_get_uid(POLKIT_UNIX_USER(identity));
+    return uid >= 0 && (uid_t)uid == getuid();
+}
+
 /* Polkit can select an administrator other than the desktop user. */
 static gchar *identity_caption(PolkitIdentity *identity) {
     gchar *name = NULL;
     if (POLKIT_IS_UNIX_USER(identity)) {
-        uid_t uid = polkit_unix_user_get_uid(POLKIT_UNIX_USER(identity));
-        if (uid == getuid()) return NULL;
-        struct passwd entry, *found = NULL;
-        char buffer[16384];
-        if (getpwuid_r(uid, &entry, buffer, sizeof(buffer), &found) == 0 && found)
-            name = g_strdup(found->pw_name);
-        else name = g_strdup_printf("UID %lu", (unsigned long)uid);
+        if (identity_is_current_user(identity)) return NULL;
+        gint uid = polkit_unix_user_get_uid(POLKIT_UNIX_USER(identity));
+        if (uid < 0) {
+            name = g_strdup(tr("Unknown user", "Неизвестный пользователь"));
+        } else {
+            struct passwd entry, *found = NULL;
+            char buffer[16384];
+            if (getpwuid_r((uid_t)uid, &entry, buffer, sizeof(buffer), &found) == 0 && found)
+                name = g_strdup(found->pw_name);
+            else name = g_strdup_printf("UID %lu", (unsigned long)uid);
+        }
     } else if (identity) {
         name = polkit_identity_to_string(identity);
     }
@@ -320,8 +330,7 @@ static void initiate(PolkitAgentListener *listener, const gchar *action_id,
     /* Prefer the current user when offered. Polkit decides the allowed identities. */
     PolkitIdentity *identity = identities->data;
     for (GList *item = identities; item; item = item->next) {
-        if (POLKIT_IS_UNIX_USER(item->data) &&
-            polkit_unix_user_get_uid(POLKIT_UNIX_USER(item->data)) == getuid()) {
+        if (identity_is_current_user(item->data)) {
             identity = item->data;
             break;
         }

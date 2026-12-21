@@ -30,29 +30,18 @@ class SystemDnsTest(unittest.TestCase):
             patch.start()
             self.addCleanup(patch.stop)
 
-    def test_stub_and_systemd_managed_upstream_compatibility(self):
+    def test_only_stub_resolvers_are_covered_by_per_link_routing(self):
         for address in ("127.0.0.53", "127.0.0.54"):
             self.resolv.write_text(f"# nameserver 8.8.8.8\n nameserver\t{address} ; stub\noptions edns0\n")
             helper.verify_system_dns(["1.1.1.1"])
-        with mock.patch.object(helper.os.path, "realpath", return_value="/run/systemd/resolve/resolv.conf"):
-            self.resolv.write_text("nameserver 1.1.1.1\nnameserver 2001:0db8::53\n")
-            helper.verify_system_dns(["1.1.1.1", "2001:db8::53"])
-            with self.assertRaises(helper.ResolverInspectionError):
-                helper.verify_system_dns(["1.1.1.1"])
-
-    def test_valid_nss_resolve_precedes_dns_but_not_when_module_missing_or_order_reversed(self):
-        self.resolv.write_text("nameserver 192.168.1.1\n")
-        self.nss.write_text("hosts: files mdns4_minimal [NOTFOUND=return] resolve [!UNAVAIL=return] dns\n")
-        with mock.patch.object(helper.os.path, "isfile", return_value=True):
-            helper.verify_system_dns(["1.1.1.1"])
-        with mock.patch.object(helper.os.path, "isfile", return_value=False), \
-                self.assertRaises(helper.ResolverInspectionError):
-            helper.verify_system_dns(["1.1.1.1"])
-        for hosts in ("dns resolve", "files dns # resolve", "files myhostname"):
+        for hosts in ("files dns", "files resolve [!UNAVAIL=return] dns"):
             self.nss.write_text(f"hosts: {hosts}\n")
-            with self.subTest(hosts=hosts), mock.patch.object(helper.os.path, "isfile", return_value=True), \
-                    self.assertRaises(helper.ResolverInspectionError):
-                helper.verify_system_dns(["1.1.1.1"])
+            for upstream in ("192.168.1.1", "1.1.1.1"):
+                self.resolv.write_text(f"nameserver 127.0.0.53\nnameserver {upstream}\n")
+                with self.subTest(hosts=hosts, upstream=upstream), \
+                        mock.patch.object(helper.os.path, "isfile", return_value=True), \
+                        self.assertRaises(helper.ResolverInspectionError):
+                    helper.verify_system_dns(["1.1.1.1"])
 
     def test_missing_dangling_non_regular_or_mixed_resolver_is_never_modified(self):
         with self.assertRaises(helper.ResolverInspectionError):

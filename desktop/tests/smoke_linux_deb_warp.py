@@ -262,12 +262,11 @@ def prepare_resolver(runtime, etc):
     resolver_dir = runtime / "systemd/resolve"
     resolver_dir.mkdir(parents=True)
     targets = [resolver_dir / name for name in ("stub-resolv.conf", "resolv.conf")]
-    for target in targets:
-        target.touch(exist_ok=False)
-    if (etc / "resolv.conf").resolve() in targets:
+    targets[0].write_text("nameserver 127.0.0.53\n", encoding="ascii")
+    targets[1].write_text("nameserver 192.0.2.1\n", encoding="ascii")
+    if (etc / "resolv.conf").resolve() == targets[0]:
         return
-    # Binding a stub over a static file leaves its realpath unchanged, so the
-    # helper selects nftables instead of the lab's simulated systemd-resolved.
+    # Overlay the lab resolver directory so the simulated stub remains private.
     layer = deb.resolver_layer(runtime, targets[0])
     command("/usr/bin/mount", "-n", "-t", "overlay", "-o", f"ro,lowerdir={layer}:{etc}", "overlay", str(etc))
 

@@ -86,7 +86,8 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
         self.assertEqual([], state["handoffConnections"])
         write_state.assert_called_once_with(state)
 
-        with mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(UUID, "vpn", "tun0")]]), \
+        with mock.patch.object(helper.os.path, "exists", return_value=False), \
+                mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], [(UUID, "vpn", "tun0")]]), \
                 mock.patch.object(helper.subprocess, "run", return_value=result()), \
                 mock.patch.object(helper, "write_state"):
             helper.restore_network_manager_vpns({"handoffConnections": [connection]})
@@ -100,7 +101,8 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
             subprocess.TimeoutExpired("nmcli", 1),
         )
         for failure in failures:
-            with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
+            with mock.patch.object(helper.os.path, "exists", return_value=False), \
+                    mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                     mock.patch.object(helper.subprocess, "run", side_effect=failure), \
                     self.assertRaisesRegex(helper.HelperError, "could not be restored|was not restored"):
                 helper.restore_network_manager_vpns({"handoffConnections": [connection]})
@@ -108,6 +110,7 @@ class HelperSystemdAndWireGuardTest(unittest.TestCase):
         for response, active in ((result(code=1), []), (result(stdout=b"x" * (helper.MAX_IP_OUTPUT_BYTES + 1)), []),
                                  (result(), [])):
             with self.subTest(code=response.returncode, output=len(response.stdout)), \
+                    mock.patch.object(helper.os.path, "exists", return_value=False), \
                     mock.patch.object(helper, "active_network_manager_vpns", side_effect=[[], active]), \
                     mock.patch.object(helper.subprocess, "run", return_value=response), \
                     self.assertRaisesRegex(helper.HelperError, "could not be restored|was not restored"):
