@@ -12,7 +12,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import javax.swing.SwingUtilities
@@ -30,6 +29,7 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnActions
 import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
 import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
@@ -87,6 +87,7 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     if (!cancelled) {
         profileError =
             "Подключение уже завершилось; проверьте состояние соединения."
+        recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", checkNotNull(profileError))
     }
 }
 
@@ -102,6 +103,7 @@ internal fun DesktopAppState.disconnectHomeOther() {
             runCatching {
                 withContext(Dispatchers.IO) { urNetworkConnection.disconnect() }
             }.onFailure {
+                recordDesktopFailure("URnetwork", "Disconnect failed", it)
                 profileError = it.message ?: "Не удалось отключить URnetwork."
             }
             urNetworkSnapshot = urNetworkConnection.snapshot()
@@ -169,17 +171,12 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
 
 private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
     val changed = engineId != userPreferences.manualEngineId
-    val previousErrors = listOfNotNull(
-        profileError,
-        connectionSnapshot.errorMessage,
-        warpConnectionSnapshot.errorMessage,
-    ).toSet()
     val saved = saveManualEngine(engineId)
     if (saved) {
         if (changed) {
-            homeIgnoredErrors = previousErrors
             val other = homeOtherSession()
-            homeDismissedFailure = (if (other.active) other.state else connectionSnapshot.state) == DesktopVpnController.State.FAILED
+            homeDismissedFailure = (if (other.active) other.state else connectionSnapshot.state) ==
+                DesktopVpnController.State.FAILED || warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED
         }
         warpConnection.clearRecoverableFailure()
         profileError = null
@@ -197,12 +194,10 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onManualEngineSelect = { selectManualEngine(it) },
     onCancelConnect = { cancelHomeConnect(access) },
     onConnect = {
-        homeIgnoredErrors = emptySet()
         homeDismissedFailure = false
         connectDesktopEngine()
     },
     onAutoConnect = {
-        homeIgnoredErrors = emptySet()
         homeDismissedFailure = false
         autoConnectDesktopEngine()
     },
@@ -219,22 +214,13 @@ private fun DesktopAppState.homeModel(
     access: DesktopHomeAccess,
     policyResult: LinuxPolicyProbeResult?,
 ): DesktopHomePageModel {
-    val connection = connectionSnapshot.let { snapshot ->
-        if (snapshot.errorMessage != null && snapshot.errorMessage in homeIgnoredErrors) {
-            snapshot.copy(
-                errorMessage = null,
-                state = if (snapshot.state == DesktopVpnController.State.FAILED) DesktopVpnController.State.STOPPED else snapshot.state,
-            )
-        } else snapshot
-    }
-    val warp = warpConnectionSnapshot.let { snapshot ->
-        if (snapshot.errorMessage != null && snapshot.errorMessage in homeIgnoredErrors) {
-            snapshot.copy(
-                errorMessage = null,
-                state = if (snapshot.state == DesktopWarpConnection.State.FAILED) DesktopWarpConnection.State.STOPPED else snapshot.state,
-            )
-        } else snapshot
-    }
+    // Detailed failures are recorded by the connection monitor. The home only presents state.
+    val connection = connectionSnapshot.copy(errorMessage = null)
+    val warp = warpConnectionSnapshot.copy(
+        errorMessage = warpConnectionSnapshot.errorMessage.takeIf {
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED && !homeDismissedFailure
+        },
+    )
     val rawOther = homeOtherSession()
     val dismissedFailure = homeDismissedFailure &&
         (if (rawOther.active) rawOther.state else connection.state) == DesktopVpnController.State.FAILED &&
@@ -251,20 +237,16 @@ private fun DesktopAppState.homeModel(
         state = DesktopVpnController.State.STOPPED,
         errorMessage = null,
     ) else connection
-    val runtime = activeEngineId.takeUnless {
-        dismissedFailure ||
-        (it == DesktopEngineOption.SINGBOX.name && connection.state == DesktopVpnController.State.STOPPED && connectionSnapshot.state == DesktopVpnController.State.FAILED) ||
-            (it == DesktopEngineOption.WARP.name && warp.state == DesktopWarpConnection.State.STOPPED && warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED)
-    }
+    val runtime = activeEngineId.takeUnless { dismissedFailure }
     return DesktopHomePageModel(
-        profileError = profileError?.takeUnless { it in homeIgnoredErrors },
+        profileError = profileError,
         session = DesktopHomePageSession(
             connection = DesktopHomePageConnection(
                 snapshot = visibleConnection,
-                activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
+                activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint.takeUnless { dismissedFailure },
                 ipMetadata = desktopHomeIpMetadata(
                     access,
-                    activeEngineId,
+                    runtime,
                     policyResult,
                     desktopConnectionIpMetadata,
                 ),
@@ -368,20 +350,8 @@ internal fun DesktopAppState.DesktopAppContent() {
                 if (!failed) homeDismissedFailure = false
             }
             val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
+                .let { if (homeDismissedFailure && it == DesktopHomeAccess.Failed) DesktopHomeAccess.Standard else it }
             val home = homeModel(access, policyResult)
-            val homeErrors = listOfNotNull(
-                home.profileError,
-                home.session.connection.snapshot.errorMessage,
-                home.session.warpSnapshot.errorMessage,
-            ).distinct()
-            val recordedHomeErrors = remember { mutableStateOf(emptySet<String>()) }
-            LaunchedEffect(homeErrors) {
-                val current = homeErrors.toSet()
-                (current - recordedHomeErrors.value).forEach {
-                    recordDesktopHomeError(it)
-                }
-                recordedHomeErrors.value = current
-            }
             val actions = homePageActions(access)
             LocalDesktopTray.current?.let { host ->
                 DesktopTray(host, home.powerAction(), actions)

@@ -4,6 +4,16 @@ import ru.ozero.enginescore.EngineId
 
 enum class HomeEnginePhase { Idle, Probing, Connecting, Connected, Failed, Disconnecting }
 
+fun resolveHomeStatusEngine(
+    phase: HomeEnginePhase,
+    runtimeEngine: String?,
+    switching: Boolean = false,
+    switchingFrom: String? = null,
+): String? = if (switching) switchingFrom else when (phase) {
+    HomeEnginePhase.Connecting, HomeEnginePhase.Connected, HomeEnginePhase.Failed -> runtimeEngine
+    else -> null
+}
+
 fun resolveHomeEngine(
     phase: HomeEnginePhase,
     runtimeEngine: EngineId?,

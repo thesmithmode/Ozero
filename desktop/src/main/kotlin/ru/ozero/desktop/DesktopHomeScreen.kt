@@ -40,8 +40,8 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
+import ru.ozero.app.ui.HomeEnginePhase
+import ru.ozero.app.ui.resolveHomeStatusEngine
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -114,7 +114,6 @@ internal fun HomePage(
                     otherSessionLabel,
                     otherSessionState,
                     otherSessionOperationPending,
-                    warpSnapshot,
                     model.session.access,
                     hasError = listOfNotNull(profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage).isNotEmpty(),
                 )
@@ -390,7 +389,6 @@ private fun HomeDesktopConnectionStatus(
     otherSessionLabel: String?,
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
-    warpSnapshot: DesktopWarpConnection.Snapshot,
     access: DesktopHomeAccess,
     hasError: Boolean,
 ) {
@@ -405,44 +403,32 @@ private fun HomeDesktopConnectionStatus(
             access,
         )
     }
-    val singboxLabel = DesktopEngineOption.SINGBOX.name
-    val engine = otherSessionLabel ?: when {
-        snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "$singboxLabel · проверка подключения…"
-        snapshot.state != DesktopVpnController.State.STOPPED || snapshot.operationPending -> singboxLabel
-        else -> null
+    val engine = otherSessionLabel ?: DesktopEngineOption.SINGBOX.name
+    val state = if (otherSessionLabel != null) otherSessionState else snapshot.state
+    val pending = if (otherSessionLabel != null) otherSessionOperationPending else snapshot.operationPending
+    val phase = when {
+        otherSessionLabel == null && snapshot.disconnecting -> HomeEnginePhase.Disconnecting
+        state == DesktopVpnController.State.STOPPED && pending -> HomeEnginePhase.Connecting
+        else -> when (state) {
+            DesktopVpnController.State.STOPPED -> HomeEnginePhase.Idle
+            DesktopVpnController.State.STARTING -> HomeEnginePhase.Connecting
+            DesktopVpnController.State.ACTIVE_UNVERIFIED -> HomeEnginePhase.Probing
+            DesktopVpnController.State.VERIFIED -> HomeEnginePhase.Connected
+            DesktopVpnController.State.STOPPING -> HomeEnginePhase.Disconnecting
+            DesktopVpnController.State.FAILED -> HomeEnginePhase.Failed
+        }
     }
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        val description = when (access) {
-            DesktopHomeAccess.Local -> "ByeDPI · без внешнего VPN"
-            DesktopHomeAccess.Unconfirmed -> "$engine · Доступ в интернет не подтверждён"
-            DesktopHomeAccess.Confirmed -> "$engine · Интернет проверен при запуске"
-            else -> engine
-        }
-        AnimatedContent(
-            targetState = status to description,
-            transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
-            label = "desktop-home-status",
-        ) { (title, subtitle) ->
-            ConnectionStatus(
-                title = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
-                subtitle = subtitle,
-                subtitleModifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
-            )
-        }
-        if (otherSessionLabel == "WARP" &&
-            otherSessionState in setOf(
-                DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                DesktopVpnController.State.VERIFIED,
-            )
-        ) {
-            val warpDetail = desktopWarpHomeStatus(warpSnapshot)
-            Text(
-                text = warpDetail,
-                modifier = Modifier.semantics { contentDescription = "Состояние WARP: $warpDetail" },
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text3,
-            )
-        }
+    val subtitle = if (access == DesktopHomeAccess.Local) "ByeDPI" else resolveHomeStatusEngine(phase, engine)
+    AnimatedContent(
+        targetState = status to subtitle,
+        transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
+        label = "desktop-home-status",
+    ) { (title, description) ->
+        ConnectionStatus(
+            title = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
+            subtitle = description,
+            subtitleModifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
+        )
     }
 }
 
@@ -464,31 +450,6 @@ private fun homeDesktopConnectionStatus(
     otherSessionState == DesktopVpnController.State.VERIFIED -> "Подключено"
     otherSessionState == DesktopVpnController.State.FAILED -> "Ошибка"
     else -> "Подключение…"
-}
-
-internal fun desktopWarpHomeStatus(snapshot: DesktopWarpConnection.Snapshot): String {
-    val profile = snapshot.activeProfileName?.takeIf(String::isNotBlank)?.let { " · $it" }.orEmpty()
-    val peerStatus = if (snapshot.peerHandshakeConfirmed) "Узел отвечает" else "Ожидание ответа узла"
-    val traffic = listOfNotNull(
-        snapshot.receivedBytes?.takeIf { it >= 0 }?.let { "↓ ${desktopHumanReadableBytes(it)}" },
-        snapshot.sentBytes?.takeIf { it >= 0 }?.let { "↑ ${desktopHumanReadableBytes(it)}" },
-    ).takeIf { it.isNotEmpty() }?.joinToString(" · ")?.let { " · $it" }.orEmpty()
-    return "WARP$profile · $peerStatus$traffic"
-}
-
-private fun desktopHumanReadableBytes(bytes: Long): String {
-    val units = arrayOf("B", "KB", "MB", "GB", "TB")
-    var value = bytes.toDouble()
-    var unit = 0
-    while (value >= 1024.0 && unit < units.lastIndex) {
-        value /= 1024.0
-        unit++
-    }
-    return if (unit == 0) {
-        "$bytes ${units[unit]}"
-    } else {
-        java.lang.String.format(java.util.Locale.US, "%.1f %s", value, units[unit])
-    }
 }
 
 @Composable

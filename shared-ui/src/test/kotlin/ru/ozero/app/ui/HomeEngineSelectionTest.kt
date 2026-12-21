@@ -6,6 +6,19 @@ import ru.ozero.enginescore.EngineId
 
 class HomeEngineSelectionTest {
     @Test
+    fun `status shows the runtime engine only while connecting connected or failed`() {
+        for (phase in HomeEnginePhase.entries) {
+            val expected = when (phase) {
+                HomeEnginePhase.Connecting, HomeEnginePhase.Connected, HomeEnginePhase.Failed -> "WARP"
+                else -> null
+            }
+            assertEquals(expected, resolveHomeStatusEngine(phase, "WARP"))
+            assertEquals("SINGBOX", resolveHomeStatusEngine(phase, "WARP", true, "SINGBOX"))
+            assertEquals(null, resolveHomeStatusEngine(phase, "WARP", true, null))
+        }
+    }
+
+    @Test
     fun `runtime and switching follow home selection rules`() {
         val manual = EngineId.WARP
         val runtime = EngineId.SINGBOX

@@ -22,6 +22,40 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 @OptIn(ExperimentalTestApi::class)
 internal class MainHomeSessionContentTest : MainAppContentFixture() {
+    @Test
+    fun `selecting Auto after a failure clears the old status and opens Auto parameters`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX")
+            connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
+            profileError = "route busy"
+        }) { state ->
+            onNodeWithText("Ошибка").assertExists()
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}AUTO"))
+            assertNull(state.profileError)
+            assertNull(state.userPreferences.manualEngineId)
+            onNodeWithText("Отключено").assertExists()
+            onNodeWithText("Ошибка").assertDoesNotExist()
+            click("Параметры")
+            assertEquals(SettingsDestination.AutoMode, state.settingsDestination)
+        }
+    }
+
+    @Test
+    fun `an unconfigured engine remains selectable after failure and opens its parameters`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "route busy")
+            profileError = "route busy"
+        }) { state ->
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
+            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertNull(state.profileError)
+            onNodeWithText("Отключено").assertExists()
+            click("Параметры")
+            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(
         strings = [
