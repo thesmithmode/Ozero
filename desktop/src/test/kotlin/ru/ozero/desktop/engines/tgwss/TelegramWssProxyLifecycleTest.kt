@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.WarpRoutedSocksServer
 
-class TelegramWssProxyLifecycleTest {
+class TelegramWssProxyLifecycleTest : TelegramWssProxyLifecycleFixture() {
     @Test
     fun `acceptor can initiate shutdown and an external caller can finish it`() {
         val closed = CountDownLatch(1)
@@ -399,7 +399,9 @@ class TelegramWssProxyLifecycleTest {
             proxy.close()
         }
     }
+}
 
+class TelegramWssProxyShutdownTest : TelegramWssProxyLifecycleFixture() {
     @Test
     fun `relay stops on WSS backpressure or rejected packet and reports only committed bytes`() {
         val cases = listOf(
@@ -726,14 +728,16 @@ class TelegramWssProxyLifecycleTest {
             }
         }
     }
+}
 
-    private fun telegramClient(afterInit: (Socket) -> Unit = {}): ScriptedClient {
+abstract class TelegramWssProxyLifecycleFixture {
+    protected fun telegramClient(afterInit: (Socket) -> Unit = {}): ScriptedClient {
         val greeting = byteArrayOf(5, 1, 0)
         val connect = byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte())
         return ScriptedClient(greeting + connect + encryptedInitAndPacket().first, afterInit)
     }
 
-    private class ScriptedListener(private val firstAccept: () -> Socket) : ServerSocket() {
+    protected class ScriptedListener(private val firstAccept: () -> Socket) : ServerSocket() {
         private var accepted = false
         private val stopped = CountDownLatch(1)
 
@@ -754,7 +758,7 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
-    private class ScriptedClient(request: ByteArray, afterInit: (Socket) -> Unit = {}) : Socket() {
+    protected class ScriptedClient(request: ByteArray, afterInit: (Socket) -> Unit = {}) : Socket() {
         private val input = object : ByteArrayInputStream(request) {
             override fun read(buffer: ByteArray, offset: Int, length: Int): Int {
                 val count = super.read(buffer, offset, length)
@@ -774,7 +778,7 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
-    private fun connectToTelegram(input: DataInputStream, output: java.io.OutputStream) {
+    protected fun connectToTelegram(input: DataInputStream, output: java.io.OutputStream) {
         output.write(byteArrayOf(5, 1, 0))
         output.flush()
         assertArrayEquals(byteArrayOf(5, 0), ByteArray(2).also { input.readFully(it) })
@@ -783,23 +787,23 @@ class TelegramWssProxyLifecycleTest {
         assertArrayEquals(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0), ByteArray(10).also { input.readFully(it) })
     }
 
-    private fun awaitBytesOut(proxy: TelegramWssProxy, expected: Long) {
+    protected fun awaitBytesOut(proxy: TelegramWssProxy, expected: Long) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         while (proxy.bytesOut != expected && System.nanoTime() < deadline) Thread.sleep(1)
         assertEquals(expected, proxy.bytesOut)
     }
 
-    private fun awaitActiveConnections(proxy: TelegramWssProxy, expected: Int) {
+    protected fun awaitActiveConnections(proxy: TelegramWssProxy, expected: Int) {
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2)
         while (proxy.activeConnections != expected && System.nanoTime() < deadline) Thread.sleep(1)
         assertEquals(expected, proxy.activeConnections)
     }
 
-    private data class SocksMatrixCase(val name: String, val input: ByteArray, val expected: ByteArray)
+    protected data class SocksMatrixCase(val name: String, val input: ByteArray, val expected: ByteArray)
 
-    private fun socksReply(code: Int) = byteArrayOf(5, code.toByte(), 0, 1, 0, 0, 0, 0, 0, 0)
+    protected fun socksReply(code: Int) = byteArrayOf(5, code.toByte(), 0, 1, 0, 0, 0, 0, 0, 0)
 
-    private fun encryptedInitAndPacket(): Pair<ByteArray, ByteArray> {
+    protected fun encryptedInitAndPacket(): Pair<ByteArray, ByteArray> {
         val header = ByteArray(TelegramInit.SIZE) { it.toByte() }
         val encryptor = Cipher.getInstance("AES/CTR/NoPadding")
         encryptor.init(
@@ -815,9 +819,9 @@ class TelegramWssProxyLifecycleTest {
         return header to packet
     }
 
-    private data class RelayPressureCase(val name: String, val queueSize: Long, val acceptPackets: Boolean)
+    protected data class RelayPressureCase(val name: String, val queueSize: Long, val acceptPackets: Boolean)
 
-    private class RecordingWebSockets(
+    protected class RecordingWebSockets(
         private val protocol: String? = "binary",
         private val deferOpen: Boolean = false,
         private val queueSize: Long = 0L,
@@ -833,7 +837,7 @@ class TelegramWssProxyLifecycleTest {
         }
     }
 
-    private class RecordingWebSocket(
+    protected class RecordingWebSocket(
         val request: Request,
         val listener: WebSocketListener,
         private val queueSize: Long,

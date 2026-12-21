@@ -155,8 +155,10 @@ class LinuxTelegramWssWarpLiveTest {
         val first = readPlain(1)[0].toInt() and 0xff
         val length = if (first == 0x7f) {
             val bytes = readPlain(3)
-            ((bytes[0].toInt() and 0xff) or ((bytes[1].toInt() and 0xff) shl 8) or
-                ((bytes[2].toInt() and 0xff) shl 16)) * 4
+            val low = bytes[0].toInt() and 0xff
+            val middle = bytes[1].toInt() and 0xff
+            val high = bytes[2].toInt() and 0xff
+            (low or (middle shl 8) or (high shl 16)) * 4
         } else {
             first * 4
         }

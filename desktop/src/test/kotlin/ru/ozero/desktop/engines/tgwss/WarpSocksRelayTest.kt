@@ -5,6 +5,7 @@ import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -135,7 +136,7 @@ class WarpSocksRelayTest {
     }
 
     @Test
-    fun `closing relay interrupts an active upstream handshake and replies with failure`() {
+    fun `closing relay interrupts an active upstream handshake and closes the client`() {
         val loopback = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
         ServerSocket(0, 1, loopback).use { upstreamServer ->
             upstreamServer.soTimeout = SOCKET_TIMEOUT_MS
@@ -144,7 +145,7 @@ class WarpSocksRelayTest {
                 runCatching {
                     upstreamServer.accept().use { socket ->
                         upstreamAccepted.countDown()
-                        socket.getInputStream().read()
+                        socket.getInputStream().readBytes()
                     }
                 }
             }.apply {
