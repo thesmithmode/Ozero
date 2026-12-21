@@ -69,7 +69,7 @@ class HelperRouteOperationTest(unittest.TestCase):
 
         with mock.patch.object(helper, "cleanup_bridge_route_table") as cleanup:
             helper.remove_route_operation(
-                {"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}, PLAN,
+                {"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}, PLAN, link_index=42,
             )
         cleanup.assert_called_once_with(helper.BRIDGE_TABLE_INDEX_BASE)
         with self.assertRaisesRegex(helper.HelperError, "Bridge route table lease is invalid"):
