@@ -460,7 +460,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert engine chips select unsupported engines without opening settings`() = runComposeUiTest {
+    fun `expert engine chips select available engines`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("WARP")
         setContent {
             home(
@@ -557,6 +557,32 @@ class DesktopHomeScreenTest {
         assertEquals(emptyList<String>(), actions)
         onNodeWithText("Открыть настройки движка").assertDoesNotExist()
         onNodeWithText("Параметры движка").assertDoesNotExist()
+    }
+
+    @Test
+    fun `unavailable engine opens settings without changing or disconnecting the active session`() = runComposeUiTest {
+        val selected = mutableStateOf<String?>("SINGBOX")
+        val events = mutableListOf<String>()
+        setContent {
+            home(
+                state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
+                manualEngineId = selected.value,
+                isEngineAvailable = { it != "GFVPN" },
+                onManualEngineSelect = {
+                    selected.value = it
+                    events += "select:$it"
+                },
+                onUnavailableEngine = { events += "settings:$it" },
+                onConnect = { events += "connect" },
+                onDisconnect = { events += "disconnect" },
+            )
+        }
+
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo().performClick()
+
+        onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
+        assertEquals("SINGBOX", selected.value)
+        assertEquals(listOf("settings:GFVPN"), events)
     }
 
     @Test
@@ -912,6 +938,7 @@ class DesktopHomeScreenTest {
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
+        isEngineAvailable: (String) -> Boolean = { true },
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
@@ -973,6 +1000,7 @@ class DesktopHomeScreenTest {
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
+                        isEngineAvailable = isEngineAvailable,
                     ),
                 )
             }

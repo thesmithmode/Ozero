@@ -111,13 +111,6 @@ class DesktopSpeedHistory(private val maxSamples: Int = MAX_SAMPLES) {
     }
 }
 
-enum class DesktopChartTimeframe(val label: String, val seconds: Int, val buckets: Int, val labelKey: String) {
-    M1("1м", 60, 60, "chart_tf_1min"),
-    M5("5м", 300, 30, "chart_tf_5min"),
-    M30("30м", 1_800, 30, "chart_tf_30min"),
-    H1("1ч", 3_600, 60, "chart_tf_1h"),
-}
-
 fun bucketizeTimeAligned(
     samples: List<DesktopSpeedSample>,
     windowMs: Long,

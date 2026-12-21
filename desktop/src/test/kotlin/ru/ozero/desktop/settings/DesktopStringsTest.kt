@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import ru.ozero.app.ui.components.TrafficTimeframe
 
 class DesktopStringsTest {
     @Test
@@ -80,7 +81,7 @@ class DesktopStringsTest {
         assertTrue(DesktopStrings.get("desktop_proxy_unavailable", "en").contains("Only TUN mode"))
         assertEquals("Engine settings", DesktopStrings.get("desktop_engine_settings", "en"))
         assertEquals("Uptime: 00:00", DesktopStrings.get("stats_uptime", "en", "00:00"))
-        assertEquals("1m", DesktopStrings.get(DesktopChartTimeframe.M1.labelKey, "en"))
+        assertEquals("1m", DesktopStrings.get(TrafficTimeframe.M1.labelKey, "en"))
         assertEquals("Auto", DesktopStrings.get("engine_chip_auto", "en"))
     }
 

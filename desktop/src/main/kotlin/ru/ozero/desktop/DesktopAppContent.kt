@@ -262,6 +262,12 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     },
     onDisconnectOther = { disconnectHomeOther() },
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
+    isEngineAvailable = { engineId ->
+        desktopEngineAvailable(engineId) && (
+            engineId != DesktopEngineOption.WARP.name ||
+                resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) != null
+            )
+    },
 )
 
 internal fun DesktopAppState.homeModel(

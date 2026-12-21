@@ -135,6 +135,7 @@ class MainScreenRecoveryComposeTest {
             tag(MainScreenTestTags.IP_CARD).performClick()
             tag("power_disc").performClick()
             tag(MainScreenTestTags.ENGINE_CHIP_PREFIX + "AUTO").performClick()
+            dock("home").performClick()
             dock("servers").performClick()
             dock("split_tunnel").performClick()
             dock("settings").performClick()

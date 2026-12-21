@@ -55,6 +55,7 @@ import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.components.ProxyEndpointCard
 import ru.ozero.app.ui.components.TrafficCard
 import ru.ozero.app.ui.components.TrafficPeriods
+import ru.ozero.app.ui.components.TrafficTimeframe
 import ru.ozero.app.ui.icons.OzeroIcons
 import ru.ozero.app.ui.theme.OzeroPalette
 import ru.ozero.commonnet.CountryFlag
@@ -611,11 +612,11 @@ private fun TrafficStatsCard(
     val txTotal = BytesFormatter.humanReadable(stats?.txBytes ?: 0L)
     val uptime = BytesFormatter.durationHms(sessionMs)
 
-    var selectedTf by remember { mutableStateOf(TimeframeOption.M1) }
+    var selectedTf by remember { mutableStateOf(TrafficTimeframe.M1) }
     val displayHistory = remember(speedHistory, selectedTf) {
         bucketizeTimeAligned(
             samples = speedHistory,
-            windowMs = selectedTf.points * 1_000L,
+            windowMs = selectedTf.seconds * 1_000L,
             bucketCount = selectedTf.buckets,
         )
     }
@@ -627,7 +628,7 @@ private fun TrafficStatsCard(
         rxTotal = rxTotal,
         txTotal = txTotal,
         history = displayHistory,
-        seconds = selectedTf.points,
+        seconds = selectedTf.seconds,
         formatSpeed = { BytesFormatter.humanReadablePerSec(it) },
         compact = compactVertical,
         modifier = modifier.testTag(MainScreenTestTags.TRAFFIC_STATS),
@@ -638,12 +639,12 @@ private fun TrafficStatsCard(
 
 @Composable
 private fun TimeframeRow(
-    selectedTf: TimeframeOption,
-    onTimeframeSelected: (TimeframeOption) -> Unit,
+    selectedTf: TrafficTimeframe,
+    onTimeframeSelected: (TrafficTimeframe) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     TrafficPeriods(
-        options = TimeframeOption.entries,
+        options = TrafficTimeframe.entries,
         selected = selectedTf,
         label = { stringResource(it.labelRes) },
         onSelect = onTimeframeSelected,
@@ -719,9 +720,10 @@ private const val DOCK_TAB_SERVERS = "servers"
 private const val DOCK_TAB_SPLIT_TUNNEL = "split_tunnel"
 private const val DOCK_TAB_SETTINGS = "settings"
 
-private enum class TimeframeOption(val labelRes: Int, val points: Int, val buckets: Int) {
-    M1(R.string.chart_tf_1min, 60, 60),
-    M5(R.string.chart_tf_5min, 300, 30),
-    M30(R.string.chart_tf_30min, 1_800, 30),
-    H1(R.string.chart_tf_1h, 3_600, 60),
-}
+private val TrafficTimeframe.labelRes: Int
+    get() = when (this) {
+        TrafficTimeframe.M1 -> R.string.chart_tf_1min
+        TrafficTimeframe.M5 -> R.string.chart_tf_5min
+        TrafficTimeframe.M30 -> R.string.chart_tf_30min
+        TrafficTimeframe.H1 -> R.string.chart_tf_1h
+    }

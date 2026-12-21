@@ -37,53 +37,17 @@ class MainScreenChartTest {
     }
 
     @Test
-    fun `TimeframeOption содержит четыре варианта M1 M5 M30 H1`() {
-        for (label in listOf("M1", "M5", "M30", "H1")) {
-            assertTrue(screenSource.contains(label), "TimeframeOption.$label не найден")
-        }
-        for (removed in listOf("S5", "S30", "H6", "H24")) {
-            assertTrue(!screenSource.contains("$removed("), "TimeframeOption.$removed должен быть удалён")
-        }
-    }
-
-    @Test
-    fun `TimeframeOption_M1 имеет 60 точек и 60 buckets — 1 минута 1с шаг`() {
-        val regex = Regex("M1\\s*\\([^,]+,\\s*(\\d[\\d_]*)\\s*,\\s*(\\d[\\d_]*)\\s*\\)")
-        val m = regex.find(screenSource) ?: error("M1 entry не найден")
-        val points = m.groupValues[1].replace("_", "").toInt()
-        val buckets = m.groupValues[2].replace("_", "").toInt()
-        assertEquals(60, points, "M1 обязан иметь 60 точек")
-        assertEquals(60, buckets, "M1 обязан иметь 60 buckets (1с гранулярность)")
-    }
-
-    @Test
-    fun `TimeframeOption_M5 имеет 300 точек и 30 buckets — 5 минут 10с шаг`() {
-        val regex = Regex("M5\\s*\\([^,]+,\\s*(\\d[\\d_]*)\\s*,\\s*(\\d[\\d_]*)\\s*\\)")
-        val m = regex.find(screenSource) ?: error("M5 entry не найден")
-        val points = m.groupValues[1].replace("_", "").toInt()
-        val buckets = m.groupValues[2].replace("_", "").toInt()
-        assertEquals(300, points, "M5 обязан иметь 300 точек")
-        assertEquals(30, buckets, "M5 обязан иметь 30 buckets")
-    }
-
-    @Test
-    fun `TimeframeOption_M30 имеет 1800 точек и 30 buckets — каждый bucket = 60с`() {
-        val regex = Regex("M30\\s*\\([^,]+,\\s*(\\d[\\d_]*)\\s*,\\s*(\\d[\\d_]*)\\s*\\)")
-        val m = regex.find(screenSource) ?: error("M30 entry не найден")
-        val points = m.groupValues[1].replace("_", "").toInt()
-        val buckets = m.groupValues[2].replace("_", "").toInt()
-        assertEquals(1_800, points, "M30 обязан иметь 1800 точек")
-        assertEquals(30, buckets, "M30: 30 buckets × 60с — точно как просил юзер")
-    }
-
-    @Test
-    fun `TimeframeOption_H1 имеет 3600 точек и 60 buckets — каждый bucket = 60с`() {
-        val regex = Regex("H1\\s*\\([^,]+,\\s*(\\d[\\d_]*)\\s*,\\s*(\\d[\\d_]*)\\s*\\)")
-        val m = regex.find(screenSource) ?: error("H1 entry не найден")
-        val points = m.groupValues[1].replace("_", "").toInt()
-        val buckets = m.groupValues[2].replace("_", "").toInt()
-        assertEquals(3_600, points, "H1 обязан иметь 3600 точек")
-        assertEquals(60, buckets, "H1: 60 buckets × 60с")
+    fun `shared timeframes retain the Android chart windows and bucket sizes`() {
+        val periods = ru.ozero.app.ui.components.TrafficTimeframe.entries
+        assertEquals(listOf("M1", "M5", "M30", "H1"), periods.map { it.name })
+        assertEquals(
+            listOf(60 to 60, 300 to 30, 1_800 to 30, 3_600 to 60),
+            periods.map { it.seconds to it.buckets },
+        )
+        assertEquals(
+            listOf("chart_tf_1min", "chart_tf_5min", "chart_tf_30min", "chart_tf_1h"),
+            periods.map { it.labelKey },
+        )
     }
 
     @Test

@@ -12,6 +12,7 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.components.TrafficTimeframe
 import ru.ozero.desktop.OzeroDesktopTheme
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -28,7 +29,7 @@ class DesktopLiveTrafficCardTest {
                 }
             }
         }
-        val periods = DesktopChartTimeframe.entries.map { onNodeWithText(it.label) }
+        val periods = TrafficTimeframe.entries.map { onNodeWithText(DesktopStrings.get(it.labelKey, "ru")) }
         val bounds = periods.map { it.fetchSemanticsNode().boundsInRoot }
         assertEquals(4, bounds.size)
         bounds.zipWithNext().forEach { (left, right) ->

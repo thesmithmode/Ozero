@@ -21,6 +21,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.ozero.app.ui.components.TrafficCard
 import ru.ozero.app.ui.components.TrafficPeriods
+import ru.ozero.app.ui.components.TrafficTimeframe
 import ru.ozero.desktop.OzeroDesktopPalette
 
 internal const val DESKTOP_TRAFFIC_CARD_TAG = "desktop_traffic_stats"
@@ -42,7 +43,7 @@ internal fun DesktopLiveTrafficCard(
         }
     }
     val sessionMs = if (traffic.sessionStartMs > 0L) nowMs - traffic.sessionStartMs else 0L
-    var selectedTf by remember { mutableStateOf(DesktopChartTimeframe.M1) }
+    var selectedTf by remember { mutableStateOf(TrafficTimeframe.M1) }
     val history = remember(traffic.samples, selectedTf) {
         bucketizeTimeAligned(traffic.samples, selectedTf.seconds * 1_000L, selectedTf.buckets)
     }
@@ -76,7 +77,7 @@ internal fun DesktopLiveTrafficCard(
         chartTag = "desktop_traffic_chart",
     ) { row ->
         TrafficPeriods(
-            options = DesktopChartTimeframe.entries,
+            options = TrafficTimeframe.entries,
             selected = selectedTf,
             label = { desktopString(it.labelKey) },
             onSelect = { selectedTf = it },
