@@ -694,7 +694,6 @@ internal class LinuxHelperSessionBrokerClient(
     private var process: Process? = null
     private var launchAttempted = false
     private val launchFinished = CompletableFuture<Unit>()
-    private var shutdownInitiated = false
 
     @Volatile
     private var cleanupCompleted = false
@@ -1160,34 +1159,44 @@ internal class LinuxHelperSessionBrokerClient(
         if (!shutdownSignalStarted.compareAndSet(false, true)) return
         Thread(
             {
-                try {
-                    // Closing stdin delivers EOF to the privileged helper, which owns cleanup.
-                    // Destroying the authorization agent can orphan its child before EOF arrives.
-                    // Keep close off the caller thread because a blocked writer may hold the stream lock.
-                    launched.outputStream.close()
-                    if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
-                        recordFailure(
-                            "Linux helper cleanup did not finish after closing broker input",
-                            LinuxHelperBrokerException("Linux helper cleanup is still running"),
-                        )
-                    }
-                } catch (interrupted: InterruptedException) {
-                    Thread.currentThread().interrupt()
-                    recordFailure(
-                        "Linux helper cleanup was interrupted after closing broker input",
-                        LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
-                    )
-                } catch (terminationFailure: Throwable) {
-                    recordFailure(
-                        "Linux helper could not be signaled after a broker transport failure",
-                        terminationFailure,
-                    )
-                }
+                if (closeBrokerInput(launched)) awaitSignaledBroker(launched)
             },
             "ozero-linux-helper-broker-failed-shutdown",
         ).apply {
             isDaemon = true
             start()
+        }
+    }
+
+    private fun closeBrokerInput(launched: Process): Boolean {
+        return try {
+            // EOF lets the privileged helper clean up without killing its authorization agent.
+            // A blocked writer may hold the stream lock, so this runs on the signal thread.
+            launched.outputStream.close()
+            true
+        } catch (failure: Throwable) {
+            shutdownSignalStarted.set(false)
+            recordFailure("Linux helper could not be signaled", failure)
+            false
+        }
+    }
+
+    private fun awaitSignaledBroker(launched: Process) {
+        try {
+            if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
+                recordFailure(
+                    "Linux helper cleanup did not finish after closing broker input",
+                    LinuxHelperBrokerException("Linux helper cleanup is still running"),
+                )
+            }
+        } catch (interrupted: InterruptedException) {
+            Thread.currentThread().interrupt()
+            recordFailure(
+                "Linux helper cleanup was interrupted after closing broker input",
+                LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
+            )
+        } catch (failure: Throwable) {
+            recordFailure("Linux helper cleanup could not be observed", failure)
         }
     }
 
@@ -1429,7 +1438,7 @@ internal class LinuxHelperSessionBrokerClient(
         }
         if (launching) awaitLaunchForShutdown()
         process?.let { launched ->
-            initiateShutdown()
+            signalBrokerShutdown()
             awaitProcessShutdown(launched)
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
@@ -1445,12 +1454,6 @@ internal class LinuxHelperSessionBrokerClient(
             Thread.currentThread().interrupt()
             throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
         }
-    }
-
-    private fun initiateShutdown() {
-        if (shutdownInitiated) return
-        shutdownInitiated = true
-        signalBrokerShutdown()
     }
 
     private fun awaitProcessShutdown(launched: Process) {

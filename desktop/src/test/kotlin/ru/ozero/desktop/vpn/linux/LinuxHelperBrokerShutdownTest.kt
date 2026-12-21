@@ -1,9 +1,11 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.io.IOException
 import java.io.OutputStream
 import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -19,7 +21,11 @@ class LinuxHelperBrokerShutdownTest {
         val process = FakeBrokerProcess()
         val closeEntered = CountDownLatch(1)
         val releaseClose = CountDownLatch(1)
-        val wrapped = BlockingCloseProcess(process, closeEntered, releaseClose)
+        val wrapped = CloseControlledProcess(process) { input ->
+            closeEntered.countDown()
+            check(releaseClose.await(5, TimeUnit.SECONDS))
+            input.close()
+        }
         val client = LinuxHelperSessionBrokerClient(
             launchBroker = { wrapped },
             expectedUid = { 1000L },
@@ -43,10 +49,41 @@ class LinuxHelperBrokerShutdownTest {
         }
     }
 
-    private class BlockingCloseProcess(
+    @Test
+    fun `failed stdin close can be retried without killing the agent`() {
+        val process = FakeBrokerProcess()
+        val attempts = AtomicInteger()
+        val signalFailed = CountDownLatch(1)
+        val wrapped = CloseControlledProcess(process) { input ->
+            if (attempts.incrementAndGet() == 1) throw IOException("close failed")
+            input.close()
+        }
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { wrapped },
+            expectedUid = { 1000L },
+            shutdownTimeoutMillis = 100,
+            diagnosticLogger = { message, _ ->
+                if (message == "Linux helper could not be signaled") signalFailed.countDown()
+            },
+        )
+        try {
+            client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "hev"))
+            assertThrows(LinuxHelperBrokerException::class.java) { client.close() }
+            assertTrue(signalFailed.await(3, TimeUnit.SECONDS))
+            assertEquals(1, attempts.get())
+            client.close()
+            assertEquals(2, attempts.get())
+            assertTrue(process.waitFor(1, TimeUnit.SECONDS))
+            assertEquals(0, process.destroyCalls.get())
+        } finally {
+            process.destroy()
+            runCatching { client.close() }
+        }
+    }
+
+    private class CloseControlledProcess(
         private val delegate: Process,
-        closeEntered: CountDownLatch,
-        releaseClose: CountDownLatch,
+        private val closeInput: (OutputStream) -> Unit,
     ) : Process() {
         private val output = object : OutputStream() {
             override fun write(value: Int) = delegate.outputStream.write(value)
@@ -57,9 +94,7 @@ class LinuxHelperBrokerShutdownTest {
             override fun flush() = delegate.outputStream.flush()
 
             override fun close() {
-                closeEntered.countDown()
-                check(releaseClose.await(5, TimeUnit.SECONDS))
-                delegate.outputStream.close()
+                closeInput(delegate.outputStream)
             }
         }
 
