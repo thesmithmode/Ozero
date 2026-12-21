@@ -13,6 +13,26 @@ import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 
 class WindowsNetworkBrokerClientActivationMatrixTest {
     @Test
+    fun `egress only WARP does not attempt native VPN handover even when enabled`() {
+        val pipe = RecordingTransport()
+        val client = WindowsNetworkBrokerClient(nativeHandoverEnabled = true) { pipe }
+        val stages = mutableListOf<String>()
+
+        client.startWarpSession(
+            "[Interface]",
+            bypassLan = false,
+            egressOnly = true,
+            consentHandover = false,
+            onStage = { stages += it },
+        ).close()
+
+        assertEquals(listOf("StartWarp", "Stop"), pipe.requests.map { it::class.simpleName })
+        assertTrue("native-handover-completed" in stages)
+        assertTrue(stages.none { it.startsWith("ras-probe-") })
+        assertEquals(1, pipe.closeCalls)
+    }
+
+    @Test
     fun `HEV polling continues after a healthy response until the service confirms exit`() {
         val polls = java.util.concurrent.atomic.AtomicInteger()
         val pipe = RecordingTransport().apply {
