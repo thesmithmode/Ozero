@@ -6,6 +6,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Stream
 import org.json.JSONObject
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -16,6 +17,28 @@ import org.junit.jupiter.params.provider.MethodSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerStopConcurrencyMatrixTest {
+    @Test
+    fun `exit callback can synchronously stop another lease`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        try {
+            val first = client.start(uuid(), JSONObject().put("mode", "hev"))
+            val second = client.start(uuid(), JSONObject().put("mode", "byedpi"))
+            val callback = first.exitSignal.thenApply {
+                second.stop(2_000)
+                true
+            }
+
+            first.stop(2_000)
+
+            assertTrue(callback.get(2, TimeUnit.SECONDS))
+            assertEquals(0, second.exitSignal.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf("start", "start", "stop", "stop"), operations(process))
+        } finally {
+            client.close()
+        }
+    }
+
     @ParameterizedTest(name = "concurrent stop waiter timeout={0}ms")
     @MethodSource("stopWaiterTimeouts")
     fun `concurrent stop callers share cleanup and leave lease retryable after waiter timeout`(
