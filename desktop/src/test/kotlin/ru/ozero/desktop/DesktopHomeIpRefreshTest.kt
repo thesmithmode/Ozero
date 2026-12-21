@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyRevisionProof
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
@@ -19,6 +20,25 @@ class DesktopHomeIpRefreshTest {
         "1.1.1.1",
     )
     private val info = DesktopIpInfo("192.0.2.1", null, null, null)
+
+    @Test
+    fun `a late refresh retains its original proof generation`() = runBlocking {
+        val guarded = DesktopPolicyRuntime.PolicySession(
+            session.policy, "WARP", "1.1.1.1", PolicyRevisionProof(listOf({ "revision" }), true),
+        )
+        val current = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.2", null, null, null))
+        guarded.evidence = DesktopPolicyRuntime.PolicySession.Evidence(1, LinuxPolicyProbeResult.Verified(info))
+        var published: DesktopConnectionIpMetadata? = null
+        refreshDesktopHomeIpSession(guarded, DesktopPolicyProbe {
+            guarded.evidence = DesktopPolicyRuntime.PolicySession.Evidence(2, current)
+            LinuxPolicyProbeResult.Verified(info)
+        }, { true }) { published = it }
+        assertEquals(1L, published?.proofGeneration)
+        assertEquals(
+            DesktopConnectionIpMetadata("WARP", current.info, session = guarded),
+            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", current, published, guarded),
+        )
+    }
 
     @Test
     fun `successful refresh publishes verified info for the captured session`() = runBlocking {

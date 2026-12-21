@@ -5,6 +5,7 @@ import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Job
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -45,6 +46,7 @@ class DesktopPolicyRuntimeRevisionTest {
             startup.complete()
             assertTrue(runtime.markVerified(session, result))
             assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            val initialSnapshot = runtime.snapshot()
 
             revision = null
             assertFalse(runtime.recheck(session))
@@ -64,6 +66,8 @@ class DesktopPolicyRuntimeRevisionTest {
             runtime.completeRecheck(session, third, result)
             third.complete()
             assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+            assertNotEquals(initialSnapshot, runtime.snapshot())
+            assertNotEquals(initialSnapshot.policyProofGeneration, runtime.snapshot().policyProofGeneration)
             assertFalse(runtime.recheck(session))
             assertFalse(events.contains("routes:close"))
         }

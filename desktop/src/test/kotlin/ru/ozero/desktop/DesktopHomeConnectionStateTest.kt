@@ -3,6 +3,7 @@ package ru.ozero.desktop
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.PolicyRevisionProof
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -11,6 +12,34 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
+    @Test
+    fun `guarded IP metadata belongs to the current proof including loading`() {
+        val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+            ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+            emptyList(),
+        )
+        val session = DesktopPolicyRuntime.PolicySession(
+            policy, "MASQUE", "1.1.1.1", PolicyRevisionProof(listOf({ "revision" }), true),
+        )
+        val info = DesktopIpInfo("192.0.2.1", null, null, null)
+        val verified = LinuxPolicyProbeResult.Verified(info)
+        session.evidence = DesktopPolicyRuntime.PolicySession.Evidence(1, verified)
+        val loading = DesktopConnectionIpMetadata(
+            "MASQUE", null, loading = true, session = session, proofGeneration = 1,
+        )
+        assertEquals(
+            loading,
+            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "MASQUE", verified, loading, session),
+        )
+        session.evidence = DesktopPolicyRuntime.PolicySession.Evidence(2, verified)
+        val current = DesktopConnectionIpMetadata("MASQUE", info, session = session)
+        assertEquals(current, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "MASQUE", verified, loading, session))
+        val stale = DesktopConnectionIpMetadata(
+            "MASQUE", DesktopIpInfo("192.0.2.2", null, null, null), session = session, proofGeneration = 1,
+        )
+        assertEquals(current, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "MASQUE", verified, stale, session))
+    }
+
     @Test
     fun `manual connections keep verified exit cards for every policy engine`() {
         val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(

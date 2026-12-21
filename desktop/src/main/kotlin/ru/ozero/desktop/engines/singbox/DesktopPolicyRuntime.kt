@@ -42,6 +42,7 @@ internal class DesktopPolicyRuntime(
     private var activeProxyEndpoint: SocksEndpoint? = null
     private var verified = false
     private var policySession: PolicySession? = null
+    private var proofGeneration = 0L
 
     /** Identity changes on every start, including a reconnect to the same engine. */
     internal class PolicySession(
@@ -50,9 +51,12 @@ internal class DesktopPolicyRuntime(
         val dnsServerAddress: String,
         internal val proof: PolicyRevisionProof = PolicyRevisionProof(emptyList(), true),
     ) {
+        data class Evidence(val generation: Long, val result: LinuxPolicyProbeResult?)
+
         @Volatile
-        var probeResult: LinuxPolicyProbeResult? = null
-            internal set
+        internal var evidence = Evidence(0, null)
+
+        val probeResult: LinuxPolicyProbeResult? get() = evidence.result
 
         internal var probe: Job? = null
     }
@@ -95,72 +99,89 @@ internal class DesktopPolicyRuntime(
             activeProxyEndpoint = activeProxyEndpoint.takeIf {
                 vpnState.isActive()
             },
+            policyProofGeneration = proofGeneration,
         )
     }
 
     val currentPolicySession: PolicySession?
         get() = synchronized(lock) { policySession }
 
-    fun attachProbe(session: PolicySession, job: Job): Boolean = synchronized(lock) {
-        val runtimeBusy = verified || operationPending || closed
-        if (policySession !== session || session.probe != null || runtimeBusy) {
-            return@synchronized false
+    fun attachProbe(session: PolicySession, job: Job): Boolean {
+        val revisions = session.proof.revisions()
+        return synchronized(lock) {
+            val runtimeBusy = verified || operationPending || closed
+            if (policySession !== session || session.probe != null || runtimeBusy) {
+                return@synchronized false
+            }
+            session.probe = job
+            session.proof.capture(revisions)
+            true
         }
-        session.probe = job
-        session.proof.capture()
-        true
     }
 
     /** Check for stale evidence and optionally claim the next bounded probe. */
-    fun recheck(session: PolicySession, job: Job? = null): Boolean = synchronized(lock) {
-        if (policySession !== session) return@synchronized false
-        if (verified && !session.proof.matches()) {
-            verified = false
-            session.probeResult = LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+    fun recheck(session: PolicySession, job: Job? = null): Boolean {
+        val revisions = session.proof.revisions()
+        return synchronized(lock) {
+            if (policySession !== session) return@synchronized false
+            if (verified && !session.proof.matches(revisions)) {
+                verified = false
+                session.evidence = PolicySession.Evidence(
+                    ++proofGeneration,
+                    LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
+                )
+            }
+            if (verified || operationPending || disconnecting || closed) return@synchronized false
+            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
+            if (session.probe?.isCompleted == false) return@synchronized false
+            val now = System.nanoTime()
+            if (!session.proof.claimable(now, revisions)) return@synchronized false
+            if (job == null) return@synchronized true
+            session.proof.claim(now)
+            session.proof.capture(revisions)
+            session.probe = job
+            true
         }
-        if (verified || operationPending || disconnecting || closed) return@synchronized false
-        if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
-        if (session.probe?.isCompleted == false) return@synchronized false
-        val now = System.nanoTime()
-        if (!session.proof.claimable(now)) return@synchronized false
-        if (job == null) return@synchronized true
-        session.proof.claim(now)
-        session.proof.capture()
-        session.probe = job
-        true
     }
 
-    fun completeRecheck(session: PolicySession, job: Job, result: LinuxPolicyProbeResult) = synchronized(lock) {
-        if (policySession !== session || session.probe !== job) return@synchronized
-        if (operationPending || disconnecting) return@synchronized
-        if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
-        if (!session.proof.matches()) return@synchronized
-        session.probeResult = result
-        verified = result is LinuxPolicyProbeResult.Verified
+    fun completeRecheck(session: PolicySession, job: Job, result: LinuxPolicyProbeResult) {
+        val revisions = session.proof.revisions()
+        synchronized(lock) {
+            if (policySession !== session || session.probe !== job) return@synchronized
+            if (operationPending || disconnecting) return@synchronized
+            if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+            if (!session.proof.matches(revisions)) return@synchronized
+            session.evidence = PolicySession.Evidence(++proofGeneration, result)
+            verified = result is LinuxPolicyProbeResult.Verified
+        }
     }
 
     fun markVerified(
         expected: PolicySession? = null,
         result: LinuxPolicyProbeResult? = null,
-    ): Boolean = synchronized(lock) {
-        if (expected != null && policySession !== expected) return@synchronized false
-        if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
-        if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
-            return@synchronized false
-        }
-        if (expected != null) {
-            expected.proof.started = true
-            val current = expected.proof.startupCurrent()
-            verified = current && (!expected.proof.hasReaders() || result is LinuxPolicyProbeResult.Verified)
-            expected.probeResult = if (current && (result != null || !expected.proof.hasReaders())) {
-                result
-            } else {
-                LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+    ): Boolean {
+        val revisions = expected?.proof?.revisions().orEmpty()
+        return synchronized(lock) {
+            if (expected != null && policySession !== expected) return@synchronized false
+            if (result is LinuxPolicyProbeResult.Failed) return@synchronized false
+            if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
+                return@synchronized false
             }
-        } else {
-            verified = true
+            if (expected != null) {
+                expected.proof.started = true
+                val current = expected.proof.startupCurrent(revisions)
+                verified = current && (!expected.proof.hasReaders() || result is LinuxPolicyProbeResult.Verified)
+                val proofResult = if (current && (result != null || !expected.proof.hasReaders())) {
+                    result
+                } else {
+                    LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+                }
+                expected.evidence = PolicySession.Evidence(++proofGeneration, proofResult)
+            } else {
+                verified = true
+            }
+            true
         }
-        true
     }
 
     fun connectWithOutcome(

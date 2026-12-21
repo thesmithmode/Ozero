@@ -14,15 +14,15 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
     val session = policyRuntime.currentPolicySession ?: return@refresh
     val probe = policyProbe ?: return@refresh
+    val evidence = session.evidence
     if (policyRuntime.snapshot().state != DesktopVpnController.State.VERIFIED ||
-        session.probeResult !is LinuxPolicyProbeResult.Verified ||
+        evidence.result !is LinuxPolicyProbeResult.Verified ||
         desktopIpMetadataLookupJob.get()?.isActive == true
     ) {
         return@refresh
     }
 
     val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
-    val proof = session.probeResult
     lateinit var lookup: Job
     lookup = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
@@ -32,9 +32,10 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
                 isCurrent = {
                     desktopIpMetadataRequestGeneration.get() == generation &&
                         policyRuntime.currentPolicySession === session &&
-                        session.probeResult === proof &&
+                        session.evidence === evidence &&
                         policyRuntime.snapshot().state == DesktopVpnController.State.VERIFIED
                 },
+                proofGeneration = evidence.generation,
                 publish = { desktopConnectionIpMetadata = it },
             )
         } finally {
@@ -45,7 +46,13 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
     }
     desktopIpMetadataLookupEngineId.set(session.engineId)
     desktopIpMetadataLookupJob.set(lookup)
-    desktopConnectionIpMetadata = DesktopConnectionIpMetadata(session.engineId, null, loading = true, session = session)
+    desktopConnectionIpMetadata = DesktopConnectionIpMetadata(
+        session.engineId,
+        null,
+        loading = true,
+        session = session,
+        proofGeneration = evidence.generation.takeIf { session.proof.hasReaders() },
+    )
     lookup.start()
 }
 
@@ -54,6 +61,7 @@ internal suspend fun refreshDesktopHomeIpSession(
     session: PolicySession,
     probe: DesktopPolicyProbe,
     isCurrent: () -> Boolean,
+    proofGeneration: Long = session.evidence.generation,
     publish: (DesktopConnectionIpMetadata) -> Unit,
 ) {
     if (!isCurrent()) return
@@ -70,7 +78,7 @@ internal suspend fun refreshDesktopHomeIpSession(
                 session.engineId,
                 (result as? LinuxPolicyProbeResult.Verified)?.info,
                 session = session,
-                proofResult = session.probeResult.takeIf { session.proof.hasReaders() },
+                proofGeneration = proofGeneration.takeIf { session.proof.hasReaders() },
             ),
         )
     }

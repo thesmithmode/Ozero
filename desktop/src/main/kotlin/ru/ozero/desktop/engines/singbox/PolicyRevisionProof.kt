@@ -14,14 +14,14 @@ internal class PolicyRevisionProof(
     private val recheckTimes = ArrayDeque<Long>()
     var started = false
 
-    private fun revisions(): List<String?> = readers.map { read -> runCatching { read() }.getOrNull() }
+    /** Read local engine files before acquiring the runtime lock. */
+    fun revisions(): List<String?> = readers.map { read -> runCatching { read() }.getOrNull() }
 
-    fun capture() {
-        captured = revisions()
+    fun capture(revisions: List<String?>) {
+        captured = revisions
     }
 
-    fun matches(): Boolean {
-        val revision = revisions()
+    fun matches(revision: List<String?>): Boolean {
         if (revision.any { it == null }) {
             captured = null
             return false
@@ -29,13 +29,12 @@ internal class PolicyRevisionProof(
         return revision == captured
     }
 
-    fun startupCurrent(): Boolean = coversAll && (readers.isEmpty() || matches())
+    fun startupCurrent(revision: List<String?>): Boolean = coversAll && (readers.isEmpty() || matches(revision))
 
     fun hasReaders(): Boolean = readers.isNotEmpty()
 
-    fun claimable(now: Long): Boolean {
+    fun claimable(now: Long, revision: List<String?>): Boolean {
         if (!coversAll || !started || readers.isEmpty()) return false
-        val revision = revisions()
         if (revision.any { it == null }) {
             captured = null
             return false

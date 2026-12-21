@@ -29,7 +29,7 @@ internal data class DesktopConnectionIpMetadata(
     val info: DesktopIpInfo?,
     val loading: Boolean = false,
     val session: ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession? = null,
-    val proofResult: ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult? = null,
+    val proofGeneration: Long? = null,
 )
 
 internal class DesktopIpInfoProvider(

@@ -36,6 +36,8 @@ class DesktopProxyConnection internal constructor(
         val liveEngineIds: List<String> = emptyList(),
         val diagnosticFailure: Throwable? = null,
         val activeProxyEndpoint: SocksEndpoint? = null,
+        /** Changes when route-bound evidence changes, even if the state remains verified. */
+        val policyProofGeneration: Long = 0,
     )
 
     sealed interface StartOutcome {

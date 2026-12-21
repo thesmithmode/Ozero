@@ -44,7 +44,7 @@ private suspend fun DesktopPolicyRuntime.probeSession(
     probe: DesktopPolicyProbe,
 ): LinuxPolicyProbeResult = supervisorScope {
     val task = async(Dispatchers.IO, start = CoroutineStart.LAZY) { probe.verify(session) }
-    if (!attachProbe(session, task)) {
+    if (!withContext(Dispatchers.IO) { attachProbe(session, task) }) {
         task.cancel()
         throw CancellationException("Policy session changed before verification")
     }
