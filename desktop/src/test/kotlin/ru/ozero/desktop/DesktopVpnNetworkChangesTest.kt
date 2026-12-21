@@ -1,9 +1,19 @@
 package ru.ozero.desktop
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.IOException
+import java.io.InputStream
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.onEach
+import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopVpnNetworkChangesTest {
@@ -17,16 +27,83 @@ class DesktopVpnNetworkChangesTest {
 
     @Test
     fun `unsupported platforms emit an initial polling event without starting a native monitor`() {
-        val original = System.getProperty("os.name")
-        try {
-            System.setProperty("os.name", "Unsupported")
-            runBlocking {
-                repeat(2) {
-                    assertEquals(Unit, withTimeout(2_000) { DesktopVpnNetworkChanges.events().first() })
-                }
+        runBlocking {
+            repeat(2) {
+                assertEquals(Unit, withTimeout(2_000) { DesktopVpnNetworkChanges.events("Unsupported").first() })
             }
-        } finally {
-            if (original == null) System.clearProperty("os.name") else System.setProperty("os.name", original)
+        }
+    }
+
+    @Test
+    fun `linux monitor launch failure falls back to polling`() {
+        var launches = 0
+        runBlocking {
+            val event = withTimeout(3_000) {
+                DesktopVpnNetworkChanges.events("Linux") {
+                    launches++
+                    throw IOException("ip is unavailable")
+                }.first()
+            }
+            assertEquals(Unit, event)
+        }
+        assertEquals(1, launches)
+    }
+
+    @Test
+    fun `linux monitor exit triggers a polling event and releases the process`() {
+        val process = ControlledMonitor()
+        var events = 0
+        runBlocking {
+            withTimeout(3_000) {
+                DesktopVpnNetworkChanges.events("Linux") { process }
+                    .onEach {
+                        events++
+                        if (events == 1) process.end()
+                    }
+                    .take(2)
+                    .collect()
+            }
+        }
+        assertEquals(2, events)
+        assertTrue(process.destroyed.await(3, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `cancelling collection releases the linux monitor`() {
+        val process = ControlledMonitor()
+        runBlocking {
+            withTimeout(3_000) { DesktopVpnNetworkChanges.events("Linux") { process }.first() }
+        }
+        assertTrue(process.destroyed.await(3, TimeUnit.SECONDS))
+    }
+
+    private class ControlledMonitor : Process() {
+        private val ended = CountDownLatch(1)
+        val destroyed = CountDownLatch(1)
+        private val input = object : InputStream() {
+            override fun read(): Int {
+                try {
+                    ended.await()
+                } catch (interrupted: InterruptedException) {
+                    Thread.currentThread().interrupt()
+                    throw IOException("monitor interrupted", interrupted)
+                }
+                return -1
+            }
+        }
+
+        fun end() = ended.countDown()
+        override fun getInputStream() = input
+        override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun waitFor(): Int {
+            ended.await()
+            return 0
+        }
+        override fun exitValue(): Int = if (ended.count == 0L) 0 else throw IllegalThreadStateException()
+        override fun destroy() {
+            end()
+            destroyed.countDown()
         }
     }
 }

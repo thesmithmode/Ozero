@@ -22,10 +22,13 @@ import kotlinx.coroutines.flow.flow
 internal object DesktopVpnNetworkChanges {
     internal val linuxMonitorCommand = listOf("ip", "monitor", "link", "address", "route", "rule")
 
-    fun events(): Flow<Unit> {
+    fun events(
+        osName: String = System.getProperty("os.name"),
+        launchLinuxMonitor: () -> Process = ::startLinuxMonitor,
+    ): Flow<Unit> {
         val changes = when {
-            System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> linux()
-            System.getProperty("os.name").startsWith("Windows", ignoreCase = true) -> windows()
+            osName.startsWith("Linux", ignoreCase = true) -> linux(launchLinuxMonitor)
+            osName.startsWith("Windows", ignoreCase = true) -> windows()
             else -> null
         }
         val polling = flow {
@@ -40,9 +43,11 @@ internal object DesktopVpnNetworkChanges {
         }.buffer(Channel.CONFLATED)
     }
 
-    private fun linux(): Flow<Unit> = callbackFlow {
-        val process = ProcessBuilder(linuxMonitorCommand)
-            .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+    private fun startLinuxMonitor(): Process = ProcessBuilder(linuxMonitorCommand)
+        .redirectError(ProcessBuilder.Redirect.DISCARD).start()
+
+    private fun linux(launch: () -> Process): Flow<Unit> = callbackFlow {
+        val process = launch()
         val reader = Thread({
             try {
                 process.inputStream.bufferedReader().useLines { lines ->
