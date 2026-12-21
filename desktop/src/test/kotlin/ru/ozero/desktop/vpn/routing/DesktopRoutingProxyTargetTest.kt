@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class DesktopRoutingProxyTargetTest {
     @Test
@@ -34,6 +35,20 @@ class DesktopRoutingProxyTargetTest {
             assertEquals("user", outbound.getString("username"))
             assertEquals("secret", outbound.getString("password"))
             assertEquals("5", outbound.getString("version"))
+        }
+    }
+
+    @Test
+    fun `routing smoke outbound matches the production generator`() {
+        val fixture = requireNotNull(javaClass.getResourceAsStream("/singbox-authenticated-socks-outbound.json"))
+            .bufferedReader(Charsets.UTF_8).use { JSONObject(it.readText()) }
+        val session = ProxyEngineSession(
+            "127.0.0.1",
+            1080,
+            socksCredentials = SocksCredentials("fixture-user", "fixture-password"),
+        ) {}
+        DesktopRoutingProxyTarget.fromRunningSession(session, "gfvpn", listOf("edge.example")).use { target ->
+            assertTrue(fixture.similar(JSONObject(target.singboxOutboundJson())))
         }
     }
 

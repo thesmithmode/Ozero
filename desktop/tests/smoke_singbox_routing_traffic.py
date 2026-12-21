@@ -5,6 +5,7 @@ import argparse
 import ctypes
 import json
 import os
+from pathlib import Path
 import shutil
 import socket
 import socketserver
@@ -29,6 +30,7 @@ MARKERS = {
     "process": b"route-marker-process",
     "domain": b"route-marker-domain",
 }
+AUTH_OUTBOUND_FIXTURE = Path(__file__).resolve().parents[1] / "src/test/resources/singbox-authenticated-socks-outbound.json"
 
 
 def read_exact(connection, count):
@@ -45,8 +47,10 @@ class MarkerServer(socketserver.ThreadingTCPServer):
     allow_reuse_address = True
     daemon_threads = True
 
-    def __init__(self, address, marker):
+    def __init__(self, address, marker, credentials=None):
         self.marker = marker
+        self.credentials = credentials
+        self.traffic_received = threading.Event()
         super().__init__(address, MarkerHandler)
 
 
@@ -57,8 +61,20 @@ class MarkerHandler(socketserver.BaseRequestHandler):
         version, method_count = read_exact(client, 2)
         if version != 5:
             return
-        read_exact(client, method_count)
-        client.sendall(b"\x05\x00")
+        methods = read_exact(client, method_count)
+        method = 2 if self.server.credentials is not None else 0
+        if method not in methods:
+            client.sendall(b"\x05\xff")
+            return
+        client.sendall(bytes((5, method)))
+        if method == 2:
+            auth_version, username_length = read_exact(client, 2)
+            username = read_exact(client, username_length)
+            password = read_exact(client, read_exact(client, 1)[0])
+            if auth_version != 1 or not username or not password or (username, password) != self.server.credentials:
+                client.sendall(b"\x01\x01")
+                return
+            client.sendall(b"\x01\x00")
         version, command, reserved, address_type = read_exact(client, 4)
         if version != 5 or command != 1 or reserved != 0:
             return
@@ -79,6 +95,7 @@ class MarkerHandler(socketserver.BaseRequestHandler):
                 return
             request.extend(chunk)
         body = self.server.marker
+        self.server.traffic_received.set()
         client.sendall(
             b"HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: "
             + str(len(body)).encode("ascii")
@@ -470,7 +487,17 @@ def main():
     if not curl:
         raise SystemExit("curl is required for process-aware routing verification")
     curl = os.path.realpath(curl)
-    markers = {name: MarkerServer(("127.0.0.1", 0), marker) for name, marker in MARKERS.items()}
+    # This fixture is checked against DesktopRoutingProxyTarget in the JVM tests.
+    auth_outbound = json.loads(AUTH_OUTBOUND_FIXTURE.read_text(encoding="utf-8"))
+    credentials = tuple(auth_outbound[key].encode("utf-8") for key in ("username", "password"))
+    if auth_outbound["server"] != "127.0.0.1" or auth_outbound["version"] != "5" or not all(
+        1 <= len(value) <= 255 for value in credentials
+    ):
+        raise RuntimeError("Invalid authenticated SOCKS smoke fixture")
+    markers = {
+        name: MarkerServer(("127.0.0.1", 0), marker, credentials if name == "process" else None)
+        for name, marker in MARKERS.items()
+    }
     for server in markers.values():
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
@@ -511,7 +538,7 @@ def main():
                     "stack": "system",
                 }],
                 "outbounds": [
-                    {"type": "socks", "tag": "engine", "server": "127.0.0.1", "server_port": markers["process"].server_address[1]},
+                    {**auth_outbound, "tag": "engine", "server_port": markers["process"].server_address[1]},
                     {"type": "socks", "tag": "direct", "server": "127.0.0.1", "server_port": markers["domain"].server_address[1]},
                     {"type": "block", "tag": "block"},
                 ],
@@ -610,6 +637,8 @@ def main():
                     process_failures.append(f"process_path received {process_path_response[-256:]!r}")
                 if process_failures:
                     raise RuntimeError("Expected process routing marker; " + "; ".join(process_failures))
+                if not markers["process"].traffic_received.is_set():
+                    raise RuntimeError("The authenticated SOCKS outbound did not receive traffic")
                 assert_dns_target_uses_smoke_tun()
                 try:
                     fakeip_response = request_with_fakeip(DESTINATION_PORT, DOMAIN)

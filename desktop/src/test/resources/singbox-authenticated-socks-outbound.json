@@ -1,0 +1,9 @@
+{
+  "type": "socks",
+  "tag": "ozero-policy-proxy",
+  "server": "127.0.0.1",
+  "server_port": 1080,
+  "version": "5",
+  "username": "fixture-user",
+  "password": "fixture-password"
+}
