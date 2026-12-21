@@ -4,8 +4,12 @@ from pathlib import Path
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from deb_archive import deb_members
 
 
 PACKAGING = Path(__file__).resolve().parents[1] / "scripts/package"
@@ -22,24 +26,6 @@ NATIVE_PAYLOAD = (
     "singbox/linux-x86_64/sing-box",
     "singbox/linux-x86_64/LICENSE",
 )
-
-
-def deb_member_names(package):
-    """Read the ar member names without extracting the Debian archive."""
-    if not package.startswith(b"!<arch>\n"):
-        raise ValueError("Invalid Debian archive header")
-    names = []
-    offset = 8
-    while offset < len(package):
-        header = package[offset:offset + 60]
-        if len(header) != 60 or header[58:60] != b"`\n":
-            raise ValueError("Invalid Debian archive member header")
-        names.append(header[:16].decode("ascii").strip().rstrip("/"))
-        size = int(header[48:58])
-        offset += 60 + size + size % 2
-    if offset != len(package):
-        raise ValueError("Invalid Debian archive member size")
-    return names
 
 
 def stage_rulesets(source_desktop, desktop):
@@ -138,6 +124,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
 
                 subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True)
                 original_package = package.read_bytes()
+                original_members = deb_members(package)
                 if not recommendations:
                     invalid = subprocess.run(
                         ["bash", str(scripts / "repack-linux-deb.sh")],
@@ -154,12 +141,11 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     capture_output=True,
                 )
                 assembled_package = package.read_bytes()
-                members = deb_member_names(assembled_package)
+                members = deb_members(package)
                 if recommendations:
                     self.assertIn("control.tar.gz", members)
                     self.assertIn("data.tar.gz", members)
                 else:
-                    original_members = deb_member_names(original_package)
                     self.assertEqual(
                         [name for name in original_members if name.startswith(("control.tar", "data.tar"))],
                         [name for name in members if name.startswith(("control.tar", "data.tar"))],

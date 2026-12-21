@@ -6,6 +6,7 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+from deb_archive import deb_members
 import smoke_linux_deb_package_lifecycle as lifecycle
 
 
@@ -41,7 +42,7 @@ class LinuxDebPackageLifecycleTest(unittest.TestCase):
             self.assertEqual("1.2.3-4", lifecycle.package_version(initial))
             self.assertEqual("1.2.3-4.1", version)
             self.assertEqual(version, lifecycle.package_version(upgraded))
-            archive_members = self.deb_members(upgraded)
+            archive_members = deb_members(upgraded)
             self.assertIn("data.tar.gz", archive_members)
             self.assertNotIn("data.tar.xz", archive_members)
             extracted = directory / "extracted"
@@ -50,20 +51,3 @@ class LinuxDebPackageLifecycleTest(unittest.TestCase):
                 "fixture\n",
                 (extracted / "usr/share/ozero-lifecycle-fixture").read_text(encoding="utf-8"),
             )
-
-    @staticmethod
-    def deb_members(package_file):
-        archive = package_file.read_bytes()
-        if not archive.startswith(b"!<arch>\n"):
-            raise AssertionError("Debian package is not an ar archive")
-        members = []
-        offset = 8
-        while offset < len(archive):
-            header = archive[offset:offset + 60]
-            if len(header) != 60 or header[58:60] != b"`\n":
-                raise AssertionError("Debian package contains a malformed ar member")
-            name = header[:16].decode("ascii").strip().rstrip("/")
-            size = int(header[48:58].decode("ascii").strip())
-            members.append(name)
-            offset += 60 + size + (size & 1)
-        return members
