@@ -689,8 +689,11 @@ internal class LinuxHelperSessionBrokerClient(
     private val failedBrokerTerminationStarted = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>()
     private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
+    @Volatile
     private var process: Process? = null
     private var launchAttempted = false
+    private val launchFinished = CompletableFuture<Unit>()
+    private var shutdownInitiated = false
 
     @Volatile
     private var cleanupCompleted = false
@@ -1032,9 +1035,10 @@ internal class LinuxHelperSessionBrokerClient(
     private fun ensureReady(leaseState: LeaseState? = null) {
         synchronized(processLock) {
             if (!launchAttempted) {
-                checkAvailable()
-                launchAttempted = true
-                if (closed.get()) throw LinuxHelperBrokerException("Linux helper session broker is closed")
+                synchronized(stateLock) {
+                    checkAvailable()
+                    launchAttempted = true
+                }
                 val launched = try {
                     launchBroker()
                 } catch (launchFailure: Throwable) {
@@ -1043,10 +1047,23 @@ internal class LinuxHelperSessionBrokerClient(
                         launchFailure,
                         helperDidNotRun = true,
                     )
-                    failBroker(brokerFailure)
+                    try {
+                        failBroker(brokerFailure)
+                    } finally {
+                        launchFinished.complete(Unit)
+                    }
                     throw brokerFailure
                 }
                 process = launched
+                launchFinished.complete(Unit)
+                if (closed.get()) {
+                    runCatching { launched.outputStream.close() }
+                    // No request can be written before ensureReady returns.
+                    throw LinuxHelperBrokerException(
+                        "Linux helper session broker is closed",
+                        helperDidNotRun = true,
+                    )
+                }
                 if (failure.get() != null) {
                     terminateUnreadyBroker()
                     checkAvailable()
@@ -1390,13 +1407,29 @@ internal class LinuxHelperSessionBrokerClient(
     @Synchronized
     override fun close() {
         if (closeCompleted) return
-        closed.set(true)
+        val launching = synchronized(stateLock) {
+            closed.set(true)
+            launchAttempted
+        }
+        if (launching) {
+            try {
+                launchFinished.get(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+            } catch (_: TimeoutException) {
+                throw LinuxHelperBrokerException("Linux helper launch is still in progress during shutdown")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
+            }
+        }
         val launched = process
         if (launched != null) {
-            if (failure.get() == null) {
-                runCatching { launched.outputStream.close() }
-            } else {
-                terminateFailedBroker()
+            if (!shutdownInitiated) {
+                shutdownInitiated = true
+                if (failure.get() == null) {
+                    runCatching { launched.outputStream.close() }
+                } else {
+                    terminateFailedBroker()
+                }
             }
             try {
                 if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
