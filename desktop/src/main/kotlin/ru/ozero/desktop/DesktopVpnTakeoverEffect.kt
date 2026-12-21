@@ -2,14 +2,20 @@ package ru.ozero.desktop
 
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.runInterruptible
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
@@ -26,11 +32,31 @@ internal fun DesktopAppState.verifiedConnectionOwner(): String? = when {
     else -> null
 }
 
+internal fun policyTakeoverOwner(
+    snapshot: DesktopProxyConnection.Snapshot,
+    session: PolicySession?,
+    verifiedSession: PolicySession?,
+): String? {
+    if (session == null || snapshot.engineId != session.engineId) return null
+    if (snapshot.operationPending || snapshot.disconnecting) return null
+    val verified = snapshot.state == DesktopVpnController.State.VERIFIED
+    val retained = snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && session === verifiedSession
+    return if (verified || retained) "policy:${session.engineId}" else null
+}
+
 @Composable
 internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
-    val owner = verifiedConnectionOwner()
+    val verifiedOwner = verifiedConnectionOwner()
+    val session = policyRuntime.currentPolicySession
+    val snapshot = policyRuntime.snapshot()
+    val stableSession = session?.takeIf { it === policyRuntime.currentPolicySession }
+    var verifiedSession by remember { mutableStateOf<PolicySession?>(null) }
+    val policyOwner = policyTakeoverOwner(snapshot, stableSession, verifiedSession)
+    SideEffect { verifiedSession = stableSession.takeIf { policyOwner != null } }
+    val owner = if (verifiedOwner == null || verifiedOwner.startsWith("policy:")) policyOwner else verifiedOwner
+    val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
     val currentOwner by rememberUpdatedState(owner)
-    LaunchedEffect(owner) {
+    LaunchedEffect(owner, ownerSession) {
         if (owner == null) return@LaunchedEffect
         val detector = DesktopVpnTakeoverDetector()
         var yielded = false
@@ -45,20 +71,38 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
                 val confirmation = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
                 takeover = detector.observe(confirmation)
             }
-            if (takeover != null && currentOwner == owner && verifiedConnectionOwner() == owner) {
+            if (takeover != null && currentOwner == owner && isCurrentTakeoverOwner(owner, ownerSession)) {
                 yielded = true
-                yieldToExternalVpn(owner)
+                yieldToExternalVpn(owner, ownerSession)
             }
         }
     }
 }
 
-private fun DesktopAppState.yieldToExternalVpn(owner: String) {
+private fun DesktopAppState.isCurrentTakeoverOwner(owner: String, session: PolicySession?): Boolean {
+    val verified = verifiedConnectionOwner()
+    if (session == null) return verified == owner
+    if (verified != null && verified != owner) return false
+    val currentSession = policyRuntime.currentPolicySession
+    if (currentSession !== session) return false
+    return policyTakeoverOwner(policyRuntime.snapshot(), currentSession, session) == owner &&
+        policyRuntime.currentPolicySession === session
+}
+
+private fun DesktopAppState.yieldToExternalVpn(owner: String, session: PolicySession?) {
     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
         LinuxHelperSessionBroker.markYieldForActiveLeases()
     }
-    when (owner) {
-        "singbox" -> connection.disconnect()
+    when {
+        session != null -> {
+            val switching = homeSwitchSelection != null
+            homeSwitchQueued = false
+            homeSwitchSelection = null
+            if (switching && autoConnectPending) autoConnectCoordinator.cancel()
+            cancelDesktopIpMetadataLookup()
+            policyRuntime.disconnectSession(session)
+        }
+        owner == "singbox" -> connection.disconnect()
         else -> disconnectHomeOther()
     }
 }
