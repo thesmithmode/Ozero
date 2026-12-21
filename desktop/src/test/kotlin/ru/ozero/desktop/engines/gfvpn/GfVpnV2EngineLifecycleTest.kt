@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.gfvpn
 
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.file.Files
@@ -46,6 +48,43 @@ class GfVpnV2EngineLifecycleTest {
         shutdownTimeoutMs: Long = 500,
         maxAttempts: Int = GfVpnV2Engine.DEFAULT_MAX_ATTEMPTS,
     ) = GfVpnV2Engine(binaries, tempDir.resolve("work"), probe, startupTimeoutMs, shutdownTimeoutMs, maxAttempts)
+
+    @Test
+    fun failedStopRetainsOwnershipAndDoesNotTryAnotherNode() {
+        val binary = script("runtime", "exit 0")
+        val process = object : Process() {
+            var alive = true
+            var canStop = false
+            override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun isAlive() = alive
+            override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+            override fun waitFor(): Int = exitValue()
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+            override fun destroy() { if (canStop) alive = false }
+            override fun destroyForcibly(): Process { destroy(); return this }
+        }
+        var launches = 0
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            startupTimeoutMs = 1,
+            shutdownTimeoutMs = 1,
+            processStarter = { launches++; process },
+        )
+        assertThrows(IllegalStateException::class.java) {
+            engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
+        }
+        assertEquals(1, launches)
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isPresent })
+        assertThrows(IllegalStateException::class.java) { engine.closeOwnedProcess() }
+        process.canStop = true
+        engine.closeOwnedProcess()
+        assertFalse(process.isAlive())
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+    }
 
     @Test
     fun runtimeThatExitsReportsItsLastLogLineAndCleansUp() {

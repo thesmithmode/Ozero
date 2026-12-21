@@ -19,6 +19,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
             "OPERA" to "opera",
             "MASTERDNS" to "masterdns",
             "MASQUE" to "masque",
+            "GFVPN" to "gfvpn",
         )
 
         cases.forEach { (engineId, expected) ->
@@ -116,6 +117,7 @@ class DesktopEngineSessionVerifierBoundaryTest {
             Triple("OPERA", "opera", listOf("policy")),
             Triple("MASTERDNS", "masterdns", listOf("policy")),
             Triple("MASQUE", "masque", listOf("policy")),
+            Triple("GFVPN", "gfvpn", listOf("policy")),
             Triple("BYEDPI", "byedpi-singbox", listOf("policy")),
             Triple("BYEDPI", null, listOf("byedpi")),
         )
@@ -192,6 +194,22 @@ class DesktopEngineSessionVerifierBoundaryTest {
             assertFalse(verified, "Expected $engineId verification callback to reject")
             assertEquals(expectedCalls, calls)
         }
+    }
+
+    @Test
+    fun `gfVPN cleanup owns its policy session and leaves a replacement alone`() = runBlocking {
+        val expected = DesktopEngineSessionVerifier.policyEngineIdForAttempt("GFVPN")
+        var calls = 0
+        assertTrue(DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "gfvpn", expected) {
+            calls++
+            true
+        })
+        assertTrue(DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "masque", expected) {
+            calls++
+            false
+        })
+        assertEquals(1, calls)
+        assertFalse(DesktopEngineSessionVerifier.ownsCurrentSession("GFVPN", null, expected))
     }
 
     @Test

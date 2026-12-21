@@ -42,13 +42,18 @@ class GfVpnV2Engine(
     var activeNode: GfVpnNode? = null
         private set
 
+    private var ownedProcess: Process? = null
+    private var ownedDirectory: Path? = null
+
     init {
         require(startupTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN startup timeout" }
         require(shutdownTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN shutdown timeout" }
         require(maxAttempts >= 1) { "Invalid gfVPN attempt count" }
     }
 
+    @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
+        check(ownedProcess == null) { "Предыдущий runtime gfVPN ещё не остановлен" }
         val (nodes, selection) = parseConfig(configJson)
         val candidates = GfVpnNodeSelector.candidates(nodes, selection, latencyProbe)
         check(candidates.isNotEmpty()) { "Нет доступных серверов gfVPN для выбранного режима" }
@@ -59,6 +64,8 @@ class GfVpnV2Engine(
             } catch (interrupted: InterruptedException) {
                 Thread.currentThread().interrupt()
                 throw IllegalStateException("Запуск gfVPN прерван", interrupted)
+            } catch (failure: GfVpnStopFailure) {
+                throw failure
             } catch (failure: Exception) {
                 lastFailure = failure
             }
@@ -88,6 +95,8 @@ class GfVpnV2Engine(
             builder.environment()["HYSTERIA_DISABLE_UPDATE_CHECK"] = "1"
             val launched = processStarter(builder)
             process = launched
+            ownedProcess = launched
+            ownedDirectory = workDir
             val output = RuntimeOutput(launched)
             awaitSocks(launched, port, credentials, output)
             activeNode = node
@@ -97,21 +106,34 @@ class GfVpnV2Engine(
                 onExit = launched.onExit().thenApply { it.exitValue() },
                 socksCredentials = credentials,
             ) {
-                try {
-                    stopProcess(launched)
-                } finally {
-                    activeNode = null
-                    deleteTree(workDir)
-                }
+                closeOwnedProcess(launched)
             }
         } catch (failure: Throwable) {
             try {
-                process?.let(::stopProcess)
-            } finally {
-                deleteTree(workDir)
+                if (process != null) closeOwnedProcess() else deleteTree(workDir)
+            } catch (cleanup: Exception) {
+                cleanup.addSuppressed(failure)
+                throw GfVpnStopFailure(cleanup)
             }
             throw failure
         }
+    }
+
+    /** Retains ownership on failure so stopping can be retried before staged files are removed. */
+    @Synchronized
+    internal fun closeOwnedProcess(expected: Process? = null) {
+        val process = ownedProcess ?: return
+        if (expected != null && process !== expected) return
+        try {
+            stopProcess(process)
+            ownedDirectory?.let(::deleteTree)
+        } catch (failure: Exception) {
+            if (failure is InterruptedException) Thread.currentThread().interrupt()
+            throw GfVpnStopFailure(failure)
+        }
+        activeNode = null
+        ownedProcess = null
+        ownedDirectory = null
     }
 
     private fun writePrivateConfig(workDir: Path, node: GfVpnNode, port: Int, credentials: SocksCredentials): Path {
@@ -138,8 +160,12 @@ class GfVpnV2Engine(
         if (!process.isAlive) return
         process.destroy()
         if (process.waitFor(shutdownTimeoutMs, TimeUnit.MILLISECONDS)) return
-        process.destroyForcibly().waitFor(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS)
+        check(process.destroyForcibly().waitFor(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) || !process.isAlive) {
+            "Runtime gfVPN не остановлен"
+        }
     }
+
+    private class GfVpnStopFailure(cause: Throwable) : IllegalStateException("Не удалось остановить runtime gfVPN", cause)
 
     private fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
         require(source.length <= MAX_CONFIG_LENGTH) { "Конфигурация gfVPN слишком большая" }

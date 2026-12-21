@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import java.io.ByteArrayInputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -26,7 +27,7 @@ class DesktopGfVpnControllerTest {
     private val down = "trojan://pw@down.example:443#Down"
 
     private fun runtime(os: String) = GfVpnV2Runtime(
-        resourceOpener = { null },
+        resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },
         createWorkspace = { Files.createTempDirectory(dir, "ws") },
         osName = os,
         architecture = "amd64",
@@ -97,6 +98,38 @@ class DesktopGfVpnControllerTest {
         assertEquals(90L, latencies[keys.getValue("🇳🇱 Slow")])
         assertTrue(keys.getValue("Down") in latencies)
         assertNull(latencies[keys.getValue("Down")])
+    }
+
+    @Test
+    fun validateStartChecksSettingsWithoutCreatingRuntimeWorkspace() {
+        var workspaceCreated = false
+        val runtime = GfVpnV2Runtime(
+            resourceOpener = { ByteArrayInputStream(byteArrayOf(1)) },
+            createWorkspace = {
+                workspaceCreated = true
+                Files.createTempDirectory(dir, "ws")
+            },
+            osName = "Linux",
+            architecture = "amd64",
+        )
+        val controller = DesktopGfVpnController(runtime = { runtime })
+        assertTrue(controller.validateStart(GfVpnV2Settings(manualLinks = fast)).isSuccess)
+        assertEquals(
+            DesktopGfVpnController.MISSING_NODES_MESSAGE,
+            controller.validateStart(GfVpnV2Settings()).exceptionOrNull()?.message,
+        )
+        assertFalse(workspaceCreated)
+        assertTrue(controller.validateStart(GfVpnV2Settings(manualLinks = fast, selection = "missing")).isFailure)
+
+        val missingRuntime = DesktopGfVpnController(runtime = {
+            GfVpnV2Runtime(
+                resourceOpener = { null },
+                createWorkspace = { error("Validation must not allocate a workspace") },
+                osName = "Linux",
+                architecture = "amd64",
+            )
+        })
+        assertTrue(missingRuntime.validateStart(GfVpnV2Settings(manualLinks = fast)).isFailure)
     }
 
     @Test

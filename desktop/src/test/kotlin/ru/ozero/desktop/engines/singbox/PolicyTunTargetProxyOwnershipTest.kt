@@ -105,6 +105,19 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
+    fun `loopback-only gfVPN engine is admitted under its routing identifier`() {
+        var releases = 0
+        val engine = object : ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine {
+            override val id = "GFVPN"
+            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) { releases++ }
+        }
+        PolicyTunTargetProxy.start(engine, "{}", listOf("192.0.2.7"), "gfvpn").use { target ->
+            assertEquals("gfvpn", target.engineId)
+        }
+        assertEquals(1, releases)
+    }
+
+    @Test
     fun `engine without separate owner releases session exactly once`() {
         var releases = 0
         val engine = object : DesktopProxyEngine {

@@ -414,6 +414,12 @@ internal class SingboxPolicyTunConfig private constructor(
                         require(host == "127.0.0.1" || host == "::1") {
                             "The engine outbound must use a loopback SOCKS endpoint."
                         }
+                        val expectedOutbound = expectedTarget.outboundJson()
+                        require(
+                            outbound.opt("username") == expectedOutbound.opt("username") &&
+                                outbound.opt("password") == expectedOutbound.opt("password") &&
+                                outbound.opt("version") == expectedOutbound.opt("version")
+                        ) { "The engine outbound authentication does not match the selected proxy session." }
                     }
                     validatedTargets += tag
                 }

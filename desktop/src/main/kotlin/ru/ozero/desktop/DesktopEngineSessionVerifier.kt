@@ -14,6 +14,7 @@ internal object DesktopEngineSessionVerifier {
         "OPERA" -> "opera"
         "MASTERDNS" -> "masterdns"
         "MASQUE" -> "masque"
+        "GFVPN" -> GFVPN_ENGINE_ID
         else -> null
     }
 

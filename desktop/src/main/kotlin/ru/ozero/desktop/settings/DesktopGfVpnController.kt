@@ -48,13 +48,37 @@ class DesktopGfVpnController(
         return nodes.associate { node -> node.key to ranked[node] }
     }
 
+    /** Checks the same inputs as prepareStart without allocating a runtime workspace. */
+    fun validateStart(settings: GfVpnV2Settings): Result<Unit> = runCatching {
+        resolveStart(settings)
+        Unit
+    }
+
     /** Returns a start plan, or a user-facing reason why gfVPN cannot start. */
     fun prepareStart(settings: GfVpnV2Settings): Result<DesktopGfVpnStartPlan> = runCatching {
+        val start = resolveStart(settings)
+        DesktopGfVpnStartPlan(start.runtime.createEngine(), start.config, start.upstreamHosts)
+    }
+
+    private fun resolveStart(settings: GfVpnV2Settings): StartConfiguration {
         val bundled = runtime()
         check(bundled.supported) { GfVpnV2Runtime.UNSUPPORTED_MESSAGE }
         val config = checkNotNull(catalog.engineConfig(settings)) { MISSING_NODES_MESSAGE }
-        DesktopGfVpnStartPlan(bundled.createEngine(), config, catalog.upstreamHosts(settings))
+        val selected = GfVpnNodeSelector.filter(catalog.nodes(settings), settings.selection)
+        check(selected.isNotEmpty()) { "Нет серверов gfVPN для выбранного режима." }
+        check(selected.map { it.protocol.runtime }.distinct().any(bundled::hasRuntime)) {
+            "Runtime gfVPN для выбранных серверов отсутствует в пакете."
+        }
+        val hosts = catalog.upstreamHosts(settings)
+        check(hosts.isNotEmpty()) { MISSING_NODES_MESSAGE }
+        return StartConfiguration(bundled, config, hosts)
     }
+
+    private data class StartConfiguration(
+        val runtime: GfVpnV2Runtime,
+        val config: String,
+        val upstreamHosts: List<String>,
+    )
 
     companion object {
         const val MISSING_NODES_MESSAGE: String = "Добавьте ссылку на сервер или подписку gfVPN перед подключением."

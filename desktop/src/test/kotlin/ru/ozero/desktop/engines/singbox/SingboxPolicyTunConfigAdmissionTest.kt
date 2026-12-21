@@ -387,6 +387,19 @@ class SingboxPolicyTunConfigAdmissionTest {
     }
 
     @Test
+    fun `policy binding rejects substituted SOCKS credentials`() {
+        val base = socks("gfvpn")
+        val target = object : DesktopPolicyTunOutboundTarget by base {
+            override fun outboundJson() = base.outboundJson()
+                .put("version", "5").put("username", "user").put("password", "secret")
+        }
+        val json = JSONObject(build(target))
+        SingboxPolicyTunConfig.parse(json.toString(), target)
+        json.getJSONArray("outbounds").getJSONObject(0).put("password", "different")
+        assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(json.toString(), target) }
+    }
+
+    @Test
     fun `policy binding requires exact numeric MTU and endpoint ports`() {
         val target = socks("masque")
         val json = JSONObject(build(target))

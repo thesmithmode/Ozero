@@ -739,6 +739,7 @@ internal class PolicyTunTargetProxy private constructor(
             require(
                 engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
                     engine.id == "singbox" ||
+                    engine is ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine ||
                     engine is DesktopProxyChainEngine,
             ) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."

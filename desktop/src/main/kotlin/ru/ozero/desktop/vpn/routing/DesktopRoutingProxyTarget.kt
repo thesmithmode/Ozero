@@ -48,6 +48,13 @@ class DesktopRoutingProxyTarget private constructor(
             .put("tag", OUTBOUND_TAG)
             .put("server", host)
             .put("server_port", session.port)
+            .apply {
+                session.socksCredentials?.let { credentials ->
+                    put("version", "5")
+                    put("username", credentials.username)
+                    put("password", credentials.password)
+                }
+            }
             .toString()
     }
 

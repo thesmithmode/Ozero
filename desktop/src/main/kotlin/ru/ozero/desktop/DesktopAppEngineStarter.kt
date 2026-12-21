@@ -45,6 +45,9 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
     }
     DesktopEngineOption.OPERA.name -> OPERA_SETUP.takeIf { userPreferences.operaServerAddress == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
+    DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
+        it.message ?: DesktopGfVpnController.MISSING_NODES_MESSAGE
+    }
     DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.message
     DesktopEngineOption.BYEDPI.name -> {

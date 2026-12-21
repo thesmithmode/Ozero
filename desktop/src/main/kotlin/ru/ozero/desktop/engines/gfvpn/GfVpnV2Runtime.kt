@@ -27,6 +27,12 @@ class GfVpnV2Runtime internal constructor(
         get() = osName.lowercase(Locale.ROOT).startsWith("linux") &&
             architecture.lowercase(Locale.ROOT) in X64_ARCHITECTURES
 
+    /** Checks packaged resources without extracting files or starting processes. */
+    internal fun hasRuntime(kind: GfVpnRuntimeKind): Boolean {
+        val resource = RESOURCES.getValue(kind).first
+        return resourceOpener(resource)?.use { it.read() != -1 } ?: false
+    }
+
     fun createEngine(processStarter: (ProcessBuilder) -> Process = ::startParentBound): StagedGfVpnV2Engine {
         if (!supported) throw UnsupportedOperationException(UNSUPPORTED_MESSAGE)
         val workspace = createWorkspace()
@@ -97,6 +103,7 @@ class StagedGfVpnV2Engine internal constructor(
     override fun start(configJson: String): ProxyEngineSession = engine.start(configJson)
 
     override fun close() {
+        engine.closeOwnedProcess()
         if (!Files.exists(workspace)) return
         Files.walk(workspace).use { paths -> paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists) }
     }

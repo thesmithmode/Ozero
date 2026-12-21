@@ -23,6 +23,21 @@ class DesktopRoutingProxyTargetTest {
     }
 
     @Test
+    fun `preserves authenticated SOCKS credentials in sing-box outbound`() {
+        val session = ProxyEngineSession(
+            "127.0.0.1",
+            43127,
+            socksCredentials = ru.ozero.desktop.vpn.core.SocksCredentials("user", "secret"),
+        ) {}
+        DesktopRoutingProxyTarget.fromRunningSession(session, "gfvpn", listOf("edge.example")).use { target ->
+            val outbound = JSONObject(target.singboxOutboundJson())
+            assertEquals("user", outbound.getString("username"))
+            assertEquals("secret", outbound.getString("password"))
+            assertEquals("5", outbound.getString("version"))
+        }
+    }
+
+    @Test
     fun `adapts an active loopback SOCKS endpoint into the stable classifier outbound`() {
         val session = ProxyEngineSession("localhost", 43127) {}
         val target = DesktopRoutingProxyTarget.fromRunningSession(
