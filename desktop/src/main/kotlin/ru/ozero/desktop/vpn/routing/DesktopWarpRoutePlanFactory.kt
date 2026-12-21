@@ -18,29 +18,34 @@ object DesktopWarpRoutePlanFactory {
         linux: Boolean,
         bypassLan: Boolean = false,
         egressOnly: Boolean = false,
+        ipv6Enabled: Boolean = true,
         interfaceName: String = "ozero" + UUID.randomUUID().toString().replace("-", "").take(9),
     ): DesktopWarpRoutePlan {
         require(!egressOnly || !bypassLan) { "WARP egress targets cannot own LAN routing policy" }
         val (peerHost, peerPort) = parseEndpoint(config.peerEndpoint)
         val bypassRoutes = UpstreamBypassResolver().resolve(listOf(peerHost))
+            .filter { ipv6Enabled || ':' !in it }
         require(bypassRoutes.isNotEmpty()) { "The WARP peer endpoint did not resolve." }
         val resolvedPeer = bypassRoutes.first().substringBeforeLast('/')
         val endpointHost = if (resolvedPeer.contains(':')) "[$resolvedPeer]" else resolvedPeer
         val dnsServers = config.dnsServers.map { RouteInputs.ip(it).literal }.distinct()
+            .filter { ipv6Enabled || ':' !in it }
         require(dnsServers.isNotEmpty() && dnsServers.size <= MAX_DNS_SERVERS) {
             "The WARP profile must contain supported DNS servers."
         }
         val resolvedConfig = config.copy(
             peerEndpoint = "$endpointHost:$peerPort",
+            interfaceAddressV6 = if (ipv6Enabled) config.interfaceAddressV6 else "",
+            allowedIps = config.allowedIps.filter { ipv6Enabled || ':' !in it },
             dnsServers = dnsServers,
         )
 
         val addresses = listOfNotNull(
             config.interfaceAddressV4.takeIf(String::isNotBlank),
-            config.interfaceAddressV6.takeIf(String::isNotBlank),
+            resolvedConfig.interfaceAddressV6.takeIf(String::isNotBlank),
         )
         require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
-        val configuredRoutes = config.allowedIps.flatMap(::expandDefaultRoute).distinct()
+        val configuredRoutes = resolvedConfig.allowedIps.flatMap(::expandDefaultRoute).distinct()
         if (egressOnly) {
             require(FULL_TUNNEL_ROUTE_FAMILIES.any(configuredRoutes::containsAll)) {
                 "WARP egress targets require complete peer routes for IPv4 or IPv6"

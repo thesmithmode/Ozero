@@ -86,6 +86,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                         slot.profile,
                         slot.name,
                         consentHandover = consentHandover,
+                        ipv6Enabled = userPreferences.ipv6Enabled,
                     ).thenCompose { result ->
                         when (result) {
                             DesktopWarpConnection.StartupAttemptResult.Active -> {

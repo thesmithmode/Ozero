@@ -180,14 +180,20 @@ class DesktopWarpConnection internal constructor(
         profile: DesktopWarpProfile,
         profileName: String,
         bypassLan: Boolean = false,
-    ): CompletableFuture<StartupAttemptResult> = connectInternal(profile, profileName, bypassLan, egressOnly = false)
+        ipv6Enabled: Boolean = true,
+    ): CompletableFuture<StartupAttemptResult> =
+        connectInternal(profile, profileName, bypassLan, egressOnly = false, ipv6Enabled = ipv6Enabled)
 
     internal fun connectEgressOnly(
         profile: DesktopWarpProfile,
         profileName: String,
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
     ): CompletableFuture<StartupAttemptResult> =
-        connectInternal(profile, profileName, bypassLan = false, egressOnly = true, consentHandover = consentHandover)
+        connectInternal(
+            profile, profileName, bypassLan = false, egressOnly = true,
+            consentHandover = consentHandover, ipv6Enabled = ipv6Enabled,
+        )
 
     fun egressTarget(): DesktopWarpEgressTarget? = activeEgressTarget
 
@@ -264,6 +270,7 @@ class DesktopWarpConnection internal constructor(
         bypassLan: Boolean,
         egressOnly: Boolean,
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
     ): CompletableFuture<StartupAttemptResult> {
         synchronized(lock) {
             val cleanFailureCanRetry = canRetryFailure()
@@ -292,10 +299,11 @@ class DesktopWarpConnection internal constructor(
                                 bypassLan = false,
                                 egressOnly = true,
                                 consentHandover = consentHandover,
+                                ipv6Enabled = ipv6Enabled,
                             )
                     } else {
                         val outcome = startupOutcomeProvider?.invoke(profile, bypassLan)
-                            ?: startPlatformSession(profile, bypassLan)
+                            ?: startPlatformSession(profile, bypassLan, ipv6Enabled = ipv6Enabled)
                         startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome
                     }
                     val cancelPublication = synchronized(lock) {
@@ -354,7 +362,7 @@ class DesktopWarpConnection internal constructor(
                                                 mtu = profile.config.mtu,
                                                 addresses = listOfNotNull(
                                                     profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
-                                                    profile.config.interfaceAddressV6.takeIf(String::isNotBlank),
+                                                    profile.config.interfaceAddressV6.takeIf { ipv6Enabled && it.isNotBlank() },
                                                 ),
                                                 upstreamHosts = outcome.upstreamHosts,
                                                 parentHelperLeaseId =
@@ -466,13 +474,16 @@ class DesktopWarpConnection internal constructor(
         bypassLan: Boolean,
         egressOnly: Boolean = false,
         consentHandover: Boolean = false,
+        ipv6Enabled: Boolean = true,
     ): StartupOutcome {
         var linuxProvider: LinuxWarpSessionStarting? = null
         return try {
             val platform = currentPlatform()
             val linux = platform == HostPlatform.LINUX
             reportWindowsStartupStage("route-plan-build-started")
-            val resolved = DesktopWarpRoutePlanFactory.create(profile.config, linux, bypassLan, egressOnly)
+            val resolved = DesktopWarpRoutePlanFactory.create(
+                profile.config, linux, bypassLan, egressOnly, ipv6Enabled = ipv6Enabled,
+            )
             reportWindowsStartupStage("route-plan-built")
             val runtimeProfile = ru.ozero.enginewarp.WarpIniBuilder.build(resolved.config)
             reportWindowsStartupStage("runtime-config-built")

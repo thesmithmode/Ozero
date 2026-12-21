@@ -11,6 +11,32 @@ import ru.ozero.desktop.engines.warp.DesktopWarpProfileResult
 
 class DesktopWarpRoutePlanFactoryTest {
     @Test
+    fun `disabled IPv6 rejects IPv6 peer and removes IPv6 tunnel settings`() {
+        val dualStack = parseProfile().copy(
+            interfaceAddressV6 = "2001:db8::2/128",
+            allowedIps = listOf("0.0.0.0/0", "::/0"),
+            dnsServers = listOf("1.1.1.1", "2001:db8::53"),
+        )
+        val ipv6Peer = dualStack.copy(peerEndpoint = "[2001:db8::1]:2408")
+        assertThrows(IllegalArgumentException::class.java) {
+            DesktopWarpRoutePlanFactory.create(ipv6Peer, linux = true, ipv6Enabled = false)
+        }
+        val enabled = DesktopWarpRoutePlanFactory.create(ipv6Peer, linux = true, ipv6Enabled = true)
+        assertEquals("[2001:db8::1]:2408", enabled.config.peerEndpoint)
+        assertEquals(listOf("2001:db8::1/128"), enabled.routePlan.bypassRoutes)
+
+        listOf(true, false).forEach { linux ->
+            val disabled = DesktopWarpRoutePlanFactory.create(dualStack, linux = linux, ipv6Enabled = false)
+            assertEquals("", disabled.config.interfaceAddressV6)
+            assertEquals(listOf("0.0.0.0/0"), disabled.config.allowedIps)
+            assertEquals(listOf("1.1.1.1"), disabled.config.dnsServers)
+            assertEquals(listOf("10.64.0.2/32"), disabled.routePlan.addresses)
+            assertTrue(disabled.routePlan.tunnelRoutes.none { ':' in it })
+            assertEquals(listOf("198.51.100.1/32"), disabled.routePlan.bypassRoutes)
+        }
+    }
+
+    @Test
     fun `Windows IPv4-only full tunnel route lease declares only exact Telegram routes for its adapter`() {
         val config = parseProfile().copy(
             interfaceAddressV6 = "",
