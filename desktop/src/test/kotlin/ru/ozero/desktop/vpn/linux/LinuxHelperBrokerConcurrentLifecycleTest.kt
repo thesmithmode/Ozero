@@ -101,7 +101,7 @@ class LinuxHelperBrokerConcurrentLifecycleTest {
             releaseLaunch.countDown()
 
             val failure = assertThrows(ExecutionException::class.java) { cancelled.get(3, TimeUnit.SECONDS) }
-            val cause = failure.cause as LinuxHelperBrokerException
+            val cause = requireNotNull(failure.cause as? LinuxHelperBrokerException)
             assertTrue(cause.helperDidNotRun)
             assertFalse(cause.discardBroker)
             other.get(3, TimeUnit.SECONDS).stop()
@@ -147,7 +147,8 @@ class LinuxHelperBrokerConcurrentLifecycleTest {
             val sentFailure = assertThrows(ExecutionException::class.java) { sent.get(3, TimeUnit.SECONDS) }
             assertTrue(sentFailure.cause is LinuxHelperBrokerException)
             val preparedFailure = assertThrows(ExecutionException::class.java) { prepared.get(3, TimeUnit.SECONDS) }
-            assertTrue((preparedFailure.cause as LinuxHelperBrokerException).helperDidNotRun)
+            val cause = requireNotNull(preparedFailure.cause as? LinuxHelperBrokerException)
+            assertTrue(cause.helperDidNotRun)
             assertEquals(listOf("start" to sentId, "stop" to sentId), frames(process))
             assertTrue(process.isAlive)
         } finally {
