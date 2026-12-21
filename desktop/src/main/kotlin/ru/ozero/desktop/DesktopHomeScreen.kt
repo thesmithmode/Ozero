@@ -76,7 +76,6 @@ internal fun HomePage(
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
     val warpSnapshot = model.session.warpSnapshot
-    val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val supportedEngineIds = model.controls.supportedEngineIds
     val onManualEngineSelect = actions.onManualEngineSelect
@@ -121,7 +120,7 @@ internal fun HomePage(
             }
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
             HomeConnectionControls(
-                manualEngineId = manualEngineId,
+                selectedEngineId = model.controls.uiSelectedEngineId,
                 engineAutoPriority = engineAutoPriority,
                 supportedEngineIds = supportedEngineIds,
                 onManualEngineSelect = onManualEngineSelect,
@@ -265,6 +264,12 @@ internal class DesktopHomePageModel(
     val showCancelConnect: Boolean,
 )
 
+internal class DesktopHomePageConnection(
+    val snapshot: SingboxDesktopConnection.Snapshot,
+    val activeProxyEndpoint: SocksEndpoint?,
+    val ipMetadata: DesktopConnectionIpMetadata?,
+)
+
 internal class DesktopHomePageSession(
     val connection: DesktopHomePageConnection,
     val warpSnapshot: DesktopWarpConnection.Snapshot,
@@ -289,6 +294,7 @@ internal class DesktopHomePageControls(
     val engineIdsNeedingConfiguration: Set<String>,
     val showSwitchEngine: Boolean,
     val unavailableReason: String? = null,
+    val uiSelectedEngineId: String? = manualEngineId,
 )
 
 internal class DesktopHomePageActions(
@@ -389,13 +395,17 @@ private fun HomeDesktopConnectionStatus(
     access: DesktopHomeAccess,
     hasError: Boolean,
 ) {
-    val status = if (hasError && snapshot.state == DesktopVpnController.State.STOPPED && otherSessionLabel == null) "Ошибка" else homeDesktopConnectionStatus(
-        snapshot,
-        otherSessionLabel,
-        otherSessionState,
-        otherSessionOperationPending,
-        access,
-    )
+    val status = if (hasError && snapshot.state == DesktopVpnController.State.STOPPED && otherSessionLabel == null) {
+        "Ошибка"
+    } else {
+        homeDesktopConnectionStatus(
+            snapshot,
+            otherSessionLabel,
+            otherSessionState,
+            otherSessionOperationPending,
+            access,
+        )
+    }
     val singboxLabel = DesktopEngineOption.SINGBOX.name
     val engine = otherSessionLabel ?: when {
         snapshot.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> "$singboxLabel · проверка подключения…"
@@ -562,7 +572,7 @@ private fun rememberDesktopHaloPulse(): androidx.compose.runtime.State<Float> {
 
 @Composable
 private fun HomeConnectionControls(
-    manualEngineId: String?,
+    selectedEngineId: String?,
     engineAutoPriority: List<String>,
     supportedEngineIds: Set<String>,
     onManualEngineSelect: (String?) -> Boolean,
@@ -577,7 +587,7 @@ private fun HomeConnectionControls(
     ) {
         statusCards()
         DesktopEngineChipsRow(
-            selectedEngineId = manualEngineId,
+            selectedEngineId = selectedEngineId,
             engineOrder = engineAutoPriority,
             onSelect = { engineId ->
                 if (engineId != null && engineId !in supportedEngineIds) {

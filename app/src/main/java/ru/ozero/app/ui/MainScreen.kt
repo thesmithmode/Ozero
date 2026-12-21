@@ -466,14 +466,22 @@ internal fun resolveUiSelectedEngine(
     switching: SwitchingTransition?,
     manualEngine: EngineId?,
 ): EngineId? {
-    if (switching?.to != null) return switching.to
-    return when (tunnelState) {
-        is TunnelState.Probing -> tunnelState.engineId ?: manualEngine
+    val phase = when (tunnelState) {
+        TunnelState.Idle -> HomeEnginePhase.Idle
+        is TunnelState.Probing -> HomeEnginePhase.Probing
+        is TunnelState.Connecting -> HomeEnginePhase.Connecting
+        is TunnelState.Connected -> HomeEnginePhase.Connected
+        is TunnelState.Failed -> HomeEnginePhase.Failed
+        TunnelState.Disconnecting -> HomeEnginePhase.Disconnecting
+    }
+    val runtimeEngine = when (tunnelState) {
+        is TunnelState.Probing -> tunnelState.engineId
         is TunnelState.Connecting -> tunnelState.engineId
         is TunnelState.Connected -> tunnelState.engineId
         is TunnelState.Failed -> tunnelState.engineId
-        else -> manualEngine
+        else -> null
     }
+    return resolveHomeEngine(phase, runtimeEngine, switching?.to, manualEngine)
 }
 
 internal fun isUrnetworkVisibleInMain(

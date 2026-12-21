@@ -166,8 +166,15 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
 )
 
 private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
+    val changed = engineId != userPreferences.manualEngineId
+    val previousErrors = listOfNotNull(
+        profileError,
+        connectionSnapshot.errorMessage,
+        warpConnectionSnapshot.errorMessage,
+    ).toSet()
     val saved = saveManualEngine(engineId)
     if (saved) {
+        if (changed) homeIgnoredErrors = previousErrors
         warpConnection.clearRecoverableFailure()
         profileError = null
         warpProfileError = null
@@ -183,8 +190,14 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     },
     onManualEngineSelect = { selectManualEngine(it) },
     onCancelConnect = { cancelHomeConnect(access) },
-    onConnect = connectDesktopEngine,
-    onAutoConnect = autoConnectDesktopEngine,
+    onConnect = {
+        homeIgnoredErrors = emptySet()
+        connectDesktopEngine()
+    },
+    onAutoConnect = {
+        homeIgnoredErrors = emptySet()
+        autoConnectDesktopEngine()
+    },
     onDisconnect = {
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
@@ -197,63 +210,95 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
 private fun DesktopAppState.homeModel(
     access: DesktopHomeAccess,
     policyResult: LinuxPolicyProbeResult?,
-) = DesktopHomePageModel(
-    profileError = profileError,
-    session = DesktopHomePageSession(
-        connection = DesktopHomePageConnection(
-            snapshot = connectionSnapshot,
-            activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
-            ipMetadata = desktopHomeIpMetadata(
-                access,
-                activeEngineId,
-                policyResult,
-                desktopConnectionIpMetadata,
-            ),
-        ),
-        warpSnapshot = warpConnectionSnapshot,
-        otherSession = homeOtherSession(),
-        liveTraffic = liveTraffic,
-        access = access,
-    ),
-    controls = DesktopHomePageControls(
-        manualEngineId = userPreferences.manualEngineId,
-        engineAutoPriority = userPreferences.engineAutoPriority,
-        supportedEngineIds = supportedEngineIds,
-        selectedEngineAvailable = !awaitingWarp &&
-            (
-                userPreferences.manualEngineId?.let(desktopEngineAvailable)
-                    ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
+): DesktopHomePageModel {
+    val connection = connectionSnapshot.let { snapshot ->
+        if (snapshot.errorMessage != null && snapshot.errorMessage in homeIgnoredErrors) {
+            snapshot.copy(
+                errorMessage = null,
+                state = if (snapshot.state == DesktopVpnController.State.FAILED) DesktopVpnController.State.STOPPED else snapshot.state,
+            )
+        } else snapshot
+    }
+    val warp = warpConnectionSnapshot.let { snapshot ->
+        if (snapshot.errorMessage != null && snapshot.errorMessage in homeIgnoredErrors) {
+            snapshot.copy(
+                errorMessage = null,
+                state = if (snapshot.state == DesktopWarpConnection.State.FAILED) DesktopWarpConnection.State.STOPPED else snapshot.state,
+            )
+        } else snapshot
+    }
+    val other = homeOtherSession().let {
+        if (it.label == "WARP" && warp.state == DesktopWarpConnection.State.STOPPED && !warp.operationPending && !warp.sessionPresent) {
+            DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, false)
+        } else it
+    }
+    val runtime = activeEngineId.takeUnless {
+        (it == DesktopEngineOption.SINGBOX.name && connection.state == DesktopVpnController.State.STOPPED && connectionSnapshot.state == DesktopVpnController.State.FAILED) ||
+            (it == DesktopEngineOption.WARP.name && warp.state == DesktopWarpConnection.State.STOPPED && warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED)
+    }
+    return DesktopHomePageModel(
+        profileError = profileError?.takeUnless { it in homeIgnoredErrors },
+        session = DesktopHomePageSession(
+            connection = DesktopHomePageConnection(
+                snapshot = connection,
+                activeProxyEndpoint = proxyConnectionSnapshot.activeProxyEndpoint,
+                ipMetadata = desktopHomeIpMetadata(
+                    access,
+                    activeEngineId,
+                    policyResult,
+                    desktopConnectionIpMetadata,
                 ),
-        selectedEngineSupported = userPreferences.manualEngineId
-            ?.let(desktopEngineSupported) == true,
-        engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
-        unavailableReason = engineUnavailableReason,
-        showSwitchEngine = activeEngineId != null &&
-            !autoConnectPending &&
-            userPreferences.manualEngineId?.let {
-                it != activeEngineId && desktopEngineAvailable(it)
-            } == true,
-    ),
-    autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
-    showCancelConnect = autoConnectPending ||
-        access == DesktopHomeAccess.Checking ||
-        warpRegistrationInProgress ||
-        (
-            proxyConnectionSnapshot.operationPending &&
-                !proxyConnectionSnapshot.disconnecting
-            ) ||
-        (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
-        (
-            warpConnectionSnapshot.operationPending &&
-                warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
-            ) ||
-        (
-            fptnSnapshot.operationPending &&
-                fptnSnapshot.state == DesktopVpnController.State.STARTING
-            ) ||
-        (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
-        urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING,
-)
+            ),
+            warpSnapshot = warp,
+            otherSession = other,
+            liveTraffic = liveTraffic,
+            access = access,
+        ),
+        controls = DesktopHomePageControls(
+            manualEngineId = userPreferences.manualEngineId,
+            uiSelectedEngineId = desktopHomeSelectedEngine(
+                userPreferences.manualEngineId,
+                runtime,
+                if (other.active) other.state else connection.state,
+            ),
+            engineAutoPriority = userPreferences.engineAutoPriority,
+            supportedEngineIds = supportedEngineIds,
+            selectedEngineAvailable = !awaitingWarp &&
+                (
+                    userPreferences.manualEngineId?.let(desktopEngineAvailable)
+                        ?: userPreferences.engineAutoPriority.any(desktopEngineAvailable)
+                    ),
+            selectedEngineSupported = userPreferences.manualEngineId
+                ?.let(desktopEngineSupported) == true,
+            engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
+            unavailableReason = engineUnavailableReason,
+            showSwitchEngine = activeEngineId != null &&
+                !autoConnectPending &&
+                userPreferences.manualEngineId?.let {
+                    it != activeEngineId && desktopEngineAvailable(it)
+                } == true,
+        ),
+        autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
+        showCancelConnect = autoConnectPending ||
+            access == DesktopHomeAccess.Checking ||
+            warpRegistrationInProgress ||
+            (
+                proxyConnectionSnapshot.operationPending &&
+                    !proxyConnectionSnapshot.disconnecting
+                ) ||
+            (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
+            (
+                warpConnectionSnapshot.operationPending &&
+                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
+                ) ||
+            (
+                fptnSnapshot.operationPending &&
+                    fptnSnapshot.state == DesktopVpnController.State.STARTING
+                ) ||
+            (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
+            urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING,
+    )
+}
 
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {
@@ -342,7 +387,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                     if (selectedTab == DesktopTab.Home) {
                         DesktopDock(
                             selectedTab = selectedTab,
-                            onSelected = { navigationState.selectDockTab(it, userPreferences.manualEngineId) },
+                            onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
                         )
                     }
                 }
