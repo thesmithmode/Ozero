@@ -6,6 +6,7 @@ import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotSelected
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -88,6 +89,7 @@ class NavigationAndEndpointComponentsMatrixTest {
             row.performScrollToIndex(index + 1)
             composeRule.onNodeWithTag("${MainScreenTestTags.ENGINE_CHIP_PREFIX}${engine.name}")
                 .assertIsNotSelected()
+                .assertIsEnabled()
                 .performClick()
         }
         row.performScrollToIndex(0)

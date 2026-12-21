@@ -69,6 +69,7 @@ class DesktopEngineChipsRowMatrixTest {
                 }
             }
         }
+        onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).assertExists()
         val row = onNodeWithTag(DESKTOP_ENGINE_CHIPS_ROW_TEST_TAG)
         row.performMouseInput {
             moveTo(center)
