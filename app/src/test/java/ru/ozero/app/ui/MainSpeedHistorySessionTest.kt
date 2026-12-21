@@ -22,14 +22,25 @@ import ru.ozero.enginescore.EngineId
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainSpeedHistorySessionTest {
+    @Suppress("UNCHECKED_CAST")
+    private fun sessionTotals(stats: TunnelStats, now: Long): List<SpeedSample> {
+        val companion = MainViewModel::class.java.getDeclaredField("Companion").apply { isAccessible = true }.get(null)
+        val method = companion.javaClass.getDeclaredMethod(
+            "buildSpeedHistoryFromSessionTotals",
+            TunnelStats::class.java,
+            Long::class.javaPrimitiveType,
+        ).apply { isAccessible = true }
+        return method.invoke(companion, stats, now) as List<SpeedSample>
+    }
+
     @Test
     fun sessionTotalsRejectMissingOrNonPositiveElapsedTime() {
         val stats = TunnelStats(1, 200L, 2, 400L, 2_000L, sessionStartMs = 1_000L)
         val noSession = stats.copy(sessionStartMs = 0)
-        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(noSession, 2_000L).isEmpty())
-        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 999L).isEmpty())
-        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 1_000L).isEmpty())
-        val samples = MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 2_000L)
+        assertTrue(sessionTotals(noSession, 2_000L).isEmpty())
+        assertTrue(sessionTotals(stats, 999L).isEmpty())
+        assertTrue(sessionTotals(stats, 1_000L).isEmpty())
+        val samples = sessionTotals(stats, 2_000L)
         assertTrue(samples.isNotEmpty())
         assertEquals(400f, samples.last().rxBps, 0f)
         assertEquals(200f, samples.last().txBps, 0f)
