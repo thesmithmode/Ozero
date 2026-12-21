@@ -380,9 +380,12 @@ int main(int argc, char **argv) {
         prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent) return 82;
     unsetenv("POLKIT_DEBUG");
     unsetenv("G_MESSAGES_DEBUG");
+    /* Polkit represents the real UID as gint, with -1 meaning unknown. */
+    uid_t uid = getuid();
+    if ((guint64)uid > G_MAXINT) return 80;
     if (!gtk_init_check(NULL, NULL)) return 80;
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
-    PolkitSubject *subject = polkit_unix_process_new_for_owner(getpid(), 0, getuid());
+    PolkitSubject *subject = polkit_unix_process_new_for_owner(getpid(), 0, (gint)uid);
     GError *error = NULL;
     gpointer registration = polkit_agent_listener_register(POLKIT_AGENT_LISTENER(listener),
         POLKIT_AGENT_REGISTER_FLAGS_NONE, subject, NULL, NULL, &error);

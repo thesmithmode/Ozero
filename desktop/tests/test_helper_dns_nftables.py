@@ -1,13 +1,12 @@
-import fcntl
 import importlib.machinery
 import importlib.util
 import json
 import os
+import select
 import shutil
+import signal
 import socket
-import struct
 import subprocess
-import threading
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -305,28 +304,43 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 subprocess.run(["ip", *arguments], check=True)
 
             ip("link", "set", "lo", "up")
-            # A TUN link held open by this process stands in for the physical uplink:
-            # anything routed there is silently lost, like a blocked LAN resolver.
-            tun = os.open("/dev/net/tun", os.O_RDWR)
-            fcntl.ioctl(tun, 0x400454CA, struct.pack("16sH", b"ozero42", 0x0001 | 0x1000))
+            # The resolver lives across a veth link in a second isolated
+            # namespace. A local address on lo would bypass the tunnel route.
+            ip("link", "add", "ozero42", "type", "veth", "peer", "name", "dnspeer0")
+            ip("link", "add", "uplink0", "type", "veth", "peer", "name", "uplinkpeer0")
             ip("address", "add", "10.77.0.2/24", "dev", "ozero42")
-            ip("address", "add", "10.77.0.53/32", "dev", "lo")
+            ip("address", "add", "192.168.1.2/24", "dev", "uplink0")
             ip("link", "set", "ozero42", "up")
-            ip("route", "add", "default", "via", "10.77.0.1", "dev", "ozero42")
-            server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-            server.bind(("10.77.0.53", 53))
-            server.settimeout(5)
-
-            def serve():
-                for _ in range(2):
-                    try:
-                        payload, address = server.recvfrom(512)
-                    except OSError:
-                        return
-                    server.sendto(b"tunnel:" + payload, address)
-
-            thread = threading.Thread(target=serve, daemon=True)
-            thread.start()
+            ip("link", "set", "uplink0", "up")
+            ip("link", "set", "uplinkpeer0", "up")
+            ip("-6", "address", "add", "fd42:1::2/64", "dev", "uplink0", "nodad")
+            ip("-6", "neigh", "replace", "fd42:1::1", "lladdr", "02:00:00:00:00:01",
+               "nud", "permanent", "dev", "uplink0")
+            ready_read, ready_write = os.pipe()
+            start_read, start_write = os.pipe()
+            peer = os.fork()
+            if peer == 0:
+                os.close(ready_read)
+                os.close(start_write)
+                try:
+                    os.unshare(os.CLONE_NEWNET)
+                    os.write(ready_write, b"R")
+                    if os.read(start_read, 1) != b"S":
+                        os._exit(1)
+                    ip("link", "set", "lo", "up")
+                    ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
+                    ip("link", "set", "dnspeer0", "up")
+                    ip("route", "add", "192.168.1.2/32", "via", "10.77.0.2", "dev", "dnspeer0")
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+                        server.bind(("10.77.0.53", 53))
+                        os.write(ready_write, b"S")
+                        while True:
+                            payload, address = server.recvfrom(512)
+                            server.sendto(b"tunnel:" + payload, address)
+                except BaseException:
+                    os._exit(1)
+            os.close(ready_write)
+            os.close(start_read)
 
             def query(label):
                 client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -340,17 +354,48 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 finally:
                     client.close()
 
-            owner = NftDnsRedirectLifecycleTest.owner
-            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
-            redirected = query(b"one")
-            present = helper.nft_dns_redirect_present()
-            helper.remove_nft_dns_redirect(owner)
-            helper.remove_nft_dns_redirect(owner)
-            removed = not helper.nft_dns_redirect_present()
-            after = query(b"two")
-            server.close()
-            os.close(tun)
-            return {"ok": True, "redirected": list(redirected), "present": present, "removed": removed, "after": list(after)}
+            def ipv6_dns_on_uplink():
+                # Observe packets at the simulated physical interface.
+                with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x86DD)) as capture:
+                    capture.bind(("uplink0", 0))
+                    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client:
+                        try:
+                            client.sendto(b"dns", ("fd42:1::1", 53))
+                        except OSError:
+                            pass
+                    while select.select([capture], [], [], 0.3)[0]:
+                        packet = capture.recv(65535)
+                        if len(packet) >= 44 and packet[6] == 17 and packet[42:44] == b"\x00\x35":
+                            return True
+                    return False
+
+            try:
+                if os.read(ready_read, 1) != b"R":
+                    raise RuntimeError("The resolver namespace did not start")
+                ip("link", "set", "dnspeer0", "netns", str(peer))
+                os.write(start_write, b"S")
+                if os.read(ready_read, 1) != b"S":
+                    raise RuntimeError("The resolver did not start")
+                owner = NftDnsRedirectLifecycleTest.owner
+                helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner, interface_name="ozero42")
+                redirected = query(b"one")
+                ipv6_leaked = ipv6_dns_on_uplink()
+                present = helper.nft_dns_redirect_present()
+                helper.remove_nft_dns_redirect(owner)
+                helper.remove_nft_dns_redirect(owner)
+                removed = not helper.nft_dns_redirect_present()
+                after = query(b"two")
+                ipv6_restored = ipv6_dns_on_uplink()
+                return {"ok": True, "redirected": list(redirected), "present": present, "removed": removed,
+                        "after": list(after), "ipv6_leaked": ipv6_leaked, "ipv6_restored": ipv6_restored}
+            finally:
+                os.close(ready_read)
+                os.close(start_write)
+                try:
+                    os.kill(peer, signal.SIGTERM)
+                except ProcessLookupError:
+                    pass
+                os.waitpid(peer, 0)
 
         result = self._in_netns(body)
         self.assertTrue(result.get("ok"), result)
@@ -358,6 +403,8 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertTrue(result["present"])
         self.assertTrue(result["removed"])
         self.assertIsNone(result["after"][0], result)
+        self.assertFalse(result["ipv6_leaked"], result)
+        self.assertTrue(result["ipv6_restored"], result)
 
 
 if __name__ == "__main__":
