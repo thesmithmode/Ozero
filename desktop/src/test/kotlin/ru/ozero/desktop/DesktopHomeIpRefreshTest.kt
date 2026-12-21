@@ -90,4 +90,29 @@ class DesktopHomeIpRefreshTest {
             }
         }
     }
+
+    @Test
+    fun `unverified results replace previous metadata without reporting an IP`() = runBlocking {
+        val results = listOf(
+            LinuxPolicyProbeResult.Failed("verification failed"),
+            LinuxPolicyProbeResult.Unavailable("verification unavailable"),
+        )
+        for (result in results) {
+            val published = mutableListOf<DesktopConnectionIpMetadata>()
+            refreshDesktopHomeIpSession(session, DesktopPolicyProbe { result }, { true }) { published += it }
+            assertEquals(listOf(DesktopConnectionIpMetadata("WARP", null, session = session)), published)
+        }
+    }
+
+    @Test
+    fun `a failed probe after session replacement cannot replace current metadata`() = runBlocking {
+        val current = AtomicBoolean(true)
+        val probe = DesktopPolicyProbe {
+            current.set(false)
+            error("probe failed after replacement")
+        }
+        var published: DesktopConnectionIpMetadata? = null
+        refreshDesktopHomeIpSession(session, probe, current::get) { published = it }
+        assertNull(published)
+    }
 }

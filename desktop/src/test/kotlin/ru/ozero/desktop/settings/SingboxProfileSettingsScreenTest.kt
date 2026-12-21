@@ -5,6 +5,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
@@ -40,6 +43,39 @@ import java.nio.file.Path
 class SingboxProfileSettingsScreenTest {
     @TempDir
     lateinit var exportDir: Path
+
+    @Test
+    fun `profile summary explains what is saved for imported and subscription profiles`() = runComposeUiTest {
+        val profile = SingboxDesktopProfile.parse(profileJson("identity.example"))
+        var saved by mutableStateOf(false)
+        var subscription by mutableStateOf(false)
+        var saves = 0
+        setContent {
+            Box(Modifier.size(900.dp, 1400.dp)) {
+                OzeroDesktopTheme {
+                    SingboxProfileSummary(
+                        profile = profile,
+                        selectionSaved = saved,
+                        subscriptionProfile = subscription,
+                        onSaveSelection = { saves++ },
+                    )
+                }
+            }
+        }
+        onNodeWithText("Импортированный профиль").assertExists()
+        onNodeWithText("Будет сохранён только безопасный идентификатор выбора; JSON и ключи не сохраняются.")
+            .assertExists()
+        onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().performClick()
+        assertEquals(1, saves)
+        runOnIdle { saved = true }
+        onNodeWithText("Выбор сохранён").assertIsNotEnabled()
+        onNodeWithText(
+            "Сохранён только безопасный идентификатор. Для восстановления потребуется повторный импорт JSON.",
+        ).assertExists()
+        runOnIdle { subscription = true }
+        onNodeWithText("Сервер из подписки").assertExists()
+        onNodeWithText("Данные этого сервера хранятся в приватном файле подписок.").assertExists()
+    }
 
     @Test
     fun `profile export handles cancellation unavailable destination and recovery`() = runComposeUiTest {
@@ -473,6 +509,10 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Ссылки серверов").assertIsNotEnabled()
         onNodeWithText("Разобрать ссылки").assertIsNotEnabled()
         assertTrue(events.isEmpty(), events.toString())
+
+        update(Model(snapshot = stopped.copy(disconnecting = true)))
+        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        onNodeWithText("Ссылки серверов").assertIsNotEnabled()
 
         update(Model(snapshot = stopped))
         onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
