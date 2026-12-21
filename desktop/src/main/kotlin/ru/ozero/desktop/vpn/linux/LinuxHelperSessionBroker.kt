@@ -1648,7 +1648,14 @@ internal object LinuxHelperSessionBroker {
             launchBroker = {
                 requireTrustedExecutable(pkexecPath)
                 requireTrustedExecutable(helperPath)
-                processLauncher(listOf(pkexecPath.toString(), helperPath.toString(), "session"))
+                val agent = Path.of("/usr/libexec/ozero/ozero-auth-agent")
+                val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER) &&
+                    !Files.notExists(agent, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                if (installedAgent) requireTrustedExecutable(agent)
+                processLauncher(
+                    if (installedAgent) listOf(agent.toString())
+                    else listOf(pkexecPath.toString(), helperPath.toString(), "session"),
+                )
             },
             authorizationTimeoutMillis = authorizationTimeoutMillis,
             startupTimeoutMillis = startupTimeoutMillis,

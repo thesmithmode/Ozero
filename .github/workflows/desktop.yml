@@ -1386,7 +1386,13 @@ jobs:
             chmod 0755 "$executable"
           done
       - name: Install Debian packaging tools
-        run: timeout 5m sudo apt-get update && timeout 5m sudo apt-get install -y fakeroot
+        run: |
+          timeout 5m sudo apt-get update
+          timeout 5m sudo apt-get install -y fakeroot build-essential pkg-config libgtk-3-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev libx11-dev
+      - name: Check Linux authentication request policy
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror desktop/tests/ozero-auth-policy-test.c -o "$RUNNER_TEMP/ozero-auth-policy-test"
+          "$RUNNER_TEMP/ozero-auth-policy-test"
       - name: Build Debian package
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
