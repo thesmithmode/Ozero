@@ -717,7 +717,12 @@ internal class LinuxHelperSessionBrokerClient(
             return LinuxHelperSessionLease(
                 leaseId = leaseId,
                 ready = metadata,
-                exitSignal = leaseState.exitSignal,
+                // Consumers may synchronously stop other leases from an exit callback.
+                // Keep those callbacks off the sole response reader.
+                exitSignal = leaseState.exitSignal.handleAsync { code, failure ->
+                    if (failure != null) throw java.util.concurrent.CompletionException(failure)
+                    code
+                },
                 stopAction = { stop(leaseId, it) },
             )
         } catch (startFailure: Throwable) {
