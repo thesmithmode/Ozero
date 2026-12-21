@@ -820,6 +820,10 @@ jobs:
       - name: Create Linux FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
+      - name: Check Linux FPTN runner protocol
+        run: |
+          chmod 0755 desktop/src/main/resources/native/fptn/linux-x86_64/fptn-desktop-host
+          python desktop/tests/native/fptn/real_runner_protocol_smoke.py desktop/src/main/resources/native/fptn/linux-x86_64/fptn-desktop-host
       - name: Summarize FPTN runtime source
         if: success()
         env:
@@ -1178,6 +1182,8 @@ jobs:
       - name: Create Windows FPTN runtime cache manifest
         if: steps.native-cache-validation.outputs.valid != 'true'
         run: python desktop/scripts/native/cache-integrity.py create --root desktop/src/main/resources/native --manifest .gradle/native-cache-manifest
+      - name: Check Windows FPTN runner protocol
+        run: python desktop/tests/native/fptn/real_runner_protocol_smoke.py desktop/src/main/resources/native/fptn/windows-x86_64/fptn-desktop-host.exe
       - name: Summarize FPTN runtime source
         if: success()
         env:
