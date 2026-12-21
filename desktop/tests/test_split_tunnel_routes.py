@@ -634,12 +634,17 @@ class SplitTunnelRouteTest(unittest.TestCase):
 
     def test_resolved_text_status_parser_finds_root_route_domain_per_link(self):
         output = """Global
+       Protocols: -LLMNR
        DNS Domain: example.net
 
 Link 2 (enp1s0)
+       Current Scopes: DNS
+       Protocols: +DefaultRoute
        DNS Domain: lan
 
 Link 7 (vpn0)
+       Current Scopes: DNS
+       Protocols: -DefaultRoute
        DNS Domain: corp.example ~.
 """
 

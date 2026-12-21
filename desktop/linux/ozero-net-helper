@@ -2842,19 +2842,81 @@ def describe_fakeip_address_conflict(interface_name):
     return None
 
 
+def valid_resolved_domain(value):
+    return isinstance(value, str) and re.fullmatch(
+        r"~?(?:\.|[A-Za-z0-9_*-]+(?:\.[A-Za-z0-9_*-]+)*\.?)", value
+    ) is not None
+
+
 def resolved_dns_root_route_devices_from_text(output):
     devices = []
     current_device = None
+    fields = {}
+    seen_devices = set()
+    section = None
+    domain_field = False
+    active_field = None
     for line in output.splitlines():
-        match = re.fullmatch(r"\s*Link\s+[0-9]+\s+\(([^)]+)\)\s*:?[ \t]*", line)
+        if not line.strip():
+            domain_field = False
+            active_field = None
+            continue
+        if re.fullmatch(r"Global:?[ \t]*", line):
+            section = "Global"
+            current_device = None
+            domain_field = False
+            active_field = None
+            if section in fields:
+                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
+            fields[section] = set()
+            continue
+        match = re.fullmatch(r"Link\s+([0-9]+)\s+\(([^)\s]+)\)\s*:?[ \t]*", line)
         if match:
-            current_device = match.group(1)
+            current_device = match.group(2)
+            section = current_device
+            if section in fields or match.group(1) in seen_devices:
+                raise ResolverInspectionError("DNS route state could not be inspected: duplicate resolvectl section")
+            seen_devices.add(match.group(1))
+            fields[section] = set()
+            domain_field = False
+            active_field = None
             continue
-        if current_device is None:
-            continue
-        domain_line = re.match(r"\s*DNS Domains?:\s*(.*)$", line)
-        if domain_line and "~." in domain_line.group(1).split():
+        field = re.fullmatch(r"[ \t]+([A-Za-z][A-Za-z ./-]*):[ \t]*(.*)", line)
+        if field and section is not None:
+            label, value = field.groups()
+            if label not in (
+                "Current Scopes", "Protocols", "resolv.conf mode", "Current DNS Server",
+                "DNS Servers", "Fallback DNS Servers", "DNS Domain", "DNS Domains",
+            ) or label in fields[section] or not value.strip():
+                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl field")
+            fields[section].add(label)
+            active_field = label
+            domain_field = label in ("DNS Domain", "DNS Domains")
+            values = value.split()
+        elif active_field in ("Protocols", "Current Scopes", "DNS Servers", "Fallback DNS Servers",
+                              "DNS Domain", "DNS Domains") and re.fullmatch(r"[ \t]{20,}\S.*", line):
+            values = line.split()
+        else:
+            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
+        if domain_field and any(not valid_resolved_domain(value) for value in values):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl domain")
+        if active_field == "Protocols" and any(
+            not re.fullmatch(r"(?:[+-](?:DefaultRoute|LLMNR|mDNS|DNSOverTLS)|(?:LLMNR|mDNS|DNSOverTLS|DNSSEC)=[A-Za-z0-9?/-]+)", value)
+            for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl protocols")
+        if active_field == "Current Scopes" and any(
+            value not in ("none", "DNS", "LLMNR/IPv4", "LLMNR/IPv6", "mDNS/IPv4", "mDNS/IPv6")
+            for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
+        if current_device is not None and domain_field and "~." in values and current_device not in devices:
             devices.append(current_device)
+    if "Global" not in fields or any(
+        "Protocols" not in labels or (name != "Global" and "Current Scopes" not in labels)
+        for name, labels in fields.items()
+    ):
+        raise ResolverInspectionError("DNS route state could not be inspected: incomplete resolvectl status text")
     return devices
 
 
@@ -2925,41 +2987,23 @@ def conflicting_resolved_dns_tunnel(interface_name):
     incomplete = False
     if result.returncode == 0:
         try:
-            status = json.loads(result.stdout.decode("utf-8", "strict"))
-        except (UnicodeDecodeError, json.JSONDecodeError, RecursionError):
+            output = result.stdout.decode("utf-8", "strict")
+        except UnicodeDecodeError:
             raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
-        interfaces = status.get("Interfaces") if isinstance(status, dict) else None
-        if not isinstance(interfaces, list):
-            raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
-        devices = []
-        for link in interfaces:
-            if not isinstance(link, dict):
-                incomplete = True
-                continue
-            device = link.get("Name")
-            domains = link.get("Domains", [])
-            if not isinstance(device, str) or not device.strip() or not isinstance(domains, list):
-                incomplete = True
-                continue
-            root_route = False
-            for domain in domains:
-                name = domain.get("Name") if isinstance(domain, dict) else domain
-                route_only = domain.get("RouteOnly", False) if isinstance(domain, dict) else False
-                if not isinstance(name, str) or not name.strip() or not isinstance(route_only, bool):
-                    incomplete = True
-                    continue
-                if name == "~." or (name == "." and route_only):
-                    root_route = True
-            if root_route:
-                devices.append(device)
+        if re.match(r"^(?:Global:?[ \t]*|Link [0-9]+ \([^)]+\):?[ \t]*)(?:\r?\n|$)", output):
+            devices = resolved_dns_root_route_devices_from_text(output)
+        else:
+            try:
+                status = json.loads(output)
+            except (json.JSONDecodeError, RecursionError):
+                raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned invalid JSON") from None
+            devices, incomplete = resolved_dns_root_route_devices_from_json(status)
     else:
         result = resolved_status(["status"])
         try:
             output = result.stdout.decode("utf-8", "strict")
         except UnicodeDecodeError:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl status text") from None
-        if not re.search(r"(?m)^(?:Global:?|Link [0-9]+ \([^)]+\):?)[ \t]*$", output):
-            raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
         devices = resolved_dns_root_route_devices_from_text(output)
     for device in devices:
         if device == interface_name:
@@ -2971,6 +3015,35 @@ def conflicting_resolved_dns_tunnel(interface_name):
     if incomplete:
         raise ResolverInspectionError("DNS route state could not be inspected: malformed resolvectl link data")
     return None
+
+
+def resolved_dns_root_route_devices_from_json(status):
+    interfaces = status.get("Interfaces") if isinstance(status, dict) else None
+    if not isinstance(interfaces, list):
+        raise ResolverInspectionError("DNS route state could not be inspected: resolvectl returned unexpected JSON")
+    devices = []
+    incomplete = False
+    for link in interfaces:
+        if not isinstance(link, dict):
+            incomplete = True
+            continue
+        device = link.get("Name")
+        domains = link.get("Domains")
+        if not isinstance(device, str) or not re.fullmatch(r"[^\s()/]+", device) or not isinstance(domains, list):
+            incomplete = True
+            continue
+        root_route = False
+        for domain in domains:
+            name = domain.get("Name") if isinstance(domain, dict) else domain
+            route_only = domain.get("RouteOnly", False if name != "." else None) if isinstance(domain, dict) else False
+            if not valid_resolved_domain(name) or not isinstance(route_only, bool):
+                incomplete = True
+                continue
+            if name == "~." or (name == "." and route_only):
+                root_route = True
+        if root_route:
+            devices.append(device)
+    return devices, incomplete
 
 
 def active_network_manager_vpns():

@@ -173,8 +173,8 @@ internal fun linuxHelperFailureText(code: String, params: JSONObject): String = 
     "START_CANCELLED" -> "Подключение отменено."
     "ROUTE_CONFLICT" -> routeConflictFailureText(params)
     "RESOLVER_UNAVAILABLE" ->
-        "systemd-resolved недоступен для маршрутизации DNS VPN. В Debian/Ubuntu проверьте службу командой " +
-            "sudo systemctl enable --now systemd-resolved, затем повторите подключение. " +
+        "Не удалось проверить состояние DNS для VPN. Проверьте состояние systemd-resolved " +
+            "командой systemctl status systemd-resolved и журнал Ozero, затем повторите подключение. " +
             "Ozero не переключал системный резолвер."
     "RESOLVER_ACCESS_DENIED" ->
         "systemd-resolved отказал в доступе к DNS через D-Bus. Проверьте права службы и журнал."

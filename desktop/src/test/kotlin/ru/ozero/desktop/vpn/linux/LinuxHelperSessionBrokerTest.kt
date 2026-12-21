@@ -85,7 +85,7 @@ class LinuxHelperSessionBrokerTest {
         assertTrue(dnsHint.contains("dnsmasq"))
         assertTrue(dnsHint.contains("Ozero не переключает системный резолвер"))
         assertEquals(dnsHint, LinuxHelperDependency.DNS_RESOLVER.installHint)
-        assertTrue(linuxHelperFailureText("RESOLVER_UNAVAILABLE", JSONObject()).contains("systemctl enable --now"))
+        assertTrue(linuxHelperFailureText("RESOLVER_UNAVAILABLE", JSONObject()).contains("systemctl status"))
         assertEquals(null, LinuxHelperDependency.fromResponse("An unrecognized helper error"))
     }
 
