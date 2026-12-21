@@ -31,7 +31,7 @@ class DesktopWarpConnectionExitHandlingTest {
             val attempt = connection.connect(profile(), "Primary").get(5, TimeUnit.SECONDS)
             val snapshot = connection.snapshot()
             assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt)
+            assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, attempt)
             val task = DesktopWarpConnection::class.java.getDeclaredField("trafficTask").apply { isAccessible = true }
             assertNull(task.get(connection))
             assertEquals(failure, snapshot.diagnosticFailure)
