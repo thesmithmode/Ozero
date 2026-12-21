@@ -129,7 +129,15 @@ class WarpLabTest(unittest.TestCase):
                 mock.patch.object(smoke.deb, "assert_state_absent"), \
                 mock.patch.object(smoke.deb, "network_policy_state", return_value={"-6": {"rules": []}}):
             with self.assertRaisesRegex(RuntimeError, "Routing policy"):
-                smoke.assert_clean("client", "lease", helper, {"-6": {"rules": [{"priority": 32766}]}})
+                smoke.assert_clean("client", "lease", helper, {"-6": {"rules": [{"priority": 32766}]}},
+                                   None, None)
+
+    def test_ready_reports_only_the_error_code(self):
+        smoke.require_ready({"ok": True, "result": {"ready": "READY"}})
+        for code, expected in (("DNS_FAILED", "DNS_FAILED"), ("secret value", "INVALID_RESPONSE"),
+                               (None, "INVALID_RESPONSE")):
+            with self.subTest(code=code), self.assertRaisesRegex(RuntimeError, expected):
+                smoke.require_ready({"ok": False, "error_code": code})
 
     def test_client_rejects_unexpected_dns_result_before_connecting(self):
         with mock.patch.object(smoke.socket, "getaddrinfo", return_value=[(0, 0, 0, "", (smoke.ENDPOINT, 30432))]), \

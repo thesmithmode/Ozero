@@ -529,7 +529,8 @@ internal class WindowsNetworkServiceJournal private constructor(
         val guid = input.readUTF()
         val name = input.readUTF()
         require(
-            index > 0 && guid == java.util.UUID.fromString(guid).toString() &&
+            index > 0 &&
+                guid == java.util.UUID.fromString(guid).toString() &&
                 name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")),
         ) { "Invalid Windows DNS recovery owner" }
         val previous = WindowsDnsSnapshot(readList(input), readList(input))

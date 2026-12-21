@@ -53,7 +53,11 @@ internal fun DesktopKillSwitchRow(osName: String = System.getProperty("os.name")
                         platformDetail
                     } else {
                         desktopString(
-                            if (osName.startsWith("Linux", ignoreCase = true)) "desktop_kill_linux" else "desktop_kill_windows",
+                            if (osName.startsWith("Linux", ignoreCase = true)) {
+                                "desktop_kill_linux"
+                            } else {
+                                "desktop_kill_windows"
+                            },
                         )
                     },
                     style = MaterialTheme.typography.bodySmall,

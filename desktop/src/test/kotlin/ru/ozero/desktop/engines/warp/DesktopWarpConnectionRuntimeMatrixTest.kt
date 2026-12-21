@@ -38,7 +38,10 @@ class DesktopWarpConnectionRuntimeMatrixTest {
                 } else {
                     connection.connect(profile(), "Full")
                 }
-                assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, attempt.get(3, TimeUnit.SECONDS))
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                    attempt.get(3, TimeUnit.SECONDS),
+                )
                 val snapshot = connection.snapshot()
                 assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
                 assertTrue(snapshot.sessionPresent)

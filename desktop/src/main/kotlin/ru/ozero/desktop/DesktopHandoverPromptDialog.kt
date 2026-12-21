@@ -1,0 +1,72 @@
+package ru.ozero.desktop
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.unit.dp
+import javax.swing.SwingUtilities
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
+import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
+
+@Composable
+internal fun DesktopAppState.HandoverPromptDialog() {
+    handoverPrompt?.let { prompt ->
+        // A second click can be queued before Compose disables the buttons.
+        fun canRespond() = handoverPrompt == prompt && !handoverRetryInProgress
+        fun dismiss() {
+            if (canRespond()) handoverPrompt = null
+        }
+        AlertDialog(
+            onDismissRequest = ::dismiss,
+            title = {
+                Text(desktopRouteConflictTitle(prompt))
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    Text(desktopRouteConflictInstructions(prompt))
+                    handoverRetryError?.let {
+                        Text(it, color = MaterialTheme.colorScheme.error)
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !handoverRetryInProgress,
+                    onClick = {
+                        if (!canRespond()) return@Button
+                        handoverRetryInProgress = true
+                        handoverRetryError = null
+                        startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
+                            SwingUtilities.invokeLater {
+                                if (handoverPrompt != prompt) return@invokeLater
+                                handoverRetryInProgress = false
+                                if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
+                                handoverRetryError = engineStartError(
+                                    result,
+                                    failure,
+                                    fallback = "Не удалось запустить выбранный движок.",
+                                    exceptionFallback = "Не удалось повторить подключение.",
+                                    cancelled = "Подключение отменено.",
+                                )
+                            }
+                        }
+                    },
+                ) {
+                    Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !handoverRetryInProgress,
+                    onClick = ::dismiss,
+                ) { Text("Оставить как есть") }
+            },
+        )
+    }
+}

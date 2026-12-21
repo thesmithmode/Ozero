@@ -158,7 +158,7 @@ def exercise(uid, helper, channels):
     peer_private, peer_public = warp.keypair(helper.AWG_PATH)
     directory = Path("/run/warp-https")
     directory.mkdir()
-    _, _, _, release, _, _, shim = deb.write_resolvectl_shim(directory)
+    _, _, _, release, _, dns_state, shim = deb.write_resolvectl_shim(directory, expire_removed_links=True)
     with ExitStack() as stack:
         warp.start_peer(stack, peer, helper, peer_private, public)
         broker = deb.start_broker(client, uid, shim)
@@ -167,11 +167,11 @@ def exercise(uid, helper, channels):
         for channel in channels:
             lease = str(uuid.uuid4())
             result = broker.request("start", lease, warp.request(helper, private, peer_public), timeout=100)
-            require(result.get("ok") is True and result.get("result") == {"ready": "READY"}, "WARP start failed")
+            warp.require_ready(result)
             require(warp.handshake(client, helper.AWG_PATH, warp.CLIENT, peer_public) > 0, "Missing WARP handshake")
             probe(client, peer, target, channel)
             deb.stop_lease_twice(broker, lease)
-            warp.assert_clean(client, lease, helper, baseline)
+            warp.assert_clean(client, lease, helper, baseline, shim, dns_state)
             warp.command(*warp.netns(client), *worker("check_offline", target))
     print("Verified GitHub HTTPS over WARP twice with no direct route before or after", flush=True)
 

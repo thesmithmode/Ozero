@@ -300,6 +300,26 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `enabled Opera remains available when stored priority is absent or unusable`() = runTest {
+        dataStore.edit { prefs ->
+            prefs[SettingsKeys.OPERA_AUTO_ENABLED] = true
+            prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+        }
+        val defaults = SettingsModel.DEFAULT_ENGINE_AUTO_PRIORITY + EngineId.OPERA
+        assertEquals(defaults, repository.settings.first().engineAutoPriority)
+
+        dataStore.edit { prefs -> prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = "unknown,TGWSS" }
+        assertEquals(defaults, repository.settings.first().engineAutoPriority)
+
+        dataStore.edit { prefs -> prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = "WARP,unknown,WARP,BYEDPI" }
+        val priority = repository.settings.first().engineAutoPriority
+        assertEquals(listOf(EngineId.WARP, EngineId.BYEDPI), priority.take(2))
+        assertTrue(EngineId.OPERA in priority)
+        assertFalse(EngineId.TGWSS in priority)
+        assertEquals(priority.size, priority.distinct().size)
+    }
+
+    @Test
     fun `engineAutoPriority CSV с trim spaces и reconcile`() = runTest {
         dataStore.edit { prefs ->
             prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = " WARP , BYEDPI "

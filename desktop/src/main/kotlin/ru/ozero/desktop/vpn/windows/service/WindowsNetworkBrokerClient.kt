@@ -176,8 +176,19 @@ class WindowsNetworkBrokerClient internal constructor(
         egressOnly: Boolean,
         consentHandover: Boolean,
         onStage: (String) -> Unit = {},
-    ): WindowsWarpBrokerSession = withNativeHandover(consentHandover, egressOnly) {
-        startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
+    ): WindowsWarpBrokerSession {
+        var brokerStarted = false
+        try {
+            runCatching { onStage("native-handover-started") }
+            return withNativeHandover(consentHandover, egressOnly) {
+                brokerStarted = true
+                runCatching { onStage("native-handover-completed") }
+                startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
+            }
+        } catch (failure: Throwable) {
+            if (!brokerStarted) runCatching { onStage("native-handover-failed") }
+            throw failure
+        }
     }
 
     private fun startWarpSessionInternal(

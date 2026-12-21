@@ -7,7 +7,7 @@ function Get-SafeSmokeStages {
         return 'stage summary unavailable'
     }
     $safeStages = [System.Collections.Generic.List[string]]::new()
-    $packageLinePattern = '^package:([A-Za-z0-9-]+)$'
+    $packageLinePattern = '^package:([A-Za-z0-9_-]+)$'
     $mainLinePattern = '^main-entered$'
     $healthEnteredPattern = '^health-rpc-entered(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
     $healthReturnedPattern = '^health-rpc-returned(?: request=[0-9a-fA-F-]{36} clientPid=[0-9]+)?$'
@@ -42,6 +42,9 @@ function Get-SafeSmokeStages {
     )
     $packagePatterns = @(
         '^warp-rollback-phase-(profile-and-route-plan|initial-route-snapshot|start-and-inject-failure|active-lease-route-snapshot|stop-failed-start-lease|stopped-state-check|restored-route-snapshot|tunnel-service-absence|final-cleanup-failed)$',
+        '^warp-rollback-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$',
+        '^warp-client-(native-handover-started|native-handover-completed|native-handover-failed|broker-pipe-open-started|broker-pipe-open-completed|broker-start-request-started|broker-start-response-accepted|broker-start-client-failed|broker-lease-publication-started|broker-lease-published|request-write-entered|request-write-complete|response-read-entered|response-decoded|response-correlated)$',
+        '^warp-client-response-rejected-code-(?:[1-9]|1[0-9]|2[0-6])$',
         '^warp-rollback-route-query-(requested|result-validated)$',
         '^warp-rollback-route-query-(launch-started|launch-failed|process-started|process-exited|output-read|output-read-failed)$',
         '^warp-rollback-route-query-launch-failed-(createprocess|createpipe)-error-(?:0|[1-9][0-9]{0,8}|[1-3][0-9]{9}|40[0-9]{8}|41[0-9]{8}|42[0-8][0-9]{7}|429[0-3][0-9]{6}|4294[0-8][0-9]{5}|42949[0-5][0-9]{4}|429496[0-6][0-9]{3}|4294967[01][0-9]{2}|42949672[0-8][0-9]|429496729[0-5])$',

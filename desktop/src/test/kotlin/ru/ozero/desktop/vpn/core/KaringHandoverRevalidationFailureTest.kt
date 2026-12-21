@@ -16,10 +16,14 @@ class KaringHandoverRevalidationFailureTest {
         var checks = 0
         val handover = KaringHandover(
             linuxPreflight = {
-                if (++checks == 1) route else throw LinuxHelperBrokerException(
-                    "denied",
-                    errorCode = "POLKIT_CANCELLED",
-                )
+                if (++checks == 1) {
+                    route
+                } else {
+                    throw LinuxHelperBrokerException(
+                        "denied",
+                        errorCode = "POLKIT_CANCELLED",
+                    )
+                }
             },
             snapshot = { setOf(route) },
             send = { error("Unexpected command") },

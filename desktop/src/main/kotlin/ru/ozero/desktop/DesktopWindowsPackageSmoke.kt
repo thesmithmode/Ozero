@@ -227,6 +227,10 @@ internal object DesktopWindowsPackageSmoke {
                 when (outcome) {
                     is DesktopWarpConnection.StartupOutcome.Failed -> {
                         runCatching { reportStage("package:warp-rollback-production-start-failed") }
+                        runCatching {
+                            val kind = DesktopWarpPackageSmoke.safeFailureKind(outcome.failure)
+                            reportStage("package:warp-rollback-failure-$kind")
+                        }
                         outcome
                     }
                     is DesktopWarpConnection.StartupOutcome.Started -> {

@@ -31,9 +31,6 @@ internal class DesktopPolicyRuntime(
         runnerFactory: () -> SingboxPolicyTunRunner = SingboxPolicyTunRunner::extractBundled,
     ) : this(policyStore, DesktopRuleSetStore(DesktopPaths.current.ruleSets()), runnerFactory)
 
-    private fun legacyProbePolicy(): DesktopRoutingPolicy =
-        runCatching { policyStore.load() }.getOrElse { DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()) }
-
     private val lock = Any()
     private val executor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "ozero-desktop-policy-runtime").apply { isDaemon = true }
@@ -212,7 +209,7 @@ internal class DesktopPolicyRuntime(
                 activeRunner = runnerFactory()
                 val routing = policyStore.loadConfig()
                 // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.
-                val policy = legacyProbePolicy()
+                val policy = policyStore.legacyProbePolicy()
                 val config = SingboxPolicyTunConfig.build(
                     routing,
                     liveTargets.first(),
@@ -483,3 +480,6 @@ private fun DesktopVpnController.State.isActive(): Boolean =
 /** Connectivity-probe hosts; every routing config sends them through the active engine. */
 internal val PROBE_HOSTS: List<String> =
     DesktopInternetVerifier.DEFAULT_ENDPOINTS.map { java.net.URI(it).host }.distinct()
+
+private fun DesktopRoutingPolicyStore.legacyProbePolicy(): DesktopRoutingPolicy =
+    runCatching { load() }.getOrElse { DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()) }
