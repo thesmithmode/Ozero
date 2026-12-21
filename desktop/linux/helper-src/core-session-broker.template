@@ -316,7 +316,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(
-            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
+            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*(?:\"|$)|'(?:\\.|[^'\\])*(?:'|$)|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
             lambda match: match.group(1) + "[redacted]",
             text,
         )
@@ -332,7 +332,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(r"[^\x20-\x7e]", "?", text)
-        return text[:limit]
+        return text if limit is None else text[:limit]
 
     def _emit_diagnostic(self, operation, failure, request_id=None, mode=None, stop_before=None):
         if operation not in {"start", "stop", "request"}:

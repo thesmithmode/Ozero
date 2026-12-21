@@ -7466,7 +7466,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(
-            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
+            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*(?:\"|$)|'(?:\\.|[^'\\])*(?:'|$)|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
             lambda match: match.group(1) + "[redacted]",
             text,
         )
@@ -7482,7 +7482,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(r"[^\x20-\x7e]", "?", text)
-        return text[:limit]
+        return text if limit is None else text[:limit]
 
     def _emit_diagnostic(self, operation, failure, request_id=None, mode=None, stop_before=None):
         if operation not in {"start", "stop", "request"}:
@@ -8123,6 +8123,7 @@ class BoundedSingboxLog:
         self._default_level = default_level
         self._lock = threading.Lock()
         self._tail = bytearray()
+        self._tail_truncated = False
         self._window_started = time.monotonic()
         self._window_count = 0
         self._reader = threading.Thread(target=self._drain, name="ozero-singbox-stderr", daemon=True)
@@ -8133,6 +8134,7 @@ class BoundedSingboxLog:
             self._tail.extend(data)
             if len(self._tail) > MAX_ENGINE_LOG_TAIL_BYTES:
                 del self._tail[:-MAX_ENGINE_LOG_TAIL_BYTES]
+                self._tail_truncated = True
 
     def _drain(self):
         try:
@@ -8175,8 +8177,20 @@ class BoundedSingboxLog:
     def diagnostic(self):
         self._reader.join(timeout=1)
         with self._lock:
-            text = bytes(self._tail).decode("utf-8", "replace")
-            return SessionBroker._diagnostic_text(" ".join(text.split()), MAX_DIAGNOSTIC_MESSAGE_CHARS)
+            data = bytes(self._tail)
+            if self._tail_truncated:
+                # The retained prefix may start inside a credential or UTF-8 sequence.
+                _, separator, data = data.partition(b"\n")
+                if not separator:
+                    return ""
+            if self._reader.is_alive():
+                # Do not expose a line that is still being written.
+                data = data.rpartition(b"\n")[0]
+            lines = data.decode("utf-8", "replace").splitlines()
+            safe = " ".join(
+                SessionBroker._diagnostic_text(line, None).strip() for line in lines if line.strip()
+            )
+            return safe[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
 
 
 def attach_engine_log(process, component):

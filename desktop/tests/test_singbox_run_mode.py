@@ -230,6 +230,23 @@ class SingboxRunValidationTest(unittest.TestCase):
         safe = capture.diagnostic()
         self.assertNotIn("fixture", safe)
 
+    def test_long_diagnostic_keeps_last_failure_without_exposing_partial_credentials(self):
+        data = (
+            b'password="' + b'secret-fragment ' * 500 + b'"\n'
+            + b'routine message\n' * 100
+            + b'ERROR[0001] final outbound failed: authentication rejected\n'
+        )
+        with mock.patch.object(self.helper.sys, "stderr", io.StringIO()):
+            capture = self.helper.BoundedSingboxLog(mock.Mock(stderr=io.BytesIO(data)))
+            safe = capture.diagnostic()
+        self.assertLessEqual(len(safe), self.helper.MAX_DIAGNOSTIC_MESSAGE_CHARS)
+        self.assertTrue(safe.endswith("final outbound failed: authentication rejected"))
+        self.assertNotIn("secret-fragment", safe)
+        self.assertEqual(
+            'password=[redacted]',
+            self.helper.SessionBroker._diagnostic_text('password="unfinished secret', None),
+        )
+
     def test_singbox_stderr_emits_only_bounded_sanitized_warning_and_error_frames(self):
         class Process:
             stderr = io.BytesIO(
