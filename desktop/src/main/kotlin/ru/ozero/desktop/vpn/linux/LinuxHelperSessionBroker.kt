@@ -182,10 +182,15 @@ private const val AUTH_AGENT_SECURITY_FAILED = "AUTH_AGENT_SECURITY_FAILED"
 private const val AUTH_AGENT_LAUNCH_FAILED = "AUTH_AGENT_LAUNCH_FAILED"
 
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
-    AUTH_AGENT_DISPLAY_UNAVAILABLE -> "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
-    AUTH_AGENT_REGISTRATION_FAILED -> "Не удалось зарегистрировать агент авторизации Ozero в Polkit. Проверьте службу Polkit и графический сеанс."
-    AUTH_AGENT_SECURITY_FAILED -> "Не удалось безопасно запустить окно авторизации Ozero. Проверьте установку приложения."
-    AUTH_AGENT_LAUNCH_FAILED -> "Не удалось запустить системный запрос авторизации Ozero. Проверьте установку pkexec."
+    AUTH_AGENT_DISPLAY_UNAVAILABLE ->
+        "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
+    AUTH_AGENT_REGISTRATION_FAILED ->
+        "Не удалось зарегистрировать агент авторизации Ozero в Polkit. " +
+            "Проверьте службу Polkit и графический сеанс."
+    AUTH_AGENT_SECURITY_FAILED ->
+        "Не удалось безопасно запустить окно авторизации Ozero. Проверьте установку приложения."
+    AUTH_AGENT_LAUNCH_FAILED ->
+        "Не удалось запустить системный запрос авторизации Ozero. Проверьте установку pkexec."
     POLKIT_CANCELLED -> "Запрос Polkit отменён. Для подключения повторите попытку и подтвердите запрос администратора."
     POLKIT_FAILED ->
         "Не удалось получить разрешение Polkit. Проверьте, установлен ли pkexec и запущен ли агент " +
@@ -376,7 +381,8 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
             cause.missingDependency?.let { return it.installHint }
             when (val code = cause.errorCode) {
                 POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
-                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
+                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
+                "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
                     return linuxHelperFailureText(code, JSONObject())
             }
         }
@@ -1166,7 +1172,10 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 null
             }
-            val brokerFailure = if (exitCode != null && (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR)) {
+            val brokerFailure = if (
+                exitCode != null &&
+                (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR)
+            ) {
                 brokerExitFailure(exitCode, readFailure)
             } else {
                 readFailure
@@ -1426,7 +1435,9 @@ internal class LinuxHelperSessionBrokerClient(
             code?.let { linuxHelperFailureText(it, JSONObject()) }
                 ?: "Linux helper session broker exited with status $exitCode",
             cause,
-            helperDidNotRun = !readyReceived && (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR),
+            helperDidNotRun = !readyReceived && (
+                exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR
+            ),
             errorCode = code,
         )
     }

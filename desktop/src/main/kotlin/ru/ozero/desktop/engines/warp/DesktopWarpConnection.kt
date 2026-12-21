@@ -362,7 +362,8 @@ class DesktopWarpConnection internal constructor(
                                                 mtu = profile.config.mtu,
                                                 addresses = listOfNotNull(
                                                     profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
-                                                    profile.config.interfaceAddressV6.takeIf { ipv6Enabled && it.isNotBlank() },
+                                                    profile.config.interfaceAddressV6
+                                                        .takeIf { ipv6Enabled && it.isNotBlank() },
                                                 ),
                                                 upstreamHosts = outcome.upstreamHosts,
                                                 parentHelperLeaseId =
@@ -504,7 +505,9 @@ class DesktopWarpConnection internal constructor(
                 )
                 HostPlatform.WINDOWS -> (
                     windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
-                        WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, consentHandover, stage)
+                        WindowsNetworkBrokerClient.shared.startWarpSession(
+                            config, bypass, egress, consentHandover, stage,
+                        )
                     }
                     )(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(
