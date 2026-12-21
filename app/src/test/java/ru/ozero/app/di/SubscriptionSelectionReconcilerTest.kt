@@ -15,12 +15,43 @@ import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.settings.engines.singbox.SingboxProbeService
 import ru.ozero.enginesingbox.SingboxEngine
 import ru.ozero.singboxroom.dao.ProxyProfileDao
+import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyProfile
+import ru.ozero.singboxroom.entity.SubscriptionGroup
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 
 class SubscriptionSelectionReconcilerTest {
+    @Test
+    fun stalePresetRemovalOnlyClearsProfilesFromTheRemovedGroup() = runBlocking {
+        val stale =
+            SubscriptionGroup(id = 1L, name = "retired", subscriptionUrl = "https://retired.test", isBuiltin = true)
+        for (selected in listOf(42L, 7L, null)) {
+            val data = ImmediateStore()
+            val groups = mockk<SubscriptionGroupDao>()
+            coEvery { groups.getBuiltins() } returns listOf(stale)
+            coEvery { groups.getProfileIdsByGroupId(stale.id) } returns listOf(42L)
+            coEvery { groups.deleteBuiltinGroupWithProfiles(stale) } returns Unit
+            val bean = byteArrayOf(1, 2)
+            data.edit {
+                if (selected != null) it[SingboxProbeService.SELECTED_PROFILE_KEY] = selected
+                it[SingboxProbeService.BEAN_KEY] = bean
+            }
+
+            SingboxModule.provideGroupSeeder(groups, data).seedPresets(emptyList())
+
+            val prefs = data.data.first()
+            assertEquals(selected?.takeUnless { it == 42L }, prefs[SingboxProbeService.SELECTED_PROFILE_KEY])
+            if (selected == 42L) {
+                assertNull(prefs[SingboxProbeService.BEAN_KEY])
+            } else {
+                assertContentEquals(bean, prefs[SingboxProbeService.BEAN_KEY])
+            }
+            coVerify(exactly = 1) { groups.deleteBuiltinGroupWithProfiles(stale) }
+        }
+    }
+
     @Test
     fun `missing committed selection and cached bean are removed together`() = runBlocking {
         val data = ImmediateStore()

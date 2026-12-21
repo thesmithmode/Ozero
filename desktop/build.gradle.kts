@@ -56,6 +56,7 @@ kotlin {
         // The shared sources above ship in the desktop bundle and are counted by its
         // coverage gate, so their existing pure-JVM unit tests run in the desktop suite too.
         test {
+            kotlin.srcDir("../shared-ui/src/test/kotlin")
             kotlin.srcDir("../shared-warp-settings/src/test/kotlin")
             kotlin.srcDir("../singbox-fmt/src/test/java")
             kotlin.srcDir("../singbox-config/src/test/java")

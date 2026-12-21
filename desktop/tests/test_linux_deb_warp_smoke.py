@@ -4,6 +4,7 @@ import base64
 from pathlib import Path
 import runpy
 import secrets
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -49,6 +50,39 @@ class WarpLabTest(unittest.TestCase):
                 with self.assertRaisesRegex(RuntimeError, expected):
                     smoke.isolated(1000, [10, 11, 12])
                 run.assert_not_called()
+
+    def test_static_resolver_uses_private_stub_without_editing_host(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / "run"
+            runtime.mkdir()
+            etc = Path(root) / "etc"
+            etc.mkdir()
+            config = etc / "resolv.conf"
+            config.write_text("nameserver 192.0.2.1\n")
+            with mock.patch.dict(smoke.prepare_resolver.__globals__, command=mock.Mock()) as env:
+                smoke.prepare_resolver(runtime, etc)
+                layer = runtime / "resolver-etc"
+                env["command"].assert_called_once_with(
+                    "/usr/bin/mount", "-n", "-t", "overlay", "-o", f"ro,lowerdir={layer}:{etc}", "overlay", str(etc))
+                self.assertEqual("nameserver 192.0.2.1\n", config.read_text())
+                stub = runtime / "systemd/resolve/stub-resolv.conf"
+                self.assertTrue((layer / "resolv.conf").samefile(stub))
+                with mock.patch.dict(helper.warp_dns_backend.__globals__,
+                                     RESOLV_CONF=str(layer / "resolv.conf"), RESOLVECTL_PATH=str(config),
+                                     SYSTEMD_RESOLVED_RUNTIME_FILES=(str(stub),)):
+                    self.assertEqual("resolved", helper.warp_dns_backend())
+
+    def test_existing_resolved_link_needs_no_overlay(self):
+        with tempfile.TemporaryDirectory() as root:
+            runtime = Path(root) / "run"
+            runtime.mkdir()
+            etc = Path(root) / "etc"
+            etc.mkdir()
+            (etc / "resolv.conf").symlink_to(runtime / "systemd/resolve/resolv.conf")
+            with mock.patch.dict(smoke.prepare_resolver.__globals__, command=mock.Mock()) as env:
+                smoke.prepare_resolver(runtime, etc)
+                env["command"].assert_not_called()
+            self.assertTrue((etc / "resolv.conf").is_file())
 
     def test_latest_handshake_requires_exactly_the_requested_peer(self):
         for output in ("", "other 100", "wanted 100\nother 200", "wanted"):

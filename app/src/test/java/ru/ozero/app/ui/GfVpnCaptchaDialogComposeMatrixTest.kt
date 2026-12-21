@@ -1,6 +1,14 @@
 package ru.ozero.app.ui
 
 import android.app.Application
+import android.net.Uri
+import android.webkit.WebResourceRequest
+import android.webkit.WebView
+import androidx.core.view.descendants
+import io.mockk.every
+import io.mockk.mockk
+import kotlin.test.assertFalse
+import org.robolectric.shadows.ShadowDialog
 import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
@@ -62,6 +70,20 @@ class GfVpnCaptchaDialogComposeMatrixTest {
 
             composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_title)).assertIsDisplayed()
             composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_summary)).assertIsDisplayed()
+            composeRule.runOnIdle {
+                val root = ShadowDialog.getLatestDialog().window!!.decorView
+                val web = (root as android.view.ViewGroup).descendants.filterIsInstance<WebView>().single()
+                val client = web.webViewClient
+                fun request(port: Int) = mockk<WebResourceRequest> {
+                    every { url } returns Uri.parse("http://127.0.0.1:$port/image")
+                }
+                val local = request(43125)
+                val otherPort = request(43126)
+                assertFalse(client.shouldOverrideUrlLoading(web, local))
+                assertNull(client.shouldInterceptRequest(web, local))
+                assertTrue(client.shouldOverrideUrlLoading(web, otherPort))
+                assertEquals(403, client.shouldInterceptRequest(web, otherPort)?.statusCode)
+            }
             composeRule.onNodeWithText(app.getString(R.string.gfvpn_captcha_cancel))
                 .assertIsDisplayed()
                 .performClick()

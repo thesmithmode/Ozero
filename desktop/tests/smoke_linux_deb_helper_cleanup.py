@@ -311,7 +311,15 @@ def route_plan():
     }
 
 
+def resolver_layer(directory, target):
+    layer = directory / "resolver-etc"
+    layer.mkdir()
+    (layer / "resolv.conf").symlink_to(target)
+    return layer
+
+
 def write_resolvectl_shim(directory):
+    resolver_layer(directory, Path("/run/systemd/resolve/stub-resolv.conf"))
     calls = directory / "resolvectl-calls.jsonl"
     block = directory / "block-dns"
     entered = directory / "dns-entered"
@@ -376,6 +384,9 @@ def start_broker(namespace, uid, shim):
         "-c",
         # Only bind over an existing target in the private mount namespace.
         # Never create or write through /etc/resolv.conf, including dangling links.
+        'case "$(readlink -f /etc/resolv.conf)" in '
+        '/run/systemd/resolve/stub-resolv.conf|/run/systemd/resolve/resolv.conf) ;; '
+        '*) mount -n -t overlay -o "ro,lowerdir=${3%/*}/resolver-etc:/etc" overlay /etc ;; esac; '
         'test -f /etc/resolv.conf; '
         'mount -n --bind "$3" /etc/resolv.conf; '
         'mount -n --bind "$1" /usr/bin/resolvectl; exec "$2" session',

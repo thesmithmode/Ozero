@@ -149,6 +149,10 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
                              command[unshare + 1:unshare + 8])
             script = command[unshare + 8]
             self.assertEqual(str(stub), command[-1])
+            layer = shim.parent / "resolver-etc"
+            self.assertEqual(Path("/run/systemd/resolve/stub-resolv.conf"), (layer / "resolv.conf").readlink())
+            self.assertIn('case "$(readlink -f /etc/resolv.conf)"', script)
+            self.assertIn('ro,lowerdir=${3%/*}/resolver-etc:/etc', script)
             self.assertIn('test -f /etc/resolv.conf; mount -n --bind "$3" /etc/resolv.conf;', script)
             self.assertNotIn(">", script)
             self.assertNotIn("touch", script)
