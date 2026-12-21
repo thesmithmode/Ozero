@@ -47,6 +47,13 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         onNodeWithText("Порт: 1080").assertExists()
         onNodeWithText("Копировать адрес").assertExists()
 
+        width = 360.dp
+        endpoint = SocksEndpoint("::1", 2080)
+        waitForIdle()
+        onNodeWithText("Хост: ::1").assertExists()
+        onNodeWithText("Порт: 2080").assertExists()
+        onNodeWithText("Копировать адрес").assertExists()
+
         endpoint = null
         waitForIdle()
         onNodeWithText("Локальный SOCKS5 запущен").assertDoesNotExist()
@@ -85,7 +92,6 @@ class DesktopHomeProxyPanelBranchMatrixTest {
         controls = DesktopHomePageControls(
             manualEngineId = null,
             engineAutoPriority = emptyList(),
-            supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
         ),

@@ -330,7 +330,6 @@ internal fun DesktopAppState.homeModel(
                 )
             },
             engineAutoPriority = userPreferences.engineAutoPriority,
-            supportedEngineIds = supportedEngineIds,
             selectedEngineAvailable = !awaitingWarp &&
                 (
                     userPreferences.manualEngineId?.let(desktopEngineAvailable)

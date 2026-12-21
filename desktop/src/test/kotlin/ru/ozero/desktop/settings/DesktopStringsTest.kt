@@ -59,6 +59,11 @@ class DesktopStringsTest {
             "desktop_hide",
             "desktop_cancel_connect",
             "desktop_stop_byedpi",
+            "desktop_tg_unavailable",
+            "desktop_tg_unavailable_short",
+            "desktop_gfvpn_notice",
+            "desktop_gfvpn_unavailable",
+            "desktop_gfvpn_catalog_notice",
         )
         val cyrillic = Regex("[А-Яа-яЁё]")
         for (key in keys) {

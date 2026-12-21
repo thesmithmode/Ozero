@@ -34,7 +34,6 @@ class DesktopHomeErrorCardTest {
             HomeErrorPage(
                 HomeErrorPageFixture(
                     manualEngineId = "WARP",
-                    supportedEngineIds = setOf("WARP"),
                 ),
             )
         }
@@ -49,7 +48,6 @@ private data class HomeErrorPageFixture(
     val connectionError: String? = null,
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
-    val supportedEngineIds: Set<String> = emptySet(),
     val width: Dp = 460.dp,
     val height: Dp = 800.dp,
 )
@@ -97,7 +95,6 @@ private fun HomeErrorPage(
                     controls = DesktopHomePageControls(
                         manualEngineId = fixture.manualEngineId,
                         engineAutoPriority = fixture.engineAutoPriority,
-                        supportedEngineIds = fixture.supportedEngineIds,
                         selectedEngineAvailable = true,
                         selectedEngineSupported = false,
                     ),

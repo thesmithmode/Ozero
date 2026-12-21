@@ -21,15 +21,16 @@ import ru.ozero.app.ui.settings.SectionDivider
 import ru.ozero.app.ui.settings.SectionHeader
 import ru.ozero.app.ui.settings.SubsectionLabel
 import ru.ozero.app.ui.settings.SwitchRow
-import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
-import ru.ozero.desktop.settings.desktopLanguageLabelKey
+import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.LocalDesktopLanguageTag
+import ru.ozero.desktop.settings.desktopGfVpnRuntimeNotice
+import ru.ozero.desktop.settings.desktopLanguageLabelKey
 import ru.ozero.desktop.settings.desktopString
 
 @Composable
@@ -149,9 +150,10 @@ private fun SettingsConnectionSection(
 internal fun desktopEngineRowUnavailableNote(
     destination: SettingsDestination,
     gfVpnSupported: Boolean = GfVpnV2Runtime.bundled().supported,
+    languageTag: String = "ru",
 ): String? = when (destination) {
-    SettingsDestination.GfVpn -> if (gfVpnSupported) null else GfVpnV2Runtime.UNSUPPORTED_MESSAGE
-    SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + "."
+    SettingsDestination.GfVpn -> if (gfVpnSupported) null else desktopGfVpnRuntimeNotice(false, languageTag)
+    SettingsDestination.TelegramWss -> DesktopStrings.get("desktop_tg_unavailable_short", languageTag)
     else -> null
 }
 
@@ -190,11 +192,10 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         telegramWss = EngineSettingsLink(
             "Telegram WSS",
             desktopString("tgwss_summary"),
-            note = if (LocalDesktopLanguageTag.current == "ru") {
-                desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss)
-            } else {
-                desktopString("desktop_tg_unavailable")
-            },
+            note = desktopEngineRowUnavailableNote(
+                SettingsDestination.TelegramWss,
+                languageTag = LocalDesktopLanguageTag.current,
+            ),
         ) { onNavigate(SettingsDestination.TelegramWss) },
         opera = EngineSettingsLink(
             "Opera Proxy",
@@ -203,7 +204,10 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         gfVpn = EngineSettingsLink(
             "gfVPN",
             desktopString("gfvpn_summary"),
-            note = desktopEngineRowUnavailableNote(SettingsDestination.GfVpn),
+            note = desktopEngineRowUnavailableNote(
+                SettingsDestination.GfVpn,
+                languageTag = LocalDesktopLanguageTag.current,
+            ),
         ) { onNavigate(SettingsDestination.GfVpn) },
     )
     SectionDivider()
@@ -299,7 +303,10 @@ internal fun SettingsDestinationPage(
     modifier: Modifier = Modifier,
 ) {
     val message = when (destination) {
-        SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
+        SettingsDestination.GfVpn -> desktopGfVpnRuntimeNotice(
+            GfVpnV2Runtime.bundled().supported,
+            LocalDesktopLanguageTag.current,
+        )
         SettingsDestination.TelegramWss -> if (LocalDesktopLanguageTag.current == "ru") {
             DESKTOP_TGWSS_BLOCKER_UI
         } else {

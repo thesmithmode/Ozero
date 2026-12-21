@@ -26,6 +26,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopServersScreenTest {
@@ -125,9 +126,8 @@ class DesktopServersScreenTest {
             }
         }
 
-        onNodeWithText(GfVpnDesktopRuntimeSupport.USER_NOTICE, substring = true).assertIsDisplayed()
-        onAllNodesWithText("статичный список ID", substring = true).assertCountEquals(1)
-        onNodeWithText("Парный маршрут Entry/Exit", substring = true).assertIsDisplayed()
+        onNodeWithText(DesktopStrings.get("desktop_gfvpn_catalog_notice", "ru")).assertIsDisplayed()
+        onNodeWithText(desktopGfVpnRuntimeNotice(GfVpnV2Runtime.bundled().supported, "ru")).assertIsDisplayed()
         onNodeWithText("Выберите сервер").assertIsDisplayed().performClick()
         onNodeWithText(option.label).performClick()
         waitForIdle()

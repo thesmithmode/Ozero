@@ -4,7 +4,7 @@ import ru.ozero.enginescore.EngineId
 
 typealias DesktopEngineOption = EngineId
 
-/** Android's default priority projected onto desktop engines; gfVPN is Android-only and TGWSS is manual-only. */
+/** Android's default priority projected onto desktop engines. */
 val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.WARP.name,
     DesktopEngineOption.URNETWORK.name,
@@ -35,15 +35,9 @@ internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): Lis
     return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries).distinct()
 }
 
-const val DESKTOP_TGWSS_RELEASE_GATE =
-    "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support."
-
 const val DESKTOP_TGWSS_BLOCKER_UI =
-    "Telegram WSS пока недоступен на ПК. На Android он может работать самостоятельно с резервным " +
-        "подключением через WARP. На Linux есть вспомогательный компонент для маршрутизации через туннель, " +
-        "но Telegram WSS ещё не подключён к управлению подключениями приложения. " +
-        "Вспомогательный компонент для Windows " +
-        "пока не включён в пакет приложения."
+    "Telegram WSS пока недоступен на ПК. Подключение Telegram WSS ещё не интегрировано " +
+        "в управление подключениями приложения."
 
-const val DESKTOP_GFVPN_BLOCKER_UI =
-    "gfVPN сейчас доступен только на Android: desktop runtime системного туннеля для Windows и Linux отсутствует."
+internal fun desktopGfVpnRuntimeNotice(supported: Boolean, languageTag: String): String =
+    DesktopStrings.get(if (supported) "desktop_gfvpn_notice" else "desktop_gfvpn_unavailable", languageTag)

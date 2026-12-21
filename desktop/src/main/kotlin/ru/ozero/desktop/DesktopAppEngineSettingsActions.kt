@@ -371,10 +371,6 @@ internal val DesktopAppState.desktopEngineSupported: (String) -> Boolean get() =
 
 internal val DesktopAppState.manualEngineSetupMessage: (String) -> String? get() = desktopEngineReadiness::setupMessage
 
-internal val DesktopAppState.supportedEngineIds get() = DesktopEngineOption.entries.map {
-    it.name
-}.filter(desktopEngineSupported).toSet()
-
 internal val DesktopAppState.engineUnavailableReason get() = if (awaitingWarp) {
     null
 } else {

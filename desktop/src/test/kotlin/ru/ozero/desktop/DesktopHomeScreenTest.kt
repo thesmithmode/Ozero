@@ -45,7 +45,6 @@ class DesktopHomeScreenTest {
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
         val selectionAccepted: Boolean = true,
-        val onOpenSettings: (String) -> Unit = {},
     )
 
     @Test
@@ -206,6 +205,21 @@ class DesktopHomeScreenTest {
     }
 
     @Test
+    fun `manual selection can report an unavailable runtime on connect`() = runComposeUiTest {
+        var connectCount = 0
+        setContent {
+            home(
+                manualEngineId = DesktopEngineOption.GFVPN.name,
+                selectedEngineAvailable = false,
+                onConnect = { connectCount++ },
+            )
+        }
+
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
+        assertEquals(1, connectCount)
+    }
+
+    @Test
     fun `compact home disconnects an active other engine from the power control`() = runComposeUiTest {
         var connectCount = 0
         var disconnectOtherCount = 0
@@ -265,17 +279,12 @@ class DesktopHomeScreenTest {
     @Test
     fun `supported unconfigured engine keeps power clickable without an extra settings action`() = runComposeUiTest {
         var connectCount = 0
-        var settingsCount = 0
         val singboxSetupMessage = "Импортируйте или выберите профиль " + "Sing-box в его настройках."
         val setupMessage = mutableStateOf<String?>(null)
-        unconfiguredEngineFixture = UnconfiguredEngineFixture(
-            supported = true,
-            onOpenSettings = { settingsCount++ },
-        )
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(supported = true)
         setContent {
             home(
                 profileError = setupMessage.value,
-                platformSupportedEngineIds = setOf("SINGBOX"),
                 manualEngineId = DesktopEngineOption.SINGBOX.name,
                 selectedEngineAvailable = false,
                 onConnect = {
@@ -291,7 +300,6 @@ class DesktopHomeScreenTest {
         onNodeWithText("Открыть настройки движка").assertDoesNotExist()
 
         assertEquals(1, connectCount)
-        assertEquals(0, settingsCount)
     }
 
     @Test
@@ -452,16 +460,13 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert engine chips stay actionable and unsupported selections open their explanation`() = runComposeUiTest {
-        var selectedEngine: String? = "WARP"
-        val openedSettings = mutableListOf<String>()
-        unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
+    fun `expert engine chips select unsupported engines without opening settings`() = runComposeUiTest {
+        val selected = mutableStateOf<String?>("WARP")
         setContent {
             home(
-                manualEngineId = selectedEngine,
+                manualEngineId = selected.value,
                 engineAutoPriority = listOf("BYEDPI", "WARP", "SINGBOX", "URNETWORK"),
-                platformSupportedEngineIds = setOf("BYEDPI", "WARP", "SINGBOX"),
-                onManualEngineSelect = { selectedEngine = it },
+                onManualEngineSelect = { selected.value = it },
             )
         }
 
@@ -470,30 +475,42 @@ class DesktopHomeScreenTest {
             .assertIsDisplayed()
             .assertIsEnabled()
             .performClick()
-        assertEquals("BYEDPI", selectedEngine)
+        assertEquals("BYEDPI", selected.value)
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}URNETWORK")
             .performScrollTo()
             .assertIsEnabled()
             .performClick()
-        assertEquals("BYEDPI", selectedEngine)
-        assertEquals(listOf("URNETWORK"), openedSettings)
+        assertEquals("URNETWORK", selected.value)
         onNodeWithText("Авто").performClick()
 
-        assertEquals(null, selectedEngine)
+        assertEquals(null, selected.value)
+    }
+
+    @Test
+    fun `Telegram WSS opens its explanation without saving the gated engine`() = runComposeUiTest {
+        val selected = mutableStateOf<String?>("WARP")
+        val explanations = mutableListOf<String>()
+        setContent {
+            home(
+                manualEngineId = selected.value,
+                onManualEngineSelect = { selected.value = it },
+                onUnavailableEngine = { explanations += it },
+            )
+        }
+
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS").performScrollTo().performClick()
+        assertEquals("WARP", selected.value)
+        assertEquals(listOf("TGWSS"), explanations)
     }
 
     @Test
     fun `manual chips outside Auto stay enabled and selection never opens settings`() =
         runComposeUiTest {
             val events = mutableListOf<String>()
-            unconfiguredEngineFixture = UnconfiguredEngineFixture(
-                onOpenSettings = { events += "settings:$it" },
-            )
             setContent {
                 home(
                     manualEngineId = "WARP",
                     engineAutoPriority = listOf("WARP"),
-                    platformSupportedEngineIds = setOf("WARP", "OPERA", "MASQUE", "MASTERDNS", "FPTN", "SINGBOX"),
                     onManualEngineSelect = { events += "select:$it" },
                 )
             }
@@ -521,15 +538,11 @@ class DesktopHomeScreenTest {
     fun `selecting a chip does not switch or disconnect the active session`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("SINGBOX")
         val actions = mutableListOf<String>()
-        unconfiguredEngineFixture = UnconfiguredEngineFixture(
-            onOpenSettings = { actions += "settings:$it" },
-        )
         setContent {
             home(
                 state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
 
                 manualEngineId = selected.value,
-                platformSupportedEngineIds = setOf("SINGBOX", "OPERA"),
                 selectedEngineAvailable = selected.value == "SINGBOX",
                 onManualEngineSelect = { selected.value = it },
                 onConnect = { actions += "connect" },
@@ -549,14 +562,9 @@ class DesktopHomeScreenTest {
     @Test
     fun `a failed manual selection does not open setup`() = runComposeUiTest {
         val requestedSelections = mutableListOf<String?>()
-        val openedSettings = mutableListOf<String>()
-        unconfiguredEngineFixture = UnconfiguredEngineFixture(
-            selectionAccepted = false,
-            onOpenSettings = { openedSettings += it },
-        )
+        unconfiguredEngineFixture = UnconfiguredEngineFixture(selectionAccepted = false)
         setContent {
             home(
-                platformSupportedEngineIds = setOf("OPERA"),
                 onManualEngineSelect = { requestedSelections += it },
             )
         }
@@ -564,7 +572,6 @@ class DesktopHomeScreenTest {
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA").performScrollTo().performClick()
 
         assertEquals(listOf("OPERA"), requestedSelections)
-        assertEquals(emptyList<String>(), openedSettings)
     }
 
     @Test
@@ -606,19 +613,16 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `expert home routes the unavailable gfVPN chip to its explanation without selecting it`() =
+    fun `expert home selects unavailable gfVPN without interrupting the active session`() =
         runComposeUiTest {
-            var selectedEngine: String? = "WARP"
-            val openedSettings = mutableListOf<String>()
-            unconfiguredEngineFixture = UnconfiguredEngineFixture(onOpenSettings = openedSettings::add)
+            val selected = mutableStateOf<String?>("WARP")
             setContent {
                 home(
                     state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
 
-                    manualEngineId = selectedEngine,
+                    manualEngineId = selected.value,
                     engineAutoPriority = listOf("WARP", "SINGBOX"),
-                    platformSupportedEngineIds = setOf("WARP"),
-                    onManualEngineSelect = { selectedEngine = it },
+                    onManualEngineSelect = { selected.value = it },
                 )
             }
 
@@ -627,8 +631,7 @@ class DesktopHomeScreenTest {
                 .assertIsDisplayed()
                 .assertIsEnabled()
                 .performClick()
-            assertEquals("WARP", selectedEngine)
-            assertEquals(listOf("GFVPN"), openedSettings)
+            assertEquals("GFVPN", selected.value)
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
             // As on Android, home shows no explanatory paragraphs; the reason lives in the engine settings page.
             onAllNodesWithText("gfVPN сейчас доступен только на Android", substring = true).assertCountEquals(0)
@@ -859,7 +862,6 @@ class DesktopHomeScreenTest {
                         controls = DesktopHomePageControls(
                             manualEngineId = null,
                             engineAutoPriority = listOf("WARP", "SINGBOX"),
-                            supportedEngineIds = emptySet(),
                             selectedEngineAvailable = true,
                             selectedEngineSupported = false,
                         ),
@@ -892,7 +894,6 @@ class DesktopHomeScreenTest {
         warpErrorMessage: String? = null,
         manualEngineId: String? = null,
         engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
-        platformSupportedEngineIds: Set<String> = emptySet(),
         selectedEngineAvailable: Boolean = true,
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
@@ -910,6 +911,7 @@ class DesktopHomeScreenTest {
         onAutoConnectUnavailable: () -> Unit = {},
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
+        onUnavailableEngine: (String) -> Unit = {},
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
@@ -952,7 +954,6 @@ class DesktopHomeScreenTest {
                         controls = DesktopHomePageControls(
                             manualEngineId = manualEngineId,
                             engineAutoPriority = engineAutoPriority,
-                            supportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
                         ),
@@ -971,7 +972,7 @@ class DesktopHomeScreenTest {
                         onConnect = onConnect,
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
-                        onOpenManualEngineSettings = unconfiguredEngineFixture.onOpenSettings,
+                        onOpenManualEngineSettings = onUnavailableEngine,
                     ),
                 )
             }

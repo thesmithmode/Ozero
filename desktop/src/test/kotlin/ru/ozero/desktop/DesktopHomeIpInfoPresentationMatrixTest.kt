@@ -105,7 +105,6 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         controls = DesktopHomePageControls(
             manualEngineId = null,
             engineAutoPriority = emptyList(),
-            supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
         ),

@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupport
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 
 internal const val DESKTOP_GFVPN_SERVER_SELECTOR_TEST_TAG = "desktop-gfvpn-server-selector"
 internal const val DESKTOP_GFVPN_SERVER_OPTION_TEST_TAG_PREFIX = "desktop-gfvpn-server-option-"
@@ -161,12 +162,12 @@ private fun DesktopServersInfoCard() {
         ) {
             Text("Каталог серверов gfVPN", style = MaterialTheme.typography.labelMedium)
             Text(
-                text = GfVpnDesktopRuntimeSupport.USER_NOTICE,
+                text = desktopString("desktop_gfvpn_catalog_notice"),
                 style = MaterialTheme.typography.bodyMedium,
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                text = "Парный маршрут Entry/Exit на Windows и Linux не поддерживается.",
+                text = desktopGfVpnRuntimeNotice(GfVpnV2Runtime.bundled().supported, LocalDesktopLanguageTag.current),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
