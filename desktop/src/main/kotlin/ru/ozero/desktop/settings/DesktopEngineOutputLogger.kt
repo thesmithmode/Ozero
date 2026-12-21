@@ -32,7 +32,10 @@ internal class DesktopEngineOutputLogger(
 
     private fun recordLine(message: String, truncated: Boolean) {
         val suffix = if (truncated) " [строка усечена]" else ""
-        runCatching { record(DesktopLogStore.Level.WARN, component, message + suffix) }
+        val body = GO_LOG_PREFIX.replaceFirst(message, "")
+        val informational = component == "MASQUE" && MASQUE_INFO_PREFIXES.any { body.startsWith(it) }
+        val level = if (informational && !truncated) DesktopLogStore.Level.INFO else DesktopLogStore.Level.WARN
+        runCatching { record(level, component, message + suffix) }
     }
 
     private fun readBoundedLine(reader: BufferedReader): BoundedEngineLine? {
@@ -51,6 +54,14 @@ internal class DesktopEngineOutputLogger(
     private data class BoundedEngineLine(val text: String, val truncated: Boolean)
 
     private companion object {
+        val GO_LOG_PREFIX = Regex("""^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+""")
+        val MASQUE_INFO_PREFIXES = listOf(
+            "Connected to MASQUE server",
+            "SOCKS proxy listening on",
+            "Establishing MASQUE connection to",
+            "HTTP/2 mode enabled",
+            "Hint: l4-socks is faster",
+        )
         const val MAX_LINE_CHARS = 2048
         const val MAX_LINES_PER_WINDOW = 120
         const val RATE_WINDOW_NANOS = 60_000_000_000L

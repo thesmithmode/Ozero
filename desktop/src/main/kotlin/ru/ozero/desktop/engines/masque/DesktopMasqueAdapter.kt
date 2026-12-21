@@ -149,7 +149,11 @@ class DesktopMasqueAdapter internal constructor(
         }
         val failures = mutableListOf<String>()
         for (attempt in attempts) {
-            val endpointModes = if (profile.hasIpv6Endpoint(attempt)) listOf(false, true) else listOf(false)
+            val endpointModes = if (ipv6Enabled && profile.hasIpv6Endpoint(attempt)) {
+                listOf(false, true)
+            } else {
+                listOf(false)
+            }
             for (endpointIpv6 in endpointModes) {
                 val started = tryStart(profile, attempt, ipv6Enabled, endpointIpv6) { lastLine ->
                     val endpoint = if (endpointIpv6) "IPv6" else "IPv4"
