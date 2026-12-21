@@ -83,13 +83,28 @@ internal object KaringScheme {
 
 private val karingHandoverPending = AtomicBoolean(false)
 
+private suspend fun karingWindowsConflict(): DesktopEngineStartOutcome.Failed? {
+    if (!System.getProperty("os.name").startsWith("Windows", true)) return null
+    val routes = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() } ?: return null
+    val owner = routes.singleOrNull() ?: return null
+    if (!Regex("""\bkaring\b""", RegexOption.IGNORE_CASE).containsMatchIn(owner.displayName)) return null
+    return DesktopEngineStartOutcome.Failed(
+        cleanupComplete = true,
+        message = "Обнаружен активный VPN Karing.",
+        errorCode = "ROUTE_CONFLICT",
+        conflictInterface = owner.interfaceName,
+        conflictOwner = "karing",
+    )
+}
+
 internal suspend fun startWithKaringHandover(
     consent: Boolean,
+    systemVpn: Boolean = false,
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
-    val initial = start()
+    val initial = (if (consent && systemVpn) karingWindowsConflict() else null) ?: start()
     val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-    if (!consent || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
+    if (!consent || !systemVpn || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
         !isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null
     ) return initial
     val original = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() } ?: return initial
