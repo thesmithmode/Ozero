@@ -200,7 +200,15 @@ class DesktopMasqueAdapter internal constructor(
         try {
             writePrivateFile(config, profile.json)
             val port = allocateLoopbackPort()
-            output = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+            output = try {
+                launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
+            } catch (e: IOException) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                DesktopApplicationExceptionLogging.recordCaught("MASQUE", "Launch usque ${transport.name}", e)
+                val detail = DesktopLogStore.sanitizeForDisplay(e.message ?: e.javaClass.simpleName).take(300)
+                onFailure("could not launch usque: $detail")
+                return null
+            }
             child = output.process
             val marker = workspace.resolve(READY_NAME)
             val timeoutMs = if (transport == MasqueTransport.H2) H2_STARTUP_TIMEOUT_MS else H3_STARTUP_TIMEOUT_MS
