@@ -820,7 +820,9 @@ class WindowsRouteConfigurator internal constructor(
             private val DNS_OWNER_EXISTS = powershell(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__matches = @(Get-NetAdapter -IncludeHidden | Where-Object { ([guid]__OZERO_DOLLAR___.InterfaceGuid).ToString() -eq __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID })
+                __OZERO_DOLLAR__matches = @(Get-NetAdapter -IncludeHidden | Where-Object {
+                    ([guid]__OZERO_DOLLAR___.InterfaceGuid).ToString() -eq __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID
+                })
                 if (__OZERO_DOLLAR__matches.Count -eq 0) { Write-Output 'ABSENT' } else { Write-Output 'PRESENT' }
                 """,
             )
@@ -829,7 +831,12 @@ class WindowsRouteConfigurator internal constructor(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
                 __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX })
-                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS) { throw 'Tunnel adapter identity mismatch' }
+                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
+                    __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
+                    __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
+                    __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS) {
+                    throw 'Tunnel adapter identity mismatch'
+                }
                 Write-Output (([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString())
                 """,
             )
@@ -839,10 +846,23 @@ class WindowsRouteConfigurator internal constructor(
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
                 __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
                 __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
-                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -or ([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString() -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID) { throw 'Tunnel adapter identity changed' }
-                __OZERO_DOLLAR__previous = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_PREVIOUS).Split(',') | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                __OZERO_DOLLAR__desired = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_DESIRED).Split(',') | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
-                __OZERO_DOLLAR__current = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index | ForEach-Object { __OZERO_DOLLAR___.ServerAddresses } | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or
+                    __OZERO_DOLLAR__adapter[0].HardwareInterface -isnot [bool] -or
+                    __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or
+                    __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -or
+                    ([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString() -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID) {
+                    throw 'Tunnel adapter identity changed'
+                }
+                __OZERO_DOLLAR__previous = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_PREVIOUS).Split(',') |
+                    Where-Object { __OZERO_DOLLAR___ } |
+                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                __OZERO_DOLLAR__desired = @(([string]__OZERO_DOLLAR__env:OZERO_DNS_DESIRED).Split(',') |
+                    Where-Object { __OZERO_DOLLAR___ } |
+                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                __OZERO_DOLLAR__current = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index |
+                    ForEach-Object { __OZERO_DOLLAR___.ServerAddresses } |
+                    Where-Object { __OZERO_DOLLAR___ } |
+                    ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
                 __OZERO_DOLLAR__restore = __OZERO_DOLLAR__env:OZERO_DNS_RESTORE -eq 'true'
                 foreach (__OZERO_DOLLAR__family in @(4,6)) {
                     __OZERO_DOLLAR__filter = { if (__OZERO_DOLLAR__family -eq 6) { __OZERO_DOLLAR___ -like '*:*' } else { __OZERO_DOLLAR___ -notlike '*:*' } }

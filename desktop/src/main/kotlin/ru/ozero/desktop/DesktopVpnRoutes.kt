@@ -76,7 +76,8 @@ internal object DesktopVpnRoutes {
             ${'$'}ErrorActionPreference = 'Stop'
             ${'$'}adapters = @{}
             Get-NetAdapter -IncludeHidden | Where-Object Status -eq 'Up' | ForEach-Object {
-                if (${'$'}_.InterfaceType -in @(23, 131) -or ${'$'}_.InterfaceDescription -match 'WireGuard|Wintun|TAP-Windows|OpenVPN|Tailscale|Mullvad|Amnezia|Karing') {
+                if (${'$'}_.InterfaceType -in @(23, 131) -or
+                    ${'$'}_.InterfaceDescription -match 'WireGuard|Wintun|TAP-Windows|OpenVPN|Tailscale|Mullvad|Amnezia|Karing') {
                     ${'$'}adapters[[int]${'$'}_.ifIndex] = @{ name = ${'$'}_.Name; description = ${'$'}_.InterfaceDescription }
                 }
             }
@@ -89,7 +90,11 @@ internal object DesktopVpnRoutes {
                     ${'$'}_.DestinationPrefix -in @('0.0.0.0/0', '::/0', '0.0.0.0/1', '128.0.0.0/1', '::/1', '8000::/1')
                 })
                 if (${'$'}possible.Count -eq 0) { continue }
-                ${'$'}addresses = if (${'$'}family -eq 'IPv4') { @('1.1.1.1', '149.112.112.112') } else { @('2606:4700:4700::1111', '2620:fe::fe') }
+                ${'$'}addresses = if (${'$'}family -eq 'IPv4') {
+                    @('1.1.1.1', '149.112.112.112')
+                } else {
+                    @('2606:4700:4700::1111', '2620:fe::fe')
+                }
                 ${'$'}indices = @()
                 foreach (${'$'}address in ${'$'}addresses) {
                     ${'$'}found = @(Find-NetRoute -RemoteIPAddress ${'$'}address -ErrorAction Stop | Where-Object { ${'$'}_.DestinationPrefix })
@@ -100,13 +105,20 @@ internal object DesktopVpnRoutes {
                 if (${'$'}unique.Count -eq 1) { ${'$'}selected[${'$'}family] = ${'$'}unique }
             }
             ${'$'}rows = @(${'$'}routes | ForEach-Object {
-                if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
-                    @{ name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name; description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description; prefix = ${'$'}_.DestinationPrefix; family = ${'$'}_.AddressFamily.ToString() }
+                if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and
+                    ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
+                    @{
+                        name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name
+                        description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description
+                        prefix = ${'$'}_.DestinationPrefix
+                        family = ${'$'}_.AddressFamily.ToString()
+                    }
                 }
             })
             ConvertTo-Json -InputObject ${'$'}rows -Compress -Depth 4
         """.trimIndent()
-        val rows = JSONArray(runCommand(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)))
+        val arguments = listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)
+        val rows = JSONArray(runCommand(arguments))
         val prefixes = mutableMapOf<Pair<DesktopVpnRouteOwner, String>, MutableSet<String>>()
         for (index in 0 until rows.length()) {
             val row: JSONObject = rows.getJSONObject(index)
