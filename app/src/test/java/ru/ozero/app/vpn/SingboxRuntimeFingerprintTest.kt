@@ -230,6 +230,42 @@ class SingboxRuntimeFingerprintTest {
         assertEquals(emptyList(), fingerprint?.chainProfiles)
     }
 
+    @Test
+    fun `supplied selection and chain do not require repository lookups`() = runTest {
+        val selected = profile(10, byteArrayOf(1))
+        val chained = profile(20, byteArrayOf(2))
+        val preferences = prefs(selected = 10)
+        val steps = listOf(chainStep(10, 0), chainStep(20, 1))
+
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = preferences,
+            profiles = listOf(selected, chained),
+            chainSteps = steps,
+            resolveProfileById = { error("unexpected profile lookup") },
+        )
+
+        assertEquals(
+            singboxRuntimeFingerprint(preferences, listOf(selected, chained), steps),
+            fingerprint,
+        )
+        assertEquals(listOf(RuntimeChainPayload(20, chained.toPayload())), fingerprint?.chainProfiles)
+    }
+
+    @Test
+    fun `legacy selection with supplied chain retains its bean without lookups`() = runTest {
+        val chained = profile(20, byteArrayOf(2))
+        val bean = byteArrayOf(8, 9)
+        val fingerprint = singboxRuntimeFingerprint(
+            prefs = prefs(bean = bean),
+            profiles = listOf(chained),
+            chainSteps = listOf(chainStep(20, 0)),
+            resolveProfileById = { error("unexpected profile lookup") },
+        )
+
+        assertEquals(RuntimeProfilePayload(null, null, bean.toList()), fingerprint?.selectedProfile)
+        assertEquals(listOf(RuntimeChainPayload(20, chained.toPayload())), fingerprint?.chainProfiles)
+    }
+
     private fun prefs(
         selected: Long? = null,
         bean: ByteArray? = null,
