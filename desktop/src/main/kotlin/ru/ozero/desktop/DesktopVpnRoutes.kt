@@ -138,12 +138,14 @@ internal object DesktopVpnRoutes {
 internal class DesktopVpnTakeoverDetector {
     private var baseline: Set<DesktopVpnRouteOwner>? = null
     private var previous: Set<DesktopVpnRouteOwner> = emptySet()
+    private var missing: Set<DesktopVpnRouteOwner> = emptySet()
 
-    val needsConfirmation: Boolean get() = previous.isNotEmpty()
+    val needsConfirmation: Boolean get() = previous.isNotEmpty() || missing.isNotEmpty()
 
     fun observe(snapshot: Set<DesktopVpnRouteOwner>?): DesktopVpnRouteOwner? {
         if (snapshot == null) {
             previous = emptySet()
+            missing = emptySet()
             return null
         }
         val initial = baseline
@@ -154,6 +156,9 @@ internal class DesktopVpnTakeoverDetector {
         val newOwners = snapshot - initial
         val confirmed = newOwners.intersect(previous).firstOrNull()
         previous = newOwners
+        val absent = initial - snapshot
+        baseline = initial - absent.intersect(missing)
+        missing = absent.intersect(baseline.orEmpty())
         return confirmed
     }
 }
