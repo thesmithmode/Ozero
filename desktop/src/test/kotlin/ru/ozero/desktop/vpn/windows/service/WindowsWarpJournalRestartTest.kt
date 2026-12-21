@@ -65,17 +65,17 @@ class WindowsWarpJournalRestartTest {
     @Test
     fun `failed DNS replacements retain both address families until restore is verified`() {
         val file = temp.resolve("dns-recovery.bin")
-        restart().recordBeforeMutation(7, snapshot)
+        restart().recordTestDns(7, snapshot)
         val bytes = Files.readAllBytes(file)
         val invalid = listOf(listOf("::1\u0000"), listOf("1".repeat(65)), List(RoutePlan.MAX_DNS_SERVERS + 1) { "::1" })
         invalid.forEach { addresses ->
             assertThrows(IllegalArgumentException::class.java) {
-                restart().recordBeforeMutation(8, WindowsDnsSnapshot(emptyList(), addresses))
+                restart().recordTestDns(8, WindowsDnsSnapshot(emptyList(), addresses))
             }
             assertArrayEquals(bytes, Files.readAllBytes(file))
             assertEquals(listOf(file), Files.list(temp).use { it.toList() })
         }
-        assertThrows(IllegalArgumentException::class.java) { restart().recordBeforeMutation(0, snapshot) }
+        assertThrows(IllegalArgumentException::class.java) { restart().recordTestDns(0, snapshot) }
         val backend = DnsRestore()
         assertThrows(IllegalStateException::class.java) { restart().recover(backend) }
         assertArrayEquals(bytes, Files.readAllBytes(file))
@@ -87,7 +87,7 @@ class WindowsWarpJournalRestartTest {
     @Test
     fun `out of range DNS address lengths stop recovery before applying partial settings`() {
         val file = temp.resolve("dns-recovery.bin")
-        restart().recordBeforeMutation(7, snapshot)
+        restart().recordTestDns(7, snapshot)
         val bytes = Files.readAllBytes(file)
         val backend = DnsRestore()
         for (length in listOf(0, 65, 255)) {
@@ -100,6 +100,9 @@ class WindowsWarpJournalRestartTest {
     }
 
     private class DnsRestore : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val requests = mutableListOf<Pair<Int, WindowsDnsSnapshot>>()
 
         override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {

@@ -170,8 +170,11 @@ class WindowsNetworkServiceJournalTest {
     fun `DNS recovery record is replayed and removed only after exact confirmation`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val previous = WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53"))
-        journal.recordBeforeMutation(7, previous)
+        journal.recordTestDns(7, previous)
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             private var actual = WindowsDnsSnapshot(emptyList(), emptyList())
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
                 assertEquals(7, interfaceIndex)
@@ -193,8 +196,11 @@ class WindowsNetworkServiceJournalTest {
     fun `DNS journal survives a failed restore for retry`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val previous = WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList())
-        journal.recordBeforeMutation(8, previous)
+        journal.recordTestDns(8, previous)
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             override fun snapshot(interfaceIndex: Int) = WindowsDnsSnapshot(emptyList(), emptyList())
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) = Unit
         }
@@ -205,7 +211,7 @@ class WindowsNetworkServiceJournalTest {
     @Test
     fun `DNS journal is retained for mismatched restore identity and then clears idempotently`() {
         val journal = WindowsNetworkServiceJournal(temp)
-        journal.recordBeforeMutation(8, WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()))
+        journal.recordTestDns(8, WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()))
         val file = temp.resolve("dns-recovery.bin")
 
         assertThrows(IllegalArgumentException::class.java) { journal.clearAfterRestore(9) }

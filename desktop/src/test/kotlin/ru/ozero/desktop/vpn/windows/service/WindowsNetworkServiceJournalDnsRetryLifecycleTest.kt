@@ -22,12 +22,15 @@ class WindowsNetworkServiceJournalDnsRetryLifecycleTest {
             ipv6 = listOf("2001:db8::53"),
         )
         val initialJournal = WindowsNetworkServiceJournal(temp)
-        initialJournal.recordBeforeMutation(17, original)
+        initialJournal.recordTestDns(17, original)
         val journalFile = temp.resolve("dns-recovery.bin")
         val pendingRecord = Files.readAllBytes(journalFile)
         var actual = WindowsDnsSnapshot(emptyList(), emptyList())
         var writes = 0
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
                 assertEquals(17, interfaceIndex)
                 return actual

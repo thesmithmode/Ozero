@@ -40,6 +40,9 @@ class WindowsRouteConfiguratorLanBypassGuardTest {
     }
 
     private class LanBypassBackend(private val events: MutableList<String>) : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         private val installed = mutableSetOf<RouteEntry>()
 
         override fun findRoute(interfaceName: String, address: String): UpstreamRoute = UpstreamRoute(

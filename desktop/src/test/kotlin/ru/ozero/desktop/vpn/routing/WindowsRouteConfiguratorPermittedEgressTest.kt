@@ -69,6 +69,9 @@ class WindowsRouteConfiguratorPermittedEgressTest {
     private class FakeBackend(
         private val bridgeAdapters: Map<String, String>,
     ) : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val added = mutableListOf<RouteEntry>()
         val removed = mutableListOf<String>()
 

@@ -39,6 +39,9 @@ class WindowsRouteLeasePartialRemovalRetryTest {
     }
 
     private class StrictRemovalBackend : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val installedPrefixes = mutableSetOf<String>()
         val removedPrefixes = mutableSetOf<String>()
         val removeCalls = mutableListOf<String>()

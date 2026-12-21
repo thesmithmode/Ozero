@@ -116,6 +116,9 @@ class WindowsRouteConfiguratorIpv6LifecycleTest {
         private val verificationRoute: UpstreamRoute? = null,
         private val failRemovalOnceFor: String? = null,
     ) : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val installed = mutableListOf<RouteEntry>()
         val added = mutableListOf<RouteEntry>()
         private var endpointLookups = 0

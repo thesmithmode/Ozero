@@ -5,6 +5,8 @@ import com.sun.jna.platform.win32.Advapi32Util
 import ru.ozero.desktop.vpn.routing.RoutePlan
 import ru.ozero.desktop.vpn.routing.WindowsDnsBackend
 import ru.ozero.desktop.vpn.routing.WindowsDnsRecoveryJournal
+import ru.ozero.desktop.vpn.routing.WindowsDnsOwner
+import ru.ozero.desktop.vpn.routing.WindowsDnsRecord
 import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
@@ -278,6 +280,21 @@ internal class WindowsNetworkServiceJournal private constructor(
         Files.delete(warpLeaseFile)
     }
 
+    override fun recordOwned(record: WindowsDnsRecord) = synchronized(lock) {
+        require(record.owner.index > 0 && record.owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
+        require(record.owner.guid == java.util.UUID.fromString(record.owner.guid).toString())
+        writeAtomically(dnsFile) { out ->
+            out.writeInt(DNS_OWNED_MAGIC)
+            out.writeInt(record.owner.index)
+            out.writeUTF(record.owner.guid)
+            out.writeUTF(record.owner.name)
+            writeList(out, record.previous.ipv4)
+            writeList(out, record.previous.ipv6)
+            writeList(out, record.desired.ipv4)
+            writeList(out, record.desired.ipv6)
+        }
+    }
+
     override fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot) = synchronized(lock) {
         require(interfaceIndex > 0) { "Invalid DNS interface index" }
         writeAtomically(dnsFile) { out ->
@@ -290,14 +307,14 @@ internal class WindowsNetworkServiceJournal private constructor(
 
     override fun clearAfterRestore(interfaceIndex: Int) = synchronized(lock) {
         val record = readDns() ?: return@synchronized
-        require(record.first == interfaceIndex) { "DNS recovery interface identity changed" }
+        require(record.owner.index == interfaceIndex) { "DNS recovery interface identity changed" }
         Files.delete(dnsFile)
     }
 
     override fun recover(backend: WindowsDnsBackend) = synchronized(lock) {
-        val (interfaceIndex, snapshot) = readDns() ?: return@synchronized
-        backend.set(interfaceIndex, snapshot.ipv4, snapshot.ipv6)
-        check(backend.snapshot(interfaceIndex) == snapshot) {
+        val record = readDns() ?: return@synchronized
+        backend.restore(record)
+        check(backend.snapshot(record.owner.index) == record.previous) {
             "Windows DNS recovery did not restore the journaled settings exactly"
         }
         Files.delete(dnsFile)
@@ -485,15 +502,19 @@ internal class WindowsNetworkServiceJournal private constructor(
         return LeaseRecord(ownerSid, request.leaseId, payload)
     }
 
-    private fun readDns(): Pair<Int, WindowsDnsSnapshot>? {
+    private fun readDns(): WindowsDnsRecord? {
         if (!Files.exists(dnsFile)) return null
         val input = DataInputStream(ByteArrayInputStream(readBounded(dnsFile)))
-        require(input.readInt() == DNS_MAGIC) { "Invalid Windows DNS recovery journal" }
+        require(input.readInt() == DNS_OWNED_MAGIC) { "Legacy or invalid DNS journal lacks adapter ownership" }
         val index = input.readInt()
-        require(index > 0) { "Invalid Windows DNS recovery interface" }
-        val snapshot = WindowsDnsSnapshot(readList(input), readList(input))
+        val guid = input.readUTF()
+        val name = input.readUTF()
+        require(index > 0 && guid == java.util.UUID.fromString(guid).toString() &&
+            name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) { "Invalid Windows DNS recovery owner" }
+        val previous = WindowsDnsSnapshot(readList(input), readList(input))
+        val desired = WindowsDnsSnapshot(readList(input), readList(input))
         require(input.available() == 0) { "Trailing data in Windows DNS recovery journal" }
-        return index to snapshot
+        return WindowsDnsRecord(WindowsDnsOwner(index, guid, name), previous, desired)
     }
 
     private fun readBounded(path: Path): ByteArray {
@@ -661,6 +682,7 @@ internal class WindowsNetworkServiceJournal private constructor(
         )
         private const val LEASE_MAGIC = 0x4f5a4c31
         private const val WARP_LEASE_MAGIC = 0x4f5a5731
+        private const val DNS_OWNED_MAGIC = 0x4f5a4432
         private const val DNS_MAGIC = 0x4f5a4431
         private const val PENDING = 1
         private const val ACTIVE = 2

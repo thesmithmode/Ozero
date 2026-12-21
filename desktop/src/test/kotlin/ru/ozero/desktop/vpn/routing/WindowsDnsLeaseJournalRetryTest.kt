@@ -79,6 +79,9 @@ class WindowsDnsLeaseJournalRetryTest {
         private val events: MutableList<String>,
         mismatchFirstRestore: Boolean = false,
     ) : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         private val initial = initial
         private var mismatchFirstRestore = mismatchFirstRestore
         var current = initial

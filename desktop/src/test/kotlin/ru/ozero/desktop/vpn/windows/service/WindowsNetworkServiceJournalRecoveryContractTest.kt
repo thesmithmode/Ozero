@@ -21,12 +21,15 @@ class WindowsNetworkServiceJournalRecoveryContractTest {
     @Test
     fun `DNS recovery rejects trailing record data before mutating system settings`() {
         val journal = WindowsNetworkServiceJournal(temp)
-        journal.recordBeforeMutation(17, WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53")))
+        journal.recordTestDns(17, WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53")))
         val file = temp.resolve("dns-recovery.bin")
         val corrupted = Files.readAllBytes(file) + byteArrayOf(0)
         Files.write(file, corrupted)
         var backendCalls = 0
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
                 backendCalls++
                 return WindowsDnsSnapshot(emptyList(), emptyList())
