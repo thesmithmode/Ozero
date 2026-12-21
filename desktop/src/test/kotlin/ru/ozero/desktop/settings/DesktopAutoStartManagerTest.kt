@@ -28,6 +28,8 @@ class DesktopAutoStartManagerTest {
             .replace("\"", "\\\"")
             .replace("$", "\\$")
             .replace("`", "\\`")
+            .replace("\\", "\\\\")
+            .replace("%", "%%")
         assertTrue(content.contains("Exec=\"$escapedLauncher\""))
         assertTrue(content.contains("X-Ozero-Managed=true"))
         assertTrue(manager.isEnabled())
@@ -36,6 +38,17 @@ class DesktopAutoStartManagerTest {
         assertFalse(Files.exists(entry))
         assertFalse(manager.isEnabled())
     }
+
+    @Test
+    fun `Linux literal percent and dollar in the install name survive desktop entry expansion`() =
+        withLauncher { root, launcher ->
+            val renamed = Files.move(launcher, root.resolve("Ozero 100% \$ build"))
+            val manager = DesktopAutoStartManager("Linux", { renamed }, { root })
+            manager.enable()
+            val entry = Files.readAllLines(root.resolve("autostart/ozero.desktop"))
+            val command = entry.single { it.startsWith("Exec=") }
+            assertTrue(command.endsWith("Ozero 100%% \\\\\$ build\""))
+        }
 
     @Test
     fun `Linux autostart does not replace an unmanaged entry`() = withLauncher { root, launcher ->
