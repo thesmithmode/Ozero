@@ -47,7 +47,7 @@ object DesktopWarpRoutePlanFactory {
         require(addresses.isNotEmpty()) { "The WARP profile has no tunnel address." }
         val configuredRoutes = resolvedConfig.allowedIps.flatMap(::expandDefaultRoute).distinct()
         if (egressOnly) {
-            require(FULL_TUNNEL_ROUTE_FAMILIES.any(configuredRoutes::containsAll)) {
+            require(routedAddresses(resolvedConfig, configuredRoutes, ipv6Enabled).isNotEmpty()) {
                 "WARP egress targets require complete peer routes for IPv4 or IPv6"
             }
         }
@@ -101,6 +101,22 @@ object DesktopWarpRoutePlanFactory {
         )
     }
 
+    fun egressAddresses(config: WarpConfig, ipv6Enabled: Boolean): List<String> =
+        routedAddresses(
+            config,
+            config.allowedIps.filter { ipv6Enabled || ':' !in it }.flatMap(::expandDefaultRoute),
+            ipv6Enabled,
+        )
+
+    private fun routedAddresses(
+        config: WarpConfig,
+        routes: List<String>,
+        ipv6Enabled: Boolean,
+    ): List<String> = listOfNotNull(
+        config.interfaceAddressV4.takeIf { it.isNotBlank() && routes.containsAll(IPV4_FULL) },
+        config.interfaceAddressV6.takeIf { ipv6Enabled && it.isNotBlank() && routes.containsAll(IPV6_FULL) },
+    )
+
     private fun expandDefaultRoute(value: String): List<String> {
         val route = RouteInputs.network(value)
         val prefixLength = route.prefix.substringAfterLast('/').toInt()
@@ -142,8 +158,6 @@ object DesktopWarpRoutePlanFactory {
 
     private const val REQUIRED_FWMARK = 438
     private const val MAX_DNS_SERVERS = 8
-    private val FULL_TUNNEL_ROUTE_FAMILIES = listOf(
-        setOf("0.0.0.0/1", "128.0.0.0/1"),
-        setOf("::/1", "8000::/1"),
-    )
+    private val IPV4_FULL = setOf("0.0.0.0/1", "128.0.0.0/1")
+    private val IPV6_FULL = setOf("::/1", "8000::/1")
 }

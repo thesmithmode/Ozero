@@ -175,4 +175,29 @@ class DesktopWarpEndpointAndRollbackTest {
             assertEquals(inputs, closed)
         }
     }
+
+    @Test
+    fun `egress publication advertises only families with a complete peer route`() {
+        val dual = profile("10.64.0.2/32, fd00::2/128")
+        val cases = listOf(
+            Triple(listOf("0.0.0.0/0"), true, listOf("10.64.0.2/32")),
+            Triple(listOf("::/0"), true, listOf("fd00::2/128")),
+            Triple(listOf("0.0.0.0/0", "::/0"), false, listOf("10.64.0.2/32")),
+        )
+        DesktopWarpConnection(egressStartupOutcomeProvider = { _, _ ->
+            StartupOutcome.Started(
+                session = AutoCloseable {},
+                interfaceName = "ozeroTest",
+                upstreamHosts = listOf("192.0.2.1"),
+            )
+        }).use { connection ->
+            for ((routes, ipv6Enabled, expected) in cases) {
+                val candidate = dual.withConfig(dual.config.copy(allowedIps = routes))
+                val result = connection.connectEgressOnly(candidate, "test", ipv6Enabled = ipv6Enabled)
+                assertEquals(StartupAttemptResult.Active, result.get(5, TimeUnit.SECONDS))
+                assertEquals(expected, connection.egressTarget()?.addresses)
+                connection.closeEgressSession()
+            }
+        }
+    }
 }

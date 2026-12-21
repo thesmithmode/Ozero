@@ -88,7 +88,7 @@ class DesktopWarpRoutePlanFactoryTest {
 
     @Test
     fun `egress plan accepts IPv6 only when the peer routes cover that family`() {
-        val config = parseProfile().copy(allowedIps = listOf("::/0"))
+        val config = parseProfile().copy(interfaceAddressV6 = "fd00::2/128", allowedIps = listOf("::/0"))
 
         val plan = DesktopWarpRoutePlanFactory.create(config, linux = true, egressOnly = true).routePlan
 
@@ -105,6 +105,46 @@ class DesktopWarpRoutePlanFactoryTest {
         }
 
         assertTrue(failure.message.orEmpty().contains("IPv4 or IPv6"))
+    }
+
+    @Test
+    fun `egress requires an address in each advertised fully routed family`() {
+        val config = parseProfile().copy(interfaceAddressV6 = "fd00::2/128")
+        val ipv4AddressOnly = config.copy(interfaceAddressV6 = "", allowedIps = listOf("::/0"))
+        val ipv6AddressOnly = config.copy(interfaceAddressV4 = "", allowedIps = listOf("0.0.0.0/0"))
+        for (invalid in listOf(ipv4AddressOnly, ipv6AddressOnly)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                DesktopWarpRoutePlanFactory.create(invalid, linux = true, egressOnly = true)
+            }
+        }
+        val ipv4 = "10.64.0.2/32"
+        val ipv6 = "fd00::2/128"
+        val cases = listOf(
+            Triple(listOf("0.0.0.0/0"), true, listOf(ipv4)),
+            Triple(listOf("0.0.0.0/0", "::/1"), true, listOf(ipv4)),
+            Triple(listOf("::/1", "8000::/1"), true, listOf(ipv6)),
+            Triple(listOf("0.0.0.0/0", "::/0"), true, listOf(ipv4, ipv6)),
+            Triple(listOf("0.0.0.0/0", "::/0"), false, listOf(ipv4)),
+            Triple(listOf("::/0"), false, emptyList()),
+        )
+        for ((routes, ipv6Enabled, expected) in cases) {
+            val candidate = config.copy(allowedIps = routes)
+            assertEquals(expected, DesktopWarpRoutePlanFactory.egressAddresses(candidate, ipv6Enabled))
+            for (linux in listOf(true, false)) {
+                if (expected.isEmpty()) {
+                    assertThrows(IllegalArgumentException::class.java) {
+                        DesktopWarpRoutePlanFactory.create(
+                            candidate, linux, egressOnly = true, ipv6Enabled = ipv6Enabled,
+                        )
+                    }
+                } else {
+                    val plan = DesktopWarpRoutePlanFactory.create(
+                        candidate, linux, egressOnly = true, ipv6Enabled = ipv6Enabled,
+                    )
+                    assertTrue(plan.routePlan.egressOnly)
+                }
+            }
+        }
     }
 
     private fun parseProfile() = when (

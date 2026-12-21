@@ -453,10 +453,7 @@ class DesktopWarpConnection internal constructor(
             activeEgressTarget = DesktopWarpEgressTarget(
                 interfaceName = interfaceName,
                 mtu = profile.config.mtu,
-                addresses = listOfNotNull(
-                    profile.config.interfaceAddressV4.takeIf(String::isNotBlank),
-                    profile.config.interfaceAddressV6.takeIf { ipv6Enabled && it.isNotBlank() },
-                ),
+                addresses = DesktopWarpRoutePlanFactory.egressAddresses(profile.config, ipv6Enabled),
                 upstreamHosts = outcome.upstreamHosts,
                 parentHelperLeaseId = (outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession)?.helperLeaseId,
                 ready = true,
