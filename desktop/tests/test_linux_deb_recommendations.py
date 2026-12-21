@@ -24,6 +24,24 @@ NATIVE_PAYLOAD = (
 )
 
 
+def deb_member_names(package):
+    """Read the ar member names without extracting the Debian archive."""
+    if not package.startswith(b"!<arch>\n"):
+        raise ValueError("Invalid Debian archive header")
+    names = []
+    offset = 8
+    while offset < len(package):
+        header = package[offset:offset + 60]
+        if len(header) != 60 or header[58:60] != b"`\n":
+            raise ValueError("Invalid Debian archive member header")
+        names.append(header[:16].decode("ascii").strip().rstrip("/"))
+        size = int(header[48:58])
+        offset += 60 + size + size % 2
+    if offset != len(package):
+        raise ValueError("Invalid Debian archive member size")
+    return names
+
+
 def stage_rulesets(source_desktop, desktop):
     """Stage tiny binary rule-sets with a manifest so repacking needs no network."""
     (desktop / "rulesets").mkdir(parents=True)
@@ -99,6 +117,9 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 package.parent.mkdir(parents=True)
                 package_environment = os.environ.copy()
                 package_environment.pop("RUNNER_TEMP", None)
+                package_environment.pop("OZERO_DEB_FAST_COMPRESSION", None)
+                if recommendations:
+                    package_environment["OZERO_DEB_FAST_COMPRESSION"] = "1"
                 # This fixture checks package metadata and payload placement. The
                 # Debian build job compiles the real authentication agent.
                 tools = directory / "fixture-tools"
@@ -116,6 +137,16 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 })
 
                 subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True)
+                original_package = package.read_bytes()
+                if not recommendations:
+                    invalid = subprocess.run(
+                        ["bash", str(scripts / "repack-linux-deb.sh")],
+                        env={**package_environment, "OZERO_DEB_FAST_COMPRESSION": "invalid"},
+                        capture_output=True, text=True,
+                    )
+                    self.assertNotEqual(0, invalid.returncode)
+                    self.assertIn("OZERO_DEB_FAST_COMPRESSION must be 0 or 1", invalid.stderr)
+                    self.assertEqual(original_package, package.read_bytes())
                 subprocess.run(
                     ["bash", str(scripts / "repack-linux-deb.sh")],
                     env=package_environment,
@@ -123,6 +154,16 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                     capture_output=True,
                 )
                 assembled_package = package.read_bytes()
+                members = deb_member_names(assembled_package)
+                if recommendations:
+                    self.assertIn("control.tar.gz", members)
+                    self.assertIn("data.tar.gz", members)
+                else:
+                    original_members = deb_member_names(original_package)
+                    self.assertEqual(
+                        [name for name in original_members if name.startswith(("control.tar", "data.tar"))],
+                        [name for name in members if name.startswith(("control.tar", "data.tar"))],
+                    )
                 contents = subprocess.run(
                     ["dpkg-deb", "--contents", str(package)], check=True, capture_output=True, text=True,
                 ).stdout

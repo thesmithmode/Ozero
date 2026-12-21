@@ -1511,6 +1511,8 @@ jobs:
       - name: Build Debian package
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
+        env:
+          OZERO_DEB_FAST_COMPRESSION: ${{ inputs.desktop-ref == '' && (github.event_name == 'pull_request' || (github.event_name == 'push' && github.ref == 'refs/heads/PC')) && '1' || '0' }}
         run: bash desktop/scripts/package/repack-linux-deb.sh
       - name: Stage and checksum the repacked Debian candidate
         shell: bash

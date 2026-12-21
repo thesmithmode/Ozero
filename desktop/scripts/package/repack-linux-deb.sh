@@ -7,6 +7,13 @@ fail() {
   exit 1
 }
 
+compression_options=()
+case "${OZERO_DEB_FAST_COMPRESSION:-0}" in
+  0) ;;
+  1) compression_options=(-Zgzip -z1) ;;
+  *) fail "OZERO_DEB_FAST_COMPRESSION must be 0 or 1" ;;
+esac
+
 script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd -- "$script_dir/../../.." && pwd)"
 deb_dir="$repo_root/desktop/build/compose/binaries/main/deb"
@@ -412,7 +419,7 @@ install -m 0644 "$rulesets_source/manifest.json" "$package_root/usr/lib/ozero/ru
 find "$package_root" -exec touch -h -d "@$SOURCE_DATE_EPOCH" -- {} +
 
 candidate="$scratch/repacked.deb"
-dpkg-deb --build --root-owner-group "$package_root" "$candidate"
+dpkg-deb --build --root-owner-group "${compression_options[@]}" "$package_root" "$candidate"
 [[ -s "$candidate" ]] || fail "dpkg-deb did not produce a non-empty package"
 
 dpkg-deb --contents "$candidate" > "$scratch/contents.txt"
