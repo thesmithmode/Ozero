@@ -402,70 +402,83 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(false)
 
 private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boolean): () -> Unit = connectDesktopEngine@{
-    if (!autoConnectPending) {
-        val manualEngineId = userPreferences.manualEngineId
-        val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
-        if (setupMessage != null) {
-            profileError = setupMessage
-            recordDesktopEvent(
-                DesktopLogStore.Level.WARN,
-                desktopEngineLogLabel(manualEngineId),
-                "connect_blocked reason=engine_not_configured engine=$manualEngineId; $setupMessage",
-            )
-            return@connectDesktopEngine
-        }
-        if (!confirmManualEngineTerms(manualEngineId)) return@connectDesktopEngine
-        val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
-        autoConnectPending = true
-        profileError = null
-        autoConnectCoordinator.connect(
+    if (autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
+    val manualEngineId = userPreferences.manualEngineId
+    val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
+    if (setupMessage != null) {
+        profileError = setupMessage
+        recordDesktopEvent(
+            DesktopLogStore.Level.WARN,
+            desktopEngineLogLabel(manualEngineId),
+            "connect_blocked reason=engine_not_configured engine=$manualEngineId; $setupMessage",
+        )
+        return@connectDesktopEngine
+    }
+    if (!confirmManualEngineTerms(manualEngineId)) return@connectDesktopEngine
+    val priority = manualEngineId?.let(::listOf) ?: userPreferences.engineAutoPriority
+    autoConnectPending = true
+    profileError = null
+    autoConnectCoordinator.connect(
+        priority = priority,
+        eligible = { candidate ->
+            desktopEngineAvailable(candidate) &&
+                (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+        },
+        allowFallback = manualEngineId == null,
+        noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
             priority = priority,
-            eligible = { candidate ->
-                desktopEngineAvailable(candidate) &&
-                    (candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
-            },
-            allowFallback = manualEngineId == null,
-            noEligibleEngineMessage = DesktopAutoConnectCoordinator.noEligibleEngineMessage(
-                priority = priority,
-                manualEngineId = manualEngineId,
-                warpCanConnect = warpRuntimeSupport.canConnect,
-                warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
-            ),
-            start = { engineId -> startDesktopEngineAttempt(engineId, consentHandover) },
-            cancelEngine = { engineId ->
-                val cleanupCancelled = engineSwitch.cancelDuringCleanup()
-                val engineCancelled = cancelEngineStart(engineId)
-                cleanupCancelled || engineCancelled
-            },
-        ).whenComplete { result, failure ->
-            SwingUtilities.invokeLater {
-                autoConnectPending = false
-                if (homeSwitchQueued) {
-                    homeSwitchQueued = false
-                    if (homeSwitchSelection != null && failure == null &&
-                        (result == DesktopAutoConnectCoordinator.Result.Cancelled ||
-                            result is DesktopAutoConnectCoordinator.Result.Connected)
-                    ) {
-                        connectDesktopEngine()
-                        if (!autoConnectPending) homeSwitchSelection = null
-                        return@invokeLater
-                    }
-                }
-                homeSwitchSelection = null
-                profileError = autoConnectFeedback(
-                    result,
-                    failure,
-                    manualEngineId,
-                    priority,
-                    userPreferences.urNetworkTermsAccepted,
-                    desktopEngineSupported,
-                )
-                profileError?.let { message ->
-                    recordDesktopEvent(DesktopLogStore.Level.WARN, desktopEngineLogLabel(manualEngineId), message)
-                }
-            }
+            manualEngineId = manualEngineId,
+            warpCanConnect = warpRuntimeSupport.canConnect,
+            warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
+        ),
+        start = { engineId -> startDesktopEngineAttempt(engineId, consentHandover) },
+        cancelEngine = { engineId ->
+            val cleanupCancelled = engineSwitch.cancelDuringCleanup()
+            val engineCancelled = cancelEngineStart(engineId)
+            cleanupCancelled || engineCancelled
+        },
+    ).whenComplete { result, failure ->
+        SwingUtilities.invokeLater {
+            finishDesktopConnect(result, failure, manualEngineId, priority)
         }
     }
+}
+
+private fun DesktopAppState.finishDesktopConnect(
+    result: DesktopAutoConnectCoordinator.Result?,
+    failure: Throwable?,
+    manualEngineId: String?,
+    priority: List<String>,
+) {
+    autoConnectPending = false
+    if (resumeQueuedHomeSwitch(result, failure)) return
+    homeSwitchSelection = null
+    profileError = autoConnectFeedback(
+        result,
+        failure,
+        manualEngineId,
+        priority,
+        userPreferences.urNetworkTermsAccepted,
+        desktopEngineSupported,
+    )
+    profileError?.let { message ->
+        recordDesktopEvent(DesktopLogStore.Level.WARN, desktopEngineLogLabel(manualEngineId), message)
+    }
+}
+
+private fun DesktopAppState.resumeQueuedHomeSwitch(
+    result: DesktopAutoConnectCoordinator.Result?,
+    failure: Throwable?,
+): Boolean {
+    if (!homeSwitchQueued) return false
+    homeSwitchQueued = false
+    if (homeSwitchSelection == null || failure != null || autoConnectCoordinator.isClosing) return false
+    if (result != DesktopAutoConnectCoordinator.Result.Cancelled &&
+        result !is DesktopAutoConnectCoordinator.Result.Connected
+    ) return false
+    connectDesktopEngine()
+    if (!autoConnectPending) homeSwitchSelection = null
+    return true
 }
 
 internal fun autoConnectFeedback(

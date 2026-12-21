@@ -264,6 +264,7 @@ internal fun runDesktopApplication(
     fun requestShutdown() {
         if (shutdownState == DesktopShutdownUiState.STOPPING) return
         shutdownState = DesktopShutdownUiState.STOPPING
+        autoConnectCoordinator.beginShutdown()
         val stopTask = shutdownExecutor.submit<Boolean> {
             DesktopShutdownSequence(
                 stopPolicy = { policyRuntime.stopAndClose() },

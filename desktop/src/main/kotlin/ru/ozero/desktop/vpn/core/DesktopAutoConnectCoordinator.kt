@@ -52,6 +52,8 @@ internal class DesktopAutoConnectCoordinator(
 
     private val lock = Any()
     private var activeAttempt: Attempt? = null
+    private var closing = false
+    val isClosing: Boolean get() = synchronized(lock) { closing }
 
     fun connect(
         priority: List<String>,
@@ -63,6 +65,7 @@ internal class DesktopAutoConnectCoordinator(
     ): CompletableFuture<Result> {
         val attempt = Attempt(cancelEngine)
         synchronized(lock) {
+            if (closing) return CompletableFuture.completedFuture(Result.Cancelled)
             if (activeAttempt != null) {
                 return CompletableFuture.completedFuture(Result.AlreadyRunning)
             }
@@ -118,6 +121,11 @@ internal class DesktopAutoConnectCoordinator(
         }
     }
 
+    fun beginShutdown() {
+        synchronized(lock) { closing = true }
+        cancel()
+    }
+
     private fun runAttempt(
         attempt: Attempt,
         priority: List<String>,
@@ -168,7 +176,7 @@ internal class DesktopAutoConnectCoordinator(
         engineId: String,
         start: (String) -> CompletableFuture<DesktopEngineStartOutcome>,
     ): StartPreparation = synchronized(lock) {
-        if (attempt.cancellationRequested) return@synchronized StartPreparation.Cancelled
+        if (closing || attempt.cancellationRequested) return@synchronized StartPreparation.Cancelled
 
         attempt.currentEngineId = engineId
         try {
@@ -261,11 +269,11 @@ internal class DesktopAutoConnectCoordinator(
     )
 
     private fun isCancellationRequested(attempt: Attempt): Boolean = synchronized(lock) {
-        attempt.cancellationRequested
+        closing || attempt.cancellationRequested
     }
 
     private fun releaseEngineIfActive(attempt: Attempt): Boolean = synchronized(lock) {
-        if (attempt.cancellationRequested) {
+        if (closing || attempt.cancellationRequested) {
             false
         } else {
             attempt.currentEngineId = null
@@ -298,6 +306,7 @@ internal class DesktopAutoConnectCoordinator(
     }
 
     override fun close() {
+        beginShutdown()
         worker.shutdownNow()
     }
 

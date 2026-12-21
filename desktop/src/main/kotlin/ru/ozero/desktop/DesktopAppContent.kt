@@ -61,8 +61,7 @@ import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
 import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 
 private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
-    homeSwitchQueued = false
-    homeSwitchSelection = null
+    clearHomeSwitch()
     cancelDesktopIpMetadataLookup()
     val cancelled = when {
         autoConnectPending -> autoConnectCoordinator.cancel()
@@ -95,6 +94,7 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
 }
 
 internal fun DesktopAppState.disconnectHomeOther() {
+    cancelHomeSwitch()
     cancelDesktopIpMetadataLookup()
     val owner = policyRuntime.snapshot().engineId ?: proxyConnectionSnapshot.engineId
     if (owner == "fptn") {
@@ -177,9 +177,27 @@ internal fun DesktopAppState.selectManualEngine(
     startSwitch: () -> Unit = { connectDesktopEngine() },
 ): Boolean {
     val previous = userPreferences.manualEngineId
-    val changed = engineId != previous
     val other = homeOtherSession()
     val state = if (other.active) other.state else connectionSnapshot.state
+    if (!saveManualEngine(engineId)) return false
+    if (engineId != previous) {
+        homeDismissedFailure = state == DesktopVpnController.State.FAILED ||
+            warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED
+    }
+    warpConnection.clearRecoverableFailure()
+    profileError = null
+    warpProfileError = null
+    if (engineId == previous) return true
+    val target = homeSelectionSwitchTarget(previous, engineId, state)
+    requestHomeSelectionSwitch(engineId, previous, target, startSwitch)
+    return true
+}
+
+private fun DesktopAppState.homeSelectionSwitchTarget(
+    previous: String?,
+    engineId: String?,
+    state: DesktopVpnController.State,
+): String? {
     val running = state in setOf(
         DesktopVpnController.State.STARTING,
         DesktopVpnController.State.ACTIVE_UNVERIFIED,
@@ -191,38 +209,44 @@ internal fun DesktopAppState.selectManualEngine(
         desktopEngineAvailable(candidate) &&
             (engineId != null || candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
     }
-    val shouldSwitch = target != null && (target != DesktopEngineOption.WARP.name ||
-        resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) != null)
-    val saved = saveManualEngine(engineId)
-    if (saved) {
-        if (changed) {
-            val other = homeOtherSession()
-            homeDismissedFailure = (if (other.active) other.state else connectionSnapshot.state) ==
-                DesktopVpnController.State.FAILED || warpConnectionSnapshot.state == DesktopWarpConnection.State.FAILED
-        }
-        warpConnection.clearRecoverableFailure()
-        profileError = null
-        warpProfileError = null
-        if (changed) {
-            if (homeSwitchQueued) {
-                homeSwitchSelection = DesktopHomeSwitchSelection(engineId, homeSwitchSelection?.from).takeIf { shouldSwitch }
-                homeSwitchQueued = shouldSwitch
-            } else if (!shouldSwitch && homeSwitchSelection != null && autoConnectPending) {
-                homeSwitchSelection = null
-                autoConnectCoordinator.cancel()
-            } else if (shouldSwitch) {
-                homeSwitchSelection = DesktopHomeSwitchSelection(engineId, activeEngineId ?: previous)
-                if (autoConnectPending) {
-                    homeSwitchQueued = autoConnectCoordinator.cancel()
-                    if (!homeSwitchQueued) homeSwitchSelection = null
-                } else {
-                    startSwitch()
-                    if (!autoConnectPending) homeSwitchSelection = null
-                }
-            }
-        }
+    return target?.takeUnless {
+        it == DesktopEngineOption.WARP.name && resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) == null
     }
-    return saved
+}
+
+private fun DesktopAppState.clearHomeSwitch() {
+    homeSwitchQueued = false
+    homeSwitchSelection = null
+}
+
+private fun DesktopAppState.cancelHomeSwitch() {
+    val switching = homeSwitchSelection != null
+    clearHomeSwitch()
+    if (switching && autoConnectPending) autoConnectCoordinator.cancel()
+}
+
+private fun DesktopAppState.requestHomeSelectionSwitch(
+    engineId: String?,
+    previous: String?,
+    target: String?,
+    startSwitch: () -> Unit,
+) {
+    if (target == null) {
+        cancelHomeSwitch()
+        return
+    }
+    if (homeSwitchQueued) {
+        homeSwitchSelection = DesktopHomeSwitchSelection(engineId, homeSwitchSelection?.from)
+        return
+    }
+    homeSwitchSelection = DesktopHomeSwitchSelection(engineId, activeEngineId ?: previous)
+    if (autoConnectPending) {
+        homeSwitchQueued = autoConnectCoordinator.cancel()
+        if (!homeSwitchQueued) clearHomeSwitch()
+        return
+    }
+    startSwitch()
+    if (!autoConnectPending) clearHomeSwitch()
 }
 
 private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = DesktopHomePageActions(
@@ -242,6 +266,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
         autoConnectDesktopEngine()
     },
     onDisconnect = {
+        cancelHomeSwitch()
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
     },
@@ -643,7 +668,10 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         ),
         onSelectServer = selectFptnServer,
         onConnect = connectFptn,
-        onDisconnect = disconnectFptn,
+        onDisconnect = {
+            cancelHomeSwitch()
+            disconnectFptn()
+        },
     )
 }
 
@@ -676,7 +704,10 @@ private fun DesktopAppState.AppSettingsByeDpi(modifier: Modifier) {
                 }
         },
         onConnect = connectByeDpi,
-        onDisconnect = disconnectByeDpi,
+        onDisconnect = {
+            cancelHomeSwitch()
+            disconnectByeDpi()
+        },
     )
 }
 
@@ -716,6 +747,7 @@ private fun DesktopAppState.AppSettingsWarp(modifier: Modifier) {
                 }
             },
             onDisconnect = {
+                cancelHomeSwitch()
                 cancelDesktopIpMetadataLookup()
                 if (policyRuntime.disconnectIfOwnedBy("warp") == null) warpConnection.disconnect()
             },
@@ -858,7 +890,10 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onSelect = selectGfVpnNode,
             onAutoEnabled = setGfVpnAutoEnabled,
             onConnect = connectGfVpn,
-            onDisconnect = disconnectMasterDns,
+            onDisconnect = {
+                cancelHomeSwitch()
+                disconnectMasterDns()
+            },
         ),
     )
 }
@@ -878,7 +913,10 @@ private fun DesktopAppState.AppSettingsMasterDns(modifier: Modifier) {
         onSave = saveMasterDnsConfig,
         onAutoEnabled = setMasterDnsAutoEnabled,
         onConnect = connectMasterDns,
-        onDisconnect = disconnectMasterDns,
+        onDisconnect = {
+            cancelHomeSwitch()
+            disconnectMasterDns()
+        },
     )
 }
 
