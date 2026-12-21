@@ -836,6 +836,8 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: Verify native listener ownership
+        # PC pushes run the same fixture with gcov in repository-native-coverage.
+        if: ${{ github.event_name != 'push' || (github.ref != 'refs/heads/PC' && github.ref != 'refs/heads/PC-grok-bot') }}
         run: |
           cc -std=gnu11 -Wall -Wextra -Werror -pthread \
             -Iengine-byedpi/src/main/cpp \
