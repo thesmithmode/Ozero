@@ -67,9 +67,7 @@ class GfVpnV2Engine(
             } catch (failure: GfVpnStopFailure) {
                 throw failure
             } catch (failure: Exception) {
-                if (Thread.currentThread().isInterrupted) {
-                    throw IllegalStateException("Запуск gfVPN прерван", failure)
-                }
+                checkStartupNotInterrupted(failure)
                 lastFailure = failure
             }
         }
@@ -117,9 +115,15 @@ class GfVpnV2Engine(
             } catch (cleanup: Exception) {
                 cleanup.addSuppressed(failure)
                 throw GfVpnStopFailure(cleanup)
+            } finally {
+                if (failure is InterruptedException) Thread.currentThread().interrupt()
             }
             throw failure
         }
+    }
+
+    private fun checkStartupNotInterrupted(failure: Exception) {
+        if (Thread.currentThread().isInterrupted) throw IllegalStateException("Запуск gfVPN прерван", failure)
     }
 
     /** Retains ownership on failure so stopping can be retried before staged files are removed. */
