@@ -59,6 +59,15 @@ class EngineContractCiReportTest(unittest.TestCase):
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
 
+    def test_gfvpn_uses_desktop_controller_and_policy_contracts_without_claiming_traffic(self):
+        spec = engine_ci.ENGINES["GFVPN"]
+        self.assertIn("ru.ozero.desktop.settings.DesktopGfVpnControllerTest", spec["classes"])
+        self.assertIn("ru.ozero.desktop.DesktopEngineSessionVerifierBoundaryTest", spec["classes"])
+        self.assertIn("no connectivity or traffic assertion", spec["coverage"])
+        results = {name: {"tests": 2, "failures": 0, "errors": 0, "skipped": 0} for name in spec["classes"]}
+        results[spec["classes"][0]]["skipped"] = 2
+        self.assertEqual(engine_ci.engine_results(results)["GFVPN"]["status"], "not-run")
+
     def test_artifact_requires_matching_origin_and_real_junit(self):
         sha = "a" * 40
         with tempfile.TemporaryDirectory() as temp_dir:

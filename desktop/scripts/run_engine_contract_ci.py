@@ -70,10 +70,12 @@ ENGINES = {
         ),
     },
     "GFVPN": {
-        "coverage": "offline unavailable-state and runtime support contracts; no connectivity assertion",
+        "coverage": "offline controller, policy ownership and SOCKS admission contracts; no connectivity or traffic assertion",
         "classes": (
-            "ru.ozero.desktop.engines.gfvpn.GfVpnDesktopRuntimeSupportTest",
-            "ru.ozero.desktop.settings.DesktopSettingsValuePoliciesTest",
+            "ru.ozero.desktop.settings.DesktopGfVpnControllerTest",
+            "ru.ozero.desktop.DesktopEngineSessionVerifierBoundaryTest",
+            "ru.ozero.desktop.engines.singbox.PolicyTunTargetProxyOwnershipTest",
+            "ru.ozero.desktop.vpn.routing.DesktopRoutingProxyTargetTest",
         ),
     },
     "TGWSS": {
