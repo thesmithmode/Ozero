@@ -40,6 +40,11 @@ data class UrnetworkControlPlaneEndpoint(
 internal val URNETWORK_TUN_ADDRESSES = java.util.List.of("10.88.0.2/32", "fd88::2/128")
 internal const val URNETWORK_MTU = 1500
 
+// Match the policy TUN's IPv6-capable proxy targets. Include every requested engine
+// because the final policy may use fewer targets after rule compilation.
+internal fun urnetworkPolicySupportsIpv6(requiredEngineIds: Set<String>): Boolean =
+    requiredEngineIds.all { it in setOf("urnetwork", "singbox", "byedpi-singbox", "masque") }
+
 class UrnetworkDesktopEgressMetadata(
     interfaceName: String,
     addresses: List<String>,

@@ -1,0 +1,65 @@
+package ru.ozero.desktop.engines.urnetwork
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class UrnetworkDesktopEndpointIpv6Test {
+    @Test
+    fun `disabled IPv6 retains only IPv4 routes and ignores optional IPv6-only hosts`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
+            when (host) {
+                "api.bringyour.com" -> listOf("2001:db8::1", "198.51.100.1", "198.51.100.1")
+                "connect.bringyour.com" -> listOf("198.51.100.2", "2001:db8::2")
+                "api-v6.ur.network" -> listOf("2001:db8::3")
+                else -> emptyList()
+            }
+        }
+        val metadata = UrnetworkDesktopHostAdapter.createEgressMetadata("ozero-urnet", endpoints)
+        assertEquals(listOf("198.51.100.1/32", "198.51.100.2/32"), metadata.bypassRoutes)
+        assertFalse(endpoints.any { it.hostname == "api-v6.ur.network" })
+        assertEquals(2, endpoints.size)
+    }
+
+    @Test
+    fun `enabled IPv6 retains both families and IPv6-only endpoints`() {
+        val endpoints = UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = true) { host ->
+            when (host) {
+                "api.bringyour.com" -> listOf("198.51.100.1", "2001:db8::1")
+                "connect.bringyour.com" -> listOf("2001:db8::2")
+                "api-v6.ur.network" -> listOf("2001:db8::3")
+                else -> emptyList()
+            }
+        }
+        val metadata = UrnetworkDesktopHostAdapter.createEgressMetadata("ozero-urnet", endpoints)
+        assertTrue("198.51.100.1/32" in metadata.bypassRoutes)
+        assertEquals(4, metadata.bypassRoutes.size)
+        assertTrue(endpoints.any { it.hostname == "api-v6.ur.network" })
+        assertTrue(metadata.bypassRoutes.any { it.endsWith("/128") })
+    }
+
+    @Test
+    fun `each required host needs IPv4 when IPv6 is disabled`() {
+        for (missingIpv4 in listOf("api.bringyour.com", "connect.bringyour.com")) {
+            assertThrows(IllegalStateException::class.java) {
+                UrnetworkDesktopHostAdapter.resolveControlPlaneEndpoints(ipv6Enabled = false) { host ->
+                    when (host) {
+                        missingIpv4 -> listOf("2001:db8::1")
+                        "api.bringyour.com", "connect.bringyour.com" -> listOf("198.51.100.1")
+                        else -> emptyList()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `policy requires IPv6 support from every requested engine`() {
+        assertTrue(urnetworkPolicySupportsIpv6(setOf("urnetwork", "singbox", "masque", "byedpi-singbox")))
+        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "opera")))
+        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "masterdns")))
+        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "unknown")))
+    }
+}

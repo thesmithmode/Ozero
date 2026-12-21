@@ -11,6 +11,7 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.urnetworkPolicySupportsIpv6
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -85,8 +86,15 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                             ),
                         )
                     } else {
+                        var prepared = false
                         try {
-                            val target = urNetworkConnection.prepareEgressTarget(termsAccepted = true)
+                            val endpointIpv6Enabled = userPreferences.ipv6Enabled &&
+                                urnetworkPolicySupportsIpv6(requiredPolicyEngineIds("urnetwork"))
+                            val target = urNetworkConnection.prepareEgressTarget(
+                                termsAccepted = true,
+                                ipv6Enabled = endpointIpv6Enabled,
+                            )
+                            prepared = true
                             urNetworkSnapshot = urNetworkConnection.snapshot()
                             target.exitSignal()?.whenComplete { failure, _ ->
                                 if (failure != null) {
@@ -107,13 +115,18 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                 listOf(policyTarget),
                                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                                 consentHandover,
-                                userPreferences.ipv6Enabled,
+                                endpointIpv6Enabled,
                             )
                         } catch (failure: Throwable) {
+                            val cleaned = if (prepared) {
+                                urNetworkConnection.stopAndClose()
+                            } else {
+                                urNetworkConnection.startupCleanupComplete()
+                            }
                             urNetworkSnapshot = urNetworkConnection.snapshot()
                             CompletableFuture.completedFuture(
                                 DesktopEngineStartOutcome.Failed(
-                                    urNetworkConnection.startupCleanupComplete(),
+                                    cleaned,
                                     failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
                                 ),
                             )

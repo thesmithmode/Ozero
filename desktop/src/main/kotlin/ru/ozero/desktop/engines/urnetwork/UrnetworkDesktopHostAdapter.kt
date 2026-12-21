@@ -72,7 +72,7 @@ internal class UrnetworkDesktopHostAdapter(
         }
     }
 
-    fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
+    fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
         require(termsAccepted) { "URnetwork terms must be accepted before connecting" }
         val linux = isLinux()
         var tunLease: AutoCloseable? = null
@@ -87,7 +87,7 @@ internal class UrnetworkDesktopHostAdapter(
             tunnel = activeTunnel
             val metadata = createEgressMetadata(
                 activeTunnel.name,
-                resolveControlPlaneEndpoints(endpointResolver),
+                resolveControlPlaneEndpoints(ipv6Enabled, endpointResolver),
                 (tunLease as? LinuxHelperLease)?.leaseId,
             )
             val preparedTunLease = tunLease
@@ -197,6 +197,7 @@ internal class UrnetworkDesktopHostAdapter(
         )
 
         internal fun resolveControlPlaneEndpoints(
+            ipv6Enabled: Boolean = true,
             resolve: (String) -> List<String>,
         ): List<UrnetworkControlPlaneEndpoint> {
             val required = REQUIRED_CONTROL_PLANE_HOSTS.toSet()
@@ -208,9 +209,9 @@ internal class UrnetworkDesktopHostAdapter(
                         if (hostname in required) throw failure
                         emptyList()
                     }
-                    addresses.forEach { rawAddress ->
-                        val address = RouteInputs.ip(rawAddress).literal
-                        add(UrnetworkControlPlaneEndpoint(hostname, address))
+                    val eligible = addresses.map { RouteInputs.ip(it) }.filter { ipv6Enabled || it.family == 4 }
+                    eligible.forEach { address ->
+                        add(UrnetworkControlPlaneEndpoint(hostname, address.literal))
                     }
                 }
             }.distinctBy { it.hostname to it.address }

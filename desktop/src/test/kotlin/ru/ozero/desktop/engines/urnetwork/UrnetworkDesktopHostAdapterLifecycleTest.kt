@@ -114,6 +114,55 @@ class UrnetworkDesktopHostAdapterLifecycleTest {
     }
 
     @Test
+    fun `missing required IPv4 releases tunnel and helper TUN lease`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        val broker = InstalledBroker(process)
+        val events = mutableListOf<String>()
+        val adapter = adapter(events, endpointResolver = { host ->
+            when (host) {
+                "api.bringyour.com" -> listOf("198.51.100.9")
+                "connect.bringyour.com" -> listOf("2001:db8::1")
+                else -> emptyList()
+            }
+        })
+
+        try {
+            assertThrows(IllegalStateException::class.java) {
+                adapter.prepareEgressTarget(termsAccepted = true, ipv6Enabled = false)
+            }
+            assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+        } finally {
+            broker.close()
+        }
+    }
+
+    @Test
+    fun `connection passes IPv6 preference to prepared metadata`() {
+        assumeLinux()
+        val process = FakeBrokerProcess()
+        val events = mutableListOf<String>()
+        InstalledBroker(process).use {
+            val adapter = adapter(events, endpointResolver = { host ->
+                when (host) {
+                    "api.bringyour.com", "connect.bringyour.com" -> listOf("198.51.100.9", "2001:db8::1")
+                    else -> emptyList()
+                }
+            })
+            val connection = UrnetworkDesktopConnection(adapter)
+            try {
+                val target = connection.prepareEgressTarget(termsAccepted = true, ipv6Enabled = false)
+                assertEquals(listOf("198.51.100.9/32"), target.metadata.bypassRoutes)
+            } finally {
+                connection.disconnect()
+            }
+            assertEquals(listOf("tunnel.close", "tunnel.cleanup"), events)
+            assertEquals(listOf("start", "stop"), requests(process).map { it.getString("operation") })
+        }
+    }
+
+    @Test
     fun `prepared egress owns the connection until disconnect releases the helper lease`() {
         assumeLinux()
         val process = FakeBrokerProcess()

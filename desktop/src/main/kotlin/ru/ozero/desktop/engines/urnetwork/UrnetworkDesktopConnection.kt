@@ -147,7 +147,7 @@ internal class UrnetworkDesktopConnection(
     }
 
     @Synchronized
-    fun prepareEgressTarget(termsAccepted: Boolean): UrnetworkDesktopEgressTarget {
+    fun prepareEgressTarget(termsAccepted: Boolean, ipv6Enabled: Boolean = true): UrnetworkDesktopEgressTarget {
         check(session == null && egressTarget == null && pendingStartupCleanup == null) {
             "URnetwork full-tunnel session must stop before preparing an egress target"
         }
@@ -155,7 +155,7 @@ internal class UrnetworkDesktopConnection(
         failureMessage = null
         diagnosticFailure = null
         return try {
-            hostAdapter.prepareEgressTarget(termsAccepted).also { egressTarget = it }
+            hostAdapter.prepareEgressTarget(termsAccepted, ipv6Enabled).also { egressTarget = it }
         } catch (failure: Throwable) {
             pendingStartupCleanup = (failure as? UrnetworkStartupCleanupException)?.pendingCleanup
             diagnosticFailure = failure
