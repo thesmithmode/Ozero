@@ -256,7 +256,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
             self.assertFalse(state["dnsApplied"])
             terminate.assert_called_once_with(state)
             rollback.assert_called_once_with(state)
-            revert.assert_called_once_with("ozero0", None)
+            revert.assert_called_once_with("ozero0", None, None, LEASE_ID)
             remove_socket.assert_called_once_with("ozero0")
             restore.assert_called_once_with(state)
             remove.assert_called_once_with(LEASE_ID)

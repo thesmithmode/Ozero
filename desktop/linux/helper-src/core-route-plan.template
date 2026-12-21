@@ -478,12 +478,12 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
-def add_route_operation(operation, plan, dns_backend=None, link_index=None):
+def add_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+    if operation["kind"] in ("dns", "tunnel_route", "tgwss_target_route"):
+        if not tunnel_link_matches(plan["interfaceName"], link_index):
+            raise HelperError("The tunnel link identity changed")
     if operation["kind"] == "dns":
-        if link_index is None:
-            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
-        else:
-            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index)
+        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index, owner)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -588,13 +588,9 @@ def add_route_operation(operation, plan, dns_backend=None, link_index=None):
     run_ip(arguments)
 
 
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
     if operation["kind"] == "dns":
-        interface_name = plan["interfaceName"]
-        if link_index is None:
-            revert_warp_dns(interface_name, dns_backend)
-        else:
-            revert_warp_dns(interface_name, dns_backend, link_index)
+        revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -603,6 +599,8 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None):
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
+    if operation["kind"] in ("tunnel_route", "tgwss_target_route") and not tunnel_link_matches(interface_name, link_index):
+        return
     if operation["kind"] == "tgwss_guard_route":
         arguments = [
             family,

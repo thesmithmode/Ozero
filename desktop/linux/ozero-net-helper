@@ -2257,6 +2257,13 @@ def validate_bydpi_state(value, lease_id):
 
 
 def validate_tgwss_underlay_state(value, lease_id):
+    if isinstance(value, dict) and "linkIndex" in value:
+        index = value["linkIndex"]
+        if type(index) is not int or not 0 < index <= 2147483647:
+            raise HelperError("The TGWSS underlay route lease is invalid")
+        state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
+        state["linkIndex"] = index
+        return state
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }
@@ -2543,6 +2550,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         "phase": "starting",
         "interfaceName": parent["interfaceName"],
         "parentUuid": parent["uuid"],
+        "linkIndex": tunnel_link_index(parent["interfaceName"]),
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
@@ -2552,7 +2560,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         for operation in planned_tgwss_route_operations(parent["interfaceName"]):
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, {"interfaceName": parent["interfaceName"]})
+            add_route_operation(operation, {"interfaceName": parent["interfaceName"]}, link_index=state["linkIndex"])
         state["phase"] = "active"
         write_state(state)
         return state
@@ -2570,7 +2578,7 @@ def rollback_tgwss_underlay_routes(state):
     plan = {"interfaceName": state["interfaceName"]}
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, plan)
+        remove_route_operation(operation, plan, link_index=state.get("linkIndex"))
         state["applied"].pop()
         write_state(state)
     remove_state(state["uuid"])
@@ -3889,12 +3897,12 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
-def add_route_operation(operation, plan, dns_backend=None, link_index=None):
+def add_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
+    if operation["kind"] in ("dns", "tunnel_route", "tgwss_target_route"):
+        if not tunnel_link_matches(plan["interfaceName"], link_index):
+            raise HelperError("The tunnel link identity changed")
     if operation["kind"] == "dns":
-        if link_index is None:
-            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
-        else:
-            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index)
+        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index, owner)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -3999,13 +4007,9 @@ def add_route_operation(operation, plan, dns_backend=None, link_index=None):
     run_ip(arguments)
 
 
-def remove_route_operation(operation, plan, dns_backend=None, link_index=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None, owner=None):
     if operation["kind"] == "dns":
-        interface_name = plan["interfaceName"]
-        if link_index is None:
-            revert_warp_dns(interface_name, dns_backend)
-        else:
-            revert_warp_dns(interface_name, dns_backend, link_index)
+        revert_warp_dns(plan["interfaceName"], dns_backend, link_index, owner)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -4014,6 +4018,8 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None):
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
+    if operation["kind"] in ("tunnel_route", "tgwss_target_route") and not tunnel_link_matches(interface_name, link_index):
+        return
     if operation["kind"] == "tgwss_guard_route":
         arguments = [
             family,
@@ -4176,19 +4182,17 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
     if not state_created:
         write_state(state, create=True)
     try:
+        state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
+        write_state(state)
         for operation in planned_route_operations(plan):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
-                state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
             # Journal the exact operation first. If the helper is interrupted after the
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            if operation["kind"] == "dns":
-                add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"])
-            else:
-                add_route_operation(operation, plan, state.get("dnsBackend"))
+            add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"], state["uuid"])
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -4323,10 +4327,7 @@ def rollback_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        if operation["kind"] == "dns" and state.get("linkIndex") is not None:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state["linkIndex"])
-        else:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
+        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state)
@@ -4597,24 +4598,60 @@ def nft_dns_redirect_present():
     return result.returncode == 0
 
 
-def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False):
+def nft_dns_redirect_handle(owner):
+    if owner is None:
+        return None
+    expected = "ozero_" + validate_uuid(owner).replace("-", "")
+    if not os.path.lexists(NFT_PATH):
+        raise MissingHelperDependency("nft is unavailable")
+    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    if result.returncode != 0:
+        detail = nft_failure_detail(result)
+        if "No such file or directory" in detail or "does not exist" in detail:
+            return None
+        raise DnsRedirectError(f"The DNS redirect could not be inspected: {detail}")
+    try:
+        entries = json.loads(result.stdout)["nftables"]
+        handle = None
+        marker = False
+        for entry in entries:
+            table = entry.get("table", {})
+            if (table.get("family") == "inet" and table.get("name") == NFT_DNS_TABLE
+                    and type(table.get("handle")) is int
+                    and table["handle"] > 0):
+                handle = table["handle"]
+            chain = entry.get("chain", {})
+            if (chain.get("family") == "inet" and chain.get("table") == NFT_DNS_TABLE
+                    and chain.get("name") == expected):
+                marker = True
+        return handle if marker else None
+    except (ValueError, KeyError, TypeError, AttributeError):
+        raise DnsRedirectError("The DNS redirect ownership could not be inspected") from None
+
+
+def apply_nft_dns_redirect(dns_servers, tunnel_ipv6=False, owner=None):
+    if owner is None:
+        raise DnsRedirectError("The DNS redirect lease identity is unavailable")
+    owner = validate_uuid(owner)
     ruleset = nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6)
-    # Declaring then deleting the table first makes the replacement one atomic transaction.
-    script = "table inet " + NFT_DNS_TABLE + "\ndelete table inet " + NFT_DNS_TABLE + "\n" + ruleset
+    # Exclusive creation preserves any existing table owned by another process.
+    script = ("create table inet " + NFT_DNS_TABLE + "\n" + ruleset
+              + "add chain inet " + NFT_DNS_TABLE + " ozero_" + owner.replace("-", "") + "\n")
     result = run_nft(["-f", "-"], input_text=script)
     if result.returncode != 0:
         raise DnsRedirectError(
             f"The DNS redirect could not be applied: nft exited with status {result.returncode} "
             f"({nft_failure_detail(result)})"
         )
-    if not nft_dns_redirect_present():
+    if nft_dns_redirect_handle(owner) is None:
         raise DnsRedirectError("The DNS redirect could not be verified after nft applied it")
 
 
-def remove_nft_dns_redirect():
-    if not os.path.lexists(NFT_PATH):
+def remove_nft_dns_redirect(owner=None):
+    handle = nft_dns_redirect_handle(owner)
+    if handle is None:
         return
-    result = run_nft(["delete", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be removed")
+    result = run_nft(["delete", "table", "inet", "handle", str(handle)], stage="The DNS redirect could not be removed")
     if result.returncode == 0:
         return
     detail = nft_failure_detail(result)
@@ -4635,18 +4672,22 @@ def tunnel_link_index(interface_name):
     return index
 
 
-def revert_warp_dns(interface_name, backend=None, link_index=None):
-    backend = backend or warp_dns_backend()
-    if backend == "nftables":
-        remove_nft_dns_redirect()
-        return
+def tunnel_link_matches(interface_name, link_index):
     if link_index is None:
-        return
+        return False
     try:
         current_index = socket.if_nametoindex(interface_name)
     except OSError:
-        return
-    if current_index == link_index:
+        return False
+    return current_index == link_index
+
+
+def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None):
+    matches = tunnel_link_matches(interface_name, link_index)
+    if backend == "nftables" and link_index is not None:
+        # A tagged table can outlive its link. Its lease identity proves ownership.
+        remove_nft_dns_redirect(owner)
+    elif backend == "resolved" and matches:
         run_resolvectl(["revert", str(link_index)])
 
 
@@ -4664,11 +4705,11 @@ def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
     return False
 
 
-def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None):
+def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None, owner=None):
     if link_index is not None and tunnel_link_index(interface_name) != link_index:
         raise HelperError("The tunnel link identity changed")
     if (backend or warp_dns_backend()) != "resolved":
-        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
+        apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name), owner=owner)
         return
     link = str(link_index) if link_index is not None else interface_name
     run_resolvectl(["dns", link, *dns_servers])
@@ -4683,7 +4724,7 @@ def apply_warp_routes(state, plan, cancel_event=None):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan, state.get("dnsBackend"))
+        add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
 
 
 def rollback_warp_routes(state):
@@ -4691,10 +4732,7 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        if operation["kind"] == "dns" and state.get("linkIndex") is not None:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state["linkIndex"])
-        else:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
+        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
 
@@ -4724,10 +4762,7 @@ def cleanup_warp_state(state):
     terminate_owned_process(state)
     rollback_warp_routes(state)
     if state["dnsApplied"]:
-        if state.get("linkIndex") is None:
-            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"))
-        else:
-            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state["linkIndex"])
+        revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
@@ -4921,6 +4956,8 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     try:
         check_cancelled()
         tun_descriptor = create_warp_tun(interface_name)
+        state["linkIndex"] = tunnel_link_index(interface_name)
+        write_state(state)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(socket_path)
         # AmneziaWG runs as the caller and must inotify-watch its UAPI socket, which needs
@@ -4967,10 +5004,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
         if not plan["egressOnly"]:
             state["dnsBackend"] = warp_dns_backend()
-            state["linkIndex"] = tunnel_link_index(interface_name)
+            if not tunnel_link_matches(interface_name, state.get("linkIndex")):
+                raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"])
+            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
         verify_warp_handshake(interface_name, process, cancel_event)
         check_cancelled()
         state["phase"] = "active"

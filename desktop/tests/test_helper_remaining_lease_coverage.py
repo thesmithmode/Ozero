@@ -6,6 +6,7 @@ from pathlib import Path
 import threading
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -37,13 +38,17 @@ def plan(**overrides):
 
 
 class HelperStartRoutesCoverageTest(unittest.TestCase):
+    def setUp(self):
+        pin_tunnel_link_index(self, helper)
+
     def test_session_cancel_during_route_install_rolls_back_without_next_operation(self):
         cancelled = threading.Event()
         operations = [{"kind": "first"}, {"kind": "second"}]
         installed = []
         rolled_back = []
 
-        def install(operation, _plan, _backend=None):
+        def install(operation, _plan, _backend, link_index, owner):
+            self.assertEqual((42, LEASE_ID), (link_index, owner))
             installed.append(operation)
             cancelled.set()
 
@@ -109,7 +114,7 @@ class HelperStartRoutesCoverageTest(unittest.TestCase):
         singbox.assert_not_called()
         ensure_singbox.assert_not_called()
         ensure_tun.assert_called_once_with("ozero0", plan())
-        add.assert_called_once_with(ops[0], plan(), None)
+        add.assert_called_once_with(ops[0], plan(), None, 42, LEASE_ID)
         rollback.assert_not_called()
         self.assertEqual("active", write.call_args.args[0]["phase"])
 

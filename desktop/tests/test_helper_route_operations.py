@@ -3,7 +3,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 from unittest import mock
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -29,13 +29,14 @@ OPERATION_KINDS = (
 class HelperRouteOperationTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
 
     def test_add_route_operation_maps_each_lease_kind_to_narrow_ip_arguments(self):
         with mock.patch.object(helper, "apply_warp_dns") as apply_dns, \
                 mock.patch.object(helper, "run_ip") as run_ip:
-            helper.add_route_operation({"kind": "dns", "servers": ["9.9.9.9"]}, PLAN)
+            helper.add_route_operation({"kind": "dns", "servers": ["9.9.9.9"]}, PLAN, "resolved", 42, "lease")
             helper.add_route_operation({"kind": "bridge_route_table", "value": helper.BRIDGE_TABLE_INDEX_BASE}, PLAN)
-        apply_dns.assert_called_once_with("ozero123456789", ["9.9.9.9"], None)
+        apply_dns.assert_called_once_with("ozero123456789", ["9.9.9.9"], "resolved", 42, "lease")
         run_ip.assert_not_called()
 
         with self.assertRaisesRegex(helper.HelperError, "Bridge route table lease is invalid"):
@@ -44,7 +45,7 @@ class HelperRouteOperationTest(unittest.TestCase):
         for kind in OPERATION_KINDS:
             with self.subTest(kind=kind), mock.patch.object(helper, "run_ip") as run_ip:
                 helper.add_route_operation(
-                    {"kind": kind, "family": 6, "value": "2001:db8::/32"}, PLAN,
+                    {"kind": kind, "family": 6, "value": "2001:db8::/32"}, PLAN, "resolved", 42, "lease",
                 )
             arguments = run_ip.call_args.args[0]
             self.assertEqual("-6", arguments[0])
@@ -58,13 +59,13 @@ class HelperRouteOperationTest(unittest.TestCase):
         operation = {"kind": "dns"}
         with mock.patch.object(helper.os.path, "exists", return_value=True), \
                 mock.patch.object(helper, "revert_warp_dns") as revert:
-            helper.remove_route_operation(operation, PLAN)
-        revert.assert_called_once_with("ozero123456789", None)
+            helper.remove_route_operation(operation, PLAN, "resolved", 42, "lease")
+        revert.assert_called_once_with("ozero123456789", "resolved", 42, "lease")
 
         with mock.patch.object(helper.os.path, "exists", return_value=False), \
                 mock.patch.object(helper, "revert_warp_dns") as revert:
-            helper.remove_route_operation(operation, PLAN)
-        revert.assert_called_once_with("ozero123456789", None)
+            helper.remove_route_operation(operation, PLAN, "resolved", 42, "lease")
+        revert.assert_called_once_with("ozero123456789", "resolved", 42, "lease")
 
         with mock.patch.object(helper, "cleanup_bridge_route_table") as cleanup:
             helper.remove_route_operation(
@@ -78,7 +79,7 @@ class HelperRouteOperationTest(unittest.TestCase):
         for kind in OPERATION_KINDS:
             with self.subTest(kind=kind), mock.patch.object(helper, "run_ip") as run_ip:
                 helper.remove_route_operation(
-                    {"kind": kind, "family": 4, "value": "198.51.100.0/24"}, PLAN,
+                    {"kind": kind, "family": 4, "value": "198.51.100.0/24"}, PLAN, "resolved", 42, "lease",
                 )
             arguments = run_ip.call_args.args[0]
             self.assertEqual("-4", arguments[0])

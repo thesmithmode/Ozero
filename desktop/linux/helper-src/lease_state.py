@@ -403,6 +403,13 @@ def validate_bydpi_state(value, lease_id):
 
 
 def validate_tgwss_underlay_state(value, lease_id):
+    if isinstance(value, dict) and "linkIndex" in value:
+        index = value["linkIndex"]
+        if type(index) is not int or not 0 < index <= 2147483647:
+            raise HelperError("The TGWSS underlay route lease is invalid")
+        state = validate_tgwss_underlay_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
+        state["linkIndex"] = index
+        return state
     fields = {
         "version", "uuid", "uid", "mode", "phase", "interfaceName", "parentUuid", "pid", "startTicks", "applied",
     }

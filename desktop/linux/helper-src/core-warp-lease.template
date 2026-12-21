@@ -4,7 +4,7 @@ def apply_warp_routes(state, plan, cancel_event=None):
             raise HelperError("WARP route setup was interrupted")
         state["applied"].append(operation)
         write_state(state)
-        add_route_operation(operation, plan, state.get("dnsBackend"))
+        add_route_operation(operation, plan, state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
 
 
 def rollback_warp_routes(state):
@@ -12,10 +12,7 @@ def rollback_warp_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        if operation["kind"] == "dns" and state.get("linkIndex") is not None:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state["linkIndex"])
-        else:
-            remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
+        remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["applied"].pop()
         write_state(state)
 
@@ -45,10 +42,7 @@ def cleanup_warp_state(state):
     terminate_owned_process(state)
     rollback_warp_routes(state)
     if state["dnsApplied"]:
-        if state.get("linkIndex") is None:
-            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"))
-        else:
-            revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state["linkIndex"])
+        revert_warp_dns(state["interfaceName"], state.get("dnsBackend"), state.get("linkIndex"), state["uuid"])
         state["dnsApplied"] = False
         write_state(state)
     remove_awg_socket(state["interfaceName"])
@@ -242,6 +236,8 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
     try:
         check_cancelled()
         tun_descriptor = create_warp_tun(interface_name)
+        state["linkIndex"] = tunnel_link_index(interface_name)
+        write_state(state)
         listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         listener.bind(socket_path)
         # AmneziaWG runs as the caller and must inotify-watch its UAPI socket, which needs
@@ -288,10 +284,11 @@ def start_warp_lease(lease_id, uid, gid, request, cancel_event=None):
 
         if not plan["egressOnly"]:
             state["dnsBackend"] = warp_dns_backend()
-            state["linkIndex"] = tunnel_link_index(interface_name)
+            if not tunnel_link_matches(interface_name, state.get("linkIndex")):
+                raise HelperError("The tunnel link identity changed")
             state["dnsApplied"] = True
             write_state(state)
-            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"])
+            apply_warp_dns(interface_name, state["dnsServers"], state["dnsBackend"], state["linkIndex"], state["uuid"])
         verify_warp_handshake(interface_name, process, cancel_event)
         check_cancelled()
         state["phase"] = "active"

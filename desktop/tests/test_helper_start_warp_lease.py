@@ -49,7 +49,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         self.assertTrue(writes[-1]["dnsApplied"])
         self.assertEqual("tun0", writes[-1]["handoffConnections"][0]["device"])
         apply_routes.assert_called_once()
-        apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"], "resolved", 42)
+        apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"], "resolved", 42, self.lease_id)
         self.assertTrue(listeners[0].closed)
 
     def test_manual_lan_dns_rolls_back_after_successful_resolvectl_and_reconnects_with_stub(self):
