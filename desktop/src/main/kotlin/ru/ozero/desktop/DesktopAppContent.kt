@@ -52,6 +52,7 @@ import ru.ozero.desktop.settings.SingboxSubscriptionState
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
+import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.cancelCurrentKaringHandover
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -60,6 +61,8 @@ import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
 import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 
 private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
+    homeSwitchQueued = false
+    homeSwitchSelection = null
     cancelDesktopIpMetadataLookup()
     val cancelled = when {
         autoConnectPending -> autoConnectCoordinator.cancel()
@@ -169,8 +172,27 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
     "Не удалось сохранить выбранный движок в настройках ПК.",
 )
 
-private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
-    val changed = engineId != userPreferences.manualEngineId
+internal fun DesktopAppState.selectManualEngine(
+    engineId: String?,
+    startSwitch: () -> Unit = { connectDesktopEngine() },
+): Boolean {
+    val previous = userPreferences.manualEngineId
+    val changed = engineId != previous
+    val other = homeOtherSession()
+    val state = if (other.active) other.state else connectionSnapshot.state
+    val running = state in setOf(
+        DesktopVpnController.State.STARTING,
+        DesktopVpnController.State.ACTIVE_UNVERIFIED,
+        DesktopVpnController.State.VERIFIED,
+    )
+    val target = homeSwitchTarget(
+        previous, engineId, activeEngineId, running, userPreferences.engineAutoPriority,
+    ) { candidate ->
+        desktopEngineAvailable(candidate) &&
+            (engineId != null || candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+    }
+    val shouldSwitch = target != null && (target != DesktopEngineOption.WARP.name ||
+        resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) != null)
     val saved = saveManualEngine(engineId)
     if (saved) {
         if (changed) {
@@ -181,6 +203,24 @@ private fun DesktopAppState.selectManualEngine(engineId: String?): Boolean {
         warpConnection.clearRecoverableFailure()
         profileError = null
         warpProfileError = null
+        if (changed) {
+            if (homeSwitchQueued) {
+                homeSwitchSelection = DesktopHomeSwitchSelection(engineId, homeSwitchSelection?.from).takeIf { shouldSwitch }
+                homeSwitchQueued = shouldSwitch
+            } else if (!shouldSwitch && homeSwitchSelection != null && autoConnectPending) {
+                homeSwitchSelection = null
+                autoConnectCoordinator.cancel()
+            } else if (shouldSwitch) {
+                homeSwitchSelection = DesktopHomeSwitchSelection(engineId, activeEngineId ?: previous)
+                if (autoConnectPending) {
+                    homeSwitchQueued = autoConnectCoordinator.cancel()
+                    if (!homeSwitchQueued) homeSwitchSelection = null
+                } else {
+                    startSwitch()
+                    if (!autoConnectPending) homeSwitchSelection = null
+                }
+            }
+        }
     }
     return saved
 }
@@ -255,14 +295,20 @@ private fun DesktopAppState.homeModel(
             otherSession = other,
             liveTraffic = liveTraffic,
             access = access,
+            switching = homeSwitchSelection != null,
+            switchingFrom = homeSwitchSelection?.from,
         ),
         controls = DesktopHomePageControls(
             manualEngineId = userPreferences.manualEngineId,
-            uiSelectedEngineId = desktopHomeSelectedEngine(
-                userPreferences.manualEngineId,
-                runtime,
-                if (other.active) other.state else visibleConnection.state,
-            ),
+            uiSelectedEngineId = if (homeSwitchSelection != null) {
+                homeSwitchSelection?.engineId
+            } else {
+                desktopHomeSelectedEngine(
+                    userPreferences.manualEngineId,
+                    runtime,
+                    if (other.active) other.state else visibleConnection.state,
+                )
+            },
             engineAutoPriority = userPreferences.engineAutoPriority,
             supportedEngineIds = supportedEngineIds,
             selectedEngineAvailable = !awaitingWarp &&
@@ -272,16 +318,6 @@ private fun DesktopAppState.homeModel(
                     ),
             selectedEngineSupported = userPreferences.manualEngineId
                 ?.let(desktopEngineSupported) == true,
-            showSwitchEngine = runtime != null &&
-                (if (other.active) other.state else visibleConnection.state) in setOf(
-                    DesktopVpnController.State.STARTING,
-                    DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                    DesktopVpnController.State.VERIFIED,
-                ) &&
-                !autoConnectPending &&
-                userPreferences.manualEngineId?.let {
-                    it != runtime && desktopEngineAvailable(it)
-                } == true,
         ),
         autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
         showCancelConnect = autoConnectPending ||

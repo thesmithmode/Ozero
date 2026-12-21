@@ -88,7 +88,6 @@ class DesktopHomeProxyPanelBranchMatrixTest {
             supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
-            showSwitchEngine = false,
         ),
         autoConnectAtLaunch = false,
         showCancelConnect = false,

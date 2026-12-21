@@ -100,7 +100,6 @@ private fun HomeErrorPage(
                         supportedEngineIds = fixture.supportedEngineIds,
                         selectedEngineAvailable = true,
                         selectedEngineSupported = false,
-                        showSwitchEngine = false,
                     ),
                     autoConnectAtLaunch = false,
                     showCancelConnect = false,

@@ -178,27 +178,68 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `manual switching requires a different available engine and a successful preference write`() {
+    fun `selecting an unconfigured engine preserves the active session`() {
         content(configure = {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
-            userPreferences = userPreferences.copy(manualEngineId = "WARP")
+            userPreferences = userPreferences.copy(manualEngineId = "WARP", operaServerAddress = null)
             preferencesStore.save(userPreferences)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = State.VERIFIED)
         }) { state ->
-            onNodeWithText("Переключить движок").assertDoesNotExist()
-            runOnIdle { state.proxyConnectionSnapshot = state.proxyConnectionSnapshot.copy(engineId = "opera") }
-            settle()
-            onNodeWithText("Переключить движок").assertIsEnabled()
-            val auto = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}AUTO")
+            val opera = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA")
             blockWrites(DesktopPaths.current.preferences()) {
-                click(auto)
+                click(opera)
                 assertEquals("WARP", state.userPreferences.manualEngineId)
                 assertEquals("Не удалось сохранить выбранный движок в настройках ПК.", state.profileSaveError)
             }
-            click(auto)
+            click(opera)
+            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertEquals(State.VERIFIED, state.proxyConnectionSnapshot.state)
+            assertEquals(false, state.autoConnectPending)
             onNodeWithText("Переключить движок").assertDoesNotExist()
-            assertNull(state.profileSaveError)
-            assertNull(state.preferencesStore.load().manualEngineId)
+            click("Параметры")
+            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            assertEquals(State.VERIFIED, state.proxyConnectionSnapshot.state)
+        }
+    }
+
+    @Test
+    fun `only a saved different configured selection requests a switch`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "SINGBOX",
+                operaServerAddress = "node.example,192.0.2.1:443",
+            )
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "singbox", state = State.VERIFIED)
+        }) { state ->
+            var requests = 0
+            runOnIdle {
+                state.selectManualEngine("SINGBOX") { requests++ }
+            }
+            blockWrites(DesktopPaths.current.preferences()) {
+                runOnIdle { state.selectManualEngine("OPERA") { requests++ } }
+            }
+            assertEquals(0, requests)
+            runOnIdle {
+                state.selectManualEngine("OPERA") {
+                    requests++
+                    assertEquals(DesktopHomeSwitchSelection("OPERA", "SINGBOX"), state.homeSwitchSelection)
+                    assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+                }
+            }
+            assertEquals(1, requests)
+            assertEquals(State.VERIFIED, state.proxyConnectionSnapshot.state)
+        }
+    }
+
+    @Test
+    fun `selecting a configured engine while idle does not start a session`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+        }) { state ->
+            var requests = 0
+            runOnIdle { state.selectManualEngine("OPERA") { requests++ } }
+            assertEquals("OPERA", state.userPreferences.manualEngineId)
+            assertEquals(0, requests)
         }
     }
 }

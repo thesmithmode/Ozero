@@ -5,6 +5,23 @@ import ru.ozero.app.ui.resolveHomeEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.enginescore.EngineId
 
+internal data class DesktopHomeSwitchSelection(val engineId: String?, val from: String?)
+
+internal fun homeSwitchTarget(
+    previousSelection: String?,
+    selection: String?,
+    runningEngine: String?,
+    sessionRunning: Boolean,
+    priority: List<String>,
+    available: (String) -> Boolean,
+): String? {
+    if (!sessionRunning || previousSelection == selection) return null
+    val target = selection?.takeIf(available) ?: if (selection == null) {
+        priority.firstOrNull(available)
+    } else null
+    return target?.takeUnless { it == (runningEngine ?: previousSelection) }
+}
+
 internal fun desktopHomeSelectedEngine(
     manualEngineId: String?,
     runtimeEngineId: String?,
