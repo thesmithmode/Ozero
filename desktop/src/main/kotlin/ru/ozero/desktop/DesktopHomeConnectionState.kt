@@ -125,12 +125,17 @@ internal fun desktopHomeIpMetadata(
     engineId == null -> null
     access == DesktopHomeAccess.Checking && session != null && homePolicyEngineMatches(session.engineId, engineId) ->
         DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
-    access == DesktopHomeAccess.Confirmed && session != null && legacy != null && legacy.session === session &&
-        (!session.proof.hasReaders() ||
-            (legacy.proofGeneration == session.evidence.generation && session.probeResult === result)) &&
+    access == DesktopHomeAccess.Confirmed &&
+        session != null &&
+        legacy != null &&
+        legacy.session === session &&
+        (!session.proof.hasReaders() || legacy.matchesProof(session, result)) &&
         homePolicyEngineMatches(legacy.engineId, engineId) -> legacy
-    access == DesktopHomeAccess.Confirmed && session != null && homePolicyEngineMatches(session.engineId, engineId) &&
-        result is LinuxPolicyProbeResult.Verified && (!session.proof.hasReaders() || session.probeResult === result) ->
+    access == DesktopHomeAccess.Confirmed &&
+        session != null &&
+        homePolicyEngineMatches(session.engineId, engineId) &&
+        result is LinuxPolicyProbeResult.Verified &&
+        (!session.proof.hasReaders() || session.probeResult === result) ->
         DesktopConnectionIpMetadata(
             engineId,
             result.info,
@@ -139,12 +144,13 @@ internal fun desktopHomeIpMetadata(
     else -> null
 }
 
-private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String): Boolean =
-    policyEngineId.equals(homeEngineId, ignoreCase = true) ||
-        (
-            policyEngineId.equals("byedpi-singbox", ignoreCase = true) &&
-                homeEngineId.equals("BYEDPI", ignoreCase = true)
-        )
+private fun DesktopConnectionIpMetadata.matchesProof(session: PolicySession, result: LinuxPolicyProbeResult?): Boolean =
+    proofGeneration == session.evidence.generation && session.probeResult === result
+
+private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String): Boolean {
+    val chained = policyEngineId.equals("byedpi-singbox", ignoreCase = true)
+    return policyEngineId.equals(homeEngineId, ignoreCase = true) || (chained && homeEngineId.equals("BYEDPI", true))
+}
 
 internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
     return autoConnectPending ||

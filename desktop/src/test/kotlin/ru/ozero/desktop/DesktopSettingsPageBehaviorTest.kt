@@ -47,6 +47,7 @@ class DesktopSettingsPageBehaviorTest {
         }
 
         onNodeWithText("Режим интерфейса").assertDoesNotExist()
+        onNodeWithText("Настройки прочитаны частично").assertIsDisplayed()
         val modeBounds = onNodeWithText("Авто").performScrollTo().fetchSemanticsNode().boundsInRoot
         onNodeWithText("ByeDPI").performScrollTo().performClick()
         onNodeWithText("Экспорт / Импорт").performScrollTo().performClick()

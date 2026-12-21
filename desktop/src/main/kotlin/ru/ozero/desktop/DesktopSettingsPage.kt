@@ -61,6 +61,7 @@ internal fun SettingsPage(
         SettingsConnectionSection(
             manualEngineId = manualEngineId,
             onManualEngineSelect = onManualEngineSelect,
+            preferencesError = preferencesError,
             onOpenServers = onOpenServers,
             onNavigate = onNavigate,
         )
@@ -74,7 +75,7 @@ internal fun SettingsPage(
             onOpenSplitTunnel = onOpenSplitTunnel,
             onNavigate = onNavigate,
         )
-        SettingsHistoryAndBackupSection(preferencesError, onNavigate)
+        SettingsHistoryAndBackupSection(onNavigate)
         NavRow(
             desktopString("settings_language_title"),
             desktopString(desktopLanguageLabelKey(appearance.languageTag)),
@@ -90,10 +91,18 @@ internal fun SettingsPage(
 private fun SettingsConnectionSection(
     manualEngineId: String?,
     onManualEngineSelect: (String?) -> Unit,
+    preferencesError: String?,
     onOpenServers: () -> Unit,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     SectionHeader(desktopString("settings_section_connection"))
+    preferencesError?.let { error ->
+        Text(
+            text = error,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
     SubsectionLabel(desktopString("settings_traffic_mode_title"))
     Text(
         text = desktopString("desktop_proxy_unavailable"),
@@ -260,7 +269,6 @@ private fun SettingsNetworkAndSecuritySection(
 
 @Composable
 private fun SettingsHistoryAndBackupSection(
-    preferencesError: String?,
     onNavigate: (SettingsDestination) -> Unit,
 ) {
     NavRow(
@@ -268,13 +276,6 @@ private fun SettingsHistoryAndBackupSection(
         desktopString("stats_history_summary"),
         onClick = { onNavigate(SettingsDestination.TrafficStats) },
     )
-    if (preferencesError != null) {
-        Text(
-            text = preferencesError,
-            color = MaterialTheme.colorScheme.error,
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
-        )
-    }
     SectionDivider()
     NavRow(
         desktopString("backup_title"),

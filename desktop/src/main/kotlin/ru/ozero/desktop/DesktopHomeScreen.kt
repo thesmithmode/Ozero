@@ -231,8 +231,8 @@ private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, o
     val liveTraffic = session.liveTraffic
     if (connectionIpMetadata != null) {
         val cardModifier = Modifier.padding(horizontal = inset)
-        val refreshable = session.access == DesktopHomeAccess.Confirmed &&
-            connectionIpMetadata.session != null && !connectionIpMetadata.loading
+        val confirmed = session.access == DesktopHomeAccess.Confirmed
+        val refreshable = confirmed && connectionIpMetadata.session != null && !connectionIpMetadata.loading
         DesktopIpInfoCard(
             connectionIpMetadata,
             if (refreshable) cardModifier.clickable(onClick = onRefreshIp) else cardModifier,

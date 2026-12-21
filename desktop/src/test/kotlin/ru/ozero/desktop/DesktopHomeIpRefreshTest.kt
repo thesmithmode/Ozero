@@ -24,15 +24,19 @@ class DesktopHomeIpRefreshTest {
     @Test
     fun `a late refresh retains its original proof generation`() = runBlocking {
         val guarded = DesktopPolicyRuntime.PolicySession(
-            session.policy, "WARP", "1.1.1.1", PolicyRevisionProof(listOf({ "revision" }), true),
+            session.policy,
+            "WARP",
+            "1.1.1.1",
+            PolicyRevisionProof(listOf({ "revision" }), true),
         )
         val current = LinuxPolicyProbeResult.Verified(DesktopIpInfo("192.0.2.2", null, null, null))
         guarded.evidence = DesktopPolicyRuntime.PolicySession.Evidence(1, LinuxPolicyProbeResult.Verified(info))
         var published: DesktopConnectionIpMetadata? = null
-        refreshDesktopHomeIpSession(guarded, DesktopPolicyProbe {
+        val probe = DesktopPolicyProbe {
             guarded.evidence = DesktopPolicyRuntime.PolicySession.Evidence(2, current)
             LinuxPolicyProbeResult.Verified(info)
-        }, { true }) { published = it }
+        }
+        refreshDesktopHomeIpSession(guarded, probe, { true }) { published = it }
         assertEquals(1L, published?.proofGeneration)
         assertEquals(
             DesktopConnectionIpMetadata("WARP", current.info, session = guarded),
