@@ -373,7 +373,7 @@ class DesktopWarpConnection internal constructor(
                                             )
                                         }
                                         state = State.ACTIVE_UNVERIFIED
-                                        outcome.onExit?.whenComplete { exitCode, failure ->
+                                        outcome.onExit?.whenCompleteAsync { exitCode, failure ->
                                             onLinuxSessionExit(sessionGeneration, exitCode, failure)
                                         }
                                         if (state.isActive()) {

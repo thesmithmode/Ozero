@@ -102,7 +102,8 @@ class HevSocksTunnel private constructor(
     val engineExit: CompletionStage<Int>? get() = proxySession.onExit
 
     init {
-        process.onExit.whenComplete { _, _ -> releaseProxySession() }
+        // Closing the proxy may wait for another helper response.
+        process.onExit.whenCompleteAsync { _, _ -> releaseProxySession() }
     }
 
     fun isProcessAlive(): Boolean = process.isAlive()
