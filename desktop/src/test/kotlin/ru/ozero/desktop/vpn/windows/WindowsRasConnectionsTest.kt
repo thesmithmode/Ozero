@@ -11,19 +11,25 @@ import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 class WindowsRasConnectionsTest {
     @Test
     fun `only successful empty enumeration proves no connections`() {
-        assertFalse(WindowsRasConnections.hasConnections { size, count ->
-            assertEquals(0, size.value)
-            assertEquals(0, count.value)
-            0
-        })
-        assertTrue(WindowsRasConnections.hasConnections { _, count ->
-            count.value = 1
-            0
-        })
-        assertTrue(WindowsRasConnections.hasConnections { size, _ ->
-            size.value = 2048
-            603
-        })
+        assertFalse(
+            WindowsRasConnections.hasConnections { size, count ->
+                assertEquals(0, size.value)
+                assertEquals(0, count.value)
+                0
+            },
+        )
+        assertTrue(
+            WindowsRasConnections.hasConnections { _, count ->
+                count.value = 1
+                0
+            },
+        )
+        assertTrue(
+            WindowsRasConnections.hasConnections { size, _ ->
+                size.value = 2048
+                603
+            },
+        )
     }
 
     @Test
