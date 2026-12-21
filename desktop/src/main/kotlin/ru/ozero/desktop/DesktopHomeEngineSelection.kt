@@ -40,7 +40,7 @@ internal fun desktopHomeSelectedEngine(
         State.STOPPING -> HomeEnginePhase.Disconnecting
     }
     val switchingTarget = manual?.takeIf {
-        runtime != null && runtime != it && state in setOf(State.STARTING, State.ACTIVE_UNVERIFIED, State.VERIFIED)
+        runtime != it && state in setOf(State.STARTING, State.ACTIVE_UNVERIFIED, State.VERIFIED)
     }
     return resolveHomeEngine(phase, runtime, switchingTarget, manual)?.name
 }

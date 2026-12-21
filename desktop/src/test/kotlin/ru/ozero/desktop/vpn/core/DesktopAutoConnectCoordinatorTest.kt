@@ -13,6 +13,38 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 class DesktopAutoConnectCoordinatorTest {
     @Test
+    fun `shutdown cancels the current attempt and rejects subsequent connections`() {
+        val coordinator = DesktopAutoConnectCoordinator()
+        val started = CountDownLatch(1)
+        val outcome = CompletableFuture<DesktopEngineStartOutcome>()
+        try {
+            val attempt = coordinator.connect(
+                priority = listOf("WARP", "SINGBOX"),
+                eligible = { true },
+                allowFallback = true,
+                start = {
+                    started.countDown()
+                    outcome
+                },
+                cancelEngine = { true },
+            )
+            assertTrue(started.await(2, TimeUnit.SECONDS))
+            coordinator.beginShutdown()
+            outcome.complete(DesktopEngineStartOutcome.Cancelled)
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, attempt.get(2, TimeUnit.SECONDS))
+            val next = coordinator.connect(
+                priority = listOf("SINGBOX"),
+                eligible = { true },
+                allowFallback = false,
+                start = { error("Connection must not start after shutdown") },
+            )
+            assertEquals(DesktopAutoConnectCoordinator.Result.Cancelled, next.get(2, TimeUnit.SECONDS))
+        } finally {
+            coordinator.close()
+        }
+    }
+
+    @Test
     fun `wrapped WARP handshake failure advances to an eligible engine only after cleanup`() {
         val failure = LinuxHelperBrokerException(
             "The network helper could not complete the request",

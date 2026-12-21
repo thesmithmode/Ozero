@@ -242,4 +242,22 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             assertEquals(0, requests)
         }
     }
+
+    @Test
+    fun `selecting the active engine cancels a queued switch`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "OPERA")
+            connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED)
+            homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
+            homeSwitchQueued = true
+            autoConnectPending = true
+        }) { state ->
+            runOnIdle {
+                state.selectManualEngine("SINGBOX") { error("A cancelled switch must not start") }
+            }
+            assertNull(state.homeSwitchSelection)
+            assertEquals(false, state.homeSwitchQueued)
+            assertEquals("SINGBOX", state.userPreferences.manualEngineId)
+        }
+    }
 }
