@@ -99,7 +99,21 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 package.parent.mkdir(parents=True)
                 package_environment = os.environ.copy()
                 package_environment.pop("RUNNER_TEMP", None)
-                package_environment.update({"TMPDIR": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C"})
+                # This fixture checks package metadata and payload placement. The
+                # Debian build job compiles the real authentication agent.
+                tools = directory / "fixture-tools"
+                tools.mkdir()
+                for name, body in {
+                    "pkg-config": "exit 0\n",
+                    "cc": 'while [ "$1" != "-o" ]; do shift; done\nprintf "#!/bin/sh\\nexit 0\\n" > "$2"\n',
+                }.items():
+                    tool = tools / name
+                    tool.write_text("#!/bin/sh\n" + body)
+                    tool.chmod(0o755)
+                package_environment.update({
+                    "TMPDIR": temp, "SOURCE_DATE_EPOCH": "1", "LC_ALL": "C",
+                    "PATH": str(tools) + os.pathsep + package_environment["PATH"],
+                })
 
                 subprocess.run(["dpkg-deb", "--build", "--root-owner-group", str(files), str(package)], check=True)
                 subprocess.run(
@@ -204,6 +218,7 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                         "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
                         "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
                         "python3", "iproute2", "pkexec", "util-linux", "nftables",
+                        "libgtk-3-0t64 | libgtk-3-0", "libpolkit-agent-1-0", "libpolkit-gobject-1-0",
                     } | ({
                         "libbrotli1", "libpng16-16t64 (>= 1.6.2) | libpng16-16 (>= 1.6.2)",
                     } if "libbrotli1" in host_depends else set()),

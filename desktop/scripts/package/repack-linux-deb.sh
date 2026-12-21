@@ -24,6 +24,8 @@ byedpi_source="$repo_root/desktop/src/main/resources/native/byedpi/linux-x86_64/
 singbox_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/sing-box"
 singbox_license_source="$repo_root/desktop/src/main/resources/native/singbox/linux-x86_64/LICENSE"
 policy_source="$repo_root/desktop/linux/org.ozero.vpn.policy"
+auth_source="$repo_root/desktop/linux/ozero-auth-agent.c"
+auth_policy="$repo_root/desktop/linux/ozero-auth-policy.h"
 rulesets_list="$repo_root/desktop/rulesets/bundled.txt"
 rulesets_fetcher="$repo_root/desktop/scripts/rulesets/fetch_rulesets.py"
 rulesets_source="${OZERO_RULESETS_DIR:-$repo_root/desktop/build/rulesets}"
@@ -33,7 +35,7 @@ temporary_root="${RUNNER_TEMP:-${TMPDIR:-/tmp}}"
 [[ -d "$deb_dir" && ! -L "$deb_dir" ]] || fail "Gradle Debian output directory is missing or is a symlink: $deb_dir"
 for source in "$helper_source" "$helper_assembler" "$hev_source" "$hev_sha256_source" "$awg_go_source" "$awg_tools_source" \
   "$awg_go_license_source" "$awg_tools_license_source" "$go_license_source" \
-  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source"; do
+  "$awg_manifest_source" "$byedpi_source" "$singbox_source" "$singbox_license_source" "$policy_source" "$auth_source" "$auth_policy"; do
   [[ -f "$source" && ! -L "$source" && -s "$source" ]] || fail "required payload file is missing, empty, or a symlink: $source"
 done
 python3 "$helper_assembler" --check || fail "generated Linux helper is stale"
@@ -62,7 +64,7 @@ for name in listing:
         raise SystemExit("rule-set does not match its manifest: " + name)
 PY
 [[ "$(<"$hev_sha256_source")" =~ ^[a-f0-9]{64}$ ]] || fail "HEV runtime checksum manifest is invalid"
-for tool in basename chmod cmp cp dpkg-deb find install mkdir mktemp mv python3 rm touch; do
+for tool in basename cc chmod cmp cp dpkg-deb find install mkdir mktemp mv pkg-config python3 rm touch; do
   command -v "$tool" >/dev/null 2>&1 || fail "required tool is unavailable: $tool"
 done
 
@@ -93,6 +95,11 @@ cleanup() {
   fi
 }
 trap cleanup EXIT
+
+# Built on the Linux CI packaging runner. The installed agent is unprivileged.
+pkg-config --exists gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11 || fail "missing authentication agent development libraries"
+cc -std=c11 -O2 -Wall -Wextra -o "$scratch/ozero-auth-agent" "$auth_source" \
+  $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11) || fail "could not build authentication agent"
 
 package_list="$scratch/package-files.list"
 find "$deb_dir" -mindepth 1 -maxdepth 1 -name '*.deb' -print0 > "$package_list" || fail "could not enumerate generated Debian packages in $deb_dir"
@@ -150,7 +157,7 @@ recommends_fields = [record for record in records if record["name"].lower() == "
 if len(depends_fields) > 1 or len(recommends_fields) > 1:
     raise SystemExit("Debian control file contains duplicate dependency fields")
 
-required = ("python3", "iproute2", "pkexec", "util-linux", "nftables")
+required = ("python3", "iproute2", "pkexec", "util-linux", "nftables", "libpolkit-agent-1-0", "libpolkit-gobject-1-0")
 if depends_fields:
     dependency_text = " ".join(depends_fields[0]["values"])
     dependencies = [item.strip() for item in dependency_text.split(",") if item.strip()]
@@ -180,7 +187,7 @@ time64_alternatives = {
 baseline = (
     "libasound2t64 | libasound2", "libc6", "libexpat1", "libfontconfig1", "libfreetype6",
     "libgl1", "libpng16-16t64 | libpng16-16", "libx11-6", "libxext6", "libxi6",
-    "libxrender1", "libxtst6", "xdg-utils", "zlib1g",
+    "libxrender1", "libxtst6", "libgtk-3-0t64 | libgtk-3-0", "xdg-utils", "zlib1g",
 )
 def base_name(expression):
     return re.split(r"[\s(:\[<]", expression.strip(), maxsplit=1)[0]
@@ -361,6 +368,7 @@ chmod 0755 \
 
 for destination in \
   "$package_root/usr/libexec/ozero/ozero-net-helper" \
+  "$package_root/usr/libexec/ozero/ozero-auth-agent" \
   "$package_root/usr/libexec/ozero/hev-socks5-tunnel" \
   "$package_root/usr/libexec/ozero/hev-runtime.sha256" \
   "$package_root/usr/libexec/ozero/amneziawg-go" \
@@ -379,6 +387,7 @@ done
 staged_helper="$package_root/usr/libexec/ozero/ozero-net-helper"
 python3 "$helper_assembler" --output "$staged_helper" || fail "failed to generate staged Linux helper"
 [[ -f "$staged_helper" && ! -L "$staged_helper" ]] || fail "staged Linux helper was not generated as a regular file"
+install -m 0755 "$scratch/ozero-auth-agent" "$package_root/usr/libexec/ozero/ozero-auth-agent"
 install -m 0755 "$hev_source" "$package_root/usr/libexec/ozero/hev-socks5-tunnel"
 install -m 0644 "$hev_sha256_source" "$package_root/usr/libexec/ozero/hev-runtime.sha256"
 install -m 0755 "$awg_go_source" "$package_root/usr/libexec/ozero/amneziawg-go"
@@ -417,6 +426,7 @@ expected = {
     "./usr/share/applications": ("drwxr-xr-x", "root/root"),
     "./usr/share/desktop-directories": ("drwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/ozero-net-helper": ("-rwxr-xr-x", "root/root"),
+    "./usr/libexec/ozero/ozero-auth-agent": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-socks5-tunnel": ("-rwxr-xr-x", "root/root"),
     "./usr/libexec/ozero/hev-runtime.sha256": ("-rw-r--r--", "root/root"),
     "./usr/libexec/ozero/amneziawg-go": ("-rwxr-xr-x", "root/root"),
@@ -457,7 +467,7 @@ import sys
 
 value = sys.argv[1]
 entries = [entry.strip() for entry in value.split(",") if entry.strip()]
-required = ("python3", "iproute2", "pkexec", "util-linux", "nftables")
+required = ("python3", "iproute2", "pkexec", "util-linux", "nftables", "libpolkit-agent-1-0", "libpolkit-gobject-1-0")
 def is_direct_dependency(expression, package):
     pattern = (
         re.escape(package)
