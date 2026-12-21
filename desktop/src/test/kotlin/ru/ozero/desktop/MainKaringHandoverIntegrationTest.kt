@@ -87,14 +87,19 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             snapshot = {
                 val index = observations.getAndIncrement()
                 events += "observe:$index"
-                val observed = if (restored.get()) setOf(route) else routes.getOrNull(index)
-                    ?: error("Unexpected route observation $index")
+                val observed = if (restored.get()) {
+                    setOf(route)
+                } else {
+                    routes.getOrNull(index) ?: error("Unexpected route observation $index")
+                }
                 lastObserved.set(observed)
                 observed
             },
             send = { connect ->
                 events += if (connect) "connect" else "disconnect"
-                if (connect) restored.set(true)
+                if (connect) {
+                    restored.set(true)
+                }
                 true
             },
             windows = { false },
