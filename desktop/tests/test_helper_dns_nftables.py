@@ -255,8 +255,8 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_cleanup_after_crash_delegates_to_journaled_backend(self):
         plan = {"interfaceName": "ozero-gone0", "bridgeRouteTables": []}
         with mock.patch.object(helper, "revert_warp_dns") as revert:
-            helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan, "nftables")
-        revert.assert_called_once_with("ozero-gone0", "nftables", None, None)
+            helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan, "nftables", 42)
+        revert.assert_called_once_with("ozero-gone0", "nftables", 42, None)
 
     def test_route_dns_recovery_passes_backend_and_link_identity(self):
         operation = {"kind": "dns", "servers": ["1.1.1.1"]}

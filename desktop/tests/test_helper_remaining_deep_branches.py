@@ -20,14 +20,14 @@ class HelperTgwssRollbackTest(unittest.TestCase):
     def test_rollback_removes_applied_routes_in_reverse_order_and_clears_state(self):
         operations = [{"id": 1}, {"id": 2}]
         expected = list(operations)
-        state = {"uuid": LEASE_ID, "interfaceName": "ozero0", "applied": operations}
+        state = {"uuid": LEASE_ID, "interfaceName": "ozero0", "linkIndex": 42, "applied": operations}
         with mock.patch.object(helper, "write_state") as write, \
                 mock.patch.object(helper, "remove_route_operation") as remove_route, \
                 mock.patch.object(helper, "remove_state") as remove_state:
             helper.rollback_tgwss_underlay_routes(state)
         self.assertEqual(
-            [mock.call(expected[1], {"interfaceName": "ozero0"}),
-             mock.call(expected[0], {"interfaceName": "ozero0"})],
+            [mock.call(expected[1], {"interfaceName": "ozero0"}, link_index=42),
+             mock.call(expected[0], {"interfaceName": "ozero0"}, link_index=42)],
             remove_route.call_args_list,
         )
         self.assertEqual([], state["applied"])
