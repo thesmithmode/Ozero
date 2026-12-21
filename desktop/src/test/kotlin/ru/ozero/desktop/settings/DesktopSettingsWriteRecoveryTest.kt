@@ -78,7 +78,6 @@ class DesktopSettingsWriteRecoveryTest {
                             state = DesktopVpnController.State.STOPPED,
                             operationPending = busy,
                             failure = null,
-                            importError = null,
                             onImport = {}, onSelectServer = {}, onConnect = {}, onDisconnect = {},
                         )
                     }

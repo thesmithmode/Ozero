@@ -11,16 +11,17 @@ class MainScreenVisualConnectedSentinelTest {
     fun `MainScreen использует visualConnected вместо isConnected для контентных блоков`() {
         val source = locateMainScreen().readText()
 
+        val expertBlock = extractFunBody(source, "ExpertMainContent")
         assertTrue(
-            source.contains("val visualConnected = isConnected || switching != null"),
+            expertBlock.replace(Regex("""\s+"""), " ")
+                .contains("val visualConnected = isConnected || switching != null"),
             "MainScreen.kt обязан содержать `val visualConnected = isConnected || switching != null` — " +
-                "блоки контента (IpInfoCard, UrnetworkPeerBadge, stagnant, degraded) обязаны держаться видимыми " +
+                "блоки контента (IpInfoCard, IpCardPeerValue, stagnant, degraded) обязаны держаться видимыми " +
                 "во время switching, иначе layout прыгает при смене движка",
         )
 
         val blockBranchPattern = Regex("""if\s*\(\s*isConnected\s*\)\s*\{""")
 
-        val expertBlock = extractFunBody(source, "ExpertMainContent")
         val expertRawCount = blockBranchPattern.findAll(expertBlock).count()
         assertTrue(
             expertRawCount == 0,

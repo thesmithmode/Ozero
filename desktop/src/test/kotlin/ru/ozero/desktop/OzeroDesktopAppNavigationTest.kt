@@ -23,7 +23,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.runComposeUiTest
@@ -43,6 +42,7 @@ import ru.ozero.desktop.settings.DesktopStrings
 import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
+import ru.ozero.desktop.settings.DesktopWarpProfileStore
 import java.nio.file.Files
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
@@ -62,6 +62,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             engineAutoPriority = listOf("WARP", "SINGBOX"),
         )
         DesktopPreferencesStore().save(preferences)
+        DesktopWarpProfileStore().save(listOf(localWarpSlot("Home WARP")))
         val calls = AtomicInteger()
         val started = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -353,15 +354,17 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             ),
         )
 
-        withApp {
+        val homeScroll = ScrollState(0)
+        withApp(homeScrollState = homeScroll) {
             val singboxChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}${DesktopEngineOption.SINGBOX.name}")
             singboxChip.assertIsDisplayed().performClick()
             settle()
             singboxChip.assertIsSelected().performClick()
             settle()
             onNodeWithText("Импортировать JSON-профиль").assertDoesNotExist()
-            onNodeWithText("Открыть настройки движка")
-                .performScrollTo().assertIsDisplayed().assertIsEnabled().performClick()
+            val settings = onNodeWithText("Открыть настройки движка")
+            scrollTo(homeScroll, settings)
+            settings.assertIsDisplayed().assertIsEnabled().performClick()
             settle()
 
             onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()

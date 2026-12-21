@@ -57,9 +57,11 @@ fun OnboardingContent(
     onFinish: () -> Unit,
 ) {
     val totalPages = OnboardingViewModel.TOTAL_PAGES
-    val pagerState = rememberPagerState(pageCount = { totalPages })
+    val pagerState = rememberPagerState(initialPage = pageIndex, pageCount = { totalPages })
     LaunchedEffect(pageIndex) {
-        if (pagerState.currentPage != pageIndex) {
+        if (kotlin.math.abs(pagerState.currentPage - pageIndex) > 1) {
+            pagerState.scrollToPage(pageIndex)
+        } else if (pagerState.currentPage != pageIndex) {
             pagerState.animateScrollToPage(pageIndex)
         }
     }

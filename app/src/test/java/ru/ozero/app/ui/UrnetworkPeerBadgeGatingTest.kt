@@ -14,14 +14,13 @@ class UrnetworkPeerBadgeGatingTest {
     }
 
     @Test
-    fun `UrnetworkPeerBadge скрывает строку при count=0 в первые секунды поиска`() {
+    fun `IpCardPeerValue показывает время поиска только после порога`() {
         val body = source
-            .substringAfter("private fun UrnetworkPeerBadge")
-            .substringBefore("private const val URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S")
+            .substringAfter("private fun IpCardPeerValue")
+            .substringBefore("\n}")
         assertTrue(
             body.contains("URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S"),
-            "UrnetworkPeerBadge обязан использовать threshold для гейтинга — иначе badge " +
-                "«пиры недоступны» появляется с первого тика и мигает в глаза. Body:\n$body",
+            "IpCardPeerValue должен учитывать порог отображения времени поиска. Body:\n$body",
         )
         assertTrue(
             body.contains("count > 0 ->"),

@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -80,6 +81,7 @@ internal fun DesktopLiveTrafficCard(
             label = { it.label },
             onSelect = { selectedTf = it },
             modifier = row.testTag("desktop_traffic_periods"),
+            scroll = { it.horizontalChipScroll(rememberScrollState()) },
         )
     }
 }

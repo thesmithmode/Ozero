@@ -80,8 +80,7 @@ class FptnDesktopSettingsScreenTest {
                         state = state,
                         operationPending = operationPending,
                         failure = null,
-                        importError = importError,
-                        tokenActions = FptnTokenActions(save = { it == "valid-draft" }),
+                        tokenActions = FptnTokenActions(importError = importError, save = { it == "valid-draft" }),
                         onImport = {
                             events += "import"
                             servers = listOf(server)
@@ -177,7 +176,6 @@ class FptnDesktopSettingsScreenTest {
                         state = state,
                         operationPending = pending,
                         failure = null,
-                        importError = null,
                         onImport = {},
                         onSelectServer = { selected = it },
                         onConnect = { events += selected.host },
@@ -227,7 +225,6 @@ class FptnDesktopSettingsScreenTest {
                         operationPending = false,
                         failure = "Не удалось поднять системный TUN",
                         tokenActions = FptnTokenActions(connectionError = "Не удалось запустить FPTN."),
-                        importError = null,
                         onImport = {},
                         onSelectServer = {},
                         onConnect = {},

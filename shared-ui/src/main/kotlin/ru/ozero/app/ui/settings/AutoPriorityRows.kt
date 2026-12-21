@@ -27,6 +27,7 @@ internal fun <T> AutoPriorityRows(
     summary: String,
     up: String,
     down: String,
+    visible: (T) -> Boolean = { true },
 ) {
     Column(
         modifier = Modifier
@@ -48,6 +49,7 @@ internal fun <T> AutoPriorityRows(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
         )
         items.forEachIndexed { index, engine ->
+            if (!visible(engine)) return@forEachIndexed
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
