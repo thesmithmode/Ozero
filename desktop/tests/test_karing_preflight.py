@@ -66,7 +66,8 @@ class KaringPreflightTest(unittest.TestCase):
             {"dev": "tun0", "table": 2022, "dst": "128.0.0.0/1"},
         ]
         self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1), self.observe(routes, selected, [owner]))
-        self.assertEqual(({}, 0), self.observe(routes, {"1.1.1.1": "tun0"}, [owner]))
+        with self.assertRaisesRegex(helper.HelperError, "route is ambiguous"):
+            self.observe(routes, {"1.1.1.1": "tun0"}, [owner])
         routes[1]["table"] = 254
         self.assertEqual(({}, 0), self.observe(routes, selected, [owner]))
 

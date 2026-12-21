@@ -36,7 +36,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
                 return helper.selected_full_tunnel_devices(1000)
 
         self.assertEqual({"wg7"}, observe("wg7"))
-        self.assertEqual(set(), observe("eth0"))
+        with self.assertRaisesRegex(helper.HelperError, "route is ambiguous"):
+            observe("eth0")
         routes[1]["table"] = 254
         self.assertEqual(set(), observe("wg7"))
 
@@ -52,6 +53,39 @@ class LiveVpnRestoreTest(unittest.TestCase):
         restore.assert_not_called()
         self.assertEqual([], state["handoffConnections"])
         write.assert_called_once_with(state)
+
+    def test_conflicting_families_block_preflight_and_restoration(self):
+        links = [
+            {"ifname": "wg7", "flags": ["UP"], "linkinfo": {"info_kind": "wireguard"}},
+            {"ifname": "tun8", "flags": ["UP"], "linkinfo": {"info_kind": "tun"}},
+        ]
+        probes = []
+
+        def query(arguments):
+            if arguments == ["-d", "link", "show"]:
+                return links
+            if arguments[1:3] == ["route", "show"]:
+                return [{"dev": "wg7" if arguments[0] == "-4" else "tun8", "dst": "default"}]
+            if arguments[1:3] == ["route", "get"]:
+                self.assertEqual(["uid", "1000"], arguments[4:])
+                probes.append(arguments[3])
+                return [{"dev": "wg7" if arguments[0] == "-4" else "tun8"}]
+            raise AssertionError(arguments)
+
+        state = {"uid": 1000, "handoffConnections": [CONNECTION.copy()]}
+        with (
+            mock.patch.object(helper, "query_ip_json", side_effect=query),
+            mock.patch.object(helper, "restore_network_manager_vpns") as restore,
+            mock.patch.object(helper, "write_state") as write,
+        ):
+            with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
+                helper.karing_preflight_route(1000)
+            with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
+                helper.restore_managed_vpns(state)
+        self.assertIn("2620:fe::fe", probes)
+        self.assertEqual([CONNECTION], state["handoffConnections"])
+        restore.assert_not_called()
+        write.assert_not_called()
 
     def test_own_link_is_excluded_only_with_matching_index(self):
         state = {"uid": 1000, "interfaceName": "ozero0", "linkIndex": 42,
