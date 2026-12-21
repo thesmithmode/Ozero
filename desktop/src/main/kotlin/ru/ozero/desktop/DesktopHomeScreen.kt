@@ -144,7 +144,7 @@ private fun HomeLayout(
             val header = status.measure(loose)
             val body = controls.measure(loose)
             val remaining = bounds.minHeight - header.height - body.height - spacing
-            val size = remaining.coerceIn(112.dp.roundToPx(), 204.dp.roundToPx())
+            val size = remaining.coerceIn(96.dp.roundToPx(), 204.dp.roundToPx())
             val disc = power.measure(loose.copy(maxWidth = minOf(size, bounds.maxWidth), maxHeight = size))
             listOf(header, disc, body)
         } else {

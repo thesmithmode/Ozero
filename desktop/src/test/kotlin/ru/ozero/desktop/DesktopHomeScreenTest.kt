@@ -133,7 +133,8 @@ class DesktopHomeScreenTest {
             val total = onNodeWithText(text).assertIsDisplayed().getUnclippedBoundsInRoot()
             assertTrue(total.top >= periods.bottom && total.bottom <= engines.top)
         }
-        assertTrue(engines.bottom <= scrollbar.top && scrollbar.bottom <= dock.top)
+        assertTrue(engines.bottom <= scrollbar.top, "Engine row $engines overlaps scrollbar $scrollbar")
+        assertTrue(scrollbar.bottom <= dock.top, "Scrollbar $scrollbar overlaps dock $dock")
         assertTrue(dock.bottom <= 640.dp)
     }
 
@@ -153,7 +154,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("SINGBOX").assertIsDisplayed()
-        onNodeWithText("IP не определён").assertExists()
+        onNodeWithText("Не удалось получить IP: IP не определён").assertExists()
         onNodeWithText("Выходной узел").assertExists()
     }
 
@@ -183,7 +184,7 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `invalid country code is shown unchanged and absent location stays hidden`() = runComposeUiTest {
+    fun `invalid country code uses white flag and unknown location is shown`() = runComposeUiTest {
         setContent {
             homeWithIpMetadata(
                 DesktopConnectionIpMetadata(
@@ -199,7 +200,8 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("198.51.100.9").assertIsDisplayed()
-        onNodeWithText("a1").assertIsDisplayed()
+        onNodeWithText("🏳").assertIsDisplayed()
+        onNodeWithText("Страна неизвестна").assertIsDisplayed()
         onNodeWithText("Выходной узел").assertIsDisplayed()
         onAllNodesWithText("null").assertCountEquals(0)
     }
