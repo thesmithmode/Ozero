@@ -244,12 +244,13 @@ private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, o
             Modifier.padding(horizontal = inset),
         )
     }
-    val stopped = session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
+    val stopped = session.access == DesktopHomeAccess.Standard && !session.switching &&
+        session.connection.snapshot.state == DesktopVpnController.State.STOPPED &&
         !session.connection.snapshot.operationPending &&
         !session.otherSession.active &&
         !session.otherSession.operationPending &&
         session.otherSession.state == DesktopVpnController.State.STOPPED &&
-        session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED
+        session.warpSnapshot.state == DesktopWarpConnection.State.STOPPED && !session.warpSnapshot.operationPending
     DesktopLiveTrafficCard(
         liveTraffic,
         Modifier.padding(horizontal = inset),

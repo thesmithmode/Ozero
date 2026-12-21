@@ -166,4 +166,40 @@ class SharedControlsOptionsComposeTest {
         rule.onNodeWithText("300 s").assertIsSelected()
         rule.onNodeWithText("60 s").performClick().assertIsSelected()
     }
+
+    @Test
+    fun unavailableTrafficKeepsPeriodsWithoutShowingCounters() {
+        val unavailable = mutableStateOf<String?>("Counters unavailable")
+        val compact = mutableStateOf(true)
+        rule.setContent {
+            OzeroTheme {
+                TrafficCard(
+                    rxSpeed = "1 KB/s",
+                    txSpeed = "2 KB/s",
+                    uptime = "00:01",
+                    rxTotal = "3 KB",
+                    txTotal = "4 KB",
+                    history = listOf(1f to 2f, 3f to 4f),
+                    seconds = 60,
+                    formatSpeed = { "${it.toInt()} B/s" },
+                    compact = compact.value,
+                    unavailableText = unavailable.value,
+                ) { modifier ->
+                    Text("Period", modifier)
+                }
+            }
+        }
+        rule.onNodeWithText("Counters unavailable").assertIsDisplayed()
+        rule.onNodeWithText("Period").assertIsDisplayed()
+        rule.onNodeWithText("↓ 1 KB/s  ↑ 2 KB/s").assertDoesNotExist()
+        rule.onNodeWithText("↓ 3 KB").assertDoesNotExist()
+        rule.runOnIdle {
+            compact.value = false
+        }
+        rule.onNodeWithText("Counters unavailable").assertIsDisplayed()
+        rule.onNodeWithText("Period").assertIsDisplayed()
+        rule.runOnIdle { unavailable.value = null }
+        rule.onNodeWithText("↓ 1 KB/s  ↑ 2 KB/s").assertIsDisplayed()
+        rule.onNodeWithText("↓ 3 KB").assertIsDisplayed()
+    }
 }

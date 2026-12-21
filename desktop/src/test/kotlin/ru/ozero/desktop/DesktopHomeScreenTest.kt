@@ -100,6 +100,24 @@ class DesktopHomeScreenTest {
         }
 
     @Test
+    fun `starting and failed home keep chart controls without presenting idle counters`() = runComposeUiTest {
+        val state = mutableStateOf(DesktopVpnController.State.STARTING)
+        setContent { home(state = state.value, compact = true) }
+        onNodeWithTag("desktop_traffic_chart").assertExists()
+        onNodeWithTag("desktop_traffic_periods").assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
+        runOnIdle {
+            state.value = DesktopVpnController.State.STOPPED
+            access.value = DesktopHomeAccess.Failed
+        }
+        onNodeWithTag("desktop_traffic_chart").assertExists()
+        onNodeWithTag("desktop_traffic_periods").assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("↓ 0 B/s  ↑ 0 B/s").assertDoesNotExist()
+    }
+
+    @Test
     fun `compact connected home fits the chart totals and engine controls above the dock`() = runComposeUiTest {
         setContent { homeWithIpMetadata(DesktopConnectionIpMetadata("singbox", null), compactWindow = true) }
         val power = onNodeWithContentDescription("Отключить VPN").getUnclippedBoundsInRoot()

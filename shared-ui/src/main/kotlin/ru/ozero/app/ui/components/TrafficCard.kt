@@ -46,6 +46,7 @@ internal fun TrafficCard(
     compact: Boolean,
     modifier: Modifier = Modifier,
     chartTag: String = MainScreenTestTags.TRAFFIC_CHART,
+    unavailableText: String? = null,
     periods: @Composable (Modifier) -> Unit,
 ) {
     val chartHeight = if (LocalDensity.current.fontScale > 1f) 120.dp else 96.dp
@@ -59,17 +60,22 @@ internal fun TrafficCard(
             modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp),
         ) {
-            TrafficStatsHeader(
-                rxSpeed = rxSpeed,
-                txSpeed = txSpeed,
-                uptime = uptime,
-                compact = compact,
-            )
+            if (unavailableText == null) {
+                TrafficStatsHeader(
+                    rxSpeed = rxSpeed,
+                    txSpeed = txSpeed,
+                    uptime = uptime,
+                    compact = compact,
+                )
+            } else {
+                Text(unavailableText, style = MaterialTheme.typography.bodySmall, color = OzeroPalette.Text3)
+            }
             LiveTrafficChart(
                 history = history,
                 seconds = seconds,
                 formatSpeed = formatSpeed,
                 compact = compact,
+                dataAvailable = unavailableText == null,
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(chartHeight)
@@ -80,6 +86,7 @@ internal fun TrafficCard(
                 rxTotal = rxTotal,
                 txTotal = txTotal,
                 compact = compact,
+                showTotals = unavailableText == null,
             )
         }
     }
@@ -133,11 +140,12 @@ private fun TrafficStatsFooter(
     rxTotal: String,
     txTotal: String,
     compact: Boolean,
+    showTotals: Boolean,
 ) {
     if (compact) {
         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             periods(Modifier)
-            TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
+            if (showTotals) TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
         }
     } else {
         Row(
@@ -146,7 +154,7 @@ private fun TrafficStatsFooter(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             periods(Modifier.weight(1f))
-            TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
+            if (showTotals) TotalsRow(rxTotal = rxTotal, txTotal = txTotal)
         }
     }
 }
@@ -173,6 +181,7 @@ private fun LiveTrafficChart(
     seconds: Int,
     formatSpeed: (Double) -> String,
     compact: Boolean,
+    dataAvailable: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val colorRx = OzeroPalette.Aqua
@@ -207,9 +216,11 @@ private fun LiveTrafficChart(
                 verticalArrangement = Arrangement.SpaceBetween,
                 horizontalAlignment = Alignment.End,
             ) {
-                Text(maxLabel, style = axisStyle)
-                Text(midLabel, style = axisStyle)
-                Text("0", style = axisStyle)
+                if (dataAvailable) {
+                    Text(maxLabel, style = axisStyle)
+                    Text(midLabel, style = axisStyle)
+                    Text("0", style = axisStyle)
+                }
             }
             Spacer(modifier = Modifier.width(4.dp))
             Canvas(
@@ -232,7 +243,7 @@ private fun LiveTrafficChart(
                     drawLine(gridColor, Offset(x, 0f), Offset(x, h), linePx)
                 }
                 drawRect(borderColor, style = Stroke(width = linePx))
-                if (history.size < 2 || niceMax <= 0f) return@Canvas
+                if (!dataAvailable || history.size < 2 || niceMax <= 0f) return@Canvas
                 val step = w / (history.size - 1)
                 val curvePx = with(density) { 2.dp.toPx() }
                 val stroke = Stroke(width = curvePx, cap = StrokeCap.Butt, join = StrokeJoin.Miter)

@@ -6,7 +6,9 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
@@ -20,6 +22,46 @@ import kotlin.test.assertTrue
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopLiveTrafficCardTest {
+    @Test
+    fun `unavailable counters keep all periods on one line at 360dp without stale values`() = runComposeUiTest {
+        val traffic = mutableStateOf(
+            DesktopLiveTraffic(
+                rxBps = 4_096.0,
+                rxBytes = 1_048_576,
+                sessionStartMs = 1_000L,
+                samples = listOf(DesktopSpeedSample(1_000L, 4_096f, 512f)),
+            ),
+        )
+        setContent {
+            Box(Modifier.size(360.dp, 640.dp)) {
+                OzeroDesktopTheme { DesktopLiveTrafficCard(traffic.value, compact = true) }
+            }
+        }
+        val periods = TrafficTimeframe.entries.map { onNodeWithText(DesktopStrings.get(it.labelKey, "ru")) }
+        val bounds = periods.map { it.getUnclippedBoundsInRoot() }
+        assertEquals(4, bounds.size)
+        bounds.zipWithNext().forEach { (left, right) ->
+            assertEquals(left.top, right.top)
+            assertTrue(left.right < right.left)
+        }
+        onNodeWithTag("desktop_traffic_chart").assertExists()
+        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertDoesNotExist()
+        onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
+        onNodeWithText("Время: 00:00").assertDoesNotExist()
+        periods.last().performClick().assertIsSelected()
+        runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = true) }
+        onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
+        onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertExists()
+        onNodeWithText("↓ 1.0 MB").assertExists()
+        periods.last().assertIsSelected()
+        runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = false) }
+        onNodeWithText("Счётчики трафика недоступны").assertExists()
+        onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertDoesNotExist()
+        onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
+        periods.last().assertIsSelected()
+    }
+
     @Test
     fun `all chart periods stay on one line on narrow screens`() = runComposeUiTest {
         setContent {
