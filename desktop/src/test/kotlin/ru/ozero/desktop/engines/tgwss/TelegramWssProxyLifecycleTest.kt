@@ -34,7 +34,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.WarpRoutedSocksServer
 
-class TelegramWssProxyLifecycleTest : TelegramWssProxyLifecycleFixture() {
+internal class TelegramWssProxyLifecycleTest : TelegramWssProxyLifecycleFixture() {
     @Test
     fun `acceptor can initiate shutdown and an external caller can finish it`() {
         val closed = CountDownLatch(1)
@@ -401,7 +401,7 @@ class TelegramWssProxyLifecycleTest : TelegramWssProxyLifecycleFixture() {
     }
 }
 
-class TelegramWssProxyShutdownTest : TelegramWssProxyLifecycleFixture() {
+internal class TelegramWssProxyShutdownTest : TelegramWssProxyLifecycleFixture() {
     @Test
     fun `relay stops on WSS backpressure or rejected packet and reports only committed bytes`() {
         val cases = listOf(
@@ -730,7 +730,7 @@ class TelegramWssProxyShutdownTest : TelegramWssProxyLifecycleFixture() {
     }
 }
 
-abstract class TelegramWssProxyLifecycleFixture {
+internal abstract class TelegramWssProxyLifecycleFixture {
     protected fun telegramClient(afterInit: (Socket) -> Unit = {}): ScriptedClient {
         val greeting = byteArrayOf(5, 1, 0)
         val connect = byteArrayOf(5, 1, 0, 1, 149.toByte(), 154.toByte(), 167.toByte(), 50, 1, 187.toByte())
