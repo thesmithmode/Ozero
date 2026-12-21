@@ -35,6 +35,20 @@ permissions:
   contents: read
 
 jobs:
+  android-ci:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+
+  repository-native-coverage:
+    if: github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    uses: ./.github/workflows/coverage-only.yml
+    permissions:
+      contents: read
+
   desktop-linux-helper-tests:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Desktop Linux helper tests
@@ -63,11 +77,34 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' \
+          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' \
             -m unittest discover -s desktop/tests -p 'test_*.py' 2>&1 \
             | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
       - name: Enforce root helper coverage
-        run: python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+        run: |
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' --fail-under=95
+      - name: Export Python line and branch coverage
+        if: always()
+        run: |
+          python -m coverage xml
+          python -m coverage json -o coverage.json
+      - name: Record Python coverage origin
+        if: always()
+        run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
+      - name: Upload Python coverage
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-python
+          include-hidden-files: true
+          path: |
+            .coverage
+            coverage.xml
+            coverage.json
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
       - name: Summarize desktop network helper test failures
         if: always()
         run: |
@@ -282,7 +319,14 @@ jobs:
           test -s shared-routing-ui/build/jacoco/jvmTest.exec
           test -d desktop/build/classes/kotlin/main
           test -d shared-routing-ui/build/classes/kotlin/jvm/main
-          paths=(desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec)
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/linux-origin.txt
+          test -d desktop/build/test-results/test
+          test -d shared-routing-ui/build/test-results/jvmTest
+          paths=(desktop/build/jacoco/test.exec desktop/build/jacoco/linux-origin.txt shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest)
+          if [[ "${{ steps.desktop-coverage.outcome }}" == success ]]; then
+            printf 'linux\n' > desktop/build/jacoco/linux-completed.txt
+            paths+=(desktop/build/jacoco/linux-completed.txt)
+          fi
           for directory in desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -d "$directory" ]]; then paths+=("$directory"); fi
           done
@@ -337,6 +381,8 @@ jobs:
           if tar -tf "$archive" | grep -Fx 'desktop/build/classes/java/main/' >/dev/null; then
             test -d desktop/build/classes/java/main
           fi
+          test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"
+          test "$(cat desktop/build/jacoco/linux-completed.txt)" = linux
           test -s desktop/build/jacoco/test.exec
           test -s shared-routing-ui/build/jacoco/jvmTest.exec
           test -d desktop/build/classes/kotlin/main
@@ -367,9 +413,21 @@ jobs:
           shards = json.loads(Path("scripts/coverage/windows_shards.json").read_text())
           missing = []
           for shard in shards:
-              execution_data = Path("desktop/build/jacoco/windows") / f"desktop-jacoco-windows-{shard}" / "test.exec"
-              if not execution_data.is_file() or execution_data.stat().st_size == 0:
-                  missing.append(shard)
+              source = Path("desktop/build/jacoco/windows") / f"desktop-jacoco-windows-{shard}"
+              target = Path("desktop/build/jacoco/windows") / shard
+              for name in ("test.exec", "coverage-origin.txt", "completed.txt"):
+                  file = source / name
+                  if not file.is_file() or not file.stat().st_size:
+                      missing.append(f"{shard}/{name}")
+                      continue
+                  if name == "coverage-origin.txt" and file.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":
+                      missing.append(f"{shard}/{name} origin mismatch")
+                      continue
+                  if name == "completed.txt" and file.read_text().strip() != shard:
+                      missing.append(f"{shard}/{name} incomplete")
+                      continue
+                  target.mkdir(parents=True, exist_ok=True)
+                  (target / name).write_bytes(file.read_bytes())
           if missing:
               raise SystemExit("Missing or empty Windows JaCoCo data: " + ", ".join(missing))
           PY
@@ -417,6 +475,26 @@ jobs:
             shared-routing-ui/build/jacoco/jvmTest.exec
             desktop/build/reports/tests/test/**
             shared-routing-ui/build/reports/tests/jvmTest/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Record Desktop coverage origin
+        if: always()
+        run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
+      - name: Upload repository Desktop coverage
+        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-desktop
+          path: |
+            desktop/**/build/reports/jacoco/**
+            desktop/**/build/jacoco/**
+            desktop/**/build/classes/**
+            shared-routing-ui/build/jacoco/**
+            shared-routing-ui/build/classes/**
+            shared-routing-ui/build/test-results/**
+            desktop/**/build/test-results/**
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -2657,3 +2735,31 @@ jobs:
             failed=1
           fi
           exit "$failed"
+
+  whole-repository-coverage:
+    name: Whole-repository line and branch coverage summary
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage-artifacts
+          merge-multiple: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download JaCoCo CLI for execution-data merge
+        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+      - name: Test coverage collector
+        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage scripts.coverage.test_android_shards
+      - name: Print whole-repository coverage or an explicit incomplete status
+        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --android-shards --jacoco-cli /tmp/jacococli.jar

@@ -690,33 +690,17 @@ class AggregateTest(unittest.TestCase):
         self.assertTrue(any("absent" in issue and "api/Shared" in issue for issue in missing), missing)
 
     def test_workflow_preserves_origin_locations_for_aggregate_and_desktop_inputs(self):
-        workflow = Path(".github/workflows/coverage-only.yml").read_text()
-        uploads = {}
-        for step in workflow.split("      - name: Record coverage run and commit\n")[1:]:
-            command, upload = step.split("      - name: Upload ", 1)
-            upload = upload.split("          if-no-files-found:", 1)[0]
-            artifact = re.search(r"^          name: (.+)$", upload, re.MULTILINE).group(1)
-            stamp = re.search(r'printf .+ "\$GITHUB_RUN_ID" "\$GITHUB_SHA" > "(.+)"', command).group(1)
-            stamp = stamp.replace("$RUNNER_TEMP", "${{ runner.temp }}")
-            if artifact == "desktop-jacoco-linux":
-                self.assertIn('tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar"', command)
-                self.assertIn("            " + stamp + "; do", command)
-                self.assertIn("path: ${{ runner.temp }}/desktop-jacoco-linux.tar", upload)
-            else:
-                self.assertIn("            " + stamp + "\n", upload)
-            uploads[artifact] = stamp
-        expected = {
-            "coverage-android-${{ matrix.shard }}": "coverage-origin.txt",
-            "coverage-gfvpn": "coverage-origin.txt",
-            "coverage-python": "coverage-origin.txt",
-            "coverage-go": "coverage-origin.txt",
-            "coverage-powershell": "${{ runner.temp }}/coverage-origin.txt",
-            "coverage-native": "coverage-native/coverage-origin.txt",
-            "coverage-fptn-${{ matrix.platform }}": "${{ runner.temp }}/fptn/coverage-origin.txt",
-            "coverage-desktop": "coverage-origin.txt",
-            "desktop-jacoco-linux": "desktop/build/jacoco/linux-origin.txt",
-            "desktop-jacoco-windows-${{ matrix.shard }}": "desktop/build/jacoco/coverage-origin.txt",
-        }
-        self.assertEqual(uploads, expected)
-        self.assertIn('install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"', workflow)
-        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', workflow)
+        desktop = Path(".github/workflows/desktop.yml").read_text()
+        native = Path(".github/workflows/coverage-only.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/ci.yml", desktop)
+        self.assertIn("uses: ./.github/workflows/coverage-only.yml", desktop)
+        self.assertIn("name: coverage-python", desktop)
+        self.assertIn("name: coverage-desktop", desktop)
+        self.assertIn("desktop/build/jacoco/linux-origin.txt", desktop)
+        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', desktop)
+        self.assertIn('("test.exec", "coverage-origin.txt", "completed.txt")', desktop)
+        self.assertIn('target = Path("desktop/build/jacoco/windows") / shard', desktop)
+        for artifact in ("coverage-native", "coverage-fptn-${{ matrix.platform }}", "coverage-go", "coverage-powershell"):
+            self.assertIn("name: " + artifact, native)
+        self.assertIn("--android-shards", desktop)
+        self.assertNotIn("unittest discover -s desktop/tests", native)
