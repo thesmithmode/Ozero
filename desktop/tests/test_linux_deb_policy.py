@@ -6,6 +6,7 @@ import runpy
 import socket
 import sys
 import unittest
+from unittest import mock
 from types import SimpleNamespace
 
 
@@ -14,6 +15,19 @@ class LinuxPolicyPeerTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.peer = SimpleNamespace(**runpy.run_path(str(Path(__file__).with_name("smoke_linux_deb_policy.py"))))
+
+    def test_resolver_uses_resolved_backend_fixture_before_binding(self):
+        globals_ = self.peer.install_private_resolver.__globals__
+        lab = mock.Mock()
+        lab.deb.write_resolvectl_shim.return_value = ("calls", None, None, None, None, "state", Path("/run/shim"))
+        with mock.patch.dict(globals_, lab=lab), mock.patch.object(Path, "write_text"), \
+                mock.patch.object(Path, "resolve", return_value=Path("/run/systemd/resolve/stub-resolv.conf")), \
+                mock.patch.object(Path, "touch"):
+            self.assertEqual(self.peer.install_private_resolver(), ("calls", "state"))
+        lab.prepare_resolver.assert_called_once_with(Path("/run"), Path("/etc"))
+        self.assertEqual(lab.command.call_args_list[-1],
+                         mock.call("/usr/bin/mount", "--bind", str(self.peer.LAB / "resolv.conf"),
+                                   "/run/systemd/resolve/stub-resolv.conf"))
 
     def test_only_the_expected_connect_destination_and_port_are_permitted(self):
         for frame in (
