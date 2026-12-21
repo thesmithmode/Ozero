@@ -3757,6 +3757,8 @@ def karing_preflight_route(uid):
 
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
     owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    if len(owners) > 1:
+        raise HelperError("The tunnel owner is ambiguous")
     return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
 
 

@@ -118,7 +118,8 @@ class HelperTunnelFdOwnerTest(unittest.TestCase):
             with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda path: path.endswith(("/10/fd/3", "/11/fd/512", "/12/fd/129"))):
                 self.assertEqual([(11, 1000, "KaringService", 42), (12, 1000, "openvpn", 42)],
                                  list(helper.tunnel_fd_owners("tun0", root)))
-                self.assertIsNone(helper.find_tunnel_fd_owner("tun0", root))
+                with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
+                    helper.find_tunnel_fd_owner("tun0", root)
 
     def test_tunnel_fd_scan_refuses_incomplete_or_changed_identity(self):
         with tempfile.TemporaryDirectory() as root:
