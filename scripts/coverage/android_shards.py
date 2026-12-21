@@ -80,8 +80,6 @@ def stage(job: str, destination: Path) -> None:
 
 def summary(job: str) -> None:
     modules = ("engine-gfvpn",) if job == "gfvpn" else JOBS[job]
-    if job == "test-engine-fptn":
-        modules = (*modules, "engine-gfvpn")
     for module in modules:
         for report in sorted((Path(module) / "build/reports/jacoco").rglob("jacocoTestReport.xml")):
             root = ET.parse(report).getroot()
