@@ -111,8 +111,10 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     null
                 }
                 if (warpCancellation?.get() == true) return@connect DesktopEngineStartOutcome.Cancelled
-                karingStartupSetupFailure(engineId)?.let {
-                    return@connect DesktopEngineStartOutcome.Failed(true, it)
+                if (consentHandover) {
+                    karingStartupSetupFailure(engineId)?.let {
+                        return@connect DesktopEngineStartOutcome.Failed(true, it)
+                    }
                 }
                 val expectedPolicyEngineId = DesktopEngineSessionVerifier.policyEngineIdForAttempt(
                     attemptedEngineId = engineId,
