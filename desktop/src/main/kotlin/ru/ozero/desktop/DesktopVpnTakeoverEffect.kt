@@ -13,7 +13,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
-private fun DesktopAppState.verifiedConnectionOwner(): String? = when {
+internal fun DesktopAppState.verifiedConnectionOwner(): String? = when {
     proxyConnectionSnapshot.state == DesktopVpnController.State.VERIFIED &&
         !proxyConnectionSnapshot.operationPending -> "policy:${proxyConnectionSnapshot.engineId}"
     connectionSnapshot.state == DesktopVpnController.State.VERIFIED &&
@@ -21,6 +21,7 @@ private fun DesktopAppState.verifiedConnectionOwner(): String? = when {
     warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED &&
         !warpConnectionSnapshot.operationPending -> "warp"
     fptnSnapshot.state == DesktopVpnController.State.VERIFIED && !fptnSnapshot.operationPending -> "fptn"
+    byeDpiState == DesktopVpnController.State.VERIFIED && !byeDpiOperationPending -> "byedpi"
     urNetworkSnapshot.state == UrnetworkDesktopConnection.State.VERIFIED -> "urnetwork"
     else -> null
 }
