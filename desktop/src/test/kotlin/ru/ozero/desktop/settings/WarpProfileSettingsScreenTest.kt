@@ -54,10 +54,14 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("Cleanup required").assertExists()
         onNodeWithText("Подключить").assertIsNotEnabled()
         onNodeWithText("Изменить").assertIsNotEnabled()
+        onNodeWithText("Сгенерировать").assertIsNotEnabled()
+        onNodeWithText("Импорт из файла .conf").assertIsNotEnabled()
         onNodeWithText("Отключить").assertIsEnabled().performClick()
         update(initial.copy(snapshot = stopped.copy(state = DesktopWarpConnection.State.FAILED)))
         onNodeWithText("Подключить").assertIsEnabled()
         onNodeWithText("Изменить").assertIsEnabled()
+        onNodeWithText("Сгенерировать").assertIsEnabled()
+        onNodeWithText("Импорт из файла .conf").assertIsEnabled()
         onNodeWithText("Отключить").assertIsNotEnabled()
         assertEquals(listOf("disconnect"), calls.events)
     }
@@ -173,8 +177,8 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
     @Test
     fun `pending cleanup locks an open WARP draft until disconnect succeeds`() = runComposeUiTest {
         val calls = Calls().apply { acceptEdit = true }
-        val slot = slot("home", "Home", ipv6 = true)
-        val initial = State(listOf(slot), slot.id, stopped)
+        val profile = slot("home", "Home", ipv6 = true)
+        val initial = State(listOf(profile), profile.id, stopped)
         val update = render(initial, calls)
         click("Изменить")
         onNode(hasSetTextAction() and hasText("1280")).performTextReplacement("1360")
@@ -183,14 +187,50 @@ internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixt
         onNodeWithText("Сохранить").assertIsNotEnabled()
         update(initial.copy(snapshot = stopped.copy(operationPending = true)))
         onNodeWithText("Сохранить").assertIsNotEnabled()
+        update(initial.copy(profiles = listOf(slot("home", "Replacement", ipv6 = false))))
+        onNodeWithText("Сохранить").assertIsNotEnabled()
         assertTrue(calls.edits.isEmpty())
         update(initial)
         onNode(hasSetTextAction() and hasText("1360")).assertExists()
         onNodeWithText("Сохранить").assertIsEnabled().performClick()
         waitForIdle()
-        assertEquals(slot.id, calls.edits.single().slotId)
+        assertEquals(profile.id, calls.edits.single().slotId)
         assertEquals("1360", calls.edits.single().mtu)
         onNodeWithText("Редактировать конфиг").assertDoesNotExist()
+    }
+
+    @Test
+    fun `open WARP confirmations cannot change a busy or replaced profile`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("home", "Home", ipv6 = true)
+        val initial = State(listOf(profile), profile.id, stopped)
+        val update = render(initial, calls)
+        val busy = initial.copy(snapshot = stopped.copy(operationPending = true))
+        val replaced = initial.copy(profiles = listOf(slot("home", "Replacement", ipv6 = false)))
+
+        click("Переименовать")
+        onNode(hasSetTextAction() and hasText("Home")).performTextReplacement("New name")
+        update(busy)
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        update(replaced)
+        onNodeWithText("Сохранить").assertIsNotEnabled()
+        update(initial)
+        onNodeWithText("Сохранить").assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf("rename:home:New name"), calls.events)
+
+        click("Удалить")
+        val deleteConfirmation = onAllNodesWithText("Удалить").let { nodes ->
+            nodes[nodes.fetchSemanticsNodes().size - 1]
+        }
+        update(busy)
+        deleteConfirmation.assertIsNotEnabled()
+        update(replaced)
+        deleteConfirmation.assertIsNotEnabled()
+        update(initial)
+        deleteConfirmation.assertIsEnabled().performClick()
+        waitForIdle()
+        assertEquals(listOf("rename:home:New name", "delete:home"), calls.events)
     }
 
     @Test

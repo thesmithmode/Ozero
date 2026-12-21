@@ -186,7 +186,12 @@ private fun DesktopSingboxShareLinkImportSection(
         )
         OutlinedTextField(
             value = text,
-            onValueChange = { text = it.take(MAX_SHARE_IMPORT_CHARACTERS) },
+            onValueChange = {
+                text = it.take(MAX_SHARE_IMPORT_CHARACTERS)
+                profiles = emptyList()
+                skippedUnsupportedCount = 0
+                error = null
+            },
             enabled = enabled,
             label = { Text("Ссылки серверов") },
             minLines = 3,

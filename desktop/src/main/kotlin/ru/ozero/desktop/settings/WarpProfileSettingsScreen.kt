@@ -105,6 +105,7 @@ internal data class WarpProfileActions(
 private class WarpProfileDialogs {
     var renameTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
     var renameValue by mutableStateOf("")
+    var editTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
     var editDraft by mutableStateOf<WarpEditDraft?>(null)
     var editError by mutableStateOf<String?>(null)
     var deleteTarget by mutableStateOf<DesktopWarpProfileSlot?>(null)
@@ -199,7 +200,7 @@ internal fun WarpProfileSettingsScreen(
         }
     }
 
-    WarpProfileDialogContent(dialogs, canManageProfiles, actions)
+    WarpProfileDialogContent(dialogs, profiles, canManageProfiles, actions)
     if (dialogs.infoDialogVisible) {
         WarpInfoLinksDialog(
             canOpenLinks = infoLinkEnvironment.canOpenLinks,
@@ -241,7 +242,7 @@ private fun WarpProfileList(
         } else {
             WarpGenerationActions(
                 empty = profiles.isEmpty(),
-                canGenerate = cooldownRemainingMs == 0L,
+                canGenerate = canManageProfiles && cooldownRemainingMs == 0L,
                 canImport = canManageProfiles,
                 onGenerate = actions.onGenerate,
                 onImport = actions.onImport,
@@ -267,6 +268,7 @@ private fun WarpProfileList(
                     dialogs.renameTarget = slot
                 },
                 onEdit = {
+                    dialogs.editTarget = slot
                     dialogs.editDraft = draftFromConfig(slot.profile.config, slot.id, slot.name)
                     dialogs.editError = null
                 },
@@ -325,6 +327,7 @@ private fun WarpConnectionButtons(
 @Composable
 private fun WarpProfileDialogContent(
     dialogs: WarpProfileDialogs,
+    profiles: List<DesktopWarpProfileSlot>,
     canManageProfiles: Boolean,
     actions: WarpProfileActions,
 ) {
@@ -342,7 +345,7 @@ private fun WarpProfileDialogContent(
             },
             confirmButton = {
                 TextButton(
-                    enabled = dialogs.renameValue.isNotBlank(),
+                    enabled = canManageProfiles && target in profiles && dialogs.renameValue.isNotBlank(),
                     onClick = {
                         actions.onRename(target.id, dialogs.renameValue)
                         dialogs.renameTarget = null
@@ -375,7 +378,7 @@ private fun WarpProfileDialogContent(
                             style = MaterialTheme.typography.titleLarge,
                         )
                         TextButton(
-                            enabled = canManageProfiles,
+                            enabled = canManageProfiles && profiles.any { it == dialogs.editTarget },
                             onClick = {
                                 if (actions.onEdit(draft)) {
                                     dialogs.editDraft = null
@@ -407,6 +410,7 @@ private fun WarpProfileDialogContent(
             text = { Text("«${target.name}» будет удалён из сохранённых профилей на этом устройстве.") },
             confirmButton = {
                 TextButton(
+                    enabled = canManageProfiles && target in profiles,
                     onClick = {
                         actions.onDelete(target.id)
                         dialogs.deleteTarget = null

@@ -2,14 +2,48 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNotNull
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
+    @Test
+    fun `failed home selection keeps the running engine and retry saves before switching`() {
+        val store = DesktopPreferencesStore()
+        with(desktop) {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "SINGBOX",
+                operaServerAddress = "node.example,192.0.2.1:443",
+            )
+            store.save(userPreferences)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
+            profileError = "Existing failure"
+            var switches = 0
+            blockWrites(DesktopPaths.current.preferences()) {
+                assertFalse(selectManualEngine("OPERA") { switches++ })
+                assertEquals("SINGBOX", userPreferences.manualEngineId)
+                assertEquals("Existing failure", profileError)
+                assertNotNull(profileSaveError)
+                assertNull(homeSwitchSelection)
+                assertEquals(0, switches)
+            }
+            assertEquals("SINGBOX", store.load().manualEngineId)
+            assertTrue(selectManualEngine("OPERA") { switches++ })
+            assertEquals("OPERA", store.load().manualEngineId)
+            assertNull(profileSaveError)
+            assertNull(profileError)
+            assertEquals(1, switches)
+            assertTrue(selectManualEngine("OPERA") { switches++ })
+            assertEquals(1, switches)
+        }
+    }
+
     @Test
     fun `home projects the highest priority session and preserves pending state`() {
         with(desktop) {

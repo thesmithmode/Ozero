@@ -66,10 +66,11 @@ class DesktopHomeIpRefreshTest {
         refreshDesktopHomeIpSession(session, probe, current::get) { published = it }
         assertNull(published)
         var invoked = false
-        refreshDesktopHomeIpSession(session, DesktopPolicyProbe {
+        val staleProbe = DesktopPolicyProbe {
             invoked = true
             LinuxPolicyProbeResult.Verified(info)
-        }, current::get) { published = it }
+        }
+        refreshDesktopHomeIpSession(session, staleProbe, current::get) { published = it }
         assertEquals(false, invoked)
         assertNull(published)
     }
