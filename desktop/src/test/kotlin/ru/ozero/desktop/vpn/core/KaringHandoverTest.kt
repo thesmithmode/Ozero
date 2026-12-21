@@ -265,7 +265,10 @@ class KaringHandoverTest {
                 windows = { true },
                 windowsOwnerVerified = { verified },
             )
-            assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) { DesktopEngineStartOutcome.Started })
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                handover.start(true, true) { DesktopEngineStartOutcome.Started },
+            )
         }
     }
 

@@ -36,7 +36,11 @@ internal object KaringScheme {
                 connect,
                 queryHandler = {
                     BoundedProcessOutput.run(
-                        { ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing").redirectErrorStream(true).start() },
+                        {
+                            ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
+                                .redirectErrorStream(true)
+                                .start()
+                        },
                         3_000,
                         1_024,
                     ).trim()
@@ -96,7 +100,9 @@ internal object KaringScheme {
             // Desktop Exec is not a shell command. Only accept an exact executable token.
             val token = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))(?:\s|$)""").find(value)
                 ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
-            if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) return false
+            if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) {
+                return false
+            }
             launch(desktop.path, if (connect) CONNECT else DISCONNECT)
         }.getOrDefault(false)
     }
@@ -174,7 +180,8 @@ internal object KaringScheme {
             val path = Regex("""^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)""").find(command(progId))
                 ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return@candidate null
             path.takeIf {
-                isLocalWindowsPath(it) && it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
+                isLocalWindowsPath(it) &&
+                    it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
                     fileExists(it) && running(it)
             }
         }.getOrNull()
@@ -259,6 +266,27 @@ internal class KaringHandover(
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        val preflight = preparePreflight(consent, systemVpn, isCancelled)
+        val initial = preflight ?: run {
+            onStarting()
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            start()
+        }
+        val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
+        if (!consent || !systemVpn || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
+            !isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null
+        ) return initial
+        if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        val rejected = validateConflict(failure)
+        if (rejected != null) return rejected
+        return performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
+    }
+
+    private suspend fun preparePreflight(
+        consent: Boolean,
+        systemVpn: Boolean,
+        isCancelled: () -> Boolean,
+    ): DesktopEngineStartOutcome? {
         val verifiedLinuxRoute = if (consent && systemVpn && !windows() && linuxPreflight != null) {
             try {
                 withContext(Dispatchers.IO) {
@@ -273,8 +301,12 @@ internal class KaringHandover(
             }
         } else null
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        val preflight = if (consent && systemVpn) {
-            val route = if (windows()) routes()?.singleOrNull()?.takeIf { isVerifiedKaring(it) } else verifiedLinuxRoute
+        return if (consent && systemVpn) {
+            val route = if (windows()) {
+                routes()?.singleOrNull()?.takeIf { isVerifiedKaring(it) }
+            } else {
+                verifiedLinuxRoute
+            }
             if (route != null) {
                 DesktopEngineStartOutcome.Failed(
                     cleanupComplete = true,
@@ -289,20 +321,15 @@ internal class KaringHandover(
         } else {
             null
         }
-        val initial = preflight ?: run {
-            onStarting()
-            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-            start()
-        }
-        val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        if (!consent || !systemVpn || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
-            !isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null
-        ) return initial
-        if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        val route = routes()?.singleOrNull() ?: return initial
+    }
+
+    private suspend fun validateConflict(
+        failure: DesktopEngineStartOutcome.Failed,
+    ): DesktopEngineStartOutcome.Failed? {
+        val route = routes()?.singleOrNull() ?: return failure
         if (!route.interfaceName.equals(failure.conflictInterface, true) ||
             (windows() && !isVerifiedKaring(route))
-        ) return initial
+        ) return failure
         if (!windows() && linuxPreflight != null) {
             val verified = try {
                 withContext(Dispatchers.IO) { linuxPreflight.invoke() }
@@ -311,52 +338,87 @@ internal class KaringHandover(
             } catch (failure: Exception) {
                 return preflightFailure(failure)
             }
-            if (!route.interfaceName.equals(verified?.interfaceName, true)) return initial
+            if (!route.interfaceName.equals(verified?.interfaceName, true)) return failure
         }
-        val job = currentCoroutineContext()[Job] ?: return initial
-        if (!owner.compareAndSet(null, job)) return initial
+        return null
+    }
+
+    private class HandoverProgress {
         var dispatched = false
         var retryInvoked = false
         var retryResult: DesktopEngineStartOutcome? = null
+    }
+
+    private suspend fun performHandover(
+        failure: DesktopEngineStartOutcome.Failed,
+        isCancelled: () -> Boolean,
+        onRestoreFailed: () -> Unit,
+        onStarting: () -> Unit,
+        start: suspend () -> DesktopEngineStartOutcome,
+    ): DesktopEngineStartOutcome {
+        val job = currentCoroutineContext()[Job] ?: return failure
+        if (!owner.compareAndSet(null, job)) return failure
+        val progress = HandoverProgress()
         try {
             currentCoroutineContext().ensureActive()
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
             withContext(NonCancellable + Dispatchers.IO) {
-                if (!isCancelled() && job.isActive) dispatched = send(false)
+                if (!isCancelled() && job.isActive) progress.dispatched = send(false)
             }
             currentCoroutineContext().ensureActive()
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-            if (!dispatched) return failure.copy(message = "Не удалось отправить команду отключения Karing.")
-            var emptyObservations = 0
-            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-            repeat(13) { attempt ->
-                if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-                if (System.nanoTime() >= deadline) {
-                    return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
-                }
-                val observed = routes()
-                emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
-                if (emptyObservations >= 2) {
-                    currentCoroutineContext().ensureActive()
-                    onStarting()
-                    if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-                    retryInvoked = true
-                    retryResult = start()
-                    return checkNotNull(retryResult)
-                }
-                if (attempt < 12) pause()
+            if (!progress.dispatched) {
+                return failure.copy(message = "Не удалось отправить команду отключения Karing.")
             }
-            return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
+            return awaitDisconnectAndRetry(failure, progress, isCancelled, onStarting, start)
         } finally {
-            if (retryResult != DesktopEngineStartOutcome.Started) {
-                val cleaned = !retryInvoked || (retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
-                if (dispatched) {
-                    if (finishOwned(job, false, cleaned, failure.conflictInterface.takeIf { !retryInvoked }) ==
-                        KaringRestoreResult.FAILED
-                    ) onRestoreFailed()
-                } else owner.compareAndSet(job, null)
-            }
+            releaseHandover(job, progress, failure, onRestoreFailed)
         }
+    }
+
+    private suspend fun awaitDisconnectAndRetry(
+        failure: DesktopEngineStartOutcome.Failed,
+        progress: HandoverProgress,
+        isCancelled: () -> Boolean,
+        onStarting: () -> Unit,
+        start: suspend () -> DesktopEngineStartOutcome,
+    ): DesktopEngineStartOutcome {
+        var emptyObservations = 0
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+        val timeout = failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
+        repeat(13) { attempt ->
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            if (System.nanoTime() >= deadline) return timeout
+            val observed = routes()
+            emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
+            if (emptyObservations >= 2) {
+                currentCoroutineContext().ensureActive()
+                onStarting()
+                if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+                progress.retryInvoked = true
+                progress.retryResult = start()
+                return checkNotNull(progress.retryResult)
+            }
+            if (attempt < 12) pause()
+        }
+        return timeout
+    }
+
+    private suspend fun releaseHandover(
+        job: Job,
+        progress: HandoverProgress,
+        failure: DesktopEngineStartOutcome.Failed,
+        onRestoreFailed: () -> Unit,
+    ) {
+        if (progress.retryResult == DesktopEngineStartOutcome.Started) return
+        if (!progress.dispatched) {
+            owner.compareAndSet(job, null)
+            return
+        }
+        val cleaned = !progress.retryInvoked ||
+            (progress.retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+        val pending = failure.conflictInterface.takeIf { !progress.retryInvoked }
+        if (finishOwned(job, false, cleaned, pending) == KaringRestoreResult.FAILED) onRestoreFailed()
     }
 
     suspend fun finish(success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
@@ -405,12 +467,12 @@ internal class KaringHandover(
 
     private suspend fun routes(): Set<DesktopVpnRouteOwner>? = withContext(Dispatchers.IO) { snapshot() }
 
-    private fun isKaringAdapter(name: String): Boolean =
-        Regex("""\bkaring\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+    private val karingAdapterName = Regex("""\bkaring\b""", RegexOption.IGNORE_CASE)
 
     private suspend fun isVerifiedKaring(route: DesktopVpnRouteOwner): Boolean =
         if (windows()) {
-            isKaringAdapter(route.interfaceName) && isKaringAdapter(route.displayName) &&
+            karingAdapterName.containsMatchIn(route.interfaceName) &&
+                karingAdapterName.containsMatchIn(route.displayName) &&
                 withContext(Dispatchers.IO) { windowsOwnerVerified() }
         } else isKaringOwner(route.displayName)
 }
