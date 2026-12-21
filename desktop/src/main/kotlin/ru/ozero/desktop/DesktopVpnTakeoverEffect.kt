@@ -37,7 +37,9 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
             if (yielded) return@collect
             val snapshot = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
             var takeover = detector.observe(snapshot)
-            if (takeover == null && detector.needsConfirmation) {
+            var remainingConfirmations = 2
+            while (takeover == null && detector.needsConfirmation && remainingConfirmations > 0) {
+                remainingConfirmations--
                 delay(2_000)
                 val confirmation = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
                 takeover = detector.observe(confirmation)
