@@ -36,7 +36,7 @@ permissions:
 
 jobs:
   android-ci:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
     uses: ./.github/workflows/ci.yml
     permissions:
       contents: read
@@ -44,7 +44,7 @@ jobs:
       actions: read
 
   repository-native-coverage:
-    if: github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
     uses: ./.github/workflows/coverage-only.yml
     permissions:
       contents: read
@@ -68,8 +68,16 @@ jobs:
           python-version: '3.12.16'
       - name: Install helper coverage tool
         run: python -m pip install coverage==7.6.12
+      - name: Prepare real-kernel helper E2E prerequisites
+        shell: bash
+        run: |
+          if ! command -v nft >/dev/null || ! command -v ip >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y nftables iproute2
+          fi
+          sudo "$(command -v python)" -c 'import os, shutil; assert hasattr(os, "unshare") and os.path.exists("/usr/sbin/nft") and shutil.which("ip"), "Network namespace prerequisites missing"'
       - name: Run real-kernel helper E2E tests in isolated network namespaces
-        run: sudo python3 -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
+        run: sudo "$(command -v python)" -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
       - name: Check assembled root helper sources
         run: python3 desktop/scripts/assemble-linux-net-helper.py --check
       - name: Run desktop network helper tests with coverage
@@ -93,7 +101,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload Python coverage
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-python
@@ -442,7 +450,7 @@ jobs:
         if: always()
         run: |
           bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
-            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x compileKotlin -x compileJava -x compileKotlinJvm -x compileJvmMainJava
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
       - name: Summarize desktop Kotlin coverage totals
         if: always()
         run: |
@@ -488,7 +496,7 @@ jobs:
         if: always()
         run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
       - name: Upload repository Desktop coverage
-        if: always() && github.event_name == 'push' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-desktop
@@ -2826,7 +2834,7 @@ jobs:
   whole-repository-coverage:
     name: Whole-repository line and branch coverage summary
     if: >-
-      always() && !cancelled() && github.event_name == 'push' &&
+      always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
       (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
     needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
     permissions:
