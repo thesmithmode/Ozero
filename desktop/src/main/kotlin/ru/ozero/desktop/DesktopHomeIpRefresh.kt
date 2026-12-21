@@ -17,7 +17,9 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
     if (policyRuntime.snapshot().state != DesktopVpnController.State.VERIFIED ||
         session.probeResult !is LinuxPolicyProbeResult.Verified ||
         desktopIpMetadataLookupJob.get()?.isActive == true
-    ) return@refresh
+    ) {
+        return@refresh
+    }
 
     val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
     lateinit var lookup: Job
