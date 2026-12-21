@@ -127,7 +127,6 @@ class DesktopHomeScreenStateMatrixTest {
             supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
-            engineIdsNeedingConfiguration = emptySet(),
             showSwitchEngine = showSwitchEngine,
         ),
         autoConnectAtLaunch = false,

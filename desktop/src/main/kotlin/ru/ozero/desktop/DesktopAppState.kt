@@ -130,6 +130,7 @@ internal class DesktopAppState(
     var profile by run { mutableStateOf<SingboxDesktopProfile?>(null) }
     var profileError by run { mutableStateOf<String?>(null) }
     var homeIgnoredErrors by run { mutableStateOf(emptySet<String>()) }
+    var homeDismissedFailure by run { mutableStateOf(false) }
     var singboxImportError by run { mutableStateOf<String?>(null) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
     var handoverRetryInProgress by run { mutableStateOf(false) }
