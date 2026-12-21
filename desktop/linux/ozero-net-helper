@@ -4185,12 +4185,53 @@ def remove_route_operation(operation, plan, dns_backend=None, link_index=None, o
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
             raise HelperError("The Bridge route table lease is invalid")
+        if link_index is None:
+            table = operation["value"]
+            if any(bridge_route_table_routes(table, family) or bridge_route_table_rules(table, family) for family in FAMILIES):
+                raise HelperError("Legacy Bridge table ownership cannot be established; cleanup must be retried")
+            return
         cleanup_bridge_route_table(operation["value"])
         return
     family = "-" + str(operation["family"])
     interface_name = plan["interfaceName"]
-    if operation["kind"] in ("tunnel_route", "tgwss_target_route") and not tunnel_link_matches(interface_name, link_index):
+    if link_index is None and operation["kind"] in ("guard_route", "tgwss_guard_route", "bypass_rule", "mark_rule", "tunnel_rule", "tgwss_mark_rule"):
+        if operation["kind"] in ("guard_route", "tgwss_guard_route"):
+            table = TGWSS_ROUTE_TABLE if operation["kind"] == "tgwss_guard_route" else ROUTE_TABLE
+            entries = query_ip_json([family, "route", "show", "table", str(table)], allow_missing=True)
+        else:
+            priority = {"bypass_rule": BYPASS_PRIORITY, "mark_rule": MARK_PRIORITY,
+                        "tunnel_rule": TUNNEL_PRIORITY, "tgwss_mark_rule": TGWSS_MARK_PRIORITY}[operation["kind"]]
+            rules = query_ip_json([family, "rule", "show"])
+            if not isinstance(rules, list) or any(not isinstance(rule, dict) or route_rule_priority(rule) is None for rule in rules):
+                raise HelperError("The legacy route rules could not be inspected")
+            entries = [rule for rule in rules if route_rule_priority(rule) == priority]
+        if not isinstance(entries, list):
+            raise HelperError("The legacy route table could not be inspected")
+        if entries:
+            raise HelperError("Legacy route ownership cannot be established; cleanup must be retried")
         return
+    if operation["kind"] in ("tunnel_route", "tgwss_target_route"):
+        if link_index is None:
+            table = TGWSS_ROUTE_TABLE if operation["kind"] == "tgwss_target_route" else ROUTE_TABLE
+            routes = query_ip_json([family, "route", "show", "table", str(table)], allow_missing=True)
+            if not isinstance(routes, list) or any(not isinstance(route, dict) for route in routes):
+                raise HelperError("The legacy tunnel routes could not be inspected")
+            target = ipaddress.ip_network(operation["value"])
+            for route in routes:
+                if route.get("dev") != interface_name:
+                    continue
+                destination = route.get("dst", "default")
+                if destination == "default":
+                    destination = "0.0.0.0/0" if operation["family"] == 4 else "::/0"
+                try:
+                    matches = ipaddress.ip_network(destination, strict=False) == target
+                except ValueError:
+                    raise HelperError("The legacy tunnel routes could not be inspected") from None
+                if matches:
+                    raise HelperError("Legacy tunnel route ownership cannot be established; cleanup must be retried")
+            return
+        if not tunnel_link_matches(interface_name, link_index):
+            return
     if operation["kind"] == "tgwss_guard_route":
         arguments = [
             family,
@@ -4854,12 +4895,46 @@ def tunnel_link_matches(interface_name, link_index):
 
 
 def revert_warp_dns(interface_name, backend=None, link_index=None, owner=None):
+    if link_index is None:
+        # Legacy journals did not record link identity or tag the nft table.
+        # Never revert a link by name or delete an untagged table.
+        if backend in (None, "resolved") and legacy_link_exists(interface_name):
+            raise HelperError("Legacy DNS link ownership cannot be established; cleanup must be retried")
+        if backend in (None, "nftables") and legacy_nft_table_exists():
+            if owner is not None and nft_dns_redirect_handle(owner) is not None:
+                remove_nft_dns_redirect(owner)
+                return
+            raise DnsRedirectError("Legacy DNS redirect ownership cannot be established; cleanup must be retried")
+        return
     matches = tunnel_link_matches(interface_name, link_index)
     if backend == "nftables" and link_index is not None:
         # A tagged table can outlive its link. Its lease identity proves ownership.
         remove_nft_dns_redirect(owner)
     elif backend == "resolved" and matches:
         run_resolvectl(["revert", str(link_index)])
+
+
+def legacy_link_exists(interface_name):
+    try:
+        return socket.if_nametoindex(interface_name) != 0
+    except OSError:
+        # Verify absence through netlink rather than treating every error as absence.
+        links = query_ip_json(["link", "show"])
+        if not isinstance(links, list) or any(not isinstance(link, dict) for link in links):
+            raise HelperError("The legacy tunnel link could not be inspected")
+        return any(link.get("ifname") == interface_name for link in links)
+
+
+def legacy_nft_table_exists():
+    if not os.path.lexists(NFT_PATH):
+        raise MissingHelperDependency("nft is unavailable; legacy DNS redirect cannot be inspected")
+    result = run_nft(["-j", "list", "table", "inet", NFT_DNS_TABLE], stage="The DNS redirect could not be inspected")
+    if result.returncode == 0:
+        return True
+    detail = nft_failure_detail(result)
+    if "No such file or directory" in detail or "does not exist" in detail:
+        return False
+    raise DnsRedirectError(f"The legacy DNS redirect could not be inspected: {detail}")
 
 
 def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):

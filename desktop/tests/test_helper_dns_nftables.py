@@ -191,6 +191,7 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_legacy_or_replaced_link_never_reverts_foreign_dns(self):
         with (
             mock.patch.object(helper.socket, "if_nametoindex", return_value=99),
+            mock.patch.object(helper, "legacy_nft_table_exists", return_value=False),
             mock.patch.object(helper, "run_resolvectl") as resolved,
             mock.patch.object(helper, "remove_nft_dns_redirect") as nft,
         ):
