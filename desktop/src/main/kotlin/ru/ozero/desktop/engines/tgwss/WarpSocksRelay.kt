@@ -21,6 +21,7 @@ internal class WarpSocksRelay(
         val output = client.getOutputStream()
         val upstream = Socket()
         active.add(upstream)
+        active.add(client)
         var replySent = prefix != null
         try {
             if (closed.get()) throw IOException("WARP relay stopped")
@@ -84,7 +85,7 @@ internal class WarpSocksRelay(
             try {
                 input.copyTo(upstreamOutput)
                 runCatching { upstream.shutdownOutput() }
-                down.join()
+                down.join(DRAIN_TIMEOUT_MS)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
             } finally {
@@ -98,6 +99,7 @@ internal class WarpSocksRelay(
         } finally {
             runCatching { upstream.close() }
             active.remove(upstream)
+            active.remove(client)
         }
     }
 
@@ -134,6 +136,7 @@ internal class WarpSocksRelay(
 
     companion object {
         private const val TIMEOUT_MS = 10_000
+        private const val DRAIN_TIMEOUT_MS = 5_000L
         private const val MAX_CREDENTIAL_BYTES = 255
         private val LOOPBACK = InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))
 

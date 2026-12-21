@@ -60,6 +60,7 @@ internal class WarpSocksSocketFactory(
         private val password: String,
     ) : Socket() {
         @Volatile private var delegate: Socket? = null
+        private val connecting = mutableSetOf<Socket>()
 
         @Volatile private var closed = false
         private var soTimeout = 0
@@ -67,15 +68,18 @@ internal class WarpSocksSocketFactory(
         private var keepAlive = false
 
         override fun connect(endpoint: SocketAddress?, timeout: Int) {
-            synchronized(this) {
-                if (delegate != null || closed) throw IOException("WARP SOCKS socket cannot be reconnected")
-            }
             if (endpoint !is InetSocketAddress || endpoint.port !in 1..65_535) {
                 throw IOException("WARP SOCKS requires a valid destination socket address")
             }
-            val proxy = Socket()
+            val proxy = synchronized(this) {
+                if (delegate != null || closed) {
+                    throw IOException("WARP SOCKS socket cannot be reconnected")
+                }
+                Socket().also { connecting.add(it) }
+            }
             try {
-                proxy.connect(InetSocketAddress(LOOPBACK, proxyPort), timeout)
+                val connectTimeout = if (timeout == 0) CONNECT_TIMEOUT_MS else minOf(timeout, CONNECT_TIMEOUT_MS)
+                proxy.connect(InetSocketAddress(LOOPBACK, proxyPort), connectTimeout)
                 proxy.soTimeout = HANDSHAKE_TIMEOUT_MS
                 val input = DataInputStream(proxy.getInputStream())
                 val output = proxy.getOutputStream()
@@ -93,8 +97,11 @@ internal class WarpSocksSocketFactory(
                 }
             } catch (failure: Throwable) {
                 runCatching { proxy.close() }
+                if (closed) throw IOException("WARP SOCKS socket closed during connect", failure)
                 if (failure is IOException) throw failure
                 throw IOException("Could not connect through authenticated WARP SOCKS", failure)
+            } finally {
+                synchronized(this) { connecting.remove(proxy) }
             }
         }
 
@@ -166,9 +173,9 @@ internal class WarpSocksSocketFactory(
             val current = synchronized(this) {
                 if (closed) return
                 closed = true
-                delegate
+                (connecting + listOfNotNull(delegate)).also { connecting.clear() }
             }
-            current?.close()
+            current.forEach { runCatching { it.close() } }
         }
 
         override fun isConnected(): Boolean = delegate?.isConnected == true

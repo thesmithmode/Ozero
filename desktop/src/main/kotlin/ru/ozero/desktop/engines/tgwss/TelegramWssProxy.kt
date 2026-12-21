@@ -84,13 +84,16 @@ class TelegramWssProxy internal constructor(
     private val webSockets: WebSocket.Factory,
     private val warpRelay: WarpSocksRelay? = null,
     private val fallbackWebSockets: WebSocket.Factory? = null,
+    private val allowRawWarpFallback: Boolean = true,
+    private val shutdownTimeoutMs: Long = 5_000,
     private val closeTransport: () -> Unit,
 ) : Closeable {
     private constructor(client: OkHttpClient, warpRelay: WarpSocksRelay?, fallback: OkHttpClient?) : this(
         client,
         warpRelay,
         fallback,
-        {
+        true,
+        closeTransport = {
             listOfNotNull(client, fallback).forEach {
                 it.dispatcher.cancelAll()
                 it.connectionPool.evictAll()
@@ -128,9 +131,24 @@ class TelegramWssProxy internal constructor(
         listOfNotNull(preferred.get(), webSockets, fallbackWebSockets).distinct()
 
     private val closed = AtomicBoolean(false)
+    private enum class TransportCloseState { OPEN, CLOSING, CLOSED }
+
+    private val transportCloseState = AtomicReference(TransportCloseState.OPEN)
     private val sockets = ConcurrentHashMap.newKeySet<Socket>()
-    private val workers = ThreadPoolExecutor(0, 128, 30, TimeUnit.SECONDS, SynchronousQueue())
-    private val acceptor = Executors.newSingleThreadExecutor()
+    private val executorThreads = ConcurrentHashMap.newKeySet<Thread>()
+    private val threadFactory = java.util.concurrent.ThreadFactory { task ->
+        Thread {
+            val thread = Thread.currentThread()
+            executorThreads.add(thread)
+            try {
+                task.run()
+            } finally {
+                executorThreads.remove(thread)
+            }
+        }
+    }
+    private val workers = ThreadPoolExecutor(0, 128, 30, TimeUnit.SECONDS, SynchronousQueue(), threadFactory)
+    private val acceptor = Executors.newSingleThreadExecutor(threadFactory)
     private var listener: ServerSocket? = null
     private var serverExitSignal: CompletableFuture<Int>? = null
     private val sent = AtomicLong()
@@ -219,7 +237,9 @@ class TelegramWssProxy internal constructor(
         val init = TelegramInit.prepare(header, destination)
         val ws = init?.let { openRelay(socket, destination, it) }
         if (ws == null) {
-            if (!Thread.currentThread().isInterrupted) warpRelay?.relay(socket, input, request, header)
+            if (allowRawWarpFallback && !Thread.currentThread().isInterrupted) {
+                warpRelay?.relay(socket, input, request, header)
+            }
             return
         }
         try {
@@ -262,6 +282,7 @@ class TelegramWssProxy internal constructor(
                 if (race.hasWinner() || closed.get() || socket.isClosed) break
                 launchRelayAttempt(host, factory, race, attempts)
             }
+            if (closed.get() || socket.isClosed) return null
             winner = race.awaitWinner()
             return winner
         } catch (_: InterruptedException) {
@@ -475,18 +496,55 @@ class TelegramWssProxy internal constructor(
         sockets.remove(socket)
     }
 
-    @Synchronized
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        val (server, exitSignal) = synchronized(this) {
+            closed.set(true)
+            listener to serverExitSignal
+        }
+        val onExecutor = Thread.currentThread() in executorThreads
         try {
-            runCatching { listener?.close() }
+            runCatching { server?.close() }
             sockets.forEach(::release)
-            acceptor.shutdownNow()
-            workers.shutdownNow()
+            if (onExecutor) {
+                acceptor.shutdown()
+                workers.shutdown()
+            } else {
+                acceptor.shutdownNow()
+                workers.shutdownNow()
+            }
             warpRelay?.close()
-            closeTransport()
+            closeTransportOnce()
+            // An executor cannot terminate until its current task returns.
+            if (onExecutor) return
+            try {
+                val listenerStopped = acceptor.awaitTermination(shutdownTimeoutMs, TimeUnit.MILLISECONDS)
+                val workersStopped = workers.awaitTermination(shutdownTimeoutMs, TimeUnit.MILLISECONDS)
+                if (!listenerStopped || !workersStopped) throw IOException("TGWSS workers did not stop")
+            } catch (failure: InterruptedException) {
+                Thread.currentThread().interrupt()
+                throw IOException("Interrupted while stopping TGWSS workers", failure)
+            }
         } finally {
-            serverExitSignal?.complete(0)
+            if (onExecutor) {
+                // Wake other relays waiting for a WebSocket; this thread cannot await itself.
+                acceptor.shutdownNow()
+                workers.shutdownNow()
+            }
+            exitSignal?.complete(0)
+        }
+    }
+
+    private fun closeTransportOnce() {
+        if (transportCloseState.get() == TransportCloseState.CLOSED) return
+        if (!transportCloseState.compareAndSet(TransportCloseState.OPEN, TransportCloseState.CLOSING)) {
+            if (transportCloseState.get() == TransportCloseState.CLOSED) return
+            throw IOException("TGWSS transport shutdown is in progress")
+        }
+        try {
+            closeTransport()
+            transportCloseState.set(TransportCloseState.CLOSED)
+        } finally {
+            transportCloseState.compareAndSet(TransportCloseState.CLOSING, TransportCloseState.OPEN)
         }
     }
 }

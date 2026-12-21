@@ -4,14 +4,17 @@ import java.io.ByteArrayInputStream
 import java.io.ByteArrayOutputStream
 import java.io.DataInputStream
 import java.io.IOException
+import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketAddress
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import javax.crypto.Cipher
 import javax.crypto.spec.IvParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -32,6 +35,153 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.warp.WarpRoutedSocksServer
 
 class TelegramWssProxyLifecycleTest {
+    @Test
+    fun `acceptor can initiate shutdown and an external caller can finish it`() {
+        val closed = CountDownLatch(1)
+        val proxy = TelegramWssProxy(webSockets = RecordingWebSockets(), closeTransport = {})
+        try {
+            proxy.start(0) {
+                ScriptedListener {
+                    proxy.close()
+                    closed.countDown()
+                    throw IOException("listener stopped")
+                }
+            }
+            assertTrue(closed.await(3, TimeUnit.SECONDS))
+        } finally {
+            proxy.close()
+        }
+        assertEquals(0, checkNotNull(proxy.exitSignal()).toCompletableFuture().get(1, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `worker can stop the proxy without waiting for its own relay`() {
+        val closed = CountDownLatch(1)
+        lateinit var proxy: TelegramWssProxy
+        proxy = TelegramWssProxy(
+            webSockets = WebSocket.Factory { _, _ ->
+                proxy.close()
+                closed.countDown()
+                throw IllegalStateException("proxy stopped")
+            },
+            closeTransport = {},
+        )
+        val client = telegramClient()
+        try {
+            proxy.start(0) { ScriptedListener { client } }
+            assertTrue(closed.await(3, TimeUnit.SECONDS))
+            assertTrue(client.released.await(3, TimeUnit.SECONDS))
+        } finally {
+            proxy.close()
+        }
+        assertEquals(0, checkNotNull(proxy.exitSignal()).toCompletableFuture().get(1, TimeUnit.SECONDS))
+    }
+
+    @Test
+    fun `interrupted and timed out shutdown can be retried after the acceptor exits`() {
+        for (interrupt in listOf(false, true)) {
+            checkShutdownRetry(interrupt)
+        }
+    }
+
+    private fun checkShutdownRetry(interrupt: Boolean) {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val proxy = TelegramWssProxy(webSockets = RecordingWebSockets(), shutdownTimeoutMs = 500, closeTransport = {})
+        val server = object : ServerSocket() {
+            override fun bind(endpoint: SocketAddress) = Unit
+            override fun getLocalPort() = 12_345
+            override fun accept(): Socket {
+                entered.countDown()
+                val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+                while (release.count > 0 && System.nanoTime() < deadline) {
+                    try {
+                        release.await(deadline - System.nanoTime(), TimeUnit.NANOSECONDS)
+                    } catch (_: InterruptedException) {
+                        // Keep the acceptor alive until the test releases it.
+                    }
+                }
+                throw IOException("listener stopped")
+            }
+        }
+        try {
+            proxy.start(0) { server }
+            assertTrue(entered.await(3, TimeUnit.SECONDS))
+            if (interrupt) Thread.currentThread().interrupt()
+            try {
+                val failure = assertThrows(IOException::class.java) { proxy.close() }
+                if (interrupt) {
+                    assertEquals(InterruptedException::class.java, failure.cause?.javaClass)
+                    assertTrue(Thread.currentThread().isInterrupted)
+                } else {
+                    assertEquals("TGWSS workers did not stop", failure.message)
+                }
+            } finally {
+                Thread.interrupted()
+            }
+        } finally {
+            release.countDown()
+            proxy.close()
+        }
+    }
+
+    @Test
+    fun `failed transport shutdown is retried and concurrent shutdown does not hold the start lock`() {
+        val attempts = AtomicInteger()
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val failure = AtomicReference<IOException?>()
+        val proxy = TelegramWssProxy(
+            webSockets = RecordingWebSockets(),
+            closeTransport = {
+                if (attempts.incrementAndGet() == 1) {
+                    entered.countDown()
+                    check(release.await(3, TimeUnit.SECONDS))
+                    throw IOException("transport shutdown failed")
+                }
+            },
+        )
+        val closer = Thread {
+            try {
+                proxy.close()
+            } catch (error: IOException) {
+                failure.set(error)
+            }
+        }
+        closer.start()
+        try {
+            assertTrue(entered.await(2, TimeUnit.SECONDS))
+            assertThrows(IOException::class.java) { proxy.close() }
+            assertThrows(IllegalStateException::class.java) { proxy.start() }
+        } finally {
+            release.countDown()
+            closer.join(3_000)
+        }
+        assertEquals(IOException::class.java, failure.get()?.javaClass)
+        proxy.close()
+        proxy.close()
+        assertEquals(2, attempts.get())
+    }
+
+    @Test
+    fun `failed WebSocket cannot use raw WARP when fallback is disabled`() {
+        ServerSocket(0, 1, InetAddress.getByAddress(byteArrayOf(127, 0, 0, 1))).use { warp ->
+            warp.soTimeout = 500
+            val proxy = TelegramWssProxy(
+                webSockets = WebSocket.Factory { _, _ -> error("WebSocket unavailable") },
+                warpRelay = WarpSocksRelay(warp.localPort, "user", "password"),
+                allowRawWarpFallback = false,
+                closeTransport = {},
+            )
+            proxy.use {
+                val client = telegramClient()
+                proxy.start(0) { ScriptedListener { client } }
+                assertTrue(client.released.await(3, TimeUnit.SECONDS))
+                assertThrows(SocketTimeoutException::class.java) { warp.accept() }
+            }
+        }
+    }
+
     @Test
     fun `SOCKS ingress request matrix returns protocol replies and releases each client`() {
         val proxy = TelegramWssProxy(

@@ -244,13 +244,13 @@ class WarpSocksSocketFactoryLifecycleTest {
                 try {
                     assertEquals(443, proxy.request.get(2, TimeUnit.SECONDS).port)
                     socket.close()
+                    val failure = outcome.get(2, TimeUnit.SECONDS).exceptionOrNull()
+                    assertEquals("WARP SOCKS socket closed during connect", failure?.message)
+                    assertFalse(socket.isConnected)
+                    assertTrue(socket.isClosed)
                 } finally {
                     replyAllowed.complete(Unit)
                 }
-                val failure = outcome.get(2, TimeUnit.SECONDS).exceptionOrNull()
-                assertEquals("WARP SOCKS socket closed during connect", failure?.message)
-                assertFalse(socket.isConnected)
-                assertTrue(socket.isClosed)
             }
         }
     }
