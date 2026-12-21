@@ -5,6 +5,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.Path
+import java.util.Base64
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -274,6 +275,38 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         }
         assertEquals(listOf("save", "confirm", "open", "unlock"), dialogs.operations)
         assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })
+    }
+
+    @Test
+    fun `restore preserves the archived FPTN selection when the current selection differs`() {
+        val payload = """
+            {"version":1,"username":"user","password":"synthetic-secret","servers":[
+              {"name":"First","host":"first.example","port":443},
+              {"name":"Second","host":"second.example","port":8443}
+            ]}
+        """.trimIndent()
+        val token = "fptn:${Base64.getEncoder().encodeToString(payload.toByteArray())}"
+        val servers = DesktopFptnTokenStore().save(token).token.servers
+        val firstId = FptnDesktopServerSelection.serverId(servers.first())
+        val secondId = FptnDesktopServerSelection.serverId(servers.last())
+        DesktopPreferencesStore().save(DesktopUserPreferences(fptnServerId = firstId))
+        val target = home.resolve("selection.ozbk")
+        DesktopBackupArchive.write(
+            target,
+            DesktopBackupData(
+                preferences = DesktopUserPreferences(fptnServerId = secondId),
+                warpProfiles = emptyList(),
+                fptnToken = token,
+            ),
+            PASSWORD.toCharArray(),
+        )
+
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+            assertEquals(secondId, DesktopPreferencesStore().load().fptnServerId)
+            assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
+        }
     }
 
     private companion object {

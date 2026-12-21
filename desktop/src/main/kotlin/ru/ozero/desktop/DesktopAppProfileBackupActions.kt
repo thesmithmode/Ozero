@@ -294,7 +294,7 @@ internal val DesktopAppState.importDesktopBackup get() = {
                             backup.preferences
                         }
                         val restoredFptnSelection = FptnDesktopServerSelection.resolve(
-                            userPreferences.fptnServerId,
+                            preferences.fptnServerId,
                             restoredFptnToken?.servers.orEmpty(),
                         )
                         preferences = preferences.copy(fptnServerId = restoredFptnSelection.serverId)
