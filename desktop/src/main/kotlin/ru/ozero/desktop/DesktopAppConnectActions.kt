@@ -27,6 +27,7 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
+import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
 
@@ -124,6 +125,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     val started = startWithKaringHandover(
                         consentHandover,
                         systemVpn = expectedPolicyEngineId != null,
+                        engineId = engineId,
                         isCancelled = { warpCancellation?.get() == true },
                         onRestoreFailed = {
                             recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
@@ -481,15 +483,19 @@ internal fun autoConnectFeedback(
     else -> "Не удалось подключиться."
 }
 
-internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean = when (engineId) {
-    DesktopEngineOption.WARP.name -> cancelWarpConnect()
-    DesktopEngineOption.FPTN.name ->
-        fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
-    DesktopEngineOption.BYEDPI.name ->
-        policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
-    DesktopEngineOption.URNETWORK.name ->
-        policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
-    DesktopEngineOption.SINGBOX.name ->
-        policyRuntime.cancelConnect() || connection.cancelConnect()
-    else -> policyRuntime.cancelConnect()
+internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
+    val handoverCancelled = cancelKaringHandover(engineId)
+    val engineCancelled = when (engineId) {
+        DesktopEngineOption.WARP.name -> cancelWarpConnect()
+        DesktopEngineOption.FPTN.name ->
+            fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+        DesktopEngineOption.BYEDPI.name ->
+            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+        DesktopEngineOption.URNETWORK.name ->
+            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+        DesktopEngineOption.SINGBOX.name ->
+            policyRuntime.cancelConnect() || connection.cancelConnect()
+        else -> policyRuntime.cancelConnect()
+    }
+    return handoverCancelled || engineCancelled
 }

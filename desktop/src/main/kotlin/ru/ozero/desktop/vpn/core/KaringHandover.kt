@@ -6,6 +6,7 @@ import com.sun.jna.platform.win32.WinReg
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -86,6 +87,43 @@ internal object KaringScheme {
 
 internal enum class KaringRestoreResult { SKIPPED, RESTORED, FAILED }
 
+internal class KaringCancellationRegistry {
+    class Attempt(val engineId: String) {
+        val cancelled = AtomicBoolean(false)
+    }
+
+    private var current: Attempt? = null
+
+    @Synchronized
+    fun register(attempt: Attempt): Boolean {
+        if (current != null && current !== attempt) return false
+        current = attempt
+        return true
+    }
+
+    @Synchronized
+    fun release(attempt: Attempt) {
+        if (current === attempt) current = null
+    }
+
+    @Synchronized
+    fun cancel(engineId: String): Boolean {
+        val attempt = current?.takeIf { it.engineId == engineId } ?: return false
+        return attempt.cancelled.compareAndSet(false, true)
+    }
+
+    @Synchronized
+    fun cancelCurrent(): Boolean {
+        val attempt = current ?: return false
+        return attempt.cancelled.compareAndSet(false, true)
+    }
+}
+
+private val karingCancellation = KaringCancellationRegistry()
+
+internal fun cancelKaringHandover(engineId: String): Boolean = karingCancellation.cancel(engineId)
+internal fun cancelCurrentKaringHandover(): Boolean = karingCancellation.cancelCurrent()
+
 internal class KaringHandover(
     private val snapshot: () -> Set<DesktopVpnRouteOwner>?,
     private val send: (Boolean) -> Boolean,
@@ -99,6 +137,8 @@ internal class KaringHandover(
         systemVpn: Boolean,
         isCancelled: () -> Boolean = { false },
         onRestoreFailed: () -> Unit = {},
+        onWaiting: () -> Boolean = { true },
+        onStarting: () -> Unit = {},
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -118,11 +158,16 @@ internal class KaringHandover(
         } else {
             null
         }
-        val initial = preflight ?: start()
+        val initial = preflight ?: run {
+            onStarting()
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            start()
+        }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
         if (!consent || !systemVpn || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
             !isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null
         ) return initial
+        if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val route = routes()?.singleOrNull() ?: return initial
         if (!route.interfaceName.equals(failure.conflictInterface, true) ||
             (windows() && !isKaringAdapter(route.displayName))
@@ -152,6 +197,7 @@ internal class KaringHandover(
                 emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
                 if (emptyObservations >= 2) {
                     currentCoroutineContext().ensureActive()
+                    onStarting()
                     if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
                     retryInvoked = true
                     retryResult = start()
@@ -206,10 +252,26 @@ private val karingHandover = KaringHandover(
 internal suspend fun startWithKaringHandover(
     consent: Boolean,
     systemVpn: Boolean = false,
+    engineId: String,
     isCancelled: () -> Boolean = { false },
     onRestoreFailed: () -> Unit = {},
     start: suspend () -> DesktopEngineStartOutcome,
-): DesktopEngineStartOutcome = karingHandover.start(consent, systemVpn, isCancelled, onRestoreFailed, start)
+): DesktopEngineStartOutcome {
+    val attempt = KaringCancellationRegistry.Attempt(engineId)
+    if (consent && systemVpn && !karingCancellation.register(attempt)) return DesktopEngineStartOutcome.Rejected
+    return try {
+        karingHandover.start(
+            consent, systemVpn,
+            isCancelled = { attempt.cancelled.get() || isCancelled() },
+            onRestoreFailed = onRestoreFailed,
+            onWaiting = { karingCancellation.register(attempt) },
+            onStarting = { karingCancellation.release(attempt) },
+            start = start,
+        )
+    } finally {
+        karingCancellation.release(attempt)
+    }
+}
 
 internal suspend fun finishKaringHandover(
     success: Boolean,

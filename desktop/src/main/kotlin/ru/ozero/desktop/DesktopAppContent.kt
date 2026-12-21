@@ -51,6 +51,7 @@ import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.settings.WarpProfileActions
 import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.core.cancelCurrentKaringHandover
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
@@ -60,6 +61,7 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     cancelDesktopIpMetadataLookup()
     val cancelled = when {
         autoConnectPending -> autoConnectCoordinator.cancel()
+        cancelCurrentKaringHandover() -> true
         access == DesktopHomeAccess.Checking -> policyRuntime.cancelConnect()
         engineSwitch.cancelDuringCleanup() -> true
         proxyConnectionSnapshot.operationPending &&

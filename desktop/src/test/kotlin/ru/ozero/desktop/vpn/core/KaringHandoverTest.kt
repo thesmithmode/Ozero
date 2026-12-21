@@ -20,6 +20,42 @@ class KaringHandoverTest {
     )
 
     @Test
+    fun `cancellation belongs only to the registered attempt`() {
+        val registry = KaringCancellationRegistry()
+        val first = KaringCancellationRegistry.Attempt("masque")
+        val next = KaringCancellationRegistry.Attempt("masque")
+        assertEquals(true, registry.register(first))
+        assertEquals(false, registry.cancel("other"))
+        assertEquals(true, registry.cancel("masque"))
+        assertEquals(true, first.cancelled.get())
+        registry.release(first)
+        assertEquals(true, registry.register(next))
+        registry.release(first)
+        assertEquals(false, next.cancelled.get())
+        assertEquals(true, registry.cancel("masque"))
+        registry.release(next)
+        assertEquals(false, registry.cancel("masque"))
+    }
+
+    @Test
+    fun `handover releases cancellation registration before retry`() = runBlocking {
+        val events = mutableListOf<String>()
+        val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet()))
+        val handover = KaringHandover({ routes.removeFirst() }, { true }, { false }, {})
+        var attempts = 0
+        handover.start(
+            true, true,
+            onWaiting = { events += "waiting"; true },
+            onStarting = { events += "starting" },
+        ) {
+            events += "start"
+            if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
+        }
+        assertEquals(listOf("starting", "start", "waiting", "starting", "start"), events)
+        handover.finish(true, false)
+    }
+
+    @Test
     fun `automatic and proxy attempts never send commands`() = runBlocking {
         val handover = KaringHandover({ setOf(karing) }, { error("unexpected command") }, { true })
         assertEquals(conflict, handover.start(false, true) { conflict })
