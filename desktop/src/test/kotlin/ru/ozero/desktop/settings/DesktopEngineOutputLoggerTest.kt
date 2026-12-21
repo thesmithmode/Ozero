@@ -17,6 +17,7 @@ class DesktopEngineOutputLoggerTest {
             "SOCKS proxy listening on 127.0.0.1:1234",
             "2026/12/21 19:25:28 MSK Establishing MASQUE connection to 192.0.2.1:443",
             "HTTP/2 mode enabled",
+            "2026/12/21 19:25:54 MSK Using HTTP/2 endpoint 162.159.198.2:443",
             "Hint: l4-socks is faster for TCP-only SOCKS use cases.",
             "Failed to connect tunnel: timeout",
             "Error: Connected to MASQUE server failed",
@@ -28,7 +29,7 @@ class DesktopEngineOutputLoggerTest {
         assertFalse(thread.isAlive)
         assertEquals(lines, logged.map { it.second })
         assertEquals(
-            List(5) { DesktopLogStore.Level.INFO } + List(2) { DesktopLogStore.Level.WARN },
+            List(6) { DesktopLogStore.Level.INFO } + List(2) { DesktopLogStore.Level.WARN },
             logged.map { it.first },
         )
     }
