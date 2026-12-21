@@ -369,7 +369,7 @@ private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
     ExitNodeCard(title = desktopString("ip_card_title"), modifier = modifier) {
         if (info == null) {
             Text(
-                "IP не определён",
+                desktopString("desktop_ip_unknown"),
                 style = MaterialTheme.typography.titleMedium,
                 color = OzeroDesktopPalette.Text,
             )
@@ -584,8 +584,8 @@ private fun DesktopPowerDisc(
             enabled = enabled,
             onClick = onClick,
             contentDescription = when {
-                willCancel -> "Отменить подключение"
-                localOnly && willDisconnect -> "Остановить ByeDPI"
+                willCancel -> desktopString("desktop_cancel_connect")
+                localOnly && willDisconnect -> desktopString("desktop_stop_byedpi")
                 willDisconnect -> disconnectLabel
                 else -> connectLabel
             },
@@ -700,16 +700,16 @@ private fun HomeConnectionControls(
                 onClick = onSwitchEngine,
                 modifier = Modifier.fillMaxWidth().padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
             ) {
-                Text("Переключить движок")
+                Text(desktopString("desktop_switch_engine"))
             }
         }
         if (manualEngineId != null && manualEngineId in supportedEngineIds) {
             TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
                 Text(
                     if (manualEngineId in engineIdsNeedingConfiguration) {
-                        "Открыть настройки движка"
+                        desktopString("desktop_open_engine_settings")
                     } else {
-                        "Параметры движка"
+                        desktopString("desktop_engine_settings")
                     },
                 )
             }
@@ -718,7 +718,7 @@ private fun HomeConnectionControls(
     errorDetails?.let { messages ->
         AlertDialog(
             onDismissRequest = { errorDetails = null },
-            title = { Text("Сообщение об ошибке") },
+            title = { Text(desktopString("desktop_error_message")) },
             text = {
                 val detailLines = messages.flatMap { it.lines() }
                 LazyColumn(
@@ -744,7 +744,7 @@ private fun HomeConnectionControls(
             },
             confirmButton = {
                 TextButton(onClick = { errorDetails = null }) {
-                    Text("Закрыть")
+                    Text(desktopString("strategy_test_error_close"))
                 }
             },
         )
@@ -776,13 +776,13 @@ private fun HomeErrorCard(
                     onClick = onShowDetails,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
-                    Text(if (errorCount > 1) "Подробнее ($errorCount)" else "Подробнее")
+                    Text(if (errorCount > 1) "${desktopString("desktop_details")} ($errorCount)" else desktopString("desktop_details"))
                 }
                 TextButton(
                     onClick = onDismiss,
                     contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
                 ) {
-                    Text("Скрыть")
+                    Text(desktopString("desktop_hide"))
                 }
             }
             Text(
