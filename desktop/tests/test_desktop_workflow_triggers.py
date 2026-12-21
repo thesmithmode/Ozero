@@ -301,6 +301,15 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("toolchain: go-1.25.0-ubuntu-22.04", workflow)
         self.assertIn("Verify MASQUE readiness hook in an isolated network namespace", workflow)
         self.assertIn('sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
+        self.assertIn('sudo unshare -n env USQUE_EVENT=disconnect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
+        self.assertIn('sudo rm -f "$marker" "$marker.revision"', workflow)
+        self.assertIn('[[ "$next_revision" =~ ^[0-9a-f]{32}$ && "$next_revision" != "$revision" ]]', workflow)
+        for job in ("linux-routing-smokes", "linux-functional-smokes", "linux-deb-build"):
+            with self.subTest(job=job):
+                self.assertIn(
+                    "desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready",
+                    job_block(".github/workflows/desktop.yml", job),
+                )
 
     def test_linux_telegram_wss_package_smoke_runs_before_package_purge(self):
         linux_package = job_block(".github/workflows/desktop.yml", "linux-deb")
