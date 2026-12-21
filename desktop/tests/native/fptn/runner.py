@@ -70,6 +70,8 @@ check(request, "early", 7)
 check(request, "stop_fail", 8, [ready])
 check(request, "disconnect", 7, [ready, {"event": "TERMINAL"}])
 check(request, events=[ready, {"event": "STOPPED"}])
+check(request, "stdout_log", events=[ready, {"event": "STOPPED"}])
+check(request, "stdout_log_fail", code=3)
 custom = dict(request, mtu=9000, sni="example.invalid", md5Fingerprint="00",
               interfaceName="ozero-fptn")
 check(json.dumps(custom) + "\nx", events=[dict(ready, mtu=9000), {"event": "STOPPED"}])

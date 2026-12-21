@@ -3,6 +3,7 @@
 #include <openssl/crypto.h>
 
 #include <condition_variable>
+#include <cstdio>
 #include <cstdint>
 #include <iostream>
 #include <limits>
@@ -12,6 +13,16 @@
 #include <string>
 #include <thread>
 
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <io.h>
+#include <windows.h>
+#else
+#include <unistd.h>
+#endif
+
 #include <nlohmann/json.hpp>
 
 namespace {
@@ -19,6 +30,46 @@ using nlohmann::json;
 
 constexpr std::size_t kMaxRequestBytes = 64U * 1024U;
 constexpr std::uint32_t kStartTimeoutMs = 30000U;
+
+std::FILE* event_stream = nullptr;
+
+bool SeparateEventStream() {
+#ifdef _WIN32
+  const int event_fd = _dup(_fileno(stdout));
+  std::FILE* sink = std::fopen("NUL", "w");
+  if (event_fd < 0 || sink == nullptr) {
+    if (event_fd >= 0) _close(event_fd);
+    if (sink != nullptr) std::fclose(sink);
+    return false;
+  }
+  const int redirected = _dup2(_fileno(sink), _fileno(stdout));
+  std::fclose(sink);
+  if (redirected != 0 || !SetStdHandle(STD_OUTPUT_HANDLE,
+          reinterpret_cast<HANDLE>(_get_osfhandle(_fileno(stdout))))) {
+    _close(event_fd);
+    return false;
+  }
+  event_stream = _fdopen(event_fd, "wb");
+  if (event_stream == nullptr) _close(event_fd);
+#else
+  const int event_fd = dup(fileno(stdout));
+  std::FILE* sink = std::fopen("/dev/null", "w");
+  if (event_fd < 0 || sink == nullptr) {
+    if (event_fd >= 0) close(event_fd);
+    if (sink != nullptr) std::fclose(sink);
+    return false;
+  }
+  const int redirected = dup2(fileno(sink), fileno(stdout));
+  std::fclose(sink);
+  if (redirected < 0) {
+    close(event_fd);
+    return false;
+  }
+  event_stream = fdopen(event_fd, "w");
+  if (event_stream == nullptr) close(event_fd);
+#endif
+  return event_stream != nullptr;
+}
 
 struct ControlState {
   std::mutex mutex;
@@ -97,7 +148,12 @@ bool IntegerInRange(const json& value, std::uint64_t minimum, std::uint64_t maxi
 }
 
 void WriteEvent(const json& event) {
-  std::cout << event.dump() << '\n' << std::flush;
+  const auto line = event.dump() + '\n';
+  if (event_stream == nullptr ||
+      std::fwrite(line.data(), 1, line.size(), event_stream) != line.size() ||
+      std::fflush(event_stream) != 0) {
+    throw std::runtime_error("FPTN event stream is unavailable");
+  }
 }
 
 void OnExit(void* user_data, fptn_host_state state) {
@@ -309,6 +365,8 @@ int Run() {
 }  // namespace
 
 int main() {
+  // Upstream log sinks can write to stdout through either C or C++ streams.
+  if (!SeparateEventStream()) return 1;
   try {
     return Run();
   } catch (...) {

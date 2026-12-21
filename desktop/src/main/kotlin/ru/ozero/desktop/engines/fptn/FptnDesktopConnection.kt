@@ -569,7 +569,7 @@ class FptnDesktopConnection private constructor(
             throw IllegalStateException("FPTN host runner readiness timed out", timeout)
         } ?: throw IllegalStateException("FPTN host runner closed its event stream")
         val event = runCatching { JSONObject(line) }.getOrElse {
-            throw IllegalStateException("FPTN host runner returned an invalid event")
+            throw IllegalStateException("FPTN host runner returned an invalid event (${line.length} characters)")
         }
         if (event.optString("event") != "READY" && event.optString("event") != "ERROR") {
             throw IllegalStateException("FPTN host runner returned an unexpected event")
