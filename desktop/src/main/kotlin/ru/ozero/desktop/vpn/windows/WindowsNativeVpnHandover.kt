@@ -54,10 +54,47 @@ internal object WindowsNativeVpnHandover {
             if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
     """.trimIndent()
 
-    fun <T> withHandover(consent: Boolean, start: () -> T): T {
+    fun <T> withHandover(consent: Boolean, onStage: (String) -> Unit = {}, start: () -> T): T {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
-        val runner = WindowsRouteConfigurator.PowerShellRunner()
-        return withHandover(consent, { script, environment -> runner.run(script, environment) }, start)
+        return withRasProbe(consent, WindowsRasConnections::hasConnections, onStage, { script, environment ->
+            WindowsRouteConfigurator.PowerShellRunner().run(script, environment)
+        }, start)
+    }
+
+    internal fun <T> withRasProbe(
+        consent: Boolean,
+        hasConnections: () -> Boolean,
+        onStage: (String) -> Unit,
+        run: (String, Map<String, String>) -> String,
+        start: () -> T,
+    ): T {
+        fun stage(value: String) {
+            runCatching { onStage(value) }
+        }
+        val present = try {
+            hasConnections()
+        } catch (failure: Throwable) {
+            stage("ras-probe-failed")
+            throw failure
+        }
+        if (!present) {
+            stage("ras-probe-empty")
+            return start()
+        }
+        stage("ras-probe-present")
+        return withHandover(consent, { script, environment ->
+            try {
+                run(script, environment)
+            } catch (failure: Throwable) {
+                val operation = when (script) {
+                    discover -> "discovery"
+                    disconnectScript -> "disconnect"
+                    else -> "rollback"
+                }
+                stage("$operation-failed")
+                throw failure
+            }
+        }, start)
     }
 
     internal fun <T> withHandover(

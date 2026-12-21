@@ -19,13 +19,14 @@ command -v "$GCOV_BIN" >/dev/null
 mkdir -p "$OUTPUT_DIR/native-lib" "$OUTPUT_DIR/listener-control"
 
 COMMON_FLAGS=(--coverage -O0 -g -std=c11 -D_GNU_SOURCE -pthread)
+LISTENER_FLAGS=(--coverage -O0 -g -std=gnu11 -Wall -Wextra -Werror -pthread)
 JNI_FLAGS=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux")
 
 # Keep gcov state for the two executables in separate directories.
-"$CC_BIN" "${COMMON_FLAGS[@]}" -I"$CPP_DIR" \
+"$CC_BIN" "${LISTENER_FLAGS[@]}" -I"$CPP_DIR" \
   -c "$CPP_DIR/listener-control.c" \
   -o "$OUTPUT_DIR/listener-control/listener-control.o"
-"$CC_BIN" "${COMMON_FLAGS[@]}" -I"$CPP_DIR" \
+"$CC_BIN" "${LISTENER_FLAGS[@]}" -I"$CPP_DIR" \
   -c "$SCRIPT_DIR/listener-control-test.c" \
   -o "$OUTPUT_DIR/listener-control/listener-control-test.o"
 "$CC_BIN" --coverage -pthread \
@@ -37,7 +38,7 @@ JNI_FLAGS=(-I"$JAVA_HOME/include" -I"$JAVA_HOME/include/linux")
 "$CC_BIN" "${COMMON_FLAGS[@]}" "${JNI_FLAGS[@]}" -I"$STUB_DIR" -I"$CPP_DIR" \
   -Dmain=byedpi_main -c "$CPP_DIR/native-lib.c" \
   -o "$OUTPUT_DIR/native-lib/native-lib.o"
-"$CC_BIN" "${COMMON_FLAGS[@]}" -I"$CPP_DIR" \
+"$CC_BIN" "${LISTENER_FLAGS[@]}" -I"$CPP_DIR" \
   -c "$CPP_DIR/listener-control.c" \
   -o "$OUTPUT_DIR/native-lib/listener-control.o"
 "$CC_BIN" "${COMMON_FLAGS[@]}" "${JNI_FLAGS[@]}" -I"$STUB_DIR" -I"$CPP_DIR" \

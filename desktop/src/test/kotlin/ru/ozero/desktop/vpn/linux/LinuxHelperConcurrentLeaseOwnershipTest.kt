@@ -1,0 +1,129 @@
+package ru.ozero.desktop.vpn.linux
+
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.FutureTask
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
+import org.json.JSONObject
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.Timeout
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
+
+@Timeout(15)
+class LinuxHelperConcurrentLeaseOwnershipTest {
+    @Test
+    fun `cancelling one prepared start does not discard another unsubmitted start`() {
+        val preparing = CountDownLatch(2)
+        val releaseCancelled = CountDownLatch(1)
+        val releaseKept = CountDownLatch(1)
+        val launches = AtomicInteger()
+        val process = FakeBrokerProcess()
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = {
+                launches.incrementAndGet()
+                process
+            },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 2_000,
+            shutdownTimeoutMillis = 2_000,
+        )
+        fun payload(mode: String, release: CountDownLatch) = object : JSONObject() {
+            init {
+                put("mode", mode)
+            }
+            override fun toString(): String {
+                preparing.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                return super.toString()
+            }
+        }
+        val cancelledId = UUID.randomUUID().toString()
+        val keptId = UUID.randomUUID().toString()
+        val cancelled = FutureTask { client.start(cancelledId, payload("hev", releaseCancelled)) }
+        val kept = FutureTask { client.start(keptId, payload("warp", releaseKept)) }
+        val threads = listOf(cancelled, kept).map { task ->
+            Thread(task).apply {
+                isDaemon = true
+                start()
+            }
+        }
+        try {
+            assertTrue(preparing.await(2, TimeUnit.SECONDS))
+            assertTrue(client.cancelPendingStarts(setOf("hev")))
+            assertFalse(client.cancelPendingStartsAsync(setOf("hev")))
+            assertEquals(0, launches.get())
+            releaseCancelled.countDown()
+            val failure = assertThrows(ExecutionException::class.java) { cancelled.get(2, TimeUnit.SECONDS) }
+            assertTrue((failure.cause as LinuxHelperBrokerException).helperDidNotRun)
+            releaseKept.countDown()
+            val lease = kept.get(2, TimeUnit.SECONDS)
+            assertEquals(keptId, lease.leaseId)
+            lease.close()
+            assertEquals(1, launches.get())
+            assertEquals(2, process.requestCount.get())
+            assertTrue(requests(process).all { it.getString("leaseId") == keptId })
+        } finally {
+            releaseCancelled.countDown()
+            releaseKept.countDown()
+            threads.forEach { it.join(2_000) }
+            client.close()
+        }
+    }
+
+    @Test
+    fun `yield applies to active leases while a second start is awaiting its response`() {
+        val secondId = UUID.randomUUID().toString()
+        val secondRequest = CountDownLatch(1)
+        val releaseResponse = CountDownLatch(1)
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            if (request.getString("operation") == "start" && request.getString("leaseId") == secondId) {
+                secondRequest.countDown()
+                check(releaseResponse.await(5, TimeUnit.SECONDS))
+            }
+            JSONObject().put("requestId", request.getString("requestId"))
+                .put("ok", true).put("result", JSONObject().put("ready", "READY"))
+        })
+        val client = LinuxHelperSessionBrokerClient(
+            launchBroker = { process },
+            expectedUid = { 1000L },
+            startupTimeoutMillis = 2_000,
+            defaultRequestTimeoutMillis = 5_000,
+            shutdownTimeoutMillis = 2_000,
+        )
+        val firstId = UUID.randomUUID().toString()
+        val second = FutureTask { client.start(secondId, JSONObject().put("mode", "warp")) }
+        var thread: Thread? = null
+        try {
+            val first = client.start(firstId, JSONObject().put("mode", "hev"))
+            thread = Thread(second).apply {
+                isDaemon = true
+                start()
+            }
+            assertTrue(secondRequest.await(2, TimeUnit.SECONDS))
+            client.markYieldForActiveLeases()
+            releaseResponse.countDown()
+            val next = second.get(2, TimeUnit.SECONDS)
+            first.close()
+            next.close()
+            val stops = requests(process).filter { it.getString("operation") == "stop" }
+            assertEquals(listOf(firstId, secondId), stops.map { it.getString("leaseId") })
+            assertTrue(stops[0].getJSONObject("payload").getBoolean("yieldToOtherVpn"))
+            assertTrue(stops[1].isNull("payload"))
+        } finally {
+            releaseResponse.countDown()
+            thread?.join(2_000)
+            client.close()
+        }
+    }
+
+    private fun requests(process: FakeBrokerProcess): List<JSONObject> =
+        process.requestBytes.toByteArray().toString(Charsets.UTF_8)
+            .lineSequence().filter(String::isNotBlank).map(::JSONObject).toList()
+}

@@ -1,6 +1,7 @@
 package ru.ozero.desktop.vpn.windows
 
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -13,6 +14,22 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class BoundedProcessOutputTest {
+    @Test
+    fun `output read failure remains the cause even after a successful process exit`() {
+        val readFailure = IOException("pipe read failed")
+        val process = object : CompletedProcess(byteArrayOf(), exitCode = 0) {
+            override fun getInputStream(): InputStream = object : InputStream() {
+                override fun read(): Int = throw readFailure
+            }
+        }
+
+        val failure = assertThrows(IOException::class.java) {
+            BoundedProcessOutput.run({ process }, 100, 8)
+        }
+        assertEquals("Could not read Windows system command output.", failure.message)
+        assertSame(readFailure, failure.cause)
+    }
+
     @Test
     fun `bounded termination reports an unconfirmed exit and retries cleanup before returning`() {
         for (interrupt in listOf(false, true)) {

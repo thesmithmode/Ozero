@@ -24,18 +24,16 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         self.assertIn("needs.desktop-coverage-scope.outputs.required == 'true'", workflow)
         self.assertIn("needs.native-artifact-reuse.outputs.reuse == 'true'", workflow)
         self.assertIn('echo "required=true" >> "$GITHUB_OUTPUT"', workflow)
-        self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
+        self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
         self.assertNotIn("Enforce interim Kotlin no-regression baseline", workflow)
         self.assertNotIn("if: github.event_name == 'workflow_dispatch' || inputs.coverage-mode", workflow)
-        self.assertIn("-p desktop jacocoTestCoverageVerification", workflow)
-        self.assertIn("jacocoTestCoverageVerification -x test", workflow)
+        self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", workflow)
         self.assertIn("--console=plain", workflow)
         self.assertIn("desktop-ref:\n        description: Commit SHA from the desktop branch to build\n        required: true", workflow)
         self.assertIn("package-version:\n        description: Release version to use for desktop installer metadata\n        required: true", workflow)
         self.assertIn("coverage-mode:\n        description: Reusable workflow validation mode; must remain final\n        required: false\n        type: string\n        default: final", workflow)
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
-        self.assertIn("Generate desktop JaCoCo report from completed tests", workflow)
-        self.assertIn("Enforce 95 percent Kotlin line and branch coverage", workflow)
+        self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
 
     def test_final_gate_keeps_exact_line_and_branch_thresholds_and_scope(self):
         build = GRADLE_BUILD.read_text(encoding="utf-8")
@@ -50,17 +48,16 @@ class DesktopCoverageWorkflowContractTest(unittest.TestCase):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertNotIn("changed_paths=", workflow)
         self.assertNotIn("coverage_scope.py)", workflow)
-        self.assertIn("-p desktop jacocoTestCoverageVerification", workflow)
-        self.assertIn("jacocoTestCoverageVerification -x test", workflow)
+        self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", workflow)
         self.assertIn("--console=plain", workflow)
         self.assertNotIn("verify_coverage_baseline.py", workflow)
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", workflow)
-        self.assertIn("Generate desktop JaCoCo report from completed tests", workflow)
+        self.assertIn("Generate and verify desktop JaCoCo report from completed tests", workflow)
 
     def test_linux_helper_coverage_is_measured_with_a_ninety_five_percent_gate(self):
         workflow = WORKFLOW.read_text(encoding="utf-8")
         self.assertIn("coverage==7.6.12", workflow)
-        measured_sources = "desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py"
+        measured_sources = "desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py"
         self.assertIn(f"coverage run --branch --include='{measured_sources}'", workflow)
         self.assertIn(f"coverage report --include='{measured_sources}' --fail-under=95", workflow)
         self.assertLess(

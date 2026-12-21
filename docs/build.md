@@ -4,11 +4,11 @@
 
 Разработка ведётся в `dev`, а default branch GitHub — `main`. Рабочую ветку создавайте от `dev` и направляйте изменения туда. Push в `main` или тега `v*.*.*` запускает [release.yml](../.github/workflows/release.yml), поэтому `main` не используется для проверки документации или пробной сборки.
 
-[CI](../.github/workflows/ci.yml) запускается для рабочих веток и PR в `dev`/`main`. При открытом PR push-run может пропускать проверки, чтобы не дублировать PR-run; оценивайте jobs полного прогона на нужном SHA. При доступной квоте Debug APK сохраняется как artifact `debug-apk`. Готовые release APK находятся в [Releases](https://github.com/thesmithmode/Ozero/releases).
+[CI](../.github/workflows/ci.yml) запускается при push в `dev`, PR в `main`, `dev` и `PC`, вручную и через вызов workflow. При наличии PR для того же SHA push может пропустить дублирующие проверки. При доступной квоте Debug APK сохраняется как artifact `debug-apk`. Готовые release APK находятся в [Releases](https://github.com/thesmithmode/Ozero/releases).
 
 ## Desktop preview (экспериментальная сборка)
 
-Ветка `PC` содержит предварительную оболочку Compose Desktop; интерфейс остаётся preview. [Desktop workflow](../.github/workflows/desktop.yml) запускается для push в `PC` и дочерние `pc/**`, pull request в `PC`, а также вручную. В нём настроена упаковка Windows x64 `.exe` и Linux x64 Debian `.deb` с загрузкой CI-артефактов `ozero-windows-exe` и `ozero-linux-deb`; это не опубликованные release-пакеты. Linux-пакет рассчитан только на Debian/Ubuntu-совместимые системы; RPM, AppImage и Flatpak пока не поддерживаются.
+Ветка `PC` содержит предварительную оболочку Compose Desktop. [Desktop workflow](../.github/workflows/desktop.yml) запускается при push в `PC` и `PC-grok-bot`, PR в `PC`, вручную и через вызов workflow. Тег `deb-build/*` запускает сборку пакета. В push-прогонах `PC` и `PC-grok-bot` Android CI и проверки нативного покрытия вызываются из Desktop workflow. Linux-контракты используют JUnit XML уже выполненных тестов, Windows-шарды используют общий кэш компиляции тестов. Общее покрытие собирается из результатов платформ без повторного запуска тестов. При получении данных проверяются идентификаторы прогона и SHA. Workflow загружает Windows x64 `.exe` и Linux x64 `.deb` как артефакты `ozero-windows-exe` и `ozero-linux-deb`. Linux-пакет рассчитан на Debian/Ubuntu. RPM, AppImage и Flatpak пока не поддерживаются.
 
 Перед упаковкой workflow подготавливает проверенные native-runtime assets. Локальная упаковка требует те же файлы в `desktop/src/main/resources/native`. Команды упаковки по текущему workflow:
 

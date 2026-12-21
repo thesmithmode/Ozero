@@ -38,6 +38,25 @@ class KaringHandoverTest {
     }
 
     @Test
+    fun `registry rejects competing attempts and repeated cancellation`() {
+        val registry = KaringCancellationRegistry()
+        val first = KaringCancellationRegistry.Attempt("warp")
+        val second = KaringCancellationRegistry.Attempt("masque")
+        assertEquals(false, registry.cancelCurrent())
+        assertEquals(true, registry.register(first))
+        assertEquals(true, registry.register(first))
+        assertEquals(false, registry.register(second))
+        registry.release(second)
+        assertEquals(true, registry.cancelCurrent())
+        assertEquals(false, registry.cancelCurrent())
+        assertEquals(false, registry.cancel("warp"))
+        registry.release(first)
+        assertEquals(true, registry.register(second))
+        assertEquals(false, second.cancelled.get())
+        registry.release(second)
+    }
+
+    @Test
     fun `handover releases cancellation registration before retry`() = runBlocking {
         val events = mutableListOf<String>()
         val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet()))

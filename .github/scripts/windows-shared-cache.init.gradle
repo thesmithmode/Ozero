@@ -1,0 +1,8 @@
+// Keep compilation cache entries separate from the runner's persistent Gradle cache.
+def runnerTemp = System.getenv('RUNNER_TEMP')
+if (!runnerTemp) throw new GradleException('RUNNER_TEMP is required for Windows shared compilation')
+settingsEvaluated { settings ->
+    settings.buildCache.local {
+        directory = new File(runnerTemp, 'oz-windows-compile/cache')
+    }
+}

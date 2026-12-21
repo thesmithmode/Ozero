@@ -132,14 +132,14 @@ class AggregateTest(unittest.TestCase):
                 execution.write_bytes(b"data")
 
     def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
-        for workflow, next_job in (("coverage-only", "linux-tests"), ("desktop", "windows-service-package-contract")):
-            content = Path(f".github/workflows/{workflow}.yml").read_text()
-            job = content.split("  windows-tests:", 1)[1].split(f"  {next_job}:", 1)[0]
-            shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
-            self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
-            self.assertEqual(len(shards), len(set(shards)))
-            if workflow == "coverage-only":
-                self.assertIn("max-parallel: 10", job)
+        desktop = Path(".github/workflows/desktop.yml").read_text()
+        native = Path(".github/workflows/coverage-only.yml").read_text()
+        self.assertNotIn("  windows-tests:", native)
+        job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
+        shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+        self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+        self.assertEqual(len(shards), len(set(shards)))
+        self.assertIn("fail-fast: false", job)
         groups = coverage.WINDOWS_SHARDS
         self.assertEqual([name for name, pattern in groups.items() if not pattern], [f"remaining-tests-{i}" for i in range(1, 7)])
         self.assertEqual({name: pattern for name, pattern in groups.items() if pattern}, {
@@ -164,9 +164,28 @@ class AggregateTest(unittest.TestCase):
 
     def test_remainder_partition_keeps_nested_classes_with_their_owner(self):
         shards = [name for name, pattern in coverage.WINDOWS_SHARDS.items() if not pattern]
+        overrides = json.loads(Path("scripts/coverage/windows_shard_overrides.json").read_text())
+
         def shard_for(path):
             owner = path.removesuffix(".class").split("$", 1)[0]
+            if owner.replace("/", ".") in overrides:
+                return overrides[owner.replace("/", ".")]
             return shards[hashlib.sha256(owner.encode()).digest()[0] % len(shards)]
+
+        self.assertEqual(overrides, {
+            "ru.ozero.desktop.settings.WarpProfileSettingsDraftAndRuntimeTest": "remaining-tests-3",
+            "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-5",
+            "ru.ozero.desktop.settings.DesktopBackupScreenTest": "remaining-tests-5",
+        })
+        for owner, target in overrides.items():
+            self.assertIn(target, shards)
+            for pattern in filter(None, coverage.WINDOWS_SHARDS.values()):
+                self.assertFalse(fnmatch.fnmatchcase(owner, pattern))
+            path = owner.replace(".", "/")
+            self.assertEqual(shard_for(path + ".class"), target)
+            self.assertEqual(shard_for(path + "$Nested.class"), target)
+            original = shards[hashlib.sha256(path.encode()).digest()[0] % len(shards)]
+            self.assertEqual(original, "remaining-tests-6")
 
         assignments = set()
         for i in range(100):
@@ -181,6 +200,9 @@ class AggregateTest(unittest.TestCase):
         script = Path(".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("MessageDigest.getInstance('SHA-256')", script)
         self.assertIn("remainderIndex", script)
+        self.assertIn("windows_shard_overrides.json", script)
+        self.assertIn("overrides[owner.replace('/', '.')]", script)
+        self.assertIn("Missing Windows shard override class", script)
         desktop = Path(".github/workflows/desktop.yml").read_text()
         job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
         matrix = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
@@ -690,33 +712,17 @@ class AggregateTest(unittest.TestCase):
         self.assertTrue(any("absent" in issue and "api/Shared" in issue for issue in missing), missing)
 
     def test_workflow_preserves_origin_locations_for_aggregate_and_desktop_inputs(self):
-        workflow = Path(".github/workflows/coverage-only.yml").read_text()
-        uploads = {}
-        for step in workflow.split("      - name: Record coverage run and commit\n")[1:]:
-            command, upload = step.split("      - name: Upload ", 1)
-            upload = upload.split("          if-no-files-found:", 1)[0]
-            artifact = re.search(r"^          name: (.+)$", upload, re.MULTILINE).group(1)
-            stamp = re.search(r'printf .+ "\$GITHUB_RUN_ID" "\$GITHUB_SHA" > "(.+)"', command).group(1)
-            stamp = stamp.replace("$RUNNER_TEMP", "${{ runner.temp }}")
-            if artifact == "desktop-jacoco-linux":
-                self.assertIn('tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar"', command)
-                self.assertIn("            " + stamp + "; do", command)
-                self.assertIn("path: ${{ runner.temp }}/desktop-jacoco-linux.tar", upload)
-            else:
-                self.assertIn("            " + stamp + "\n", upload)
-            uploads[artifact] = stamp
-        expected = {
-            "coverage-android-${{ matrix.shard }}": "coverage-origin.txt",
-            "coverage-gfvpn": "coverage-origin.txt",
-            "coverage-python": "coverage-origin.txt",
-            "coverage-go": "coverage-origin.txt",
-            "coverage-powershell": "${{ runner.temp }}/coverage-origin.txt",
-            "coverage-native": "coverage-native/coverage-origin.txt",
-            "coverage-fptn-${{ matrix.platform }}": "${{ runner.temp }}/fptn/coverage-origin.txt",
-            "coverage-desktop": "coverage-origin.txt",
-            "desktop-jacoco-linux": "desktop/build/jacoco/linux-origin.txt",
-            "desktop-jacoco-windows-${{ matrix.shard }}": "desktop/build/jacoco/coverage-origin.txt",
-        }
-        self.assertEqual(uploads, expected)
-        self.assertIn('install -Dm644 "$origin" "desktop/build/jacoco/windows/$shard/coverage-origin.txt"', workflow)
-        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', workflow)
+        desktop = Path(".github/workflows/desktop.yml").read_text()
+        native = Path(".github/workflows/coverage-only.yml").read_text()
+        self.assertIn("uses: ./.github/workflows/ci.yml", desktop)
+        self.assertIn("uses: ./.github/workflows/coverage-only.yml", desktop)
+        self.assertIn("name: coverage-python", desktop)
+        self.assertIn("name: coverage-desktop", desktop)
+        self.assertIn("desktop/build/jacoco/linux-origin.txt", desktop)
+        self.assertIn('test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"', desktop)
+        self.assertIn('("test.exec", "coverage-origin.txt", "completed.txt")', desktop)
+        self.assertIn('target = Path("desktop/build/jacoco/windows") / shard', desktop)
+        for artifact in ("coverage-native", "coverage-fptn-${{ matrix.platform }}", "coverage-go", "coverage-powershell"):
+            self.assertIn("name: " + artifact, native)
+        self.assertIn("--android-shards", desktop)
+        self.assertNotIn("unittest discover -s desktop/tests", native)

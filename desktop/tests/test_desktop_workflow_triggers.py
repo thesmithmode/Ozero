@@ -36,7 +36,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("Select-Object -First 10", script)
         self.assertNotIn("GetAttribute('name')", script)
         self.assertNotIn("GetAttribute('message')", script)
-        for workflow in ("desktop", "coverage-only"):
+        for workflow in ("desktop",):
             content = (REPOSITORY_ROOT / f".github/workflows/{workflow}.yml").read_text()
             for platform in ("Linux", "Windows"):
                 step = content.split(f"- name: Summarize slowest {platform} test classes", 1)[1].split("      - ", 1)[0]
@@ -82,7 +82,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-linux-helper-tests", "linux-route-preflight",
             "native-windows", "native-windows-fptn", "linux-routing-smokes",
             "linux-functional-smokes", "windows-routing-smokes", "windows-functional-smokes",
-            "windows-service-package-contract", "windows-package",
+            "windows-test-compile", "windows-service-package-contract", "windows-package",
         ):
             with self.subTest(job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
@@ -114,7 +114,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             with self.subTest(workflow=workflow_path):
                 push = event_block(workflow_path, "push")
                 pull_request = event_block(workflow_path, "pull_request")
-                self.assertIn("      - PC", push)
+                if workflow_path == ".github/workflows/ci.yml":
+                    self.assertNotIn("      - PC", push)
+                    self.assertIn("uses: ./.github/workflows/ci.yml", job_block(".github/workflows/desktop.yml", "android-ci"))
+                else:
+                    self.assertIn("      - PC", push)
                 self.assertNotIn("pc/**", push)
                 self.assertIn("      - PC", pull_request)
 
@@ -165,11 +169,16 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("run_engine_contract_ci.py", job)
         self.assertIn("if: always()", job)
         self.assertIn("Upload per-engine outcomes and test diagnostics", job)
-        self.assertIn("desktop/build/test-results/test/**/*.xml", job)
+        self.assertIn("needs: [desktop-kotlin-tests]", job)
+        self.assertIn("name: desktop-jacoco-linux", job)
+        self.assertIn('--archive "$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar"', job)
         self.assertIn("len(ENGINES)", script)
         self.assertIn("do not prove VPN connectivity or routed traffic", script)
-        self.assertIn("failFast = false", script)
-        self.assertIn("--continue", script)
+        self.assertIn('os.environ.get("GITHUB_RUN_ID")', script)
+        self.assertIn('os.environ.get("GITHUB_SHA")', script)
+        self.assertIn("Linux test artifact provenance does not match", script)
+        self.assertNotIn("subprocess", script)
+        self.assertNotIn("./gradlew", job)
 
     def test_desktop_kotlin_coverage_merges_parallel_platform_results(self):
         workflow = ".github/workflows/desktop.yml"
@@ -207,14 +216,17 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn('LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}', coverage)
         self.assertIn('if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]', coverage)
         self.assertIn("scripts/coverage/windows_shards.json", coverage)
-        self.assertIn("execution_data.stat().st_size == 0", coverage)
+        self.assertIn('for name in ("test.exec", "coverage-origin.txt", "completed.txt")', coverage)
+        self.assertIn('file.stat().st_size', coverage)
+        self.assertIn('file.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}"', coverage)
+        self.assertIn('file.read_text().strip() != shard', coverage)
         self.assertIn("desktop/build/classes/java/main", coverage)
         self.assertIn("Upload Linux Kotlin test reports", linux)
         self.assertIn("shared-routing-ui/build/reports/tests/jvmTest/**", linux)
         self.assertIn("name: desktop-jacoco-linux", coverage)
         self.assertIn("Restore Linux JaCoCo execution data and matching classes", coverage)
-        self.assertIn("jacocoTestCoverageVerification -x test", coverage)
-        self.assertIn("Generate desktop JaCoCo report from completed tests", coverage)
+        self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", coverage)
+        self.assertIn("Generate and verify desktop JaCoCo report from completed tests", coverage)
 
     def test_native_fptn_builds_keep_their_artifacts_but_do_not_block_independent_smokes(self):
         workflow = ".github/workflows/desktop.yml"
@@ -254,7 +266,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             self.assertIn(f"{native_id}, {native_id}-fptn", job)
         self.assertIn("needs.native-linux-test-runtimes.result == 'skipped'", linux_package)
         self.assertIn("needs.native-linux-test-runtimes.result == 'success'", linux_package)
-        self.assertIn("needs: [native-windows, native-windows-fptn]", windows_tests)
+        self.assertIn("needs: [native-windows, native-windows-fptn, windows-test-compile]", windows_tests)
         expected_runtime_patterns = {
             "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
             "linux-functional-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
@@ -512,21 +524,17 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
     def test_windows_gradle_cache_writes_are_limited_and_tests_are_fresh(self):
         desktop = job_block(".github/workflows/desktop.yml", "windows-tests")
-        coverage = job_block(".github/workflows/coverage-only.yml", "windows-tests")
-        self.assertIn(
-            "cache-read-only: ${{ github.event_name == 'pull_request' || matrix.shard != 'remaining-tests-1' }}",
-            desktop,
-        )
-        self.assertIn(
-            "cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' || matrix.shard != 'remaining-tests-1' }}",
-            coverage,
-        )
-        for job in (desktop, coverage):
-            with self.subTest(job=job):
-                self.assertEqual(job.count("gradle/actions/setup-gradle@"), 1)
-                self.assertEqual(job.count("--init-script"), 1)
-                self.assertIn("'--build-cache', '--init-script', '../.github/scripts/windows-coverage.init.gradle'", job)
-                self.assertIn("WINDOWS_SHARD: ${{ matrix.shard }}", job)
+        compile_job = job_block(".github/workflows/desktop.yml", "windows-test-compile")
+        self.assertIn("cache-read-only: true", desktop)
+        self.assertEqual(desktop.count("gradle/actions/setup-gradle@"), 1)
+        self.assertIn("'--build-cache', '--init-script', '../.github/scripts/windows-shared-cache.init.gradle'", desktop)
+        self.assertIn("'--init-script', '../.github/scripts/windows-coverage.init.gradle'", desktop)
+        self.assertIn("WINDOWS_SHARD: ${{ matrix.shard }}", desktop)
+        self.assertIn("windows-test-compile]", desktop)
+        self.assertIn("compileTestKotlin compileTestJava", compile_job)
+        self.assertIn("name: desktop-windows-test-compile", compile_job)
+        self.assertIn("Windows compilation cache origin mismatch", desktop)
+        self.assertIn("Windows compilation cache", desktop)
 
         script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("if (!groups.containsKey(shard)) throw new GradleException", script)
@@ -534,15 +542,13 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("task.outputs.upToDateWhen { false }", script)
         self.assertIn("task.outputs.doNotCacheIf('Require fresh Windows test execution') { true }", script)
 
-    def test_android_coverage_excludes_large_gradle_transforms(self):
-        for job in ("android", "gfvpn"):
-            with self.subTest(job=job):
-                block = job_block(".github/workflows/coverage-only.yml", job)
-                self.assertIn("gradle/actions/setup-gradle@", block)
-                self.assertIn(
-                    "gradle-home-cache-excludes: |\n            caches/transforms-4\n            caches/*/transforms",
-                    block,
-                )
+    def test_android_and_desktop_tests_are_not_repeated_for_repository_coverage(self):
+        coverage = (REPOSITORY_ROOT / ".github/workflows/coverage-only.yml").read_text()
+        self.assertIn("workflow_call:", coverage)
+        for job in ("android", "gfvpn", "linux-tests", "windows-tests", "python-helper"):
+            self.assertNotIn(f"  {job}:\n", coverage)
+        for job in ("native-c", "native-fptn", "powershell", "windows-go"):
+            self.assertIn(f"  {job}:\n", coverage)
 
     def test_windows_desktop_tests_are_exhaustively_sharded_and_package_smoke_is_independent(self):
         workflow = ".github/workflows/desktop.yml"
@@ -562,7 +568,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         junit_upload = tests.split("- name: Upload Windows JUnit results", 1)[1]
         self.assertIn("if: always()", junit_upload)
         self.assertIn("name: desktop-junit-windows-${{ matrix.shard }}", junit_upload)
-        self.assertIn("path: desktop/build/test-results/test/TEST-*.xml", junit_upload)
+        self.assertIn("path: |\n", junit_upload)
+        self.assertIn("desktop/build/test-results/test/TEST-*.xml", junit_upload)
+        self.assertIn("desktop/build/windows-diagnostics/**", junit_upload)
         shard_script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("excludeTestsMatching(pattern)", shard_script)
         self.assertIn("remainderIndex", shard_script)
@@ -596,11 +604,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertNotIn(":shared-routing-ui:jvmTest", package)
         self.assertNotIn("desktop test packageDistributionForCurrentOS", package)
         self.assertIn("tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)", linux)
-        report = "Generate desktop JaCoCo report from completed tests"
-        verify = "Enforce 95 percent Kotlin line and branch coverage"
-        self.assertIn(report, kotlin)
-        self.assertIn(verify, kotlin)
-        self.assertLess(kotlin.index(report), kotlin.index(verify))
+        self.assertIn("Generate and verify desktop JaCoCo report from completed tests", kotlin)
+        self.assertIn("jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest", kotlin)
 
     def test_installed_deb_vpn_smoke_runs_full_lifecycle_in_isolated_namespace(self):
         smoke = (REPOSITORY_ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt").read_text(

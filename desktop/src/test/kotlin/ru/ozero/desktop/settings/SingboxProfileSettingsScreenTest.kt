@@ -88,11 +88,11 @@ class SingboxProfileSettingsScreenTest {
         onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
         update(initial.copy(profileId = "current", anotherSession = true))
         onNodeWithText("Сохранить выбранный профиль").assertExists()
-        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        onNodeWithText("Выбрать другой JSON-профиль").assertIsNotEnabled()
         onNodeWithText("Добавить подписку").assertIsNotEnabled()
         update(initial.copy(profileId = "current", savedProfileId = "current"))
         onNodeWithText("Выбор сохранён").assertExists()
-        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        onNodeWithText("Выбрать другой JSON-профиль").assertIsEnabled()
         assertTrue(events.isEmpty())
     }
 

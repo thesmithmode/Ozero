@@ -17,6 +17,16 @@ gradle.rootProject { root ->
     }
     def remainderShards = groups.findAll { name, pattern -> !pattern }.keySet().toList()
     def remainderIndex = remainderShards.indexOf(shard)
+    def overrides = new JsonSlurper().parse(new File(scripts, 'windows_shard_overrides.json'))
+    overrides.each { owner, target ->
+        if (!(owner ==~ /[A-Za-z_][\w]*(\.[A-Za-z_][\w]*)+/) || !remainderShards.contains(target)) {
+            throw new GradleException("Invalid Windows shard override: ${owner} -> ${target}")
+        }
+        if (groups.values().findAll { it }.any { pattern ->
+            def regex = pattern.split('\\*', -1).collect { java.util.regex.Pattern.quote(it) }.join('.*')
+            owner ==~ regex
+        }) throw new GradleException("Windows shard override overlaps a dedicated group: ${owner}")
+    }
 
     root.tasks.withType(Test).matching { it.name == 'test' }.configureEach { task ->
         task.filter {
@@ -31,9 +41,19 @@ gradle.rootProject { root ->
             task.forkEvery = 12
         }
         if (remainderIndex >= 0) {
+            task.doFirst {
+                overrides.keySet().each { owner ->
+                    def relative = owner.replace('.', '/') + '.class'
+                    if (!task.testClassesDirs.files.any { dir -> new File(dir, relative).isFile() }) {
+                        throw new GradleException("Missing Windows shard override class: ${owner}")
+                    }
+                }
+            }
             task.exclude { element ->
                 if (element.directory || !element.path.endsWith('.class')) return false
                 def owner = element.path.substring(0, element.path.length() - 6).split('\\$', 2)[0]
+                def target = overrides[owner.replace('/', '.')]
+                if (target != null) return target != shard
                 def digest = MessageDigest.getInstance('SHA-256').digest(owner.getBytes('UTF-8'))
                 (digest[0] & 0xff) % remainderShards.size() != remainderIndex
             }

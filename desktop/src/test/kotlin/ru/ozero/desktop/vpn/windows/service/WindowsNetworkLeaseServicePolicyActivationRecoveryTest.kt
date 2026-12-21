@@ -11,6 +11,69 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 
 class WindowsNetworkLeaseServicePolicyActivationRecoveryTest {
     @Test
+    fun `service shutdown clears attached policy and tunnel journals in ownership order`() {
+        val events = mutableListOf<String>()
+        val caller = WindowsPipeCaller("S-1-5-21-1-2-3-1001", sessionId = 1, processId = 44, local = true)
+        val leaseId = UUID.randomUUID()
+        val service = WindowsNetworkLeaseService(
+            configurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable {
+                    events += "policy-start"
+                    return AutoCloseable { events += "policy-close" }
+                }
+            },
+            journal = object : WindowsNetworkLeaseJournal {
+                override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
+                    events += "policy-pending"
+                }
+                override fun markActive(leaseId: UUID) {
+                    events += "policy-active"
+                }
+                override fun clear(leaseId: UUID) {
+                    events += "policy-clear"
+                }
+            },
+            warpJournal = object : WindowsWarpTunnelJournal {
+                override fun persistWarpPending(leaseId: UUID, ownerSid: String, tunnelName: String) {
+                    events += "warp-pending"
+                }
+                override fun markWarpActive(leaseId: UUID) {
+                    events += "warp-active"
+                }
+                override fun clearWarp(leaseId: UUID) {
+                    events += "warp-clear"
+                }
+                override fun recoverWarpTunnel(backend: WindowsWarpTunnelBackend) = Unit
+            },
+            warpBackend = object : WindowsWarpTunnelBackend {
+                override fun validateAndBuildPlan(
+                    configIni: String,
+                    tunnelName: String,
+                    bypassLan: Boolean,
+                    egressOnly: Boolean,
+                ) = warpPlan(tunnelName, egressOnly)
+
+                override fun install(configIni: String, tunnelName: String) = AutoCloseable { events += "warp-close" }
+                override fun recover(tunnelName: String) = Unit
+            },
+        )
+
+        val tunnel = service.startWarp(caller, leaseId, "synthetic profile", bypassLan = false, egressOnly = true)
+        val policy = warpPlan(tunnel, egressOnly = false).copy(interfaceName = RoutePlan.FPTN_WINDOWS_INTERFACE)
+        service.attachWarpPolicy(caller, leaseId, UUID.randomUUID(), policy)
+        service.stopForServiceShutdown()
+        service.stopForServiceShutdown()
+
+        assertEquals(
+            listOf(
+                "warp-pending", "warp-active", "policy-pending", "policy-start", "policy-active",
+                "warp-close", "policy-close", "policy-clear", "warp-clear",
+            ),
+            events,
+        )
+    }
+
+    @Test
     fun `policy activation journal failure keeps flows blocked until retained route cleanup completes`() {
         val events = mutableListOf<String>()
         val caller = WindowsPipeCaller("S-1-5-21-1-2-3-1001", sessionId = 1, processId = 44, local = true)
