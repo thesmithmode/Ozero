@@ -32,6 +32,25 @@ class DesktopVpnTakeoverDetectorTest {
     }
 
     @Test
+    fun `failed probe breaks confirmation without replacing the baseline`() {
+        val detector = DesktopVpnTakeoverDetector()
+        detector.observe(setOf(existing))
+        detector.observe(setOf(existing, incoming))
+        assertNull(detector.observe(null))
+        assertNull(detector.observe(setOf(existing, incoming)))
+        assertEquals(incoming, detector.observe(setOf(existing, incoming)))
+    }
+
+    @Test
+    fun `different new owners cannot confirm each other`() {
+        val detector = DesktopVpnTakeoverDetector()
+        detector.observe(emptySet())
+        assertNull(detector.observe(setOf(existing)))
+        assertNull(detector.observe(setOf(incoming)))
+        assertEquals(incoming, detector.observe(setOf(incoming)))
+    }
+
+    @Test
     fun `confirmation is requested only for a newly selected owner`() {
         val detector = DesktopVpnTakeoverDetector()
         assertFalse(detector.needsConfirmation)

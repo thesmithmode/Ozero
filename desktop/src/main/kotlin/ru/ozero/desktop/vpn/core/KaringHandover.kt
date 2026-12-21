@@ -7,12 +7,10 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
@@ -99,8 +97,11 @@ internal class KaringHandover(
     suspend fun start(
         consent: Boolean,
         systemVpn: Boolean,
+        isCancelled: () -> Boolean = { false },
+        onRestoreFailed: () -> Unit = {},
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
+        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val preflight = if (consent && systemVpn && windows()) {
             val route = routes()?.singleOrNull()
             if (route != null && isKaringAdapter(route.displayName)) {
@@ -131,15 +132,19 @@ internal class KaringHandover(
         var dispatched = false
         var retryInvoked = false
         var retryResult: DesktopEngineStartOutcome? = null
-        var cancelled = false
         try {
             currentCoroutineContext().ensureActive()
-            withContext(NonCancellable + Dispatchers.IO) { dispatched = send(false) }
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+            withContext(NonCancellable + Dispatchers.IO) {
+                if (!isCancelled() && job.isActive) dispatched = send(false)
+            }
             currentCoroutineContext().ensureActive()
+            if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
             if (!dispatched) return failure.copy(message = "Не удалось отправить команду отключения Karing.")
             var emptyObservations = 0
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
             repeat(3) { attempt ->
+                if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
                 if (System.nanoTime() >= deadline) {
                     return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
                 }
@@ -147,6 +152,7 @@ internal class KaringHandover(
                 emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
                 if (emptyObservations >= 2) {
                     currentCoroutineContext().ensureActive()
+                    if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
                     retryInvoked = true
                     retryResult = start()
                     return checkNotNull(retryResult)
@@ -154,25 +160,27 @@ internal class KaringHandover(
                 if (attempt < 2) pause()
             }
             return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
-        } catch (failure: CancellationException) {
-            cancelled = true
-            throw failure
         } finally {
             if (retryResult != DesktopEngineStartOutcome.Started) {
                 val cleaned = !retryInvoked || (retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
-                val active = currentCoroutineContext().isActive && !cancelled
-                if (dispatched) finish(false, cleaned && active) else owner.compareAndSet(job, null)
+                if (dispatched) {
+                    if (finishOwned(job, false, cleaned) == KaringRestoreResult.FAILED) onRestoreFailed()
+                } else owner.compareAndSet(job, null)
             }
         }
     }
 
     suspend fun finish(success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
         val job = currentCoroutineContext()[Job] ?: return KaringRestoreResult.SKIPPED
+        return finishOwned(job, success, cleanupComplete)
+    }
+
+    private suspend fun finishOwned(job: Job, success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
         if (!owner.compareAndSet(job, null)) return KaringRestoreResult.SKIPPED
-        if (success || !cleanupComplete || !job.isActive) return KaringRestoreResult.SKIPPED
+        if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
         return withContext(NonCancellable + Dispatchers.IO) {
             val observed = snapshot()
-            if (!job.isActive || observed == null || observed.isNotEmpty()) {
+            if (observed == null || observed.isNotEmpty()) {
                 KaringRestoreResult.SKIPPED
             } else if (send(true)) {
                 KaringRestoreResult.RESTORED
@@ -198,8 +206,10 @@ private val karingHandover = KaringHandover(
 internal suspend fun startWithKaringHandover(
     consent: Boolean,
     systemVpn: Boolean = false,
+    isCancelled: () -> Boolean = { false },
+    onRestoreFailed: () -> Unit = {},
     start: suspend () -> DesktopEngineStartOutcome,
-): DesktopEngineStartOutcome = karingHandover.start(consent, systemVpn, start)
+): DesktopEngineStartOutcome = karingHandover.start(consent, systemVpn, isCancelled, onRestoreFailed, start)
 
 internal suspend fun finishKaringHandover(
     success: Boolean,

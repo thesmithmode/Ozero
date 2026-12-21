@@ -23,8 +23,6 @@ internal object DesktopVpnRoutes {
 
     private fun linux(): Set<DesktopVpnRouteOwner> {
         val links = JSONArray(command(listOf("ip", "-j", "-d", "link", "show")))
-        fun optionalRoutes(arguments: List<String>): JSONArray =
-            runCatching { JSONArray(command(arguments)) }.getOrElse { JSONArray() }
         val routes = JSONArray(command(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
         val routes6 = JSONArray(command(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
         val tunnels = buildMap {
@@ -39,23 +37,32 @@ internal object DesktopVpnRoutes {
                 }
             }
         }
-        val prefixes = mutableMapOf<String, MutableSet<String>>()
-        for (array in listOf(routes, routes6)) {
+        val owners = mutableSetOf<DesktopVpnRouteOwner>()
+        for ((family, array, destinations) in listOf(
+            Triple("-4", routes, listOf("1.1.1.1", "9.9.9.9")),
+            Triple("-6", routes6, listOf("2606:4700:4700::1111", "2620:fe::fe")),
+        )) {
+            val prefixes = mutableMapOf<String, MutableSet<String>>()
             for (index in 0 until array.length()) {
                 val route = array.getJSONObject(index)
                 val name = route.optString("dev")
                 if (name in tunnels) prefixes.getOrPut(name) { mutableSetOf() }.add(route.optString("dst"))
             }
+            val candidates = prefixes.filter { (name, routesForFamily) ->
+                !name.startsWith("ozero", ignoreCase = true) && coversDefault(routesForFamily)
+            }.keys
+            if (candidates.isEmpty()) continue
+            val selected = destinations.flatMap { address ->
+                // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
+                val lookup = JSONArray(command(listOf("ip", "-j", family, "route", "get", address)))
+                val devices = (0 until lookup.length())
+                    .map { lookup.getJSONObject(it).getString("dev").also { name -> require(name.isNotBlank()) } }
+                require(devices.isNotEmpty())
+                devices
+            }.toSet()
+            owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
         }
-        val selected = listOf(
-            listOf("-4", "1.1.1.1"), listOf("-4", "9.9.9.9"),
-            listOf("-6", "2606:4700:4700::1111"), listOf("-6", "2620:fe::fe"),
-        ).flatMap { (family, address) ->
-            val lookup = optionalRoutes(listOf("ip", "-j", family, "route", "get", address))
-            (0 until lookup.length()).mapNotNull { lookup.getJSONObject(it).optString("dev").ifBlank { null } }
-        }.toSet()
-        return prefixes.filterKeys { it in selected && !it.startsWith("ozero", ignoreCase = true) }
-            .filterValues(::coversDefault).keys.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }.toSet()
+        return owners
     }
 
     private fun windows(): Set<DesktopVpnRouteOwner> {
@@ -68,13 +75,24 @@ internal object DesktopVpnRoutes {
                     ${'$'}adapters[[int]${'$'}_.ifIndex] = @{ name = ${'$'}_.Name; description = ${'$'}_.InterfaceDescription }
                 }
             }
-            ${'$'}selected = @('1.1.1.1', '9.9.9.9', '2606:4700:4700::1111', '2620:fe::fe') | ForEach-Object {
-                try {
-                    (Find-NetRoute -RemoteIPAddress ${'$'}_ -ErrorAction Stop | Where-Object { ${'$'}_.DestinationPrefix }).InterfaceIndex
-                } catch { }
+            ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore)
+            ${'$'}selected = @{ IPv4 = @(); IPv6 = @() }
+            foreach (${'$'}family in @('IPv4', 'IPv6')) {
+                ${'$'}possible = @(${'$'}routes | Where-Object {
+                    ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex) -and
+                    ${'$'}_.AddressFamily.ToString() -eq ${'$'}family -and
+                    ${'$'}_.DestinationPrefix -in @('0.0.0.0/0', '::/0', '0.0.0.0/1', '128.0.0.0/1', '::/1', '8000::/1')
+                })
+                if (${'$'}possible.Count -eq 0) { continue }
+                ${'$'}addresses = if (${'$'}family -eq 'IPv4') { @('1.1.1.1', '9.9.9.9') } else { @('2606:4700:4700::1111', '2620:fe::fe') }
+                foreach (${'$'}address in ${'$'}addresses) {
+                    ${'$'}found = @(Find-NetRoute -RemoteIPAddress ${'$'}address -ErrorAction Stop | Where-Object { ${'$'}_.DestinationPrefix })
+                    if (${'$'}found.Count -eq 0) { throw 'Route lookup returned no route' }
+                    ${'$'}selected[${'$'}family] += ${'$'}found.InterfaceIndex
+                }
             }
-            ${'$'}rows = @(Get-NetRoute -PolicyStore ActiveStore | ForEach-Object {
-                if (${'$'}_.InterfaceIndex -in ${'$'}selected -and ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
+            ${'$'}rows = @(${'$'}routes | ForEach-Object {
+                if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
                     @{ name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name; description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description; prefix = ${'$'}_.DestinationPrefix }
                 }
             })

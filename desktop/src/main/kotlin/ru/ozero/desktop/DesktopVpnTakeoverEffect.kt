@@ -7,7 +7,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collect
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runInterruptible
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -35,11 +35,11 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
         var yielded = false
         DesktopVpnNetworkChanges.events().collect {
             if (yielded) return@collect
-            val snapshot = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
+            val snapshot = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
             var takeover = detector.observe(snapshot)
             if (takeover == null && detector.needsConfirmation) {
                 delay(2_000)
-                val confirmation = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
+                val confirmation = runInterruptible(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
                 takeover = detector.observe(confirmation)
             }
             if (takeover != null && currentOwner == owner && verifiedConnectionOwner() == owner) {
