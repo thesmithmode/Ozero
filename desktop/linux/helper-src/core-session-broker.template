@@ -316,7 +316,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(
-            r"(?i)([\"']?(?:password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
+            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
             lambda match: match.group(1) + "[redacted]",
             text,
         )

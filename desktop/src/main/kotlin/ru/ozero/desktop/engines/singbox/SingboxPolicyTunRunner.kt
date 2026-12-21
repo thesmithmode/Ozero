@@ -730,6 +730,12 @@ internal class PolicyTunTargetProxy private constructor(
     companion object {
         private val IPV6_PROXY_ENGINES = setOf("singbox", "masque", "byedpi-singbox")
 
+        internal fun supportsEngine(engine: DesktopProxyEngine): Boolean =
+            engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
+                engine.id == "singbox" ||
+                engine is ru.ozero.desktop.engines.gfvpn.StagedGfVpnV2Engine ||
+                engine is DesktopProxyChainEngine
+
         fun start(
             engine: DesktopProxyEngine,
             configJson: String,
@@ -737,10 +743,7 @@ internal class PolicyTunTargetProxy private constructor(
             routingEngineId: String = engine.id,
         ): PolicyTunTargetProxy {
             require(
-                engine.id in ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory.supportedEngineIds() ||
-                    engine.id == "singbox" ||
-                    engine is ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine ||
-                    engine is DesktopProxyChainEngine,
+                supportsEngine(engine),
             ) {
                 "Only a desktop SOCKS proxy engine can be used as policy TUN egress."
             }

@@ -149,6 +149,68 @@ class SingboxRunValidationTest(unittest.TestCase):
         self.assertEqual(bridge_config(), json.loads(bridge["config"]))
         self.assertEqual("singbox-run", socks["mode"])
 
+    def test_authenticated_socks_policy_reaches_sealed_config_and_is_closed(self):
+        config = socks_config()
+        config["outbounds"][0].update(version="5", username="fixture-user", password="fixture-password")
+        validated = self.helper.validate_singbox_run_request(run_request(config))
+        captured = {}
+
+        def launch(arguments, **options):
+            descriptor = options["pass_fds"][0]
+            captured["descriptor"] = descriptor
+            captured["config"] = json.loads(os.pread(descriptor, 1 << 16, 0))
+            captured["arguments"] = arguments
+            return mock.Mock(pid=55, stderr=io.BytesIO())
+
+        with mock.patch.object(self.helper, "launch_parent_bound_process", side_effect=launch), \
+                mock.patch.object(self.helper, "proc_start_ticks", return_value=99):
+            self.helper.start_singbox_process(1000, 1000, validated["config"])
+
+        self.assertEqual(config, captured["config"])
+        self.assertNotIn("fixture-password", str(captured["arguments"]))
+        with self.assertRaises(OSError):
+            os.fstat(captured["descriptor"])
+
+    def test_socks_authentication_requires_a_complete_bounded_v5_pair(self):
+        valid = {"version": "5", "username": "é" * 127 + "x", "password": "fixture-password"}
+        config = socks_config()
+        config["outbounds"][0].update(valid)
+        self.helper.validate_singbox_run_request(run_request(config))
+        invalid = [
+            {key: value for key, value in valid.items() if key != missing}
+            for missing in valid
+        ]
+        invalid += [dict(valid, version=value) for value in (5, None, "4", "")]
+        for field in ("username", "password"):
+            invalid += [dict(valid, **{field: value}) for value in (
+                None, 1, "", "é" * 128, "x\x00", "x\x85", "x\u2028", "x\ud800",
+            )]
+        invalid.append(dict(valid, extra="fixture-password"))
+        for auth in invalid:
+            config = socks_config()
+            config["outbounds"][0].update(auth)
+            with self.subTest(fields=list(auth)), self.assertRaises(self.helper.HelperError) as failure:
+                self.helper.validate_singbox_run_request(run_request(config))
+            self.assertNotIn("fixture-password", str(failure.exception))
+
+    def test_failed_authenticated_start_closes_config_descriptor(self):
+        config = socks_config()
+        config["outbounds"][0].update(version="5", username="fixture-user", password="fixture-password")
+        validated = self.helper.validate_singbox_run_request(run_request(config))
+        descriptors = []
+
+        def fail_launch(arguments, **options):
+            descriptors.extend(options["pass_fds"])
+            raise OSError("missing")
+
+        with mock.patch.object(self.helper, "launch_parent_bound_process", side_effect=fail_launch):
+            with self.assertRaises(self.helper.HelperError) as failure:
+                self.helper.start_singbox_process(1000, 1000, validated["config"])
+        self.assertNotIn("fixture-password", str(failure.exception))
+        self.assertEqual(1, len(descriptors))
+        with self.assertRaises(OSError):
+            os.fstat(descriptors[0])
+
     def test_log_level_is_whitelisted_and_output_is_not_allowed(self):
         config = socks_config()
         config["log"] = {"level": "debug"}
@@ -156,6 +218,17 @@ class SingboxRunValidationTest(unittest.TestCase):
         config = socks_config()
         config["log"]["output"] = "/tmp/sing-box.log"
         self.assert_rejected(config)
+
+    def test_socks_credentials_are_redacted_from_diagnostics(self):
+        message = r'username="fixture-user" password="fixture\"password"'
+        safe = self.helper.SessionBroker._diagnostic_text(message, 500)
+        self.assertNotIn("fixture-user", safe)
+        self.assertNotIn("fixture", safe)
+        self.assertEqual('username=[redacted] password=[redacted]', safe)
+        process = mock.Mock(stderr=io.BytesIO(('ERROR[0001] ' + message + '\n').encode()))
+        capture = self.helper.BoundedSingboxLog(process)
+        safe = capture.diagnostic()
+        self.assertNotIn("fixture", safe)
 
     def test_singbox_stderr_emits_only_bounded_sanitized_warning_and_error_frames(self):
         class Process:

@@ -281,7 +281,7 @@ class BoundedSingboxLog:
         self._reader.join(timeout=1)
         with self._lock:
             text = bytes(self._tail).decode("utf-8", "replace")
-        return " ".join(text.split())[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
+            return SessionBroker._diagnostic_text(" ".join(text.split()), MAX_DIAGNOSTIC_MESSAGE_CHARS)
 
 
 def attach_engine_log(process, component):

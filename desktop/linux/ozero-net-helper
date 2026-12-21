@@ -6951,9 +6951,31 @@ def validate_singbox_policy_config(config):
             raise HelperError("sing-box policy outbound is invalid")
         kind = outbound.get("type")
         if kind == "socks":
-            require_exact_keys(outbound, {"type", "tag", "server", "server_port"}, "sing-box SOCKS outbound is invalid")
+            keys = {"type", "tag", "server", "server_port"}
+            if {"version", "username", "password"} & set(outbound):
+                keys |= {"version", "username", "password"}
+            require_exact_keys(outbound, keys, "sing-box SOCKS outbound is invalid")
+            if "version" in outbound:
+                if outbound["version"] != "5":
+                    raise HelperError("sing-box SOCKS authentication is invalid")
+                for credential in (outbound["username"], outbound["password"]):
+                    if not isinstance(credential, str) or not credential:
+                        raise HelperError("sing-box SOCKS authentication is invalid")
+                    try:
+                        encoded = credential.encode("utf-8")
+                    except UnicodeEncodeError:
+                        raise HelperError("sing-box SOCKS authentication is invalid") from None
+                    if len(encoded) > 255 or any(
+                        ord(char) < 32 or 0x7F <= ord(char) <= 0x9F or ord(char) in {0x2028, 0x2029}
+                        for char in credential
+                    ):
+                        raise HelperError("sing-box SOCKS authentication is invalid")
             port = outbound["server_port"]
-            if outbound["server"] not in SINGBOX_LOOPBACK_SOCKS_HOSTS or type(port) is not int or not 1 <= port <= 65535:
+            if (
+                not isinstance(outbound["server"], str)
+                or outbound["server"] not in SINGBOX_LOOPBACK_SOCKS_HOSTS
+                or type(port) is not int or not 1 <= port <= 65535
+            ):
                 raise HelperError("sing-box SOCKS outbound must use a loopback engine port")
         elif kind == "bridge":
             require_exact_keys(
@@ -7444,7 +7466,7 @@ class SessionBroker:
             text,
         )
         text = re.sub(
-            r"(?i)([\"']?(?:password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"[^\"]*\"|'[^']*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
+            r"(?i)([\"']?(?:username|password|passwd|token|secret|private[-_ ]?key|authorization|cookie|credential|access[-_ ]?key)[\"']?\s*[:=]\s*)(?:\"(?:\\.|[^\"\\])*\"|'(?:\\.|[^'\\])*'|(?:Bearer|Basic)\s+[^\s,;]+|[^\s,;]+)",
             lambda match: match.group(1) + "[redacted]",
             text,
         )
@@ -8154,7 +8176,7 @@ class BoundedSingboxLog:
         self._reader.join(timeout=1)
         with self._lock:
             text = bytes(self._tail).decode("utf-8", "replace")
-        return " ".join(text.split())[-MAX_DIAGNOSTIC_MESSAGE_CHARS:]
+            return SessionBroker._diagnostic_text(" ".join(text.split()), MAX_DIAGNOSTIC_MESSAGE_CHARS)
 
 
 def attach_engine_log(process, component):

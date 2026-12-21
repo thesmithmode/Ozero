@@ -49,6 +49,7 @@ class DesktopVpnApiTest {
         assertThrows(IllegalArgumentException::class.java) { SocksCredentials("user\nname", "p") }
         assertThrows(IllegalArgumentException::class.java) { SocksCredentials("user", "pass\u2028word") }
         assertThrows(IllegalArgumentException::class.java) { SocksCredentials("user", "pass\u2029word") }
+        assertThrows(IllegalArgumentException::class.java) { SocksCredentials("user", "pass\uD800word") }
     }
 
     @Test

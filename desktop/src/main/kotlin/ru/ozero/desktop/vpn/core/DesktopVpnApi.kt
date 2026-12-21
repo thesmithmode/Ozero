@@ -83,7 +83,9 @@ class SocksCredentials(val username: String, val password: String) {
     private fun isValidValue(value: String): Boolean =
         value.isNotEmpty() &&
             value.toByteArray(Charsets.UTF_8).size <= MAX_CREDENTIAL_BYTES &&
-            value.codePoints().noneMatch { Character.isISOControl(it) || it == 0x2028 || it == 0x2029 }
+            value.codePoints().noneMatch {
+                Character.isISOControl(it) || it == 0x2028 || it == 0x2029 || it in 0xD800..0xDFFF
+            }
 
     private companion object {
         const val MAX_CREDENTIAL_BYTES = 255

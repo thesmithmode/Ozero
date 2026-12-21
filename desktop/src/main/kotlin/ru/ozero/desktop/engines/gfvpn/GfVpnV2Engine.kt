@@ -97,8 +97,8 @@ class GfVpnV2Engine(
             process = launched
             ownedProcess = launched
             ownedDirectory = workDir
-            val output = RuntimeOutput(launched)
-            awaitSocks(launched, port, credentials, output)
+            drainRuntimeOutput(launched)
+            awaitSocks(launched, port, credentials)
             activeNode = node
             return ProxyEngineSession(
                 GfVpnRuntimeConfigs.LOOPBACK,
@@ -143,12 +143,11 @@ class GfVpnV2Engine(
         return file
     }
 
-    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials, output: RuntimeOutput) {
+    private fun awaitSocks(process: Process, port: Int, credentials: SocksCredentials) {
         val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(startupTimeoutMs)
         while (System.nanoTime() < deadline) {
             if (!process.isAlive) {
-                val reason = output.lastLineAfterExit().ifBlank { "код " + process.exitValue() }
-                throw IllegalStateException("Runtime завершился при запуске: " + reason)
+                throw IllegalStateException("Runtime завершился при запуске: код " + process.exitValue())
             }
             if (probeAuthenticatedSocks(port, credentials)) return
             Thread.sleep(POLL_INTERVAL_MS)
@@ -183,15 +182,13 @@ class GfVpnV2Engine(
         return nodes to json.optString("selection", GfVpnNodeSelector.AUTO)
     }
 
-    /** Drains merged stdout/stderr and keeps the last line so startup failures can name their cause. */
-    private class RuntimeOutput(process: Process) {
-        @Volatile
-        private var lastLine: String = ""
-
-        private val reader = Thread({
+    /** Runtime output can contain imported credentials. Drain it without retaining or exposing it. */
+    private fun drainRuntimeOutput(process: Process) {
+        Thread({
             try {
-                process.inputStream.bufferedReader(StandardCharsets.UTF_8).forEachLine { line ->
-                    if (line.isNotBlank()) lastLine = line.take(MAX_LOG_LINE)
+                process.inputStream.use { stream ->
+                    val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                    while (stream.read(buffer) != -1) Unit
                 }
             } catch (_: IOException) {
                 // The runtime closed its output.
@@ -200,23 +197,16 @@ class GfVpnV2Engine(
             isDaemon = true
             start()
         }
-
-        fun lastLineAfterExit(): String {
-            reader.join(OUTPUT_JOIN_MS)
-            return lastLine
-        }
     }
 
     companion object {
         const val ID: String = "GFVPN"
-        private const val OUTPUT_JOIN_MS = 1_000L
         const val DEFAULT_STARTUP_TIMEOUT_MS: Long = 20_000
         const val DEFAULT_SHUTDOWN_TIMEOUT_MS: Long = 3_000
         const val DEFAULT_MAX_ATTEMPTS: Int = 5
         private const val MAX_TIMEOUT_MS: Long = 600_000
         private const val FORCE_STOP_TIMEOUT_MS: Long = 2_000
         private const val MAX_CONFIG_LENGTH = 4 * 1024 * 1024
-        private const val MAX_LOG_LINE = 300
         private const val POLL_INTERVAL_MS = 100L
         private const val SECRET_BYTES = 24
         private const val PROBE_TIMEOUT_MS = 1_000

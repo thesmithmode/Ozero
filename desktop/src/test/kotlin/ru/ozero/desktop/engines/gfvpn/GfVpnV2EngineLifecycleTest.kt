@@ -87,12 +87,13 @@ class GfVpnV2EngineLifecycleTest {
     }
 
     @Test
-    fun runtimeThatExitsReportsItsLastLogLineAndCleansUp() {
-        val failing = script("xray", "echo 'Failed to start: bad config' ; exit 3")
+    fun runtimeThatExitsReportsItsCodeWithoutExposingOutputAndCleansUp() {
+        val failing = script("xray", "echo 'password=private-value' ; exit 3")
         val failure = assertThrows(IllegalStateException::class.java) {
             engine({ failing }).start(GfVpnV2Engine.configJson(listOf(vless)))
         }
-        assertTrue(failure.message!!.contains("Failed to start: bad config"), failure.message)
+        assertTrue(failure.message!!.contains("код 3"), failure.message)
+        assertFalse(failure.message!!.contains("private-value"), failure.message)
         Files.list(tempDir.resolve("work")).use { assertEquals(0L, it.count()) }
     }
 

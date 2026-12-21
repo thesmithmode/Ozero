@@ -1,5 +1,7 @@
 package ru.ozero.desktop.engines.singbox
 
+import java.nio.file.Files
+import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -7,6 +9,8 @@ import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
 import ru.ozero.desktop.vpn.core.DesktopProxyChainEngine
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
@@ -105,16 +109,22 @@ class PolicyTunTargetProxyOwnershipTest {
     }
 
     @Test
-    fun `loopback-only gfVPN engine is admitted under its routing identifier`() {
-        var releases = 0
+    fun `only the staged gfVPN engine gets additional admission`(@TempDir temp: Path) {
         val engine = object : ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine {
             override val id = "GFVPN"
-            override fun start(configJson: String) = ProxyEngineSession("127.0.0.1", 1080) { releases++ }
+            override fun start(configJson: String): ProxyEngineSession = error("Must not start")
         }
-        PolicyTunTargetProxy.start(engine, "{}", listOf("192.0.2.7"), "gfvpn").use { target ->
-            assertEquals("gfvpn", target.engineId)
+        assertFalse(PolicyTunTargetProxy.supportsEngine(engine))
+        assertThrows(IllegalArgumentException::class.java) {
+            PolicyTunTargetProxy.start(engine, "{}", listOf("192.0.2.7"), "gfvpn")
         }
-        assertEquals(1, releases)
+        val runtime = GfVpnV2Runtime(
+            resourceOpener = { null },
+            createWorkspace = { Files.createTempDirectory(temp, "workspace") },
+            osName = "Linux",
+            architecture = "amd64",
+        )
+        runtime.createEngine().use { assertTrue(PolicyTunTargetProxy.supportsEngine(it)) }
     }
 
     @Test
