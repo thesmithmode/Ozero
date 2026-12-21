@@ -2,13 +2,12 @@ package ru.ozero.desktop
 
 import androidx.compose.foundation.ScrollState
 import androidx.compose.ui.semantics.SemanticsActions
-import androidx.compose.ui.semantics.SemanticsProperties
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.hasContentDescription
@@ -18,19 +17,20 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performMouseInput
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
 import org.junit.jupiter.api.AfterEach
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 import ru.ozero.desktop.settings.DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX
-import ru.ozero.desktop.settings.DESKTOP_ENGINE_SCROLLBAR_TEST_TAG
 import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
+import ru.ozero.desktop.settings.DesktopPreferencesStore
 
 @OptIn(ExperimentalTestApi::class)
 internal abstract class OzeroDesktopAppNavigationTestFixture {
@@ -130,38 +130,23 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     }
 
     protected fun ComposeUiTest.assertEngineChipNavigationBehavior() {
+        val singboxChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}SINGBOX")
         val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-        warpChip.assertIsEnabled()
-        // Capability-unavailable chips remain actionable as information links and
-        // must not enable an unsupported connection attempt.
-        warpChip.performClick()
+        singboxChip.performScrollTo().assertIsEnabled().performClick()
         settle()
-        onNodeWithText("Импорт профиля").assertIsDisplayed()
-        onNodeWithText(
-            "WARP-профили можно зарегистрировать, импортировать, копировать и просматривать. " +
-                "Для подключения не выполнены системные требования.",
-        ).assertIsDisplayed()
+        singboxChip.assertIsSelected()
+        warpChip.performScrollTo().assertIsEnabled().performClick()
+        settle()
+        warpChip.assertIsSelected()
+        assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
+        onNodeWithContentDescription("Подключить VPN").assertIsEnabled()
+
+        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS")
+            .performScrollTo().assertIsDisplayed().performClick()
+        settle()
+        onNodeWithText(DESKTOP_TGWSS_BLOCKER_UI).assertIsDisplayed()
         back()
-        onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
-        for ((engineId, explanation) in listOf(
-            "TGWSS" to DESKTOP_TGWSS_BLOCKER_UI,
-        )) {
-            onNodeWithTag(DESKTOP_ENGINE_SCROLLBAR_TEST_TAG).performMouseInput {
-                moveTo(centerLeft.copy(x = 2f))
-                press()
-                moveTo(center)
-                moveTo(centerRight)
-                release()
-            }
-            val engineChip = onNodeWithTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX$engineId")
-            engineChip.assertIsDisplayed().performClick()
-            settle()
-            onNodeWithText(explanation).assertIsDisplayed()
-            back()
-            onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-                .fetchSemanticsNode()
-                .config[SemanticsProperties.Selected]
-                .let { assertTrue(it, "$engineId must not replace the selected WARP engine") }
-        }
+        warpChip.assertIsSelected()
+        assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
     }
 }
