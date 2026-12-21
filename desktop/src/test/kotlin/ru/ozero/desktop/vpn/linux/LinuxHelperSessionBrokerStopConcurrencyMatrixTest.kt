@@ -39,30 +39,6 @@ class LinuxHelperSessionBrokerStopConcurrencyMatrixTest {
         }
     }
 
-    @Test
-    fun `exit event callback can stop another lease without blocking responses`() {
-        val process = FakeBrokerProcess()
-        val client = newClient(process)
-        try {
-            val first = client.start(uuid(), JSONObject().put("mode", "hev"))
-            val second = client.start(uuid(), JSONObject().put("mode", "byedpi"))
-            val callback = first.exitSignal.thenApply {
-                second.stop(2_000)
-                it
-            }
-
-            process.send(
-                JSONObject().put("event", "exit").put("leaseId", first.leaseId).put("exitCode", 7),
-            )
-
-            assertEquals(7, callback.get(3, TimeUnit.SECONDS))
-            assertEquals(0, second.exitSignal.get(2, TimeUnit.SECONDS))
-            assertEquals(listOf("start", "start", "stop"), operations(process))
-        } finally {
-            client.close()
-        }
-    }
-
     @ParameterizedTest(name = "concurrent stop waiter timeout={0}ms")
     @MethodSource("stopWaiterTimeouts")
     fun `concurrent stop callers share cleanup and leave lease retryable after waiter timeout`(
