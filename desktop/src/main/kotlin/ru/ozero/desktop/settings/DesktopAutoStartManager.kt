@@ -121,11 +121,20 @@ internal class DesktopAutoStartManager(
 
     private fun quoteWindows(path: Path): String = "\"${path.toString().replace("\"", "\\\"")}\""
 
-    private fun quoteDesktopExec(path: Path): String = "\"${path.toString()
-        .replace("\\", "\\\\")
-        .replace("\"", "\\\"")
-        .replace("$", "\\$")
-        .replace("`", "\\`")}\""
+    private fun quoteDesktopExec(path: Path): String {
+        // The desktop-entry string parser runs before Exec quoting and field-code expansion.
+        val argument = path.toString()
+            .replace("%", "%%")
+            .replace("\\", "\\\\")
+            .replace("\"", "\\\"")
+            .replace("$", "\\$")
+            .replace("`", "\\`")
+        val entryValue = argument.replace("\\", "\\\\")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+            .replace("\t", "\\t")
+        return "\"$entryValue\""
+    }
 
     private fun isExecutable(path: Path): Boolean =
         Files.isRegularFile(path) && Files.isExecutable(path)
