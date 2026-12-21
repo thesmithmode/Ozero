@@ -109,16 +109,25 @@ class GfVpnV2Engine(
             ) {
                 closeOwnedProcess(launched)
             }
-        } catch (failure: Throwable) {
+        } catch (failure: InterruptedException) {
             try {
-                if (process != null) closeOwnedProcess() else deleteTree(workDir)
-            } catch (cleanup: Exception) {
-                cleanup.addSuppressed(failure)
-                throw GfVpnStopFailure(cleanup)
+                cleanupFailedStart(process, workDir, failure)
             } finally {
-                if (failure is InterruptedException) Thread.currentThread().interrupt()
+                Thread.currentThread().interrupt()
             }
             throw failure
+        } catch (failure: Throwable) {
+            cleanupFailedStart(process, workDir, failure)
+            throw failure
+        }
+    }
+
+    private fun cleanupFailedStart(process: Process?, workDir: Path, failure: Throwable) {
+        try {
+            if (process != null) closeOwnedProcess() else deleteTree(workDir)
+        } catch (cleanup: Exception) {
+            cleanup.addSuppressed(failure)
+            throw GfVpnStopFailure(cleanup)
         }
     }
 

@@ -147,6 +147,53 @@ class GfVpnV2EngineLifecycleTest {
     }
 
     @Test
+    fun interruptedStartupWithFailedCleanupRetainsOwnershipAndInterrupt() {
+        val binary = script("runtime", "exit 0")
+        val process = object : Process() {
+            var alive = true
+            var canStop = false
+            override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun isAlive() = alive
+            override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+            override fun waitFor(): Int = exitValue()
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !alive
+            override fun destroy() {
+                if (canStop) alive = false
+            }
+            override fun destroyForcibly(): Process {
+                destroy()
+                return this
+            }
+        }
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            startupTimeoutMs = 3_000,
+            shutdownTimeoutMs = 1,
+            processStarter = {
+                Thread.currentThread().interrupt()
+                process
+            },
+        )
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engine.start(GfVpnV2Engine.configJson(listOf(vless)))
+            }
+            assertTrue(failure.message.orEmpty().contains("остановить"))
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertTrue(process.isAlive())
+            assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isPresent })
+        } finally {
+            Thread.interrupted()
+            process.canStop = true
+            engine.closeOwnedProcess()
+        }
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun runtimeThatExitsReportsItsCodeWithoutExposingOutputAndCleansUp() {
         val failing = script("xray", "echo 'password=private-value' ; exit 3")
         val failure = assertThrows(IllegalStateException::class.java) {
