@@ -55,6 +55,21 @@ import javax.swing.SwingUtilities
 @OptIn(ExperimentalTestApi::class)
 internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixture() {
     @Test
+    fun `header back returns settings links to settings then home`() {
+        withApp {
+            for (link in listOf("Серверы / Double-hop", "Раздельное туннелирование")) {
+                clickDock("Настройки")
+                clickText(link)
+                onNodeWithContentDescription("Назад").assertIsDisplayed()
+                back()
+                onNodeWithTag("desktop-settings-list").assertIsDisplayed()
+                back()
+                onNode(hasText("Главная") and hasClickAction()).assertIsDisplayed()
+            }
+        }
+    }
+
+    @Test
     fun `slow WARP probe leaves settings responsive and runs once across navigation`() {
         val preferences = DesktopUserPreferences(
             manualEngineId = "SINGBOX",

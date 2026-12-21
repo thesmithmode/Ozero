@@ -562,8 +562,8 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             ),
         ),
         preferencesError = profileSaveError,
-        onOpenServers = { navigationState.openTab(DesktopTab.Servers) },
-        onOpenSplitTunnel = { navigationState.openTab(DesktopTab.SplitTunnel) },
+        onOpenServers = { navigationState.openSettingsTab(DesktopTab.Servers) },
+        onOpenSplitTunnel = { navigationState.openSettingsTab(DesktopTab.SplitTunnel) },
         onNavigate = navigationState::openSettingsDestination,
     )
 }
