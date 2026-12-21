@@ -269,6 +269,7 @@ internal class KaringHandover(
     ) : this(null, snapshot, send, windows, pause = pause)
 
     private val owner = AtomicReference<Job?>(null)
+
     // Reserve ownership while restoration is in progress, even after the caller claims it.
     private val restoringOwner = Job()
 
@@ -473,9 +474,9 @@ internal class KaringHandover(
         var remaining = 12
         while (remaining-- > 0) {
             val route = observed?.singleOrNull() ?: break
-            if (pendingDisconnect == null || !route.interfaceName.equals(pendingDisconnect, true) ||
-                !isRestorableKaring(route) || System.nanoTime() >= deadline
-            ) break
+            if (pendingDisconnect == null || !route.interfaceName.equals(pendingDisconnect, true)) break
+            if (!isRestorableKaring(route)) break
+            if (System.nanoTime() >= deadline) break
             restorePause()
             observed = snapshot()
         }

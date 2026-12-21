@@ -3,7 +3,9 @@ package ru.ozero.desktop
 import java.io.IOException
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -74,19 +76,25 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         saveLocalFptnToken()
         val state = state()
         val observations = AtomicInteger()
+        val restored = AtomicBoolean()
+        val lastObserved = AtomicReference(setOf(route))
         val routes = listOf(setOf(route), setOf(route), emptySet(), setOf(route), emptySet(), emptySet(), emptySet())
         state.karingHandover = KaringHandover(
             linuxPreflight = {
                 events += "verify"
-                verifiedRoute
+                verifiedRoute.takeIf { route in lastObserved.get() }
             },
             snapshot = {
                 val index = observations.getAndIncrement()
                 events += "observe:$index"
-                routes[index]
+                val observed = if (restored.get()) setOf(route) else routes.getOrNull(index)
+                    ?: error("Unexpected route observation $index")
+                lastObserved.set(observed)
+                observed
             },
             send = { connect ->
                 events += if (connect) "connect" else "disconnect"
+                if (connect) restored.set(true)
                 true
             },
             windows = { false },
@@ -99,7 +107,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(
                 listOf(
                     "observe:0", "verify", "observe:1", "verify", "disconnect", "observe:2", "observe:3",
-                    "observe:4", "observe:5", "start", "observe:6", "connect",
+                    "observe:4", "observe:5", "start", "observe:6", "connect", "observe:7", "verify",
                 ),
                 events.toList(),
             )
@@ -114,11 +122,18 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         saveLocalFptnToken()
         val state = state()
         val observations = AtomicInteger()
+        val restored = AtomicBoolean()
+        val lastObserved = AtomicReference(setOf(route))
         state.karingHandover = KaringHandover(
-            linuxPreflight = { verifiedRoute },
-            snapshot = { if (observations.getAndIncrement() < 2) setOf(route) else emptySet() },
+            linuxPreflight = { verifiedRoute.takeIf { route in lastObserved.get() } },
+            snapshot = {
+                val observed = if (restored.get() || observations.getAndIncrement() < 2) setOf(route) else emptySet()
+                lastObserved.set(observed)
+                observed
+            },
             send = { connect ->
                 events += if (connect) "connect" else "disconnect"
+                if (connect) restored.set(true)
                 if (!connect) check(cancelKaringHandover("FPTN"))
                 true
             },
