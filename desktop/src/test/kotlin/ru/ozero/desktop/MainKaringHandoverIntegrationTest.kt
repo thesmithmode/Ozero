@@ -12,6 +12,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.job
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.sync.withLock
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -151,6 +152,55 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             assertEquals(listOf("disconnect", "connect"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
             assertFalse(cancelKaringHandover("FPTN"))
+        } finally {
+            state.closeState()
+        }
+    }
+
+    @Test
+    fun `failed Karing restoration is reported and a later handover can retry`() {
+        saveLocalFptnToken()
+        val state = state()
+        val routeActive = AtomicBoolean(true)
+        val restoreAttempts = AtomicInteger()
+        state.karingHandover = KaringHandover(
+            linuxPreflight = { verifiedRoute.takeIf { routeActive.get() } },
+            snapshot = { if (routeActive.get()) setOf(route) else emptySet() },
+            send = { connect ->
+                events += if (connect) "connect" else "disconnect"
+                if (connect && restoreAttempts.incrementAndGet() == 1) {
+                    false
+                } else {
+                    routeActive.set(connect)
+                    true
+                }
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+        try {
+            val failure = DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN.")
+            assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
+            assertFalse(routeActive.get())
+            fun warnings() = runBlocking {
+                state.diagnosticOperations.withLock {
+                    state.desktopLogStore.readRecent().count { "WARN [Karing]" in it }
+                }
+            }
+            assertEquals(1, warnings())
+
+            // The user reconnects Karing before retrying the requested tunnel.
+            routeActive.set(true)
+            assertEquals(failure, state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS))
+            assertTrue(routeActive.get())
+            assertEquals(2, restoreAttempts.get())
+            assertEquals(1, warnings())
+            assertEquals(
+                listOf("disconnect", "start", "connect", "disconnect", "start", "connect"),
+                events.toList(),
+            )
+            assertNull(state.policyRuntime.currentPolicySession)
         } finally {
             state.closeState()
         }

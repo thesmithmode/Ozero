@@ -8,6 +8,7 @@ import java.util.concurrent.atomic.AtomicInteger
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -173,6 +174,57 @@ internal class MainWarpRegistrationActionsTest : MainDesktopActionFixture() {
                 assertReleased()
             } finally {
                 gate.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun `retry after cancelling registration starts only the newly saved profile`() {
+        val retry = AtomicBoolean(false)
+        val pending = AtomicInteger()
+        val requests = AtomicInteger()
+        configure {
+            requests.incrementAndGet()
+            if (retry.get()) {
+                Result.success(offlineWarpIni)
+            } else {
+                pending.incrementAndGet()
+                try {
+                    awaitCancellation()
+                } finally {
+                    pending.decrementAndGet()
+                }
+            }
+        }
+        with(desktop) {
+            val first = startDesktopEngine("WARP")
+            try {
+                awaitUi { pending.get() > 0 }
+                assertTrue(cancelWarpConnect())
+                assertEquals(DesktopEngineStartOutcome.Cancelled, first.get(10, TimeUnit.SECONDS))
+                assertEquals(0, pending.get())
+                assertEquals(0, starts.get())
+                assertTrue(warpProfiles.isEmpty())
+                assertFalse(cancelWarpConnect())
+
+                retry.set(true)
+                val second = startDesktopEngine("WARP").get(10, TimeUnit.SECONDS)
+                assertTrue(second is DesktopEngineStartOutcome.Failed)
+                assertTrue((second as DesktopEngineStartOutcome.Failed).cleanupComplete)
+                assertEquals(1, starts.get())
+                assertEquals(1, warpProfiles.size)
+                assertNull(warpFirstConnectCancellation.get())
+                assertFalse(warpRegistrationInProgress)
+
+                val registrationRequests = requests.get()
+                val third = startDesktopEngine("WARP").get(10, TimeUnit.SECONDS)
+                assertTrue(third is DesktopEngineStartOutcome.Failed)
+                assertTrue((third as DesktopEngineStartOutcome.Failed).cleanupComplete)
+                assertEquals(2, starts.get())
+                assertEquals(registrationRequests, requests.get())
+                assertEquals(1, warpProfiles.size)
+            } finally {
+                cancelWarpConnect()
             }
         }
     }
