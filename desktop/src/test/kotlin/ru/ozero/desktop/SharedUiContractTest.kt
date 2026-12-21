@@ -3,12 +3,18 @@ package ru.ozero.desktop
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Test
+import ru.ozero.app.ui.SharedHomeControlsChecks
 import ru.ozero.app.ui.SharedUiChecks
 
 @OptIn(ExperimentalTestApi::class)
 class SharedUiContractTest {
     private fun verify(check: SharedUiChecks.() -> Unit) = runComposeUiTest {
         SharedUiChecks(this) { setContent(it) }.check()
+    }
+
+    @Test
+    fun homeControlsAtPhoneWidth() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }.controlsAtPhoneWidth()
     }
 
     @Test

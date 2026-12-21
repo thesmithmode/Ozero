@@ -24,6 +24,9 @@ class SharedUiContractTest {
     private val checks = SharedUiChecks(rule) { rule.setContent(it) }
 
     @Test
+    fun homeControlsAtPhoneWidth() = SharedHomeControlsChecks(rule) { rule.setContent(it) }.controlsAtPhoneWidth()
+
+    @Test
     fun settingsRows() = checks.settingsRows()
 
     @Test

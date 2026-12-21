@@ -40,8 +40,18 @@ class TrafficStatsCardSentinelTest {
 
     @Test
     fun `главный экран рендерит TrafficStatsCard без gate stats != null`() {
-        val expertBlock = source.substringAfter("ExpertMainContent")
-            .substringBefore("@Composable\nprivate fun TrafficStatsCard(")
+        val expertBlock = source.substringAfter("private fun ExpertStatusBadges(")
+            .substringBefore("@Composable\ninternal fun resolveUiSelectedEngine(")
+        assertTrue(expertBlock.contains("TrafficStatsCard("), "Общие блоки должны показывать карточку трафика")
+        assertTrue(
+            Regex("(?m)^    TrafficStatsCard\\(").containsMatchIn(expertBlock),
+            "Карточка трафика должна отображаться независимо от условий IP и наличия статистики",
+        )
+        val beforeCard = expertBlock.substringBefore("TrafficStatsCard(")
+        assertTrue(
+            beforeCard.contains("if (visualConnected) {") && beforeCard.contains("IpInfoCard("),
+            "IP и статистика должны иметь независимые условия отображения",
+        )
         assertFalse(
             Regex("if\\s*\\(\\s*isConnected\\s*&&\\s*stats\\s*!=\\s*null\\s*\\)").containsMatchIn(expertBlock),
             "ExpertMainContent НЕ должен гейтить TrafficStatsCard через `stats != null` — " +

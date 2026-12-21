@@ -11,23 +11,25 @@ class MainScreenVisualConnectedSentinelTest {
     fun `MainScreen использует visualConnected вместо isConnected для контентных блоков`() {
         val source = locateMainScreen().readText()
 
-        val expertBlock = extractFunBody(source, "ExpertMainContent")
-        assertTrue(
-            expertBlock.replace(Regex("""\s+"""), " ")
-                .contains("val visualConnected = isConnected || switching != null"),
-            "MainScreen.kt обязан содержать `val visualConnected = isConnected || switching != null` — " +
-                "блоки контента (IpInfoCard, IpCardPeerValue, stagnant, degraded) обязаны держаться видимыми " +
-                "во время switching, иначе layout прыгает при смене движка",
+        val layouts = mapOf(
+            "ExpertMainContent" to "isConnected",
+            "CompactExpertMainContent" to "state.isConnected",
         )
-
-        val blockBranchPattern = Regex("""if\s*\(\s*isConnected\s*\)\s*\{""")
-
-        val expertRawCount = blockBranchPattern.findAll(expertBlock).count()
-        assertTrue(
-            expertRawCount == 0,
-            "ExpertMainContent не должен использовать `if (isConnected) {` для условного контента — " +
-                "должен быть `if (visualConnected) {`. Найдено $expertRawCount сырых isConnected block-branch",
-        )
+        layouts.forEach { (layout, connected) ->
+            val body = extractFunBody(source, layout).replace(Regex("""\s+"""), " ")
+            assertTrue(
+                body.contains("val visualConnected = $connected ||") &&
+                    body.contains("switching != null ||"),
+                "$layout должен сохранять контент при переключении",
+            )
+            assertTrue(body.contains("ExpertStatusBadges(") && body.contains("visualConnected = visualConnected"))
+            assertFalse(Regex("""if\s*\(\s*(?:state\.)?isConnected\s*\)\s*\{""").containsMatchIn(body))
+        }
+        val badges = extractFunBody(source, "ExpertStatusBadges")
+        assertTrue(badges.contains("if (visualConnected) {") && badges.contains("IpInfoCard("))
+        assertTrue(badges.contains("if (visualConnected && stagnant)"))
+        assertTrue(badges.contains("if (visualConnected && healthStatus == HealthMonitor.Status.DEGRADED)"))
+        assertFalse(Regex("""if\s*\(\s*isConnected\s*\)\s*\{""").containsMatchIn(badges))
     }
 
     @Test
