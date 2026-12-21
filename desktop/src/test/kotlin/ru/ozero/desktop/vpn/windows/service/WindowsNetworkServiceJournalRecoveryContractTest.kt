@@ -19,6 +19,24 @@ class WindowsNetworkServiceJournalRecoveryContractTest {
     lateinit var temp: Path
 
     @Test
+    fun `legacy DNS journal is archived without changing any adapter`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val file = temp.resolve("dns-recovery.bin")
+        val bytes = java.nio.ByteBuffer.allocate(10).putInt(0x4f5a4431).putInt(17).put(0).put(0).array()
+        Files.write(file, bytes)
+        val backend = object : WindowsDnsBackend {
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("Unexpected snapshot")
+            override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) = error("Unexpected write")
+        }
+        journal.recover(backend)
+        assertFalse(Files.exists(file))
+        Files.list(temp).use { paths ->
+            assertTrue(paths.anyMatch { it.fileName.toString().startsWith("dns-recovery-legacy-") &&
+                Files.readAllBytes(it).contentEquals(bytes) })
+        }
+    }
+
+    @Test
     fun `DNS recovery rejects trailing record data before mutating system settings`() {
         val journal = WindowsNetworkServiceJournal(temp)
         journal.recordTestDns(17, WindowsDnsSnapshot(listOf("192.0.2.53"), listOf("2001:db8::53")))

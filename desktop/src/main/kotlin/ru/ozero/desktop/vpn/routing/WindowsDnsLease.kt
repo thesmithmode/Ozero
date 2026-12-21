@@ -18,6 +18,8 @@ internal interface WindowsDnsBackend {
     fun owner(interfaceIndex: Int, expectedName: String): WindowsDnsOwner =
         throw UnsupportedOperationException("DNS adapter identity is unavailable")
 
+    fun isGone(owner: WindowsDnsOwner): Boolean = false
+
     fun apply(record: WindowsDnsRecord) {
         check(owner(record.owner.index, record.owner.name) == record.owner) { "DNS adapter identity changed" }
         set(record.owner.index, record.desired.ipv4, record.desired.ipv6)
@@ -35,7 +37,8 @@ internal interface WindowsDnsBackend {
     }
 
     fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot
-    fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>)
+    fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>): Unit =
+        throw UnsupportedOperationException("Unowned DNS writes are forbidden")
 }
 
 /** Durable before-change record used by the installed network service to recover after a crash. */
@@ -57,9 +60,11 @@ internal class WindowsDnsLease private constructor(
     @Synchronized
     override fun close() {
         if (closed) return
-        backend.restore(record)
-        check(backend.snapshot(record.owner.index) == record.previous) {
-            "Windows DNS settings could not be restored exactly"
+        if (!backend.isGone(record.owner)) {
+            backend.restore(record)
+            check(backend.snapshot(record.owner.index) == record.previous) {
+                "Windows DNS settings could not be restored exactly"
+            }
         }
         recoveryJournal?.clearAfterRestore(record.owner.index)
         closed = true
