@@ -50,7 +50,7 @@ class DesktopLiveTrafficCardTest {
         onNodeWithText("↓ 1.0 MB").assertDoesNotExist()
         onNodeWithText("Время: 00:00").assertDoesNotExist()
         periods.last().performClick().assertIsSelected()
-        runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = true) }
+        runOnIdle { traffic.value = traffic.value.copy(hasTrafficSample = true, sessionStartMs = 0L) }
         onNodeWithText("Счётчики трафика недоступны").assertDoesNotExist()
         onNodeWithText("↓ 4.0 KB/s  ↑ 0 B/s").assertExists()
         onNodeWithText("↓ 1.0 MB").assertExists()
