@@ -57,9 +57,12 @@ class DesktopVpnLinuxPolicyBoundaryTest {
     fun `marked lookup must identify the same tunnel and table for both destinations`(row: String) {
         val rule = """[{"priority":9001,"src":"all","fwmark":"0x2023","table":2022}]"""
         assertThrows(RuntimeException::class.java) {
-            snapshot(rule, marked = { address ->
-                if (address == "1.1.1.1") """[{"dst":"$address","dev":"tun0","table":2022}]""" else row
-            })
+            snapshot(
+                rule,
+                marked = { address ->
+                    if (address == "1.1.1.1") """[{"dst":"$address","dev":"tun0","table":2022}]""" else row
+                },
+            )
         }
     }
 
@@ -83,10 +86,13 @@ class DesktopVpnLinuxPolicyBoundaryTest {
     fun `different ordinary route devices leave ownership ambiguous even with a valid marked rule`() {
         val rule = """[{"fwmark":"0x2023","table":2022}]"""
         assertThrows(IllegalArgumentException::class.java) {
-            snapshot(rule, normal = { address ->
-                val device = if (address == "1.1.1.1") "eth0" else "tun0"
-                """[{"dst":"$address","dev":"$device"}]"""
-            })
+            snapshot(
+                rule,
+                normal = { address ->
+                    val device = if (address == "1.1.1.1") "eth0" else "tun0"
+                    """[{"dst":"$address","dev":"$device"}]"""
+                },
+            )
         }
     }
 
@@ -96,10 +102,14 @@ class DesktopVpnLinuxPolicyBoundaryTest {
         val routes = """[{"dst":"default","dev":"tun0","table":2022},
             {"dst":"default","dev":"wg0","table":2022}]"""
         assertThrows(IllegalArgumentException::class.java) {
-            snapshot(rule, routes, marked = { address ->
-                val device = if (address == "1.1.1.1") "tun0" else "wg0"
-                """[{"dst":"$address","dev":"$device","table":2022}]"""
-            })
+            snapshot(
+                rule,
+                routes,
+                marked = { address ->
+                    val device = if (address == "1.1.1.1") "tun0" else "wg0"
+                    """[{"dst":"$address","dev":"$device","table":2022}]"""
+                },
+            )
         }
     }
 
