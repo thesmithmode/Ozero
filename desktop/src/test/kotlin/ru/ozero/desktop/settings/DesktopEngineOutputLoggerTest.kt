@@ -15,7 +15,7 @@ class DesktopEngineOutputLoggerTest {
         val lines = listOf(
             "2026/12/21 12:00:00 Connected to MASQUE server",
             "SOCKS proxy listening on 127.0.0.1:1234",
-            "Establishing MASQUE connection to 192.0.2.1:443",
+            "2026/12/21 19:25:28 MSK Establishing MASQUE connection to 192.0.2.1:443",
             "HTTP/2 mode enabled",
             "Hint: l4-socks is faster for TCP-only SOCKS use cases.",
             "Failed to connect tunnel: timeout",

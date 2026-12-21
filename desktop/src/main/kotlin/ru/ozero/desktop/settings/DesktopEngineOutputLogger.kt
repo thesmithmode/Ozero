@@ -54,7 +54,7 @@ internal class DesktopEngineOutputLogger(
     private data class BoundedEngineLine(val text: String, val truncated: Boolean)
 
     private companion object {
-        val GO_LOG_PREFIX = Regex("""^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?\s+""")
+        val GO_LOG_PREFIX = Regex("""^\d{4}/\d{2}/\d{2} \d{2}:\d{2}:\d{2}(?:\.\d+)?(?: (?:[A-Za-z]{2,6}|[+-]\d{4}))?\s+""")
         val MASQUE_INFO_PREFIXES = listOf(
             "Connected to MASQUE server",
             "SOCKS proxy listening on",
