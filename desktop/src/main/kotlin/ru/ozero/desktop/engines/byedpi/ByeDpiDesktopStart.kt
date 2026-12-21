@@ -4,6 +4,7 @@ import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
 internal fun shouldUseByeDpiSingboxChain(profileConfigured: Boolean, chainEnabled: Boolean): Boolean =
     profileConfigured && chainEnabled
@@ -34,21 +35,43 @@ internal fun startStandaloneByeDpi(
                 DesktopVpnController.State.ACTIVE_UNVERIFIED,
                 DesktopVpnController.State.VERIFIED -> DesktopEngineStartOutcome.Started
                 DesktopVpnController.State.STOPPED -> DesktopEngineStartOutcome.Cancelled
-                else -> DesktopEngineStartOutcome.Failed(
-                    cleanupComplete = startupCleanupComplete(),
-                    message = failure()?.message ?: "Не удалось запустить ByeDPI.",
-                )
+                else -> {
+                    val cause = failure()
+                    failedByeDpiStart(
+                        startupCleanupComplete(),
+                        cause?.message ?: "Не удалось запустить ByeDPI.",
+                        cause,
+                    )
+                }
             }
         } catch (runtimeFailure: Throwable) {
             val cleanupComplete = startupCleanupComplete()
-            DesktopEngineStartOutcome.Failed(
-                cleanupComplete = cleanupComplete,
-                message = if (cleanupComplete) {
+            val retainedFailure = failure()
+            failedByeDpiStart(
+                cleanupComplete,
+                if (cleanupComplete) {
                     runtimeFailure.message ?: "Не удалось запустить ByeDPI."
                 } else {
-                    failure()?.message ?: runtimeFailure.message ?: "Не удалось запустить ByeDPI."
+                    retainedFailure?.message ?: runtimeFailure.message ?: "Не удалось запустить ByeDPI."
                 },
+                runtimeFailure.takeIf { linuxHelperFailureDetails(it) != null } ?: retainedFailure,
             )
         }
     }
+}
+
+private fun failedByeDpiStart(
+    cleanupComplete: Boolean,
+    message: String,
+    cause: Throwable?,
+): DesktopEngineStartOutcome.Failed {
+    val details = linuxHelperFailureDetails(cause)
+    return DesktopEngineStartOutcome.Failed(
+        cleanupComplete = cleanupComplete,
+        message = message,
+        errorCode = details?.errorCode,
+        conflictInterface = details?.conflictInterface,
+        conflictOwner = details?.conflictOwner,
+        handoverManager = details?.handoverManager,
+    )
 }

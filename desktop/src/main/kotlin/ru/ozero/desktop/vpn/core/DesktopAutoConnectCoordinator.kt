@@ -5,6 +5,7 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
+import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 
 internal sealed interface DesktopEngineStartOutcome {
     data object Started : DesktopEngineStartOutcome
@@ -333,6 +334,6 @@ internal class DesktopAutoConnectCoordinator(
             "ROUTING_POLICY_UNVERIFIED",
             "RESOLVER_UNAVAILABLE",
             "RESOLVER_ACCESS_DENIED",
-        )
+        ) + linuxLocalAuthorizationErrorCodes
     }
 }

@@ -10,8 +10,28 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 
 class ByeDpiDesktopStartTest {
+    @Test
+    fun `standalone start preserves structured authorization failure`() {
+        val cause = LinuxHelperBrokerException("denied", errorCode = "POLKIT_CANCELLED")
+        for (throws in listOf(false, true)) {
+            val outcome = startStandaloneByeDpi(
+                capabilities = availableCapabilities(),
+                settings = DesktopByeDpiSettings(),
+                bypassLan = false,
+                connectRuntime = { _, _, _, _ ->
+                    if (throws) throw IllegalStateException(cause)
+                    DesktopVpnController.State.STARTING
+                },
+                startupCleanupComplete = { true },
+                failure = { cause },
+            ).get(5, TimeUnit.SECONDS) as DesktopEngineStartOutcome.Failed
+            assertEquals("POLKIT_CANCELLED", outcome.errorCode)
+        }
+    }
+
     @Test
     fun `only an explicit chain preference and a configured profile select the chain`() {
         assertFalse(shouldUseByeDpiSingboxChain(profileConfigured = false, chainEnabled = false))

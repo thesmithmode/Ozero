@@ -100,6 +100,12 @@ class LinuxHelperStructuredFailureContractTest {
     @Test
     fun `wrong shape and unsupported values invalidate the broker without sending a cleanup frame`() {
         val invalid = listOf(
+            "POLKIT_CANCELLED" to JSONObject(),
+            "POLKIT_FAILED" to JSONObject(),
+            "AUTH_AGENT_DISPLAY_UNAVAILABLE" to JSONObject(),
+            "AUTH_AGENT_REGISTRATION_FAILED" to JSONObject(),
+            "AUTH_AGENT_SECURITY_FAILED" to JSONObject(),
+            "AUTH_AGENT_LAUNCH_FAILED" to JSONObject(),
             "ROUTE_CONFLICT" to JSONObject().put("owner", "vpn"),
             "ROUTE_CONFLICT" to JSONObject().put("interface", 7),
             "ROUTE_CONFLICT" to JSONObject().put("interface", false),
