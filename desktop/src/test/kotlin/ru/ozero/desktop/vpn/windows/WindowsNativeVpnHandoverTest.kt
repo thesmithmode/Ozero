@@ -6,6 +6,14 @@ import org.junit.jupiter.api.Test
 
 class WindowsNativeVpnHandoverTest {
     @Test
+    fun `disconnect script separates discovery from identity validation`() {
+        val script = WindowsNativeVpnHandover.disconnectScript
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("}\nif ("))
+        org.junit.jupiter.api.Assertions.assertTrue(script.contains("OZERO_VPN_GUID"))
+        org.junit.jupiter.api.Assertions.assertTrue(script.indexOf("OZERO_VPN_GUID") < script.indexOf("rasdial.exe"))
+    }
+
+    @Test
     fun `successful restoration preserves startup failure`() {
         val startup = IllegalStateException("startup")
         var restored = false

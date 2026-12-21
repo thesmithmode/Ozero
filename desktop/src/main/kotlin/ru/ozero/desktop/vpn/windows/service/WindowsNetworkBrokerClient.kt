@@ -7,9 +7,9 @@ import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
-import ru.ozero.desktop.vpn.windows.WindowsNativeVpnHandover
-import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
+import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
+import ru.ozero.desktop.vpn.windows.WindowsNativeVpnHandover
 import java.io.DataInputStream
 import java.io.DataOutputStream
 import java.util.UUID
@@ -116,16 +116,20 @@ internal class WindowsBrokerServiceConfig(memory: Pointer) : Structure(memory) {
 
 /** Unprivileged UI client. It talks only to the installed service at its fixed local pipe name. */
 class WindowsNetworkBrokerClient internal constructor(
+    private val nativeHandoverEnabled: Boolean = false,
     private val pipeFactory: ((String) -> Unit) -> WindowsNetworkBrokerTransport,
 ) : RouteConfigurator {
-    constructor() : this({ onStage -> PipeConnection.open(onStage) })
+    constructor() : this(true, { onStage -> PipeConnection.open(onStage) })
 
     @Volatile private var activeLease: BrokerLease? = null
 
     override fun activate(plan: RoutePlan): AutoCloseable {
         if (activeLease != null) return activateRoutes(plan)
-        return WindowsNativeVpnHandover.withHandover(plan.consentHandover) { activateRoutes(plan) }
+        return withNativeHandover(plan.consentHandover, plan.egressOnly) { activateRoutes(plan) }
     }
+
+    private fun <T> withNativeHandover(consent: Boolean, egressOnly: Boolean, start: () -> T): T =
+        if (nativeHandoverEnabled && !egressOnly) WindowsNativeVpnHandover.withHandover(consent, start) else start()
 
     private fun activateRoutes(plan: RoutePlan): AutoCloseable {
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
@@ -164,8 +168,15 @@ class WindowsNetworkBrokerClient internal constructor(
         bypassLan: Boolean,
         egressOnly: Boolean,
         onStage: (String) -> Unit = {},
-        consentHandover: Boolean = false,
-    ): WindowsWarpBrokerSession = WindowsNativeVpnHandover.withHandover(consentHandover) {
+    ): WindowsWarpBrokerSession = startWarpSession(configIni, bypassLan, egressOnly, false, onStage)
+
+    internal fun startWarpSession(
+        configIni: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+        consentHandover: Boolean,
+        onStage: (String) -> Unit = {},
+    ): WindowsWarpBrokerSession = withNativeHandover(consentHandover, egressOnly) {
         startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
     }
 
