@@ -7,7 +7,7 @@ import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
 import ru.ozero.desktop.settings.DESKTOP_SELECTABLE_ENGINE_IDS
-import ru.ozero.desktop.settings.DESKTOP_TGWSS_RELEASE_GATE
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopProxyEngineFactoryTest {
@@ -38,10 +38,7 @@ class DesktopProxyEngineFactoryTest {
         assertTrue(DesktopEngineOption.entries.any { it == DesktopEngineOption.TGWSS })
         assertTrue(DesktopEngineOption.TGWSS.name !in DESKTOP_SELECTABLE_ENGINE_IDS)
         assertFalse(DesktopEngineOption.TGWSS.name in DesktopProxyEngineFactory.supportedEngineIds())
-        assertEquals(
-            "Desktop TGWSS requires connection-runtime integration and packaged platform underlay support.",
-            DESKTOP_TGWSS_RELEASE_GATE,
-        )
+        assertTrue(DESKTOP_TGWSS_BLOCKER_UI.contains("не интегрировано"))
     }
 
     @Test
