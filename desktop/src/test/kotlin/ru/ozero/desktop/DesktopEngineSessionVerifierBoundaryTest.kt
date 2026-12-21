@@ -200,14 +200,18 @@ class DesktopEngineSessionVerifierBoundaryTest {
     fun `gfVPN cleanup owns its policy session and leaves a replacement alone`() = runBlocking {
         val expected = DesktopEngineSessionVerifier.policyEngineIdForAttempt("GFVPN")
         var calls = 0
-        assertTrue(DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "gfvpn", expected) {
-            calls++
-            true
-        })
-        assertTrue(DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "masque", expected) {
-            calls++
-            false
-        })
+        assertTrue(
+            DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "gfvpn", expected) {
+                calls++
+                true
+            },
+        )
+        assertTrue(
+            DesktopEngineSessionVerifier.disconnectIfCurrentOwner("GFVPN", "masque", expected) {
+                calls++
+                false
+            },
+        )
         assertEquals(1, calls)
         assertFalse(DesktopEngineSessionVerifier.ownsCurrentSession("GFVPN", null, expected))
     }

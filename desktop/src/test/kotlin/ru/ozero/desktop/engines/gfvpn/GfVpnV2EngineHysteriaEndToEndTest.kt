@@ -8,6 +8,7 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
@@ -57,12 +58,21 @@ class GfVpnV2EngineHysteriaEndToEndTest {
         val payload = ("hy2-" + UUID.randomUUID()).toByteArray(StandardCharsets.UTF_8)
         assertArrayEquals(payload, support.socksRoundTrip(session.port, session.socksCredentials!!, echo, payload))
         assertEquals("HY Local", engine.activeNode?.name)
+        session.close()
+        assertNull(engine.activeNode)
 
         val wrongPin = pin.replaceRange(0, 2, if (pin.startsWith("00")) "11" else "00")
         val failure = assertThrows(IllegalStateException::class.java) {
             engine.start(GfVpnV2Engine.configJson(listOf("$base&pinSHA256=$wrongPin#bad")))
         }
-        assertTrue(failure.message!!.contains("pinned"), failure.message)
+        // Runtime output is deliberately discarded because it may contain credentials.
+        assertTrue(failure.message.orEmpty().contains("Runtime завершился при запуске"), failure.message)
+        assertNull(engine.activeNode)
+        Files.list(tempDir.resolve("client")).use { assertEquals(0L, it.count()) }
+
+        val restored = engine.start(GfVpnV2Engine.configJson(listOf("$base&pinSHA256=$pin#restored")))
+        support.register(restored)
+        assertArrayEquals(payload, support.socksRoundTrip(restored.port, restored.socksCredentials!!, echo, payload))
     }
 
     /** Self-signed P-256 certificate for hy.test via openssl; returns its SHA-256 fingerprint. */

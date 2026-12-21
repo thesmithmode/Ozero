@@ -67,6 +67,9 @@ class GfVpnV2Engine(
             } catch (failure: GfVpnStopFailure) {
                 throw failure
             } catch (failure: Exception) {
+                if (Thread.currentThread().isInterrupted) {
+                    throw IllegalStateException("Запуск gfVPN прерван", failure)
+                }
                 lastFailure = failure
             }
         }
@@ -128,7 +131,6 @@ class GfVpnV2Engine(
             stopProcess(process)
             ownedDirectory?.let(::deleteTree)
         } catch (failure: Exception) {
-            if (failure is InterruptedException) Thread.currentThread().interrupt()
             throw GfVpnStopFailure(failure)
         }
         activeNode = null
@@ -149,7 +151,7 @@ class GfVpnV2Engine(
             if (!process.isAlive) {
                 throw IllegalStateException("Runtime завершился при запуске: код " + process.exitValue())
             }
-            if (probeAuthenticatedSocks(port, credentials)) return
+            if (probeAuthenticatedSocks(port, credentials) && process.isAlive) return
             Thread.sleep(POLL_INTERVAL_MS)
         }
         throw IllegalStateException("Истекло время ожидания SOCKS5 gfVPN")
@@ -157,14 +159,32 @@ class GfVpnV2Engine(
 
     private fun stopProcess(process: Process) {
         if (!process.isAlive) return
-        process.destroy()
-        if (process.waitFor(shutdownTimeoutMs, TimeUnit.MILLISECONDS)) return
-        check(process.destroyForcibly().waitFor(FORCE_STOP_TIMEOUT_MS, TimeUnit.MILLISECONDS) || !process.isAlive) {
-            "Runtime gfVPN не остановлен"
+        var interrupted = Thread.interrupted()
+        fun waitForExit(timeoutMs: Long): Boolean {
+            val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMs)
+            while (process.isAlive) {
+                val remaining = deadline - System.nanoTime()
+                if (remaining <= 0) return false
+                try {
+                    return process.waitFor(remaining, TimeUnit.NANOSECONDS)
+                } catch (_: InterruptedException) {
+                    interrupted = true
+                }
+            }
+            return true
+        }
+        try {
+            process.destroy()
+            if (waitForExit(shutdownTimeoutMs)) return
+            process.destroyForcibly()
+            check(waitForExit(FORCE_STOP_TIMEOUT_MS) || !process.isAlive) { "Runtime gfVPN не остановлен" }
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
     }
 
-    private class GfVpnStopFailure(cause: Throwable) : IllegalStateException("Не удалось остановить runtime gfVPN", cause)
+    private class GfVpnStopFailure(cause: Throwable) :
+        IllegalStateException("Не удалось остановить runtime gfVPN", cause)
 
     private fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
         require(source.length <= MAX_CONFIG_LENGTH) { "Конфигурация gfVPN слишком большая" }
