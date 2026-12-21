@@ -246,7 +246,7 @@ jobs:
         run: |
           set -o pipefail
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
-          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle 2>&1 \
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
@@ -330,7 +330,7 @@ jobs:
           for directory in desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -d "$directory" ]]; then paths+=("$directory"); fi
           done
-          tar -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
+          tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
       - name: Upload Linux JaCoCo execution data
         if: ${{ !cancelled() && steps.linux-jacoco-package.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -393,7 +393,7 @@ jobs:
         continue-on-error: true
         with:
           pattern: desktop-jacoco-windows-*
-          path: desktop/build/jacoco/windows
+          path: ${{ runner.temp }}/windows-jacoco
       - name: Require Linux and Windows JaCoCo inputs
         if: always()
         env:
@@ -402,18 +402,15 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
-            echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
-            exit 1
-          fi
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           shards = json.loads(Path("scripts/coverage/windows_shards.json").read_text())
           missing = []
           for shard in shards:
-              source = Path("desktop/build/jacoco/windows") / f"desktop-jacoco-windows-{shard}"
+              source = Path(os.environ["RUNNER_TEMP"]) / "windows-jacoco" / f"desktop-jacoco-windows-{shard}"
               target = Path("desktop/build/jacoco/windows") / shard
               for name in ("test.exec", "coverage-origin.txt", "completed.txt"):
                   file = source / name
@@ -431,12 +428,21 @@ jobs:
           if missing:
               raise SystemExit("Missing or empty Windows JaCoCo data: " + ", ".join(missing))
           PY
-      - name: Generate desktop JaCoCo report from completed tests
+      - name: Require successful Linux and Windows test jobs
         if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestReport -x test -x :shared-routing-ui:jvmTest --console=plain
-      - name: Enforce 95 percent Kotlin line and branch coverage
+        env:
+          LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+        run: |
+          if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
+            echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+      - name: Generate and verify desktop JaCoCo report from completed tests
         if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x jacocoTestReport --console=plain
+        run: |
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x compileKotlin -x compileJava -x compileKotlinJvm -x compileJvmMainJava
       - name: Summarize desktop Kotlin coverage totals
         if: always()
         run: |
