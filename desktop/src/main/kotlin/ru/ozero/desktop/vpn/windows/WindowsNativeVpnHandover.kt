@@ -49,7 +49,7 @@ internal object WindowsNativeVpnHandover {
             ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
             & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" /disconnect *> ${'$'}null
             if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
-        """.trimIndent()
+    """.trimIndent()
 
     fun <T> withHandover(consent: Boolean, start: () -> T): T {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
@@ -78,7 +78,11 @@ internal object WindowsNativeVpnHandover {
         require(fields.size == 4 && fields[0] == "VPN") { "Invalid native VPN snapshot" }
         val name = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
         require(name.isNotBlank() && !name.startsWith("/") && '\u0000' !in name) { "Invalid native VPN profile name" }
-        if (!consent) throw RouteConfigurationException("A native Windows VPN owns the default route. Connect manually to hand over.")
+        if (!consent) {
+            throw RouteConfigurationException(
+                "A native Windows VPN owns the default route. Connect manually to hand over.",
+            )
+        }
         require(fields[2].equals("True", true) || fields[2].equals("False", true)) { "Invalid VPN credential state" }
         val remembered = fields[2].equals("True", ignoreCase = true)
         val rawGuid = fields[3].removeSurrounding("{", "}")
@@ -86,7 +90,11 @@ internal object WindowsNativeVpnHandover {
         require(guid.equals(rawGuid, ignoreCase = true)) { "Invalid native VPN profile GUID" }
         val environment = mapOf("VPN_NAME" to name, "VPN_GUID" to guid)
         val rollback = Rollback {
-            if (!remembered) throw RouteConfigurationException("Previous Windows VPN was disconnected and requires manual reconnection")
+            if (!remembered) {
+                throw RouteConfigurationException(
+                    "Previous Windows VPN was disconnected and requires manual reconnection",
+                )
+            }
             run(
                 """
                     ${'$'}ErrorActionPreference = 'Stop'

@@ -58,6 +58,7 @@ class DesktopCiProcessTest(unittest.TestCase):
             "desktop-kotlin-coverage",
             "linux-route-preflight",
             "native-linux",
+            "native-linux-test-runtimes",
             "native-linux-fptn",
             "native-windows",
             "native-windows-fptn",
@@ -84,6 +85,7 @@ class DesktopCiProcessTest(unittest.TestCase):
             "desktop-kotlin-coverage",
             "linux-route-preflight",
             "native-linux",
+            "native-linux-test-runtimes",
             "native-windows",
             "linux-routing-smokes",
             "linux-functional-smokes",
@@ -99,6 +101,10 @@ class DesktopCiProcessTest(unittest.TestCase):
         for name in jobs:
             with self.subTest(job=name):
                 block = self.job_block(name)
+                if name == "native-linux":
+                    self.assertIn("steps: *native-linux-steps", block)
+                    block = self.job_block("native-linux-test-runtimes")
+                    self.assertIn("steps: &native-linux-steps", block)
                 self.assertIn("uses: ./.github/actions/record-desktop-validation-sha", block)
                 self.assertIn("block_sha:", block)
                 self.assertIn("checkout_sha:", block)

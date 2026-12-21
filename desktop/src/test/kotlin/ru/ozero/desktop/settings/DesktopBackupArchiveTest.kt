@@ -23,6 +23,83 @@ class DesktopBackupArchiveTest {
     lateinit var directory: Path
 
     @Test
+    fun `selected backup categories remove unrelated credentials and retain their own settings`() {
+        val source = DesktopBackupData(
+            preferences = DesktopUserPreferences(languageTag = "ru-RU"),
+            warpProfiles = listOf(warpSlot()),
+            singboxProfileJson = "singbox-secret",
+            masqueProfileJson = "masque-secret",
+            masqueTransport = "H3",
+            fptnToken = "fptn-secret",
+            masterDnsConfigToml = "dns-secret",
+            masterDnsResolvers = listOf("1.1.1.1"),
+            subscriptionGroups = listOf(subscriptionGroup()),
+            byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("private.example")),
+        )
+
+        val core = source.copy(categories = setOf(BackupCategory.CORE)).selectedData()
+        assertEquals(source.preferences, core.preferences)
+        assertEquals(source.warpProfiles, core.warpProfiles)
+        assertEquals(source.singboxProfileJson, core.singboxProfileJson)
+        assertEquals(source.fptnToken, core.fptnToken)
+        assertEquals(source.subscriptionGroups, core.subscriptionGroups)
+        assertNull(core.masqueProfileJson)
+        assertEquals("AUTO", core.masqueTransport)
+        assertEquals("", core.masterDnsConfigToml)
+        assertTrue(core.masterDnsResolvers.isEmpty())
+        assertEquals(DesktopByeDpiSettings(), core.byeDpiSettings)
+
+        val masque = source.copy(categories = setOf(BackupCategory.MASQUE)).selectedData()
+        assertEquals(source.masqueProfileJson, masque.masqueProfileJson)
+        assertEquals("H3", masque.masqueTransport)
+        assertEquals(DesktopUserPreferences(), masque.preferences)
+        assertTrue(masque.warpProfiles.isEmpty())
+        assertTrue(masque.subscriptionGroups.isEmpty())
+        assertNull(masque.singboxProfileJson)
+        assertNull(masque.fptnToken)
+
+        val dnsAndDpi = source.copy(categories = setOf(BackupCategory.MASTER_DNS, BackupCategory.BYEDPI)).selectedData()
+        assertEquals(source.masterDnsConfigToml, dnsAndDpi.masterDnsConfigToml)
+        assertEquals(source.masterDnsResolvers, dnsAndDpi.masterDnsResolvers)
+        assertEquals(source.byeDpiSettings, dnsAndDpi.byeDpiSettings)
+        assertNull(dnsAndDpi.masqueProfileJson)
+        assertEquals("AUTO", dnsAndDpi.masqueTransport)
+        assertEquals(source, source.selectedData())
+        assertThrows(IllegalArgumentException::class.java) { source.copy(categories = emptySet()).selectedData() }
+        listOf("singbox-secret", "masque-secret", "fptn-secret", "dns-secret").forEach {
+            assertFalse(source.toString().contains(it))
+        }
+    }
+
+    @Test
+    fun `partial archive validates only selected categories and preserves their values`() {
+        val source = DesktopBackupData(
+            preferences = DesktopUserPreferences(languageTag = "ru-RU"),
+            warpProfiles = emptyList(),
+            singboxProfileJson = "invalid unselected profile",
+            masqueProfileJson = "invalid unselected profile",
+            fptnToken = "invalid unselected token",
+            masterDnsConfigToml = MASTER_DNS_TOML,
+            masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
+            byeDpiSettings = DesktopByeDpiSettings(
+                args = "-Kt,h -s2+h -An",
+                hostsMode = DesktopByeDpiHostsMode.BLACKLIST,
+                hosts = listOf("private.example"),
+            ),
+            categories = setOf(BackupCategory.MASTER_DNS, BackupCategory.BYEDPI),
+        )
+        val password = "correct horse battery staple".toCharArray()
+        val archive = DesktopBackupArchive.encrypt(source, password)
+        val restored = DesktopBackupArchive.decrypt(archive, password)
+
+        assertEquals(8, archive[4].toInt() and 0xff)
+        assertEquals(source.selectedData(), restored)
+        assertNull(restored.singboxProfileJson)
+        assertNull(restored.masqueProfileJson)
+        assertNull(restored.fptnToken)
+    }
+
+    @Test
     fun `archive exports migrated subscriptions and restores them to the current config path`() {
         val legacy = directory.resolve(".config/ozero-vpn/desktop-subscriptions.json")
         val group = subscriptionGroup()

@@ -16,6 +16,37 @@ import ru.ozero.shared.routingui.RoutingPresets
 
 class SingboxPolicyTunConfigAdmissionTest {
     @Test
+    fun `SOCKS policy DNS cannot be rebound to a physical interface or lose its engine detour`() {
+        val target = socks("singbox")
+        val source = JSONObject(build(target))
+        val dnsTag = SingboxPolicyTunConfig.ENGINE_DNS_TAG
+
+        fun changeResolver(change: JSONObject.() -> Unit): String = mutate(source) {
+            val servers = getJSONObject("dns").getJSONArray("servers")
+            val resolver = (0 until servers.length())
+                .map { servers.getJSONObject(it) }
+                .single { it.getString("tag") == dnsTag }
+            resolver.change()
+        }
+
+        val valid = SingboxPolicyTunConfig.parse(source.toString(), target)
+        assertEquals(SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS, valid.dnsServerAddress)
+        val unsafe = listOf(
+            changeResolver { put("bind_interface", "eth0") },
+            changeResolver { remove("detour") },
+            changeResolver { put("detour", "direct") },
+            changeResolver { put("type", "local") },
+            changeResolver { put("server", "127.0.0.1:53") },
+            changeResolver { put("server_port", 53.5) },
+            mutate(source) { getJSONObject("dns").put("final", "ozero-fakeip") },
+            mutate(source) { getJSONObject("dns").getJSONArray("servers").put(JSONObject().put("tag", dnsTag)) },
+        )
+        unsafe.forEach { config ->
+            assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(config, target) }
+        }
+    }
+
+    @Test
     fun `v3 builder validates both resolvers and every live target including unused ones`() {
         val config = RoutingPresets.russia()
         val active = socks("masque")

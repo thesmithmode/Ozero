@@ -62,7 +62,7 @@ class DesktopHomeScreenTest {
             )
         }
         onNodeWithText("Локальный режим").assertIsDisplayed()
-        onNodeWithText("ByeDPI").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("ByeDPI")
         onNodeWithText("Подключено").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertDoesNotExist()
         onNodeWithContentDescription("Остановить ByeDPI").assertIsEnabled().performClick()

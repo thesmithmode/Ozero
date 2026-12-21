@@ -94,7 +94,9 @@ class DesktopAppConnectPreflightTest {
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
                 settle()
                 onNodeWithText("Подробнее").assertDoesNotExist()
-                waitUntil(timeoutMillis = 5_000) { fixture.logStore.readRecent().any { "Исправьте ошибки правил маршрутизации" in it } }
+                waitUntil(timeoutMillis = 5_000) {
+                    fixture.logStore.readRecent().any { "Исправьте ошибки правил маршрутизации" in it }
+                }
             }
             assertEquals(DesktopVpnController.State.STOPPED, fixture.connection.snapshot().state)
         }

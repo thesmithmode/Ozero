@@ -125,16 +125,6 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
                     byeDpiCapabilities.availableForFullTunnel,
                 )
-                if (consentHandover && systemVpn) {
-                    karingStartupSetupFailure(engineId)?.let { message ->
-                        return@connect DesktopEngineStartOutcome.Failed(true, message)
-                    }
-                    expectedPolicyEngineId?.let { policyId ->
-                        karingPolicySetupFailure(policyId)?.let { message ->
-                            return@connect DesktopEngineStartOutcome.Failed(true, message)
-                        }
-                    }
-                }
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
                 try {
@@ -144,8 +134,14 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         engineId = engineId,
                         handover = karingHandover,
                         isCancelled = { warpCancellation?.get() == true },
+                        validateBeforeHandover = {
+                            karingStartupSetupFailure(engineId)
+                                ?: expectedPolicyEngineId?.let { karingPolicySetupFailure(it) }
+                        },
                         onRestoreFailed = {
-                            recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
+                            recordDesktopEvent(
+                                DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
+                            )
                         },
                     ) {
                         if (warpCancellation?.get() == true) {
@@ -155,7 +151,8 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         }
                     }
                     if (started != DesktopEngineStartOutcome.Started) {
-                        handoverCleanupComplete = (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+                        handoverCleanupComplete =
+                            (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
                         return@connect started
                     }
 
@@ -267,7 +264,9 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 } finally {
                     val restore = finishKaringHandover(handoverSucceeded, handoverCleanupComplete, karingHandover)
                     if (restore == KaringRestoreResult.FAILED) {
-                        recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
+                        recordDesktopEvent(
+                            DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
+                        )
                     }
                 }
             }
@@ -412,7 +411,9 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
 
 internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(false)
 
-private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boolean): () -> Unit = connectDesktopEngine@{
+private fun DesktopAppState.connectDesktopEngineWithConsent(
+    consentHandover: Boolean,
+): () -> Unit = connectDesktopEngine@{
     if (autoConnectPending || autoConnectCoordinator.isClosing) return@connectDesktopEngine
     val manualEngineId = userPreferences.manualEngineId
     val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
@@ -455,7 +456,7 @@ private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boo
     }
 }
 
-private fun DesktopAppState.finishDesktopConnect(
+internal fun DesktopAppState.finishDesktopConnect(
     result: DesktopAutoConnectCoordinator.Result?,
     failure: Throwable?,
     manualEngineId: String?,
@@ -486,7 +487,9 @@ private fun DesktopAppState.resumeQueuedHomeSwitch(
     if (homeSwitchSelection == null || failure != null || autoConnectCoordinator.isClosing) return false
     if (result != DesktopAutoConnectCoordinator.Result.Cancelled &&
         result !is DesktopAutoConnectCoordinator.Result.Connected
-    ) return false
+    ) {
+        return false
+    }
     connectDesktopEngine()
     if (!autoConnectPending) homeSwitchSelection = null
     return true

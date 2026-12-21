@@ -49,7 +49,10 @@ internal object DesktopVpnNetworkChanges {
             } finally {
                 close(IllegalStateException("Network monitor stopped"))
             }
-        }, "ozero-network-monitor").apply { isDaemon = true; start() }
+        }, "ozero-network-monitor").apply {
+            isDaemon = true
+            start()
+        }
         trySend(Unit)
         awaitClose {
             process.destroy()
@@ -58,7 +61,7 @@ internal object DesktopVpnNetworkChanges {
     }.buffer(Channel.CONFLATED)
 
     interface IpHelper : StdCallLibrary {
-        fun NotifyRouteChange2(
+        fun `NotifyRouteChange2`(
             family: Short,
             callback: ChangeCallback,
             context: Pointer?,
@@ -66,7 +69,7 @@ internal object DesktopVpnNetworkChanges {
             handle: PointerByReference,
         ): Int
 
-        fun NotifyIpInterfaceChange(
+        fun `NotifyIpInterfaceChange`(
             family: Short,
             callback: ChangeCallback,
             context: Pointer?,
@@ -74,7 +77,7 @@ internal object DesktopVpnNetworkChanges {
             handle: PointerByReference,
         ): Int
 
-        fun CancelMibChangeNotify2(handle: Pointer): Int
+        fun `CancelMibChangeNotify2`(handle: Pointer): Int
     }
 
     interface ChangeCallback : StdCallLibrary.StdCallCallback {

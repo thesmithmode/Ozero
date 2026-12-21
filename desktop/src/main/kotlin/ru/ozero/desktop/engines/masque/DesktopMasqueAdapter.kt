@@ -212,15 +212,9 @@ class DesktopMasqueAdapter internal constructor(
             child = output.process
             val marker = workspace.resolve(READY_NAME)
             val timeoutMs = if (transport == MasqueTransport.H2) H2_STARTUP_TIMEOUT_MS else H3_STARTUP_TIMEOUT_MS
-            val deadline = runtime.nanoTime() + timeoutMs * 1_000_000
-            while (runtime.nanoTime() < deadline && child.isAlive) {
-                if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                if (Files.isRegularFile(marker) && runtime.readinessProbe(port) && child.isAlive) {
-                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
-                    keepWorkspace = true
-                    return ActiveProcess(child, workspace, marker, port)
-                }
-                runtime.sleep(POLL_INTERVAL_MS)
+            if (awaitReady(child, marker, port, timeoutMs)) {
+                keepWorkspace = true
+                return ActiveProcess(child, workspace, marker, port)
             }
         } catch (e: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -238,6 +232,19 @@ class DesktopMasqueAdapter internal constructor(
         }
         onFailure(output?.lastLine())
         return null
+    }
+
+    private fun awaitReady(child: Process, marker: Path, port: Int, timeoutMs: Long): Boolean {
+        val deadline = runtime.nanoTime() + timeoutMs * 1_000_000
+        while (runtime.nanoTime() < deadline && child.isAlive) {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (Files.isRegularFile(marker) && runtime.readinessProbe(port) && child.isAlive) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
+                return true
+            }
+            runtime.sleep(POLL_INTERVAL_MS)
+        }
+        return false
     }
 
     private fun buildCommand(

@@ -21,6 +21,35 @@ import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 
 class DesktopWarpConnectionRuntimeMatrixTest {
     @Test
+    fun `already exited startup never reports active for either connection mode`() {
+        for (egressOnly in listOf(false, true)) {
+            val session = RecordingSession()
+            val outcome = DesktopWarpConnection.StartupOutcome.Started(
+                session = session,
+                interfaceName = "ozero-warp0",
+                onExit = CompletableFuture.completedFuture(1),
+            )
+            DesktopWarpConnection(
+                startupOutcomeProvider = { _, _ -> outcome },
+                egressStartupOutcomeProvider = { _, _ -> outcome },
+            ).use { connection ->
+                val attempt = if (egressOnly) {
+                    connection.connectEgressOnly(profile(), "Egress")
+                } else {
+                    connection.connect(profile(), "Full")
+                }
+                assertEquals(DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending, attempt.get(3, TimeUnit.SECONDS))
+                val snapshot = connection.snapshot()
+                assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
+                assertTrue(snapshot.sessionPresent)
+                assertNull(connection.egressTarget())
+                assertFalse(connection.markVerified())
+            }
+            assertEquals(1, session.closeCalls.get())
+        }
+    }
+
+    @Test
     fun `verification is accepted only for a settled active session and only once`() {
         val entered = CountDownLatch(1)
         val release = CountDownLatch(1)

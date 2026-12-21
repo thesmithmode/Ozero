@@ -34,6 +34,35 @@ import java.net.URI
 @OptIn(ExperimentalTestApi::class)
 internal class WarpProfileSettingsScreenTest : WarpProfileSettingsScreenTestFixture() {
     @Test
+    fun `failed sessions must be cleaned up before editing or connecting again`() = runComposeUiTest {
+        val calls = Calls()
+        val profile = slot("home", "Home", ipv6 = false)
+        val initial = State(listOf(profile), "missing", stopped)
+        val update = render(initial, calls)
+
+        onNodeWithText("Подключить").assertIsEnabled()
+        onNodeWithText("Отключить").assertIsNotEnabled()
+        update(
+            initial.copy(
+                snapshot = stopped.copy(
+                    state = DesktopWarpConnection.State.FAILED,
+                    sessionPresent = true,
+                    errorMessage = "Cleanup required",
+                ),
+            ),
+        )
+        onNodeWithText("Cleanup required").assertExists()
+        onNodeWithText("Подключить").assertIsNotEnabled()
+        onNodeWithText("Изменить").assertIsNotEnabled()
+        onNodeWithText("Отключить").assertIsEnabled().performClick()
+        update(initial.copy(snapshot = stopped.copy(state = DesktopWarpConnection.State.FAILED)))
+        onNodeWithText("Подключить").assertIsEnabled()
+        onNodeWithText("Изменить").assertIsEnabled()
+        onNodeWithText("Отключить").assertIsNotEnabled()
+        assertEquals(listOf("disconnect"), calls.events)
+    }
+
+    @Test
     fun `profile storage description matches the runtime platform`() {
         val linux = desktopWarpProfileStorageDescription(DesktopWarpPlatform.LINUX_X64)
         val windows = desktopWarpProfileStorageDescription(DesktopWarpPlatform.WINDOWS_X64)

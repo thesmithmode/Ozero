@@ -143,8 +143,12 @@ class WindowsDnsLeaseTest {
     }
 
     private class FakeWindowsDnsBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
-            override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, if (changedOwner) "replacement" else "original", expectedName)
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                if (changedOwner) "replacement" else "original",
+                expectedName,
+            )
         var changedOwner = false
         var gone = false
         override fun isGone(owner: WindowsDnsOwner) = gone

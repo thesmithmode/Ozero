@@ -6,6 +6,7 @@ import java.io.InputStream
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -20,6 +21,27 @@ class MasqueCancellationRecoveryTest {
     lateinit var directory: Path
     private val children = mutableListOf<Child>()
     private val workspaces = mutableListOf<Path>()
+
+    @Test
+    fun `automatic transport reports each failed endpoint and removes every workspace`() {
+        val adapter = adapter(launch = { throw IOException("launch refused") })
+        val profile = JSONObject(PROFILE)
+            .put("endpoint_v6", "2001:db8::1")
+            .put("endpoint_h2_v6", "2001:db8::3")
+            .toString()
+
+        val failure = assertThrows(MasqueException::class.java) {
+            adapter.start(profile, MasqueTransport.AUTO, ipv6Enabled = true)
+        }
+
+        val message = failure.message.orEmpty()
+        listOf("H3/IPv4", "H3/IPv6", "H2/IPv4", "H2/IPv6").forEach {
+            assertTrue(message.contains("$it: could not launch usque: launch refused"))
+        }
+        assertEquals(4, workspaces.distinct().size)
+        assertTrue(workspaces.none { Files.exists(it) })
+        assertFalse(adapter.isReady())
+    }
 
     private fun adapter(
         root: Path = directory.resolve("private"),

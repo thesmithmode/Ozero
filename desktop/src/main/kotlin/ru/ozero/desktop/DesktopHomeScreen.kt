@@ -1,7 +1,6 @@
 package ru.ozero.desktop
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -39,6 +38,7 @@ import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import ru.ozero.app.ui.HomeEnginePhase
 import ru.ozero.app.ui.resolveHomeStatusEngine
 import androidx.compose.ui.text.AnnotatedString
@@ -115,7 +115,9 @@ internal fun HomePage(
                     model.session.access,
                     model.session.switching,
                     model.session.switchingFrom,
-                    hasError = listOfNotNull(profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage).isNotEmpty(),
+                    hasError = listOfNotNull(
+                        profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage,
+                    ).isNotEmpty(),
                 )
             }
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
@@ -424,17 +426,26 @@ private fun HomeDesktopConnectionStatus(
     }
     val subtitle = if (access == DesktopHomeAccess.Local && !switching) {
         "ByeDPI"
-    } else resolveHomeStatusEngine(phase, engine, switching, switchingFrom)
+    } else {
+        resolveHomeStatusEngine(phase, engine, switching, switchingFrom)
+    }
     AnimatedContent(
         targetState = status to subtitle,
         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
         label = "desktop-home-status",
     ) { (title, description) ->
-        ConnectionStatus(
-            title = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
-            subtitle = description,
-            subtitleModifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
-        )
+        val semantics = if ((title to description) == (status to subtitle)) {
+            Modifier
+        } else {
+            Modifier.clearAndSetSemantics {}
+        }
+        Box(semantics) {
+            ConnectionStatus(
+                title = desktopHomeStatusKey(title)?.let { desktopString(it) } ?: title,
+                subtitle = description,
+                subtitleModifier = Modifier.testTag(HOME_STATUS_SUBTITLE_TEST_TAG),
+            )
+        }
     }
 }
 

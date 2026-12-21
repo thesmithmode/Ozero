@@ -124,7 +124,9 @@ internal fun routingGroupSummary(group: RoutingGroup, languageTag: String = "ru"
         val domains = s.domains.size + s.domainSuffixes.size + s.domainKeywords.size + s.domainRegexes.size
         if (domains > 0) add("${label("domains")}: $domains")
         if (s.ipCidrs.isNotEmpty()) add("${label("subnets")}: ${s.ipCidrs.size}")
-        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) add("${label("ports")}: ${s.ports.size + s.portRanges.size}")
+        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) {
+            add("${label("ports")}: ${s.ports.size + s.portRanges.size}")
+        }
         if (s.processNames.isNotEmpty() ||
             s.processPaths.isNotEmpty()
         ) {
@@ -298,7 +300,9 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             )
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
+            if (state.directAllowed) {
+                TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
+            }
             TextButton(onClick = { state.applyFullTunnelPreset() }) { Text(desktopString("desktop_route_full")) }
         }
     }
@@ -394,7 +398,8 @@ private fun ActionChips(
                 label = {
                     val label = when (action.kind) {
                         RoutingGroupActionKind.AUTO -> desktopString("desktop_route_auto")
-                        RoutingGroupActionKind.ENGINE -> "${desktopString("desktop_route_engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
+                        RoutingGroupActionKind.ENGINE ->
+                            "${desktopString("desktop_route_engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
                         RoutingGroupActionKind.DIRECT -> desktopString("desktop_route_direct")
                         RoutingGroupActionKind.BLOCK -> desktopString("desktop_route_block")
                     }
@@ -466,7 +471,11 @@ private fun GroupEditor(
     var catalogQuery by remember { mutableStateOf("") }
     Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text(desktopString("desktop_route_group"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(
+                desktopString("desktop_route_group"),
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.SemiBold,
+            )
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },

@@ -145,7 +145,6 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual({name: pattern for name, pattern in groups.items() if pattern}, {
             "desktop-app": "ru.ozero.desktop.DesktopApp*",
             "warp-profile-settings": "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest",
-            "home-error-card": "ru.ozero.desktop.DesktopHomeErrorCardTest",
             "singbox-profile-settings": "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest",
         })
         patterns = {name: pattern for name, pattern in groups.items() if pattern}
@@ -155,7 +154,7 @@ class AggregateTest(unittest.TestCase):
             "ru.ozero.desktop.DesktopAppSubscriptionLoadTest": "desktop-app",
             "ru.ozero.desktop.settings.DesktopAppSettingsTest": "remainder",
             "ru.ozero.singboxfmt.ParserTest": "remainder",
-            "ru.ozero.desktop.DesktopHomeErrorCardTest": "home-error-card",
+            "ru.ozero.desktop.DesktopHomeErrorCardTest": "remainder",
             "ru.ozero.desktop.settings.WarpProfileSettingsScreenTest": "warp-profile-settings",
             "ru.ozero.desktop.settings.SingboxProfileSettingsScreenTest": "singbox-profile-settings",
         }
@@ -176,6 +175,9 @@ class AggregateTest(unittest.TestCase):
             self.assertEqual(shard, shard_for(owner + "$Nested.class"))
             assignments.add(shard)
         self.assertEqual(assignments, set(shards))
+        home = "ru/ozero/desktop/DesktopHomeErrorCardTest"
+        self.assertIn(shard_for(home + ".class"), shards)
+        self.assertEqual(shard_for(home + ".class"), shard_for(home + "$Nested.class"))
         script = Path(".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("MessageDigest.getInstance('SHA-256')", script)
         self.assertIn("remainderIndex", script)
@@ -696,7 +698,12 @@ class AggregateTest(unittest.TestCase):
             artifact = re.search(r"^          name: (.+)$", upload, re.MULTILINE).group(1)
             stamp = re.search(r'printf .+ "\$GITHUB_RUN_ID" "\$GITHUB_SHA" > "(.+)"', command).group(1)
             stamp = stamp.replace("$RUNNER_TEMP", "${{ runner.temp }}")
-            self.assertIn("            " + stamp + "\n", upload)
+            if artifact == "desktop-jacoco-linux":
+                self.assertIn('tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar"', command)
+                self.assertIn("            " + stamp + "; do", command)
+                self.assertIn("path: ${{ runner.temp }}/desktop-jacoco-linux.tar", upload)
+            else:
+                self.assertIn("            " + stamp + "\n", upload)
             uploads[artifact] = stamp
         expected = {
             "coverage-android-${{ matrix.shard }}": "coverage-origin.txt",

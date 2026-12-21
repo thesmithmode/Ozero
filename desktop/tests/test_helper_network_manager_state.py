@@ -278,6 +278,25 @@ Link 7 (tun9)
                 mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
             self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
 
+    def test_systemd_249_status_with_unindented_longest_labels(self):
+        # systemd v249 resolvectl uses table_print(), right-aligning labels.
+        output = b"""Global
+Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+
+Link 2 (eth0)
+Current Scopes: none
+     Protocols: -DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+
+Link 7 (tun9)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+       DNS Servers: 192.0.2.53
+       DNS Domain: ~.
+"""
+        with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(output)]), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=("DNS", "tun9", None)):
+            self.assertEqual(("DNS", "tun9", None), helper.conflicting_resolved_dns_tunnel("ozero0"))
+
     def test_status_rejects_unknown_scopes_fields_and_malformed_servers(self):
         prefix = b"Global\n  Protocols: -LLMNR\nLink 2 (eth0)\n"
         for suffix in (

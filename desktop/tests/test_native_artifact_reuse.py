@@ -65,6 +65,12 @@ class NativeArtifactReuseTest(unittest.TestCase):
     def test_job_definition_comparison_ignores_only_the_reuse_guard(self):
         source = dedent(f"""\
         jobs:
+          native-linux-test-runtimes:
+            if: ${{{{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}}}
+            runs-on: ubuntu-22.04
+            steps:
+              - name: Build test runtimes
+                run: python3 desktop/scripts/native/test-stage.py --target linux-x86_64
           native-linux:
             if: ${{{{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}}}
             runs-on: ubuntu-22.04
@@ -80,6 +86,7 @@ class NativeArtifactReuseTest(unittest.TestCase):
         """)
         current = source.replace(reuse.REUSE_GUARD + "\n", "")
         build_commands = {
+            "native-linux-test-runtimes": "python3 desktop/scripts/native/test-stage.py --target linux-x86_64",
             "native-linux": "python3 desktop/scripts/native/stage.py --target linux-x86_64",
             "native-linux-fptn": "python3 desktop/scripts/native/fptn/stage.py --target linux-x86_64",
         }
@@ -90,12 +97,20 @@ class NativeArtifactReuseTest(unittest.TestCase):
                 changed = current.replace(command, command + " --changed", 1)
                 self.assertNotEqual(reuse.extract_job_block(current, job), reuse.extract_job_block(changed, job))
 
+        old_workflow = current.replace("  native-linux-test-runtimes:", "  old-test-runtimes:")
+        with self.assertRaisesRegex(reuse.ReuseError, "native-linux-test-runtimes"):
+            reuse.extract_job_block(old_workflow, "native-linux-test-runtimes")
+
         workflow = (ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         for job in reuse.NATIVE_JOBS:
             with self.subTest(actual_job=job):
                 block = reuse.extract_job_block(workflow, job)
                 self.assertIn("runs-on:", block)
                 self.assertIn("steps:", block)
+                if job == "native-linux":
+                    self.assertIn("steps: *native-linux-steps", block)
+                elif job == "native-linux-test-runtimes":
+                    self.assertIn("steps: &native-linux-steps", block)
 
 
 if __name__ == "__main__":

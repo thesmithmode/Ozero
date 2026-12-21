@@ -146,6 +146,28 @@ class DesktopAboutScreenTest {
     }
 
     @Test
+    fun `expanded build details keep project links disabled without a browser`() = runComposeUiTest {
+        val openedLinks = mutableListOf<URI>()
+        setContent {
+            Box(Modifier.size(460.dp, 900.dp)) {
+                OzeroDesktopTheme {
+                    DesktopAboutScreen(canOpenLinks = false, openLink = openedLinks::add, appVersionName = "test")
+                }
+            }
+        }
+
+        onNodeWithTag("about_version").performClick()
+        listOf("Открыть страницу проекта", "Версии и обновления").forEach { label ->
+            onNodeWithText(label).assertIsNotEnabled().performClick()
+        }
+        onNodeWithText("Система:", substring = true).assertExists()
+        onNodeWithText("Java runtime:", substring = true).assertExists()
+        onNodeWithTag("about_version").performClick()
+        onNodeWithText("Открыть страницу проекта").assertDoesNotExist()
+        assertTrue(openedLinks.isEmpty())
+    }
+
+    @Test
     fun `about page remains usable when the external link callback fails`() = runComposeUiTest {
         val attemptedLinks = mutableListOf<URI>()
         setContent {

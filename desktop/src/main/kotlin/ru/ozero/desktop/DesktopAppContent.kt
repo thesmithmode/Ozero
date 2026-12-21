@@ -128,7 +128,7 @@ internal fun DesktopAppState.disconnectHomeOther() {
     }
 }
 
-private fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
+internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     val proxy = proxyConnectionSnapshot
     val pending = fptnSnapshot.operationPending ||
         byeDpiOperationPending ||
@@ -207,7 +207,8 @@ private fun DesktopAppState.homeSelectionSwitchTarget(
         previous, engineId, activeEngineId, running, userPreferences.engineAutoPriority,
     ) { candidate ->
         desktopEngineAvailable(candidate) &&
-            (engineId != null || candidate != DesktopEngineOption.URNETWORK.name || userPreferences.urNetworkTermsAccepted)
+            (engineId != null || candidate != DesktopEngineOption.URNETWORK.name ||
+                userPreferences.urNetworkTermsAccepted)
     }
     return target?.takeUnless {
         it == DesktopEngineOption.WARP.name && resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) == null
@@ -274,8 +275,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onOpenManualEngineSettings = navigationState::openHomeEngineSettings,
 )
 
-@Composable
-private fun DesktopAppState.homeModel(
+internal fun DesktopAppState.homeModel(
     access: DesktopHomeAccess,
     policyResult: LinuxPolicyProbeResult?,
 ): DesktopHomePageModel {
@@ -291,17 +291,22 @@ private fun DesktopAppState.homeModel(
         (if (rawOther.active) rawOther.state else connection.state) == DesktopVpnController.State.FAILED &&
         !(if (rawOther.active) rawOther.operationPending else connection.operationPending)
     val other = rawOther.let {
-        if ((dismissedFailure && it.state == DesktopVpnController.State.FAILED) ||
-            (it.label == "WARP" && warp.state == DesktopWarpConnection.State.STOPPED && !warp.operationPending && !warp.sessionPresent)
-        ) {
+        val dismissed = dismissedFailure && it.state == DesktopVpnController.State.FAILED
+        val warpStopped = warp.state == DesktopWarpConnection.State.STOPPED &&
+            !warp.operationPending && !warp.sessionPresent
+        val stoppedWarp = it.label == "WARP" && warpStopped
+        if (dismissed || stoppedWarp) {
             DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, false)
-        } else it
+        } else {
+            it
+        }
     }
     val dismissedConnection = dismissedFailure && connection.state == DesktopVpnController.State.FAILED
-    val visibleConnection = if (dismissedConnection) connection.copy(
-        state = DesktopVpnController.State.STOPPED,
-        errorMessage = null,
-    ) else connection
+    val visibleConnection = if (dismissedConnection) {
+        connection.copy(state = DesktopVpnController.State.STOPPED, errorMessage = null)
+    } else {
+        connection
+    }
     val runtime = activeEngineId.takeUnless { dismissedFailure }
     return DesktopHomePageModel(
         profileError = profileError,
@@ -345,25 +350,29 @@ private fun DesktopAppState.homeModel(
                 ?.let(desktopEngineSupported) == true,
         ),
         autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
-        showCancelConnect = autoConnectPending ||
-            access == DesktopHomeAccess.Checking ||
-            warpRegistrationInProgress ||
-            (
-                proxyConnectionSnapshot.operationPending &&
-                    !proxyConnectionSnapshot.disconnecting
-                ) ||
-            (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
-            (
-                warpConnectionSnapshot.operationPending &&
-                    warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
-                ) ||
-            (
-                fptnSnapshot.operationPending &&
-                    fptnSnapshot.state == DesktopVpnController.State.STARTING
-                ) ||
-            (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
-            urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING,
+        showCancelConnect = homeShowsCancel(access),
     )
+}
+
+internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
+    return autoConnectPending ||
+        access == DesktopHomeAccess.Checking ||
+        warpRegistrationInProgress ||
+        (
+            proxyConnectionSnapshot.operationPending &&
+                !proxyConnectionSnapshot.disconnecting
+            ) ||
+        (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
+        (
+            warpConnectionSnapshot.operationPending &&
+                warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
+            ) ||
+        (
+            fptnSnapshot.operationPending &&
+                fptnSnapshot.state == DesktopVpnController.State.STARTING
+            ) ||
+        (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
+        urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING
 }
 
 @Composable
@@ -417,54 +426,63 @@ internal fun DesktopAppState.DesktopAppContent() {
             LocalDesktopTray.current?.let { host ->
                 DesktopTray(host, home.powerAction(), actions)
             }
-            DesktopSessionContent(access, checkPolicy = policyProbe != null) {
-                if (selectedTab == DesktopTab.Home) {
-                    OzeroDesktopBackground(
-                        state = desktopHomeBackdropState(
-                            connectionSnapshot,
-                            warpConnectionSnapshot,
-                            proxyConnectionSnapshot,
-                            byeDpiState,
-                            access,
-                        ),
-                        content = {},
-                    )
-                }
-                Column(modifier = Modifier.fillMaxSize()) {
-                    val warpPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Warp
-                    if (selectedTab != DesktopTab.Home && !warpPage) {
-                        DesktopHeader(
-                            title = desktopScreenTitle(selectedTab, settingsDestination),
-                            onBack = navigationState::back,
-                        )
-                    }
-                    when (selectedTab) {
-                        DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
-                        DesktopTab.Servers -> DesktopServersScreen(
-                            modifier = Modifier.weight(1f),
-                            selectedServerId = selectedDesktopServerId,
-                            savedServerId = savedDesktopServerId,
-                            preferencesError = desktopServerSelectionError,
-                            onServerSelect = {
-                                selectedDesktopServerId = it
-                                desktopServerSelectionError = null
-                            },
-                            onSaveSelection = saveDesktopServerSelection,
-                            onClearSelection = clearDesktopServerSelection,
-                        )
-                        DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
-                        DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
-                    }
-                    if (selectedTab == DesktopTab.Home) {
-                        DesktopDock(
-                            selectedTab = selectedTab,
-                            onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
-                        )
-                    }
-                }
-                HandoverPromptDialog()
+            DesktopHomeSessionContent(access, home, actions)
+        }
+    }
+}
+
+@Composable
+private fun DesktopAppState.DesktopHomeSessionContent(
+    access: DesktopHomeAccess,
+    home: DesktopHomePageModel,
+    actions: DesktopHomePageActions,
+) {
+    DesktopSessionContent(access, checkPolicy = policyProbe != null) {
+        if (selectedTab == DesktopTab.Home) {
+            OzeroDesktopBackground(
+                state = desktopHomeBackdropState(
+                    connectionSnapshot,
+                    warpConnectionSnapshot,
+                    proxyConnectionSnapshot,
+                    byeDpiState,
+                    access,
+                ),
+                content = {},
+            )
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            val warpPage = selectedTab == DesktopTab.Settings && settingsDestination == SettingsDestination.Warp
+            if (selectedTab != DesktopTab.Home && !warpPage) {
+                DesktopHeader(
+                    title = desktopScreenTitle(selectedTab, settingsDestination),
+                    onBack = navigationState::back,
+                )
+            }
+            when (selectedTab) {
+                DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
+                DesktopTab.Servers -> DesktopServersScreen(
+                    modifier = Modifier.weight(1f),
+                    selectedServerId = selectedDesktopServerId,
+                    savedServerId = savedDesktopServerId,
+                    preferencesError = desktopServerSelectionError,
+                    onServerSelect = {
+                        selectedDesktopServerId = it
+                        desktopServerSelectionError = null
+                    },
+                    onSaveSelection = saveDesktopServerSelection,
+                    onClearSelection = clearDesktopServerSelection,
+                )
+                DesktopTab.SplitTunnel -> AppSplitTunnel(Modifier.weight(1f))
+                DesktopTab.Settings -> AppSettings(Modifier.weight(1f))
+            }
+            if (selectedTab == DesktopTab.Home) {
+                DesktopDock(
+                    selectedTab = selectedTab,
+                    onSelected = { navigationState.selectDockTab(it, home.controls.uiSelectedEngineId) },
+                )
             }
         }
+        HandoverPromptDialog()
     }
 }
 

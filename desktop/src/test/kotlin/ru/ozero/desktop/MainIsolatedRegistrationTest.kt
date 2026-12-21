@@ -118,7 +118,7 @@ internal class MainIsolatedRegistrationTest : MainOrchestrationFixture() {
         val starts = AtomicInteger()
         val requests = AtomicInteger()
         val connection = DesktopWarpConnection(egressStartupOutcomeProvider = { profile, consent ->
-            check(!consent)
+            check(consent)
             val slot = store.load().single()
             check(slot.profile.runtimeConfig() == profile.runtimeConfig())
             check(preferences.load().selectedServerId == "warp-profile-${slot.id}")

@@ -342,7 +342,9 @@ class WindowsRouteConfigurator internal constructor(
 
             if (plan.dnsServers.isNotEmpty()) {
                 dnsLease = try {
-                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal, plan.interfaceName)
+                    WindowsDnsLease.install(
+                        tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal, plan.interfaceName,
+                    )
                 } catch (failure: RouteConfigurationException) {
                     dnsLease = failure.pendingCleanup
                     throw failure
@@ -559,6 +561,7 @@ class WindowsRouteConfigurator internal constructor(
         }
 
         override fun addRoute(entry: RouteEntry) {
+            validateRoute(entry)
             run(
                 ADD_ROUTE,
                 mapOf(
@@ -571,6 +574,7 @@ class WindowsRouteConfigurator internal constructor(
         }
 
         override fun removeRoute(entry: RouteEntry) {
+            validateRoute(entry)
             run(
                 REMOVE_ROUTE,
                 mapOf(
@@ -582,9 +586,18 @@ class WindowsRouteConfigurator internal constructor(
             )
         }
 
+        private fun validateRoute(entry: RouteEntry) {
+            val network = RouteInputs.network(entry.destinationPrefix)
+            require(entry.interfaceIndex > 0 && entry.routeMetric >= 0) { "Invalid Windows route identity" }
+            require(RouteInputs.ip(entry.nextHop).family == network.address.family) { "Route next-hop family mismatch" }
+        }
+
         override fun owner(interfaceIndex: Int, expectedName: String): WindowsDnsOwner {
             require(interfaceIndex > 0 && expectedName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
-            val output = run(GET_DNS_OWNER, mapOf("INTERFACE_INDEX" to interfaceIndex.toString(), "TUNNEL_ALIAS" to expectedName))
+            val output = run(
+                GET_DNS_OWNER,
+                mapOf("INTERFACE_INDEX" to interfaceIndex.toString(), "TUNNEL_ALIAS" to expectedName),
+            )
             val guid = runCatching { java.util.UUID.fromString(output.trim()).toString() }.getOrElse {
                 throw RouteConfigurationException("Invalid Windows tunnel adapter GUID", it)
             }
@@ -609,6 +622,8 @@ class WindowsRouteConfigurator internal constructor(
             val owner = record.owner
             require(owner.guid == java.util.UUID.fromString(owner.guid).toString())
             require(owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")) && owner.index > 0)
+            record.previous.validate()
+            record.desired.validate()
             fun addresses(snapshot: WindowsDnsSnapshot) = (snapshot.ipv4 + snapshot.ipv6).joinToString(",") {
                 RouteInputs.ip(it).literal
             }
@@ -790,7 +805,9 @@ class WindowsRouteConfigurator internal constructor(
             private val EXISTING_ROUTES = powershell(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__routes = @(Get-NetRoute -DestinationPrefix __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+                __OZERO_DOLLAR__routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
+                    __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX
+                })
                 if (__OZERO_DOLLAR__routes.Count -eq 0) { Write-Output 'NONE' }
                 foreach (__OZERO_DOLLAR__route in __OZERO_DOLLAR__routes) {
                     Write-Output ('ROUTE|{0}|{1}|{2}' -f __OZERO_DOLLAR__route.InterfaceIndex, __OZERO_DOLLAR__route.NextHop, __OZERO_DOLLAR__route.RouteMetric)
@@ -809,8 +826,14 @@ class WindowsRouteConfigurator internal constructor(
             private val REMOVE_ROUTE = powershell(
                 """
                 __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
-                __OZERO_DOLLAR__matches = @(Get-NetRoute -DestinationPrefix __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -InterfaceIndex ([int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX) -NextHop __OZERO_DOLLAR__env:OZERO_NEXT_HOP -RouteMetric ([int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC) -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
-                if (__OZERO_DOLLAR__matches.Count -gt 0) {
+                __OZERO_DOLLAR__matches = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
+                    __OZERO_DOLLAR___.DestinationPrefix -eq __OZERO_DOLLAR__env:OZERO_DESTINATION_PREFIX -and
+                    __OZERO_DOLLAR___.InterfaceIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX -and
+                    __OZERO_DOLLAR___.NextHop -eq __OZERO_DOLLAR__env:OZERO_NEXT_HOP -and
+                    __OZERO_DOLLAR___.RouteMetric -eq [int]__OZERO_DOLLAR__env:OZERO_ROUTE_METRIC
+                })
+                if (__OZERO_DOLLAR__matches.Count -gt 1) { throw 'Owned route identity is ambiguous' }
+                if (__OZERO_DOLLAR__matches.Count -eq 1) {
                     Remove-NetRoute -InputObject __OZERO_DOLLAR__matches[0] -Confirm:__OZERO_DOLLAR__false -ErrorAction Stop
                 }
                 Write-Output 'REMOVED'
@@ -893,8 +916,6 @@ class WindowsRouteConfigurator internal constructor(
                 }
                 """,
             )
-
-
             private fun powershell(template: String): String =
                 template.trimIndent().replace("__OZERO_DOLLAR__", 36.toChar().toString())
         }

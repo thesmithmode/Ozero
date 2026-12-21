@@ -94,7 +94,11 @@ class WindowsRouteConfiguratorServiceRecoveryTest {
 
     private class RecoveryBackend : WindowsRouteBackend {
         override fun owner(interfaceIndex: Int, expectedName: String) =
-            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                "00000000-0000-0000-0000-000000000001",
+                expectedName,
+            )
 
         override fun findRoute(interfaceName: String, address: String): UpstreamRoute = error("not used")
         override fun findBridgeAdapter(interfaceName: String): String = error("not used")

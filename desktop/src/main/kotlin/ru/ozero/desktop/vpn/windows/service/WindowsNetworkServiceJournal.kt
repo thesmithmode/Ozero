@@ -8,6 +8,7 @@ import ru.ozero.desktop.vpn.routing.WindowsDnsRecoveryJournal
 import ru.ozero.desktop.vpn.routing.WindowsDnsOwner
 import ru.ozero.desktop.vpn.routing.WindowsDnsRecord
 import ru.ozero.desktop.vpn.routing.WindowsDnsSnapshot
+import ru.ozero.desktop.vpn.routing.validate
 import java.io.ByteArrayInputStream
 import java.io.DataInputStream
 import java.io.DataOutputStream
@@ -283,6 +284,9 @@ internal class WindowsNetworkServiceJournal private constructor(
     override fun recordOwned(record: WindowsDnsRecord) = synchronized(lock) {
         require(record.owner.index > 0 && record.owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
         require(record.owner.guid == java.util.UUID.fromString(record.owner.guid).toString())
+        record.previous.validate()
+        record.desired.validate()
+        require(!Files.exists(dnsFile, LinkOption.NOFOLLOW_LINKS)) { "Unrecovered Windows DNS journal already exists" }
         writeAtomically(dnsFile) { out ->
             out.writeInt(DNS_OWNED_MAGIC)
             out.writeInt(record.owner.index)
@@ -524,11 +528,15 @@ internal class WindowsNetworkServiceJournal private constructor(
         val index = input.readInt()
         val guid = input.readUTF()
         val name = input.readUTF()
-        require(index > 0 && guid == java.util.UUID.fromString(guid).toString() &&
-            name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}"))) { "Invalid Windows DNS recovery owner" }
+        require(
+            index > 0 && guid == java.util.UUID.fromString(guid).toString() &&
+                name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")),
+        ) { "Invalid Windows DNS recovery owner" }
         val previous = WindowsDnsSnapshot(readList(input), readList(input))
         val desired = WindowsDnsSnapshot(readList(input), readList(input))
         require(input.available() == 0) { "Trailing data in Windows DNS recovery journal" }
+        previous.validate()
+        desired.validate()
         return WindowsDnsRecord(WindowsDnsOwner(index, guid, name), previous, desired)
     }
 

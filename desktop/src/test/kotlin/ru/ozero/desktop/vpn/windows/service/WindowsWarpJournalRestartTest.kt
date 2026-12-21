@@ -1,5 +1,7 @@
 package ru.ozero.desktop.vpn.windows.service
 
+import java.io.ByteArrayInputStream
+import java.io.DataInputStream
 import java.io.IOException
 import java.nio.file.Files
 import java.nio.file.Path
@@ -90,8 +92,16 @@ class WindowsWarpJournalRestartTest {
         restart().recordTestDns(7, snapshot)
         val bytes = Files.readAllBytes(file)
         val backend = DnsRestore()
+        val firstAddressLength = DataInputStream(ByteArrayInputStream(bytes)).use { input ->
+            input.readInt()
+            input.readInt()
+            input.readUTF()
+            input.readUTF()
+            assertEquals(1, input.readUnsignedByte())
+            bytes.size - input.available()
+        }
         for (length in listOf(0, 65, 255)) {
-            val damaged = bytes.copyOf().apply { this[9] = length.toByte() }
+            val damaged = bytes.copyOf().apply { this[firstAddressLength] = length.toByte() }
             Files.write(file, damaged)
             assertThrows(IllegalArgumentException::class.java) { restart().recover(backend) }
             assertArrayEquals(damaged, Files.readAllBytes(file))
@@ -100,20 +110,22 @@ class WindowsWarpJournalRestartTest {
     }
 
     private class DnsRestore : WindowsDnsBackend {
-            override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                "00000000-0000-0000-0000-000000000001",
+                expectedName,
+            )
 
         val requests = mutableListOf<Pair<Int, WindowsDnsSnapshot>>()
+        private var current = WindowsDnsSnapshot(emptyList(), emptyList())
 
         override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {
             requests += interfaceIndex to WindowsDnsSnapshot(ipv4, ipv6)
+            current = if (requests.size == 1) WindowsDnsSnapshot(ipv4, emptyList()) else WindowsDnsSnapshot(ipv4, ipv6)
         }
 
-        override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
-            val (index, settings) = requests.last()
-            assertEquals(index, interfaceIndex)
-            return if (requests.size == 1) WindowsDnsSnapshot(settings.ipv4, emptyList()) else settings
-        }
+        override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = current
     }
 
     private class RetryingBackend : WindowsWarpTunnelBackend {

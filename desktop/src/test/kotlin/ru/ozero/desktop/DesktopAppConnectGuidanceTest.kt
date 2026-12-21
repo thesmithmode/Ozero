@@ -94,7 +94,9 @@ class DesktopAppConnectGuidanceTest {
                 onNodeWithContentDescription("Подключить VPN").performClick()
                 settle()
                 onNodeWithText("Подробнее").assertDoesNotExist()
-                waitUntil(timeoutMillis = 5_000) { fixture.logStore.readRecent().any { "Добавьте адрес сервера Opera Proxy" in it } }
+                waitUntil(timeoutMillis = 5_000) {
+                    fixture.logStore.readRecent().any { "Добавьте адрес сервера Opera Proxy" in it }
+                }
                 assertEquals("OPERA", DesktopPreferencesStore().load().manualEngineId)
             }
         }

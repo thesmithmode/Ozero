@@ -146,7 +146,7 @@ jobs:
 
   desktop-kotlin-tests:
     name: Desktop Kotlin Linux tests and lint
-    needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]
+    needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]
     if: >-
       always() &&
       needs.desktop-coverage-scope.outputs.required == 'true'
@@ -174,7 +174,7 @@ jobs:
       - name: Download Linux sing-box runtime for bundled-config checks
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
-        if: needs.native-linux.result == 'success'
+        if: needs.native-linux-test-runtimes.result == 'success'
         with:
           name: native-linux-singbox
           path: desktop/src/main/resources/native
@@ -190,7 +190,7 @@ jobs:
       - name: Download Linux HEV runtime for route ownership tests
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
-        if: needs.native-linux.result == 'success'
+        if: needs.native-linux-test-runtimes.result == 'success'
         with:
           name: native-linux-hev
           path: desktop/src/main/resources/native
@@ -257,6 +257,10 @@ jobs:
               print("::error title=Desktop Kotlin test failure::" + failure)
 
           PY
+      - name: Summarize slowest Linux test classes
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test', 'shared-routing-ui/build/test-results/jvmTest')
       - name: Upload Linux Kotlin test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -269,6 +273,8 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
       - name: Package Linux JaCoCo execution data and matching classes
+        id: linux-jacoco-package
+        if: ${{ !cancelled() && (steps.desktop-coverage.outcome == 'success' || steps.desktop-coverage.outcome == 'failure') }}
         shell: bash
         run: |
           set -euo pipefail
@@ -282,6 +288,7 @@ jobs:
           done
           tar -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
       - name: Upload Linux JaCoCo execution data
+        if: ${{ !cancelled() && steps.linux-jacoco-package.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-jacoco-linux
@@ -413,7 +420,7 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
-  native-linux:
+  native-linux-test-runtimes:
     name: Linux native — ${{ matrix.component }}
     if: ${{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
     runs-on: ubuntu-22.04
@@ -426,28 +433,10 @@ jobs:
           - component: hev
             toolchain: python-3.12-ubuntu-22.04
             timeout: 20
-          - component: warp
-            toolchain: go-1.25.0-gcc-ubuntu-22.04
-            timeout: 35
-          - component: masque
-            toolchain: go-1.25.0-ubuntu-22.04
-            timeout: 20
           - component: singbox
             toolchain: manifest-locked-ubuntu-22.04
             timeout: 20
-          - component: byedpi
-            toolchain: cc-make-ubuntu-22.04
-            timeout: 30
-          - component: masterdns
-            toolchain: manifest-locked-ubuntu-22.04
-            timeout: 20
-          - component: opera
-            toolchain: manifest-locked-ubuntu-22.04
-            timeout: 20
-          - component: urnetwork-sdk
-            toolchain: go-1.27.4-zig-0.17.1-ubuntu-22.04
-            timeout: 90
-    steps:
+    steps: &native-linux-steps
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         timeout-minutes: 5
         with:
@@ -577,6 +566,36 @@ jobs:
           path: desktop/src/main/resources/native/
           if-no-files-found: error
           retention-days: 7
+
+  native-linux:
+    name: Linux native — ${{ matrix.component }}
+    if: ${{ !startsWith(github.ref, 'refs/tags/deb-build/reuse-') }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: ${{ matrix.timeout }}
+    strategy:
+      fail-fast: false
+      max-parallel: 8
+      matrix:
+        include:
+          - component: warp
+            toolchain: go-1.25.0-gcc-ubuntu-22.04
+            timeout: 35
+          - component: masque
+            toolchain: go-1.25.0-ubuntu-22.04
+            timeout: 20
+          - component: byedpi
+            toolchain: cc-make-ubuntu-22.04
+            timeout: 30
+          - component: masterdns
+            toolchain: manifest-locked-ubuntu-22.04
+            timeout: 20
+          - component: opera
+            toolchain: manifest-locked-ubuntu-22.04
+            timeout: 20
+          - component: urnetwork-sdk
+            toolchain: go-1.27.4-zig-0.17.1-ubuntu-22.04
+            timeout: 90
+    steps: *native-linux-steps
 
   native-linux-fptn:
     concurrency:
@@ -1116,7 +1135,7 @@ jobs:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Linux routing smokes
     runs-on: ubuntu-22.04
-    needs: [native-linux]
+    needs: [native-linux-test-runtimes, native-linux]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1170,7 +1189,7 @@ jobs:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Linux functional traffic smokes
     runs-on: ubuntu-22.04
-    needs: [native-linux]
+    needs: [native-linux-test-runtimes, native-linux]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1304,16 +1323,18 @@ jobs:
       contents: read
     outputs:
       candidate_artifact_id: ${{ steps.upload-linux-deb-candidate.outputs.artifact-id }}
-    needs: [native-artifact-reuse, native-linux, native-linux-fptn]
+    needs: [native-artifact-reuse, native-linux-test-runtimes, native-linux, native-linux-fptn]
     if: >-
       always() &&
       !cancelled() &&
       (
         (needs.native-artifact-reuse.result == 'success' &&
           needs.native-artifact-reuse.outputs.reuse == 'true' &&
+          needs.native-linux-test-runtimes.result == 'skipped' &&
           needs.native-linux.result == 'skipped' &&
           needs.native-linux-fptn.result == 'skipped') ||
         (needs.native-artifact-reuse.result == 'skipped' &&
+          needs.native-linux-test-runtimes.result == 'success' &&
           needs.native-linux.result == 'success' &&
           needs.native-linux-fptn.result == 'success')
       )
@@ -1425,6 +1446,7 @@ jobs:
         timeout-minutes: 10
         with:
           name: ozero-linux-deb-candidate
+          compression-level: 0
           path: ${{ runner.temp }}/ozero-linux-deb-candidate
           if-no-files-found: error
           retention-days: 7
@@ -1777,6 +1799,7 @@ jobs:
         timeout-minutes: 10
         with:
           name: ozero-linux-deb
+          compression-level: 0
           path: |
             desktop/build/compose/binaries/main/deb/*.deb
             desktop/build/compose/binaries/main/deb/THIRD-PARTY-SOURCE.txt
@@ -2001,7 +2024,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, remaining-tests-4, remaining-tests-5, remaining-tests-6, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
+        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, remaining-tests-4, remaining-tests-5, remaining-tests-6, desktop-app, warp-profile-settings, singbox-profile-settings]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -2051,6 +2074,10 @@ jobs:
           if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
             throw 'Gradle wrapper returned success without reporting a successful Windows test shard.'
           }
+      - name: Summarize slowest Windows test classes
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test')
       - name: Upload Windows test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -2504,6 +2531,7 @@ jobs:
       - desktop-kotlin-tests
       - desktop-kotlin-coverage
       - linux-route-preflight
+      - native-linux-test-runtimes
       - native-linux
       - native-linux-fptn
       - native-windows
@@ -2555,6 +2583,7 @@ jobs:
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
           ROUTE_PREFLIGHT_RESULT: ${{ needs.linux-route-preflight.result }}
+          NATIVE_LINUX_TEST_RUNTIMES_RESULT: ${{ needs.native-linux-test-runtimes.result }}
           NATIVE_LINUX_RESULT: ${{ needs.native-linux.result }}
           NATIVE_LINUX_FPTN_RESULT: ${{ needs.native-linux-fptn.result }}
           NATIVE_WINDOWS_RESULT: ${{ needs.native-windows.result }}
@@ -2584,6 +2613,7 @@ jobs:
             "Desktop coverage scope:$COVERAGE_SCOPE_RESULT" \
             "Desktop Kotlin coverage:$KOTLIN_COVERAGE_RESULT" \
             "Linux route preflight:$ROUTE_PREFLIGHT_RESULT" \
+            "Linux test runtimes:$NATIVE_LINUX_TEST_RUNTIMES_RESULT" \
             "Linux native runtimes:$NATIVE_LINUX_RESULT" \
             "Linux FPTN runtime:$NATIVE_LINUX_FPTN_RESULT" \
             "Windows native runtimes:$NATIVE_WINDOWS_RESULT" \

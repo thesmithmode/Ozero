@@ -17,7 +17,8 @@ class DesktopVpnTakeoverRouteScenarioTest {
         lookup: (String) -> String,
     ): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.linux { command ->
         when (command) {
-            listOf("ip", "-j", "-d", "link", "show") -> """[
+            listOf("ip", "-j", "-d", "link", "show") ->
+                """[
                 {"ifname":"ozero0","flags":["UP"],"linkinfo":{"info_kind":"tun"}},
                 {"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}},
                 {"ifname":"wg0","flags":["UP"],"linkinfo":{"info_kind":"wireguard"}},
@@ -81,9 +82,9 @@ class DesktopVpnTakeoverRouteScenarioTest {
     fun windowsIpv6TakeoverIgnoresOzeroAndPartialRoutes() {
         fun snapshot(rows: String) = DesktopVpnRoutes.windows { rows }
         val detector = DesktopVpnTakeoverDetector()
-        detector.observe(snapshot(
-            """[{"name":"Ozero","description":"Wintun","family":"IPv4","prefix":"0.0.0.0/0"}]""",
-        ))
+        detector.observe(
+            snapshot("""[{"name":"Ozero","description":"Wintun","family":"IPv4","prefix":"0.0.0.0/0"}]"""),
+        )
         val partial = snapshot(
             """[{"name":"Karing","description":"Karing Tunnel","family":"IPv6","prefix":"::/1"}]""",
         )

@@ -22,8 +22,13 @@ internal class BrokerSmokeChecksTest {
                 BrokerSmokeChecks.verifySingleLaunch(count, commands, helper)
             }
         }
-        for (bad in listOf(emptyList(), commands + commands, listOf(command + "extra"), listOf(command.drop(1)),
-            listOf(listOf("/usr/bin/pkexec", helper.toString(), "session")))) {
+        for (bad in listOf(
+            emptyList(),
+            commands + commands,
+            listOf(command + "extra"),
+            listOf(command.drop(1)),
+            listOf(listOf("/usr/bin/pkexec", helper.toString(), "session")),
+        )) {
             assertThrows(IllegalStateException::class.java) { BrokerSmokeChecks.verifySingleLaunch(1, bad, helper) }
         }
         assertThrows(IllegalStateException::class.java) {

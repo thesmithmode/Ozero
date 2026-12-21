@@ -40,7 +40,11 @@ class WindowsNetworkServiceHostRecoveryStagesTest {
         var currentDns = WindowsDnsSnapshot(emptyList(), emptyList())
         val dnsBackend = object : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                    interfaceIndex,
+                    "00000000-0000-0000-0000-000000000001",
+                    expectedName,
+                )
 
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = currentDns
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) {

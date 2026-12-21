@@ -76,13 +76,19 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
         val observations = AtomicInteger()
         val routes = listOf(setOf(route), setOf(route), emptySet(), setOf(route), emptySet(), emptySet(), emptySet())
         state.karingHandover = KaringHandover(
-            linuxPreflight = { events += "verify"; verifiedRoute },
+            linuxPreflight = {
+                events += "verify"
+                verifiedRoute
+            },
             snapshot = {
                 val index = observations.getAndIncrement()
                 events += "observe:$index"
                 routes[index]
             },
-            send = { connect -> events += if (connect) "connect" else "disconnect"; true },
+            send = { connect ->
+                events += if (connect) "connect" else "disconnect"
+                true
+            },
             windows = { false },
             pause = {},
             restorePause = {},
@@ -91,8 +97,10 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             val result = state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS)
             assertEquals(DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."), result)
             assertEquals(
-                listOf("observe:0", "verify", "observe:1", "verify", "disconnect", "observe:2", "observe:3",
-                    "observe:4", "observe:5", "start", "observe:6", "connect"),
+                listOf(
+                    "observe:0", "verify", "observe:1", "verify", "disconnect", "observe:2", "observe:3",
+                    "observe:4", "observe:5", "start", "observe:6", "connect",
+                ),
                 events.toList(),
             )
             assertNull(state.policyRuntime.currentPolicySession)

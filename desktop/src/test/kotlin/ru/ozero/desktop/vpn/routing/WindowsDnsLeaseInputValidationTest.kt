@@ -74,8 +74,12 @@ class WindowsDnsLeaseInputValidationTest {
     }
 
     private class FakeBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
-            override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                "00000000-0000-0000-0000-000000000001",
+                expectedName,
+            )
 
         var current = initial
         var snapshotCalls = 0

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
@@ -147,6 +148,61 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         assertEquals(backup.subscriptionGroups, DesktopSubscriptionStore().load())
         assertEquals(backup.masterDnsResolvers, DesktopMasterDnsConfigStore().load().resolvers)
         assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
+    }
+
+    @Test
+    fun `partial restore rolls back selected stores and preserves unrelated data`() {
+        val masque = saveLocalMasqueProfile()
+        saveLocalFptnToken()
+        val originalToken = checkNotNull(DesktopFptnTokenStore().load()).rawToken
+        val preferences = DesktopUserPreferences(manualEngineId = "FPTN")
+        val slot = localWarpSlot("Original")
+        val group = cachedSource("Original")
+        val dns = DesktopMasterDnsConfig("[old]", listOf("192.0.2.8"))
+        DesktopPreferencesStore().save(preferences)
+        DesktopWarpProfileStore().save(listOf(slot))
+        DesktopSubscriptionStore().save(listOf(group))
+        DesktopMasterDnsConfigStore().save(dns)
+        val backup = DesktopBackupData(
+            preferences = DesktopUserPreferences(autoConnect = true),
+            warpProfiles = emptyList(),
+            masqueProfileJson = masque.exportJson(),
+            masqueTransport = MasqueTransport.H3.name,
+            masterDnsConfigToml = "[new]",
+            masterDnsResolvers = listOf("192.0.2.9"),
+            byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("new.example")),
+            categories = setOf(BackupCategory.MASQUE, BackupCategory.MASTER_DNS, BackupCategory.BYEDPI),
+        )
+        val target = home.resolve("partial-restore.ozbk")
+        DesktopBackupArchive.write(target, backup, PASSWORD.toCharArray())
+        val dialogs = Dialogs(target)
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
+            blockWrites(DesktopPaths.current.byeDpi()) {
+                confirmBackupImport()
+                awaitMessage(
+                    "Импорт прерван, и откат настроек тоже не завершён. " +
+                        "Перезапустите приложение и проверьте сохранённые настройки.",
+                )
+                val restored = DesktopMasqueProfileStore().load()
+                assertEquals(MasqueTransport.H2, restored.transport)
+                assertEquals(masque.exportJson(), restored.profile?.exportJson())
+                assertEquals(dns, DesktopMasterDnsConfigStore().load())
+                assertEquals(preferences, DesktopPreferencesStore().load())
+                assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)
+                assertEquals(listOf(group), DesktopSubscriptionStore().load())
+                assertEquals(originalToken, DesktopFptnTokenStore().load()?.rawToken)
+            }
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+        }
+        assertEquals(MasqueTransport.H3, DesktopMasqueProfileStore().load().transport)
+        assertEquals(backup.masterDnsResolvers, DesktopMasterDnsConfigStore().load().resolvers)
+        assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
+        assertEquals(preferences, DesktopPreferencesStore().load())
+        assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)
+        assertEquals(listOf(group), DesktopSubscriptionStore().load())
+        assertEquals(originalToken, DesktopFptnTokenStore().load()?.rawToken)
+        assertTrue(dialogs.passwords.all { password -> password.all { it == '\u0000' } })
     }
 
     @Test

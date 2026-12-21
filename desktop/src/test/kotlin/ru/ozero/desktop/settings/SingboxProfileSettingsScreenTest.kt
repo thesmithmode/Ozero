@@ -27,13 +27,75 @@ import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.OzeroDesktopTheme
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.Path
 
 @OptIn(ExperimentalTestApi::class)
 class SingboxProfileSettingsScreenTest {
+    @TempDir
+    lateinit var exportDir: Path
+
+    @Test
+    fun `profile export handles cancellation unavailable destination and recovery`() = runComposeUiTest {
+        val json = profileJsonWithServers((1..7).map { "server-$it.example" })
+        val profile = SingboxDesktopProfile.parse(json)
+        var destination: File? = null
+        setContent {
+            Box(Modifier.size(900.dp, 1400.dp)) {
+                OzeroDesktopTheme {
+                    SingboxProfileSummary(
+                        profile = profile,
+                        selectionSaved = true,
+                        subscriptionProfile = false,
+                        onSaveSelection = {},
+                        chooseExportFile = { destination },
+                    )
+                }
+            }
+        }
+        onNodeWithText("И ещё 2").assertExists()
+        fun export() {
+            onNodeWithText("Экспортировать JSON-профиль").performClick()
+            onNodeWithText("Выбрать файл").performClick()
+            waitForIdle()
+        }
+        export()
+        onNodeWithText("JSON-профиль экспортирован.").assertDoesNotExist()
+        destination = exportDir.resolve("missing/profile").toFile()
+        export()
+        onNodeWithText("Не удалось экспортировать профиль.", substring = true).assertExists()
+        destination = exportDir.resolve("profile").toFile()
+        export()
+        onNodeWithText("JSON-профиль экспортирован.").assertExists()
+        onNodeWithText("Не удалось экспортировать профиль.", substring = true).assertDoesNotExist()
+        assertEquals(json, Files.readString(exportDir.resolve("profile.json")))
+    }
+
+    @Test
+    fun `incomplete profile identity and other sessions never enable saving or importing`() = runComposeUiTest {
+        val events = mutableListOf<String>()
+        val profile = SingboxDesktopProfile.parse(profileJson("identity.example"))
+        val initial = Model(profile = profile, savedProfileId = "previous", snapshot = stopped)
+        val update = render(initial, events)
+
+        onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertExists()
+        onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
+        update(initial.copy(profileId = "current", anotherSession = true))
+        onNodeWithText("Сохранить выбранный профиль").assertExists()
+        onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()
+        onNodeWithText("Добавить подписку").assertIsNotEnabled()
+        update(initial.copy(profileId = "current", savedProfileId = "current"))
+        onNodeWithText("Выбор сохранён").assertExists()
+        onNodeWithText("Импортировать JSON-профиль").assertIsEnabled()
+        assertTrue(events.isEmpty())
+    }
+
     @Test
     fun `compact subscriptions wrap actions and allow selection by profile name`() = runComposeUiTest {
         val events = mutableListOf<String>()

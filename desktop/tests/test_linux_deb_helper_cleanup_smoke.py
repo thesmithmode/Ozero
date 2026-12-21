@@ -170,6 +170,40 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
 
             self.assertEqual({"Interfaces": []}, json.loads(result.stdout))
 
+    def test_resolvectl_shim_tracks_indexed_link_and_rolls_back_partial_dns(self):
+        import socket
+
+        with tempfile.TemporaryDirectory() as temporary:
+            calls, _, _, _, fail_domain, state, shim = smoke.write_resolvectl_shim(Path(temporary))
+            index = str(socket.if_nametoindex("lo"))
+
+            def invoke(*arguments, check=True):
+                return subprocess.run([str(shim), *arguments], check=check, capture_output=True, text=True)
+
+            invoke("dns", index, "192.0.2.53")
+            self.assertEqual(["lo", "192.0.2.53"], json.loads(state.read_text()))
+            fail_domain.touch()
+            self.assertNotEqual(0, invoke("domain", index, "~.", check=False).returncode)
+            status = json.loads(invoke("--json=short", "status").stdout)
+            self.assertEqual([{"Name": "lo", "Domains": []}], status["Interfaces"])
+            fail_domain.unlink()
+            invoke("domain", index, "~.")
+            invoke("default-route", index, "yes")
+            status = json.loads(invoke("--json=short", "status").stdout)
+            self.assertEqual([{"Name": "lo", "Domains": ["~."]}], status["Interfaces"])
+            metadata = state.with_suffix(".metadata")
+            details = json.loads(metadata.read_text())
+            metadata.write_text(json.dumps({**details, "index": int(index) + 1}))
+            self.assertNotEqual(0, invoke("revert", index, check=False).returncode)
+            self.assertTrue(state.exists())
+            metadata.write_text(json.dumps(details))
+            invoke("revert", index)
+            self.assertFalse(state.exists())
+            self.assertEqual({"Interfaces": []}, json.loads(invoke("--json=short", "status").stdout))
+            raw = [json.loads(line) for line in calls.with_suffix(".raw.jsonl").read_text().splitlines()]
+            self.assertIn(["revert", index], raw)
+            self.assertIn(["revert", "lo"], smoke.read_dns_calls(calls))
+
     @mock.patch.object(smoke.subprocess, "run")
     def test_route_table_query_accepts_only_exact_missing_fib_table_response(self, run):
         for family, diagnostic in smoke.MISSING_ROUTE_TABLE_STDERR.items():

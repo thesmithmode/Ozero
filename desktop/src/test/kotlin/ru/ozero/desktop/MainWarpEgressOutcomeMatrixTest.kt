@@ -97,22 +97,20 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `successful consent retry verifies the new WARP bridge and releases it after policy routes`() {
+    fun `explicit connection verifies the WARP bridge and releases it after policy routes`() {
         egressOutcome = { _, consent ->
             events += "request:$consent"
-            if (consent) started() else DesktopWarpConnection.StartupOutcome.Failed(conflict())
+            check(consent)
+            started()
         }
         withWarp {
             click("Подключить")
-            awaitMessage(title)
-            assertEquals(listOf("request:false"), events.toList())
-            click("Отключить и продолжить")
             awaitState { connection.snapshot().state == DesktopWarpConnection.State.VERIFIED }
             awaitState { runtime.snapshot().state == DesktopVpnController.State.VERIFIED }
             settle()
             onNodeWithText(title).assertDoesNotExist()
             assertEquals("warp", runtime.currentPolicySession?.engineId)
-            assertEquals(listOf("request:false", "request:true"), events.filter { it.startsWith("request:") })
+            assertEquals(listOf("request:true"), events.filter { it.startsWith("request:") })
             assertTrue(connection.snapshot().peerHandshakeConfirmed)
             awaitState {
                 onAllNodes(hasText("Отключить") and hasClickAction() and isEnabled()).fetchSemanticsNodes().size == 1
@@ -143,7 +141,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
             assertFalse(connection.snapshot().sessionPresent)
             assertNull(runtime.currentPolicySession)
         }
-        assertEquals(listOf("request:false", "cleanup"), events.toList())
+        assertEquals(listOf("request:true", "cleanup"), events.toList())
     }
 
     @Test
@@ -158,7 +156,7 @@ internal class MainWarpEgressOutcomeMatrixTest : MainOrchestrationFixture() {
         withWarp(settings = false) {
             click(onNodeWithContentDescription("Подключить VPN"))
             try {
-                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                awaitState { entered.count == 0L }
                 awaitState { onAllNodesWithContentDescription("Отменить подключение").fetchSemanticsNodes().size == 1 }
                 click(onNodeWithContentDescription("Отменить подключение"))
             } finally {

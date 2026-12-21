@@ -136,10 +136,12 @@ internal object DesktopVpnRoutes {
     }
 
     private fun coversDefault(prefixes: Set<String>, family: String): Boolean = when (family) {
-        "-4" -> "default" in prefixes || "0.0.0.0/0" in prefixes ||
-            ("0.0.0.0/1" in prefixes && "128.0.0.0/1" in prefixes)
-        "-6" -> "default" in prefixes || "::/0" in prefixes ||
-            ("::/1" in prefixes && "8000::/1" in prefixes)
+        "-4" ->
+            "default" in prefixes || "0.0.0.0/0" in prefixes ||
+                ("0.0.0.0/1" in prefixes && "128.0.0.0/1" in prefixes)
+        "-6" ->
+            "default" in prefixes || "::/0" in prefixes ||
+                ("::/1" in prefixes && "8000::/1" in prefixes)
         else -> false
     }
 

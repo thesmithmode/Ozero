@@ -5,6 +5,7 @@ import java.nio.file.Files
 import java.nio.file.LinkOption
 import java.nio.file.Path
 import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.util.UUID
 import java.util.concurrent.TimeUnit
 import org.json.JSONObject
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
+import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerLaunchBoundaryTest {
@@ -162,6 +164,37 @@ class LinuxHelperSessionBrokerLaunchBoundaryTest {
             } else {
                 client.start(uuid(), JSONObject().put("mode", "hev")).stop()
                 assertEquals(listOf(listOf(executable.toString(), executable.toString(), "session")), commands)
+            }
+        }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `trusted executable rejects links missing paths and unsafe permissions`(@TempDir directory: Path) {
+        val executable = Files.createFile(directory.resolve("helper"))
+        val link = Files.createSymbolicLink(directory.resolve("link"), executable)
+        val missing = directory.resolve("missing")
+        val dangling = Files.createSymbolicLink(directory.resolve("dangling"), missing)
+        for (path in listOf(directory, missing, link, dangling)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                LinuxHelperSessionBroker.requireTrustedExecutable(path)
+            }
+        }
+
+        for (mode in listOf("rwxrwxr-x", "rwxr-xrwx", "rw-r--r--")) {
+            Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString(mode))
+            assertThrows(IllegalArgumentException::class.java) {
+                LinuxHelperSessionBroker.requireTrustedExecutable(executable)
+            }
+        }
+
+        Files.setPosixFilePermissions(executable, PosixFilePermissions.fromString("rwxr-xr-x"))
+        val owner = Files.getAttribute(executable, "unix:uid", LinkOption.NOFOLLOW_LINKS) as Number
+        if (owner.toInt() == 0 && Files.isExecutable(executable)) {
+            LinuxHelperSessionBroker.requireTrustedExecutable(executable)
+        } else {
+            assertThrows(IllegalArgumentException::class.java) {
+                LinuxHelperSessionBroker.requireTrustedExecutable(executable)
             }
         }
     }
