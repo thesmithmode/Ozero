@@ -27,6 +27,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             val outcome = DesktopWarpConnection.StartupOutcome.Started(
                 session = session,
                 interfaceName = "ozero-warp0",
+                upstreamHosts = listOf("198.51.100.1"),
                 onExit = CompletableFuture.completedFuture(1),
             )
             DesktopWarpConnection(

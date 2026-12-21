@@ -132,14 +132,14 @@ class AggregateTest(unittest.TestCase):
                 execution.write_bytes(b"data")
 
     def test_windows_matrix_matches_disjoint_patterns_and_their_complement(self):
-        for workflow, next_job in (("coverage-only", "linux-tests"), ("desktop", "windows-service-package-contract")):
-            content = Path(f".github/workflows/{workflow}.yml").read_text()
-            job = content.split("  windows-tests:", 1)[1].split(f"  {next_job}:", 1)[0]
-            shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
-            self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
-            self.assertEqual(len(shards), len(set(shards)))
-            if workflow == "coverage-only":
-                self.assertIn("max-parallel: 10", job)
+        desktop = Path(".github/workflows/desktop.yml").read_text()
+        native = Path(".github/workflows/coverage-only.yml").read_text()
+        self.assertNotIn("  windows-tests:", native)
+        job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
+        shards = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
+        self.assertEqual(shards, list(coverage.WINDOWS_SHARDS))
+        self.assertEqual(len(shards), len(set(shards)))
+        self.assertIn("fail-fast: false", job)
         groups = coverage.WINDOWS_SHARDS
         self.assertEqual([name for name, pattern in groups.items() if not pattern], [f"remaining-tests-{i}" for i in range(1, 7)])
         self.assertEqual({name: pattern for name, pattern in groups.items() if pattern}, {
