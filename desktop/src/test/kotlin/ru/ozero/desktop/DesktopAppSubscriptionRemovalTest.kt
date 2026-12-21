@@ -123,7 +123,7 @@ class DesktopAppSubscriptionRemovalTest {
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
                 settle()
                 onNodeWithText("Подробнее").assertDoesNotExist()
-                waitUntil(5_000) { fixture.logStore.readRecent().any { "Импортируйте или выберите профиль Sing-box" in it } }
+                waitUntil(timeoutMillis = 5_000) { fixture.logStore.readRecent().any { "Импортируйте или выберите профиль Sing-box" in it } }
             }
         }
     }

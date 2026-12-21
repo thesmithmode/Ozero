@@ -2911,7 +2911,7 @@ def resolved_dns_root_route_devices_from_text(output):
             continue
         # A wrapped IPv6 address may begin with hex letters followed by a colon.
         # Status field values are separated from the colon by whitespace.
-        field = re.fullmatch(r"[ \t]+([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
+        field = re.fullmatch(r"(?:[ \t]+|(?=Fallback DNS Servers:))([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
         if field and section is not None:
             label, value = field.groups()
             if label not in (
@@ -7124,82 +7124,6 @@ def validate_singbox_run_leases(uid, bridge_interface):
     raise HelperError("The sing-box Bridge interface is not an active Ozero engine lease of this user")
 
 
-def cleanup_singbox_policy_tun(policy_lease_id, uid):
-    """Remove only the policy TUN and route leases owned by its recorded lease."""
-    with lease_lock():
-        policy_state = read_state(policy_lease_id)
-        if policy_state is None:
-            return
-        if (
-            policy_state.get("uid") != uid
-            or policy_state.get("mode") != "singbox-tun"
-            or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
-        ):
-            raise HelperError("The sing-box policy TUN lease identity changed")
-        route_lease_ids = []
-        for route_lease_id in lease_files():
-            route_state = read_state(route_lease_id)
-            if (
-                route_state is not None
-                and route_state.get("uid") == uid
-                and route_state.get("mode") == "routes"
-                and route_state.get("tunnelUuid") == policy_lease_id
-                and route_state.get("plan", {}).get("interfaceName") == POLICY_TUN_INTERFACE
-            ):
-                route_lease_ids.append(route_lease_id)
-    for route_lease_id in reversed(route_lease_ids):
-        stop_owned_lease(route_lease_id, uid)
-    stop_owned_lease(policy_lease_id, uid)
-
-
-def validate_session_start_payload(value, uid):
-    if not isinstance(value, dict):
-        raise HelperError("Start payload must be an object")
-    mode = value.get("mode")
-    if mode == "routes":
-        return validate_routes_request(value)
-    if mode == "warp":
-        return validate_warp_request(value)
-    if mode == "hev":
-        return parse_hev_request(value)
-    if mode == "byedpi":
-        return parse_bydpi_request(value)
-    if mode == "fptn-tun":
-        return validate_fptn_tun_request(value)
-    if mode == "urnetwork-tun":
-        return validate_urnetwork_tun_request(value)
-    if mode == "singbox-tun":
-        return validate_singbox_tun_request(value)
-    if mode == "singbox-run":
-        return validate_singbox_run_request(value)
-    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
-        request = validate_tgwss_underlay_request(value, uid)
-        if request["mode"] != mode:
-            raise HelperError("TGWSS helper operation does not match the requested route mode")
-        return request
-    raise HelperError("Request mode is unsupported")
-
-
-def validate_stop_request(value):
-    if value is None:
-        return False
-    if not isinstance(value, dict) or set(value) != {"yieldToOtherVpn"} or value["yieldToOtherVpn"] is not True:
-        raise HelperError("Stop payload is invalid")
-    return True
-
-
-def relinquish_handoff(lease_id, uid):
-    with lease_lock():
-        state = read_state(lease_id)
-        if state is None:
-            return
-        if state["uid"] != uid:
-            raise HelperError("The route lease belongs to another user")
-        if state["mode"] in {"routes", "warp"} and state["phase"] == "active" and state.get("handoffConnections"):
-            state["handoffConnections"] = []
-            write_state(state)
-
-
 class SessionBrokerLease:
     def __init__(self, result, cleanup, monitor=None):
         self.result = result
@@ -7943,6 +7867,82 @@ class SessionBroker:
         finally:
             self._close_owned_leases()
         return 1 if self._cleanup_failed else 0
+
+
+def cleanup_singbox_policy_tun(policy_lease_id, uid):
+    """Remove only the policy TUN and route leases owned by its recorded lease."""
+    with lease_lock():
+        policy_state = read_state(policy_lease_id)
+        if policy_state is None:
+            return
+        if (
+            policy_state.get("uid") != uid
+            or policy_state.get("mode") != "singbox-tun"
+            or policy_state.get("interfaceName") != POLICY_TUN_INTERFACE
+        ):
+            raise HelperError("The sing-box policy TUN lease identity changed")
+        route_lease_ids = []
+        for route_lease_id in lease_files():
+            route_state = read_state(route_lease_id)
+            if (
+                route_state is not None
+                and route_state.get("uid") == uid
+                and route_state.get("mode") == "routes"
+                and route_state.get("tunnelUuid") == policy_lease_id
+                and route_state.get("plan", {}).get("interfaceName") == POLICY_TUN_INTERFACE
+            ):
+                route_lease_ids.append(route_lease_id)
+    for route_lease_id in reversed(route_lease_ids):
+        stop_owned_lease(route_lease_id, uid)
+    stop_owned_lease(policy_lease_id, uid)
+
+
+def validate_session_start_payload(value, uid):
+    if not isinstance(value, dict):
+        raise HelperError("Start payload must be an object")
+    mode = value.get("mode")
+    if mode == "routes":
+        return validate_routes_request(value)
+    if mode == "warp":
+        return validate_warp_request(value)
+    if mode == "hev":
+        return parse_hev_request(value)
+    if mode == "byedpi":
+        return parse_bydpi_request(value)
+    if mode == "fptn-tun":
+        return validate_fptn_tun_request(value)
+    if mode == "urnetwork-tun":
+        return validate_urnetwork_tun_request(value)
+    if mode == "singbox-tun":
+        return validate_singbox_tun_request(value)
+    if mode == "singbox-run":
+        return validate_singbox_run_request(value)
+    if mode in {"tgwss-underlay", "tgwss-warp-egress"}:
+        request = validate_tgwss_underlay_request(value, uid)
+        if request["mode"] != mode:
+            raise HelperError("TGWSS helper operation does not match the requested route mode")
+        return request
+    raise HelperError("Request mode is unsupported")
+
+
+def validate_stop_request(value):
+    if value is None:
+        return False
+    if not isinstance(value, dict) or set(value) != {"yieldToOtherVpn"} or value["yieldToOtherVpn"] is not True:
+        raise HelperError("Stop payload is invalid")
+    return True
+
+
+def relinquish_handoff(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is None:
+            return
+        if state["uid"] != uid:
+            raise HelperError("The route lease belongs to another user")
+        if state["mode"] in {"routes", "warp"} and state["phase"] == "active" and state.get("handoffConnections"):
+            state["handoffConnections"] = []
+            write_state(state)
 
 
 def stop_owned_lease(lease_id, uid, started_process=None, started_mode=None, start_ticks=None):

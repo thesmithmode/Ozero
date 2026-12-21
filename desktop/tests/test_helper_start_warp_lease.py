@@ -146,6 +146,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         cancelled = threading.Event()
         process = mock.Mock(pid=4242)
         cleanup = helper.cleanup_warp_state
+        writes_at_signal = []
 
         def spawn(*args):
             cancelled.set()
@@ -155,7 +156,8 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 mock.patch.object(helper, "start_warp_process", side_effect=spawn), \
                 mock.patch.object(helper.os, "pidfd_open", return_value=33) as pidfd, \
                 mock.patch.object(helper, "proc_start_ticks", return_value=25), \
-                mock.patch.object(helper.signal, "pidfd_send_signal") as send, \
+                mock.patch.object(helper.signal, "pidfd_send_signal",
+                                  side_effect=lambda *args: writes_at_signal.extend(writes)) as send, \
                 mock.patch.object(helper, "wait_pidfd", return_value=True), \
                 mock.patch.object(helper, "remove_awg_socket") as remove_socket, \
                 mock.patch.object(helper, "remove_state") as remove:
@@ -163,7 +165,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request, cancelled)
         pidfd.assert_called_once_with(4242, 0)
         send.assert_called_once_with(33, helper.signal.SIGTERM)
-        self.assertEqual(("starting", 4242, 25), tuple(writes[1][k] for k in ("phase", "pid", "startTicks")))
+        self.assertIn(("starting", 4242, 25), [tuple(state[k] for k in ("phase", "pid", "startTicks")) for state in writes_at_signal])
         self.assertTrue(listeners[0].closed)
         remove_socket.assert_called_once_with(request["interfaceName"])
         remove.assert_called_once_with(self.lease_id)

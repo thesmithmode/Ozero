@@ -9,8 +9,11 @@ fun resolveHomeStatusEngine(
     runtimeEngine: String?,
     switching: Boolean = false,
     switchingFrom: String? = null,
-): String? = if (switching) switchingFrom else when (phase) {
-    HomeEnginePhase.Connecting, HomeEnginePhase.Connected, HomeEnginePhase.Failed -> runtimeEngine
+): String? = when {
+    switching -> switchingFrom
+    phase == HomeEnginePhase.Connecting ||
+        phase == HomeEnginePhase.Connected ||
+        phase == HomeEnginePhase.Failed -> runtimeEngine
     else -> null
 }
 
