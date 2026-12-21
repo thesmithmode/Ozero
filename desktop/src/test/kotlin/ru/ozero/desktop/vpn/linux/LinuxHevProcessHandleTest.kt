@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.linux
 import java.io.IOException
 import java.lang.reflect.Constructor
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -14,6 +15,29 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 
 class LinuxHevProcessHandleTest {
+    @Test
+    fun `real Linux process leaves response reader free during proxy cleanup`() {
+        val reader = Executors.newSingleThreadExecutor()
+        val exit = CompletableFuture<Int>()
+        val process = processHandle(exit)
+        val cleaned = CompletableFuture<Unit>()
+        try {
+            process.observeExit {
+                try {
+                    reader.submit {}.get(2, TimeUnit.SECONDS)
+                    cleaned.complete(Unit)
+                } catch (error: Throwable) {
+                    cleaned.completeExceptionally(error)
+                }
+            }
+            reader.submit { exit.complete(17) }.get(2, TimeUnit.SECONDS)
+            cleaned.get(2, TimeUnit.SECONDS)
+            assertSame(exit, process.onExit)
+        } finally {
+            reader.shutdownNow()
+        }
+    }
+
     @Test
     fun `process handle exposes the helper exit signal and reports live timeout`() {
         val exit = CompletableFuture<Int>()

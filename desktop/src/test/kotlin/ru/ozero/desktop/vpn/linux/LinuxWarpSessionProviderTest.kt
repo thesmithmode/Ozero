@@ -2,6 +2,8 @@ package ru.ozero.desktop.vpn.linux
 
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -13,6 +15,42 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 class LinuxWarpSessionProviderTest {
+    @Test
+    fun `real Linux session leaves response reader free during exit cleanup`() {
+        val reader = Executors.newSingleThreadExecutor()
+        val exit = CompletableFuture<Int>()
+        val lease = LinuxHelperSessionLease("warp", LinuxHelperReady("READY"), exit) { }
+        val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
+        val cleaned = CompletableFuture<Int>()
+        try {
+            session.observeExit { code, failure ->
+                try {
+                    if (failure != null) throw failure
+                    reader.submit {}.get(2, TimeUnit.SECONDS)
+                    cleaned.complete(requireNotNull(code))
+                } catch (error: Throwable) {
+                    cleaned.completeExceptionally(error)
+                }
+            }
+            reader.submit { exit.complete(17) }.get(2, TimeUnit.SECONDS)
+            assertEquals(17, cleaned.get(2, TimeUnit.SECONDS))
+            assertSame(exit, session.onExit)
+        } finally {
+            reader.shutdownNow()
+        }
+    }
+
+    @Test
+    fun `already completed Linux session reports failure synchronously`() {
+        val failure = IOException("helper failed")
+        val exit = CompletableFuture<Int>().apply { completeExceptionally(failure) }
+        val lease = LinuxHelperSessionLease("warp", LinuxHelperReady("READY"), exit) { }
+        val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
+        var observed: Throwable? = null
+        session.observeExit { _, error -> observed = error }
+        assertSame(failure, observed)
+    }
+
     @Test
     fun `provider serializes WARP profile plan and DNS and exposes idempotent lease lifecycle`() {
         assumeLinuxX64()

@@ -2,9 +2,6 @@ package ru.ozero.desktop.vpn.forwarder
 
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
-import java.util.concurrent.CountDownLatch
-import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
@@ -115,15 +112,10 @@ class HevSocksTunnelLifecycleMatrixTest {
         val process = FakeProcess()
         val provider = RecordingProvider(process)
         val proxyCloseCalls = AtomicInteger()
-        val proxyClosed = CountDownLatch(1)
-        val session = ProxyEngineSession("127.0.0.1", 1080) {
-            proxyCloseCalls.incrementAndGet()
-            proxyClosed.countDown()
-        }
+        val session = ProxyEngineSession("127.0.0.1", 1080) { proxyCloseCalls.incrementAndGet() }
         val tunnel = start(session, provider, linuxRuntime())
 
         process.exit.complete(23)
-        assertTrue(proxyClosed.await(2, TimeUnit.SECONDS))
         assertEquals(1, proxyCloseCalls.get())
         assertEquals(23, tunnel.exitCodeOrNull())
 
@@ -131,26 +123,6 @@ class HevSocksTunnelLifecycleMatrixTest {
         tunnel.close()
         assertEquals(1, proxyCloseCalls.get())
         assertEquals(1, process.closeCalls.get())
-    }
-
-    @Test
-    fun `process exit does not block the response reader while closing proxy`() {
-        val reader = Executors.newSingleThreadExecutor()
-        val process = FakeProcess()
-        val proxyClosed = CountDownLatch(1)
-        val session = ProxyEngineSession("127.0.0.1", 1080) {
-            reader.submit {}.get(2, TimeUnit.SECONDS)
-            proxyClosed.countDown()
-        }
-        val tunnel = start(session, RecordingProvider(process), linuxRuntime())
-        try {
-            reader.submit { process.exit.complete(23) }.get(2, TimeUnit.SECONDS)
-            assertTrue(proxyClosed.await(2, TimeUnit.SECONDS))
-            assertEquals(23, tunnel.exitCodeOrNull())
-        } finally {
-            tunnel.close()
-            reader.shutdownNow()
-        }
     }
 
     @Test

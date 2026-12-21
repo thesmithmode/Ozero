@@ -124,6 +124,8 @@ internal class LinuxWarpSessionProvider(
         val helperLeaseId: String = lease.leaseId
         val onExit: CompletionStage<Int> = lease.exitSignal
 
+        fun observeExit(action: (Int?, Throwable?) -> Unit) = observeLinuxHelperExit(lease.exitSignal, action)
+
         /** The helper reports READY only after a live AmneziaWG peer handshake. */
         val peerHandshakeConfirmed: Boolean = true
 

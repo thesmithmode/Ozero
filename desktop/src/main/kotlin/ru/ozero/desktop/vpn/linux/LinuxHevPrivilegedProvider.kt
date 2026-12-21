@@ -111,6 +111,8 @@ class LinuxHevPrivilegedProvider internal constructor(
         private var closed = false
         override val onExit: CompletionStage<Int> get() = lease.exitSignal
 
+        override fun observeExit(action: () -> Unit) = observeLinuxHelperExit(lease.exitSignal) { _, _ -> action() }
+
         override fun isAlive(): Boolean = !lease.exitSignal.isDone
 
         override fun awaitExit(timeoutMillis: Long): Boolean {

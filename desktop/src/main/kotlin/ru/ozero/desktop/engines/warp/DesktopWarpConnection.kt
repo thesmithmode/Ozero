@@ -373,8 +373,15 @@ class DesktopWarpConnection internal constructor(
                                             )
                                         }
                                         state = State.ACTIVE_UNVERIFIED
-                                        outcome.onExit?.whenCompleteAsync { exitCode, failure ->
-                                            onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                                        val linuxSession = outcome.session as? LinuxWarpSessionProvider.LinuxWarpSession
+                                        if (linuxSession != null) {
+                                            linuxSession.observeExit { exitCode, failure ->
+                                                onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                                            }
+                                        } else {
+                                            outcome.onExit?.whenComplete { exitCode, failure ->
+                                                onLinuxSessionExit(sessionGeneration, exitCode, failure)
+                                            }
                                         }
                                         if (state.isActive()) {
                                             outcome.interfaceName?.let(::startTrafficSampling)
