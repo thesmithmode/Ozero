@@ -299,7 +299,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
     def test_masque_readiness_hook_is_built_and_checked_inside_a_network_namespace(self):
         workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         self.assertIn("toolchain: go-1.25.0-ubuntu-22.04", workflow)
-        self.assertIn("Verify MASQUE readiness hook in an isolated network namespace", workflow)
+        self.assertIn("Verify MASQUE runtime and readiness hook in an isolated network namespace", workflow)
+        self.assertIn('sudo unshare -n timeout 10s "$usque" --config "$hook_directory/missing.json" socks', workflow)
+        self.assertIn('--on-connect "$hook" --on-disconnect "$hook"', workflow)
+        self.assertIn('flags+=(--no-tunnel-ipv6 --dns 9.9.9.9 --dns 149.112.112.112)', workflow)
+        self.assertIn('flags+=(--ipv6 --http2)', workflow)
+        self.assertIn("Config not loaded. Please register first.", workflow)
         self.assertIn('sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
         self.assertIn('sudo unshare -n env USQUE_EVENT=disconnect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
         self.assertIn('sudo rm -f "$marker" "$marker.revision"', workflow)

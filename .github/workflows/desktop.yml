@@ -604,20 +604,37 @@ jobs:
       - name: Stage usque Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'masque'
         run: bash desktop/scripts/native/masque/stage-linux.sh
-      - name: Verify MASQUE readiness hook in an isolated network namespace
+      - name: Verify MASQUE runtime and readiness hook in an isolated network namespace
         if: matrix.component == 'masque'
         shell: bash
         run: |
           set -euo pipefail
           hook="desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready"
+          usque="${hook%/*}/usque"
           hook_directory="$(mktemp -d "$RUNNER_TEMP/masque-hook.XXXXXX")"
           marker="$hook_directory/ready"
           cleanup() {
-            sudo rm -f "$marker" "$marker.revision"
+            sudo rm -f "$marker" "$marker.revision" "$hook_directory/cli-output"
             rmdir "$hook_directory"
           }
           trap cleanup EXIT
           test -x "$hook"
+          test -x "$usque"
+          # Missing configuration must stop before any registration or tunnel attempt.
+          for transport in h3 h2; do
+            flags=(--bind 127.0.0.1 --port 1080 --always-reconnect
+              --on-connect "$hook" --on-disconnect "$hook")
+            if [[ "$transport" == h3 ]]; then
+              flags+=(--no-tunnel-ipv6 --dns 9.9.9.9 --dns 149.112.112.112)
+            else
+              flags+=(--ipv6 --http2)
+            fi
+            sudo unshare -n timeout 10s "$usque" --config "$hook_directory/missing.json" socks "${flags[@]}" \
+              > "$hook_directory/cli-output" 2>&1
+            grep -Fx 'Config not loaded. Please register first.' "$hook_directory/cli-output"
+            test ! -e "$hook_directory/missing.json"
+            test ! -e "$marker"
+          done
           sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"
           test "$(sudo cat "$marker")" = ready
           test "$(sudo stat -c '%a' "$marker")" = 600

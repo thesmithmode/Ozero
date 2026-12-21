@@ -1,8 +1,13 @@
 package ru.ozero.desktop.engines.singbox
 
 internal fun policyRevisionProof(targets: List<PolicyTunTarget>, engineId: String?): PolicyRevisionProof {
-    val revisions = targets.mapNotNull { target -> target.revisionReader()?.let { target.engineId to it } }
-    return PolicyRevisionProof(revisions.map { it.second }, revisions.all { it.first.equals(engineId, ignoreCase = true) })
+    val revisions = targets.mapNotNull { target ->
+        target.revisionReader()?.let { target.engineId to it }
+    }
+    return PolicyRevisionProof(
+        revisions.map { it.second },
+        revisions.all { it.first.equals(engineId, ignoreCase = true) },
+    )
 }
 
 /** Local evidence for one policy session. Access is serialized by the runtime lock. */

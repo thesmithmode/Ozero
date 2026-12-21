@@ -27,11 +27,33 @@ class DesktopEngineOutputLoggerTest {
         val thread = logger.drain(ByteArrayInputStream(lines.joinToString("\n").toByteArray(StandardCharsets.UTF_8)))
         thread.join(2_000)
         assertFalse(thread.isAlive)
-        assertEquals(lines, logged.map { it.second })
+        val messages = logged.map { it.second }
+        listOf(0, 3, 5, 6, 7).forEach { assertEquals(lines[it], messages[it]) }
+        listOf(1, 2, 4).forEach { index ->
+            assertTrue(messages[index].contains("srv#"))
+            assertFalse(messages[index].contains(lines[index].substringAfterLast(' ')))
+        }
+        assertTrue(messages[2].startsWith("2026/12/21 19:25:28 MSK"))
         assertEquals(
             List(6) { DesktopLogStore.Level.INFO } + List(2) { DesktopLogStore.Level.WARN },
             logged.map { it.first },
         )
+    }
+
+    @Test
+    fun `MASQUE output hides IPv6 endpoints URLs paths and credentials`() {
+        val messages = mutableListOf<String>()
+        val line = "sendmsg udp [2001:db8::1]:443 to 2001:db8::2 failed network is unreachable " +
+            "https://private.example/path /tmp/private.json token=secret"
+        val logger = DesktopEngineOutputLogger("MASQUE") { _, _, message -> messages += message }
+        val thread = logger.drain(ByteArrayInputStream(line.toByteArray(StandardCharsets.UTF_8)))
+        thread.join(2_000)
+        assertFalse(thread.isAlive)
+        val recorded = messages.single()
+        listOf("2001:db8::1", "2001:db8::2", "private.example", "/tmp/private.json", "secret").forEach {
+            assertFalse(recorded.contains(it))
+        }
+        assertTrue(recorded.contains("network is unreachable"))
     }
 
     @Test

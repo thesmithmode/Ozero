@@ -131,7 +131,8 @@ internal class DesktopPolicyRuntime(
                     LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки."),
                 )
             }
-            if (verified || operationPending || disconnecting || closed) return@synchronized false
+            if (verified || operationPending) return@synchronized false
+            if (disconnecting || closed) return@synchronized false
             if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
             if (session.probe?.isCompleted == false) return@synchronized false
             val now = System.nanoTime()
@@ -395,25 +396,6 @@ internal class DesktopPolicyRuntime(
         true
     }
 
-    private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable) -> Unit): Boolean {
-        try {
-            runner.close()
-        } catch (failure: Throwable) {
-            onFailure(failure)
-            return false
-        }
-        val state = runner.state()
-        (state as? SingboxPolicyTunRunner.State.Failed)?.failure?.let(onFailure)
-        return state == SingboxPolicyTunRunner.State.Stopped && !runner.hasPendingCleanup()
-    }
-
-    private fun closeUnownedTargets(
-        targets: List<PolicyTunTarget>,
-        onFailure: (Throwable) -> Unit,
-    ): List<PolicyTunTarget> = targets.asReversed().filter { target ->
-        runCatching { target.close() }.onFailure(onFailure).isFailure
-    }.asReversed()
-
     private fun recordDiagnosticFailure(failure: Throwable?) = synchronized(lock) {
         if (failure == null) return@synchronized
         val primary = diagnosticFailure
@@ -537,6 +519,25 @@ internal class DesktopPolicyRuntime(
         stopAndClose()
     }
 }
+
+private fun releaseRunner(runner: SingboxPolicyTunRunner, onFailure: (Throwable) -> Unit): Boolean {
+    try {
+        runner.close()
+    } catch (failure: Throwable) {
+        onFailure(failure)
+        return false
+    }
+    val state = runner.state()
+    (state as? SingboxPolicyTunRunner.State.Failed)?.failure?.let(onFailure)
+    return state == SingboxPolicyTunRunner.State.Stopped && !runner.hasPendingCleanup()
+}
+
+private fun closeUnownedTargets(
+    targets: List<PolicyTunTarget>,
+    onFailure: (Throwable) -> Unit,
+): List<PolicyTunTarget> = targets.asReversed().filter { target ->
+    runCatching { target.close() }.onFailure(onFailure).isFailure
+}.asReversed()
 
 private fun DesktopVpnController.State.isActive(): Boolean =
     this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED

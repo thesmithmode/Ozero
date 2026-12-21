@@ -161,6 +161,7 @@ class DesktopLogStore(
             """(?i)(?<![a-z0-9_.])(?:(?:[a-z0-9-]+\.)+[a-z0-9-]+\.?|""" +
                 """\[[a-f0-9:%_.-]+]|[a-f0-9]*:(?:[a-f0-9]*:)+[a-f0-9]*)(?::[0-9]+)?""",
         )
+        private val CLOCK_TIME = Regex("\\d{2}:\\d{2}:\\d{2}")
         private val LONG_TOKEN = Regex("[A-Za-z0-9+/_=-]{32,}")
 
         // Keep only the broker's validated correlation ID; opaque UUID-shaped values remain redacted.
@@ -198,6 +199,15 @@ class DesktopLogStore(
                 if (isStackIdentifier || isSafeRequestId) token.value else "<redacted-token>"
             }
         }
+
+        internal fun sanitizeNetworkOutput(value: String): String = sanitizeForDisplay(
+            value.replace(PROXY_URI, "<redacted-uri>")
+                .replace(EXCEPTION_URI) { uriServerIdentifier(it.value) }
+                .replace(ABSOLUTE_PATH) { stableIdentifier("path", it.value) }
+                .replace(SERVER_ADDRESS) { match ->
+                    if (CLOCK_TIME.matches(match.value)) match.value else stableIdentifier("srv", match.value)
+                },
+        )
 
         private fun exceptionDetail(failure: Throwable): String {
             val message = when (failure) {

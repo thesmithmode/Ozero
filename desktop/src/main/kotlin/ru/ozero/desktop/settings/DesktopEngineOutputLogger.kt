@@ -35,7 +35,8 @@ internal class DesktopEngineOutputLogger(
         val body = GO_LOG_PREFIX.replaceFirst(message, "")
         val informational = component == "MASQUE" && MASQUE_INFO_PREFIXES.any { body.startsWith(it) }
         val level = if (informational && !truncated) DesktopLogStore.Level.INFO else DesktopLogStore.Level.WARN
-        runCatching { record(level, component, message + suffix) }
+        val safeMessage = if (component == "MASQUE") DesktopLogStore.sanitizeNetworkOutput(message) else message
+        runCatching { record(level, component, safeMessage + suffix) }
     }
 
     private fun readBoundedLine(reader: BufferedReader): BoundedEngineLine? {

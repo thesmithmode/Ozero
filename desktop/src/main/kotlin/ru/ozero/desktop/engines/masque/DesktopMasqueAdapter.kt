@@ -309,7 +309,7 @@ class DesktopMasqueAdapter internal constructor(
         private val last = AtomicReference<String?>(null)
         private val failure = AtomicReference<String?>(null)
         val reader = DesktopEngineOutputLogger("MASQUE").drain(process.inputStream) { line ->
-            val safe = DesktopLogStore.sanitizeForDisplay(line).take(MAX_LINE)
+            val safe = DesktopLogStore.sanitizeNetworkOutput(line).take(MAX_LINE)
             last.set(safe)
             if (FAILURE_LINE.containsMatchIn(line)) failure.set(safe)
         }
