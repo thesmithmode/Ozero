@@ -99,19 +99,21 @@ class NftDnsRulesetTest(unittest.TestCase):
         self.assertIn("ip daddr { 1.1.1.1, 1.0.0.1 } return", ruleset)
         self.assertIn("meta nfproto ipv4 meta l4proto { tcp, udp } th dport 53 dnat ip to 1.1.1.1", ruleset)
         self.assertNotIn("dnat ip6", ruleset)
-        self.assertIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
+        self.assertIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 drop", ruleset)
+        self.assertIn("type filter hook postrouting priority 0", ruleset)
+        self.assertIn("meta skuid >= 0 jump dns_egress", ruleset)
         self.assertTrue(ruleset.endswith("}\n"))
 
     def test_dual_stack_tunnel_redirects_both_families(self):
         ruleset = helper.nft_dns_redirect_ruleset(["1.1.1.1", "2606:4700:4700::1111"], tunnel_ipv6=True)
         self.assertIn("dnat ip6 to 2606:4700:4700::1111", ruleset)
         self.assertIn("ip6 daddr { 2606:4700:4700::1111 } return", ruleset)
-        self.assertIn('meta oifname != "ozero0" reject', ruleset)
-        self.assertNotIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
+        self.assertIn('meta oifname != "ozero0" drop', ruleset)
+        self.assertNotIn("meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 drop", ruleset)
 
     def test_ipv6_only_resolver_rejects_ipv4_queries_instead_of_leaking(self):
         ruleset = helper.nft_dns_redirect_ruleset(["2606:4700:4700::1111"], tunnel_ipv6=True)
-        self.assertIn("ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject", ruleset)
+        self.assertIn("ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 drop", ruleset)
         self.assertNotIn("dnat ip to", ruleset)
 
     def test_empty_and_invalid_server_lists_are_refused(self):
@@ -312,10 +314,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
             ip("address", "add", "192.168.1.2/24", "dev", "uplink0")
             ip("link", "set", "ozero42", "up")
             ip("link", "set", "uplink0", "up")
-            ip("link", "set", "uplinkpeer0", "up")
             ip("-6", "address", "add", "fd42:1::2/64", "dev", "uplink0", "nodad")
-            ip("-6", "neigh", "replace", "fd42:1::1", "lladdr", "02:00:00:00:00:01",
-               "nud", "permanent", "dev", "uplink0")
+            with open("/proc/sys/net/ipv4/conf/ozero42/rp_filter", "w") as setting:
+                setting.write("2")
             ready_read, ready_write = os.pipe()
             start_read, start_write = os.pipe()
             peer = os.fork()
@@ -330,13 +331,29 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     ip("link", "set", "lo", "up")
                     ip("address", "add", "10.77.0.53/24", "dev", "dnspeer0")
                     ip("link", "set", "dnspeer0", "up")
-                    ip("route", "add", "192.168.1.2/32", "via", "10.77.0.2", "dev", "dnspeer0")
-                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
-                        server.bind(("10.77.0.53", 53))
+                    ip("address", "add", "192.168.1.1/24", "dev", "uplinkpeer0")
+                    ip("-6", "address", "add", "fd42:1::1/64", "dev", "uplinkpeer0", "nodad")
+                    ip("link", "set", "uplinkpeer0", "up")
+                    # The redirected socket may retain its original uplink
+                    # source address. Route tunnel replies back over the tunnel.
+                    ip("rule", "add", "from", "10.77.0.53/32", "table", "100")
+                    ip("route", "add", "table", "100", "192.168.1.2/32", "via", "10.77.0.2", "dev", "dnspeer0", "onlink")
+                    # Permit asymmetric source validation in this isolated
+                    # namespace regardless of the host's default sysctls.
+                    with open("/proc/sys/net/ipv4/conf/dnspeer0/rp_filter", "w") as setting:
+                        setting.write("2")
+                    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as tunnel, \
+                         socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as uplink, \
+                         socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as uplink6:
+                        tunnel.bind(("10.77.0.53", 53))
+                        uplink.bind(("192.168.1.1", 53))
+                        uplink6.bind(("fd42:1::1", 53))
                         os.write(ready_write, b"S")
                         while True:
-                            payload, address = server.recvfrom(512)
-                            server.sendto(b"tunnel:" + payload, address)
+                            for server in select.select([tunnel, uplink, uplink6], [], [])[0]:
+                                payload, address = server.recvfrom(512)
+                                prefix = b"tunnel:" if server is tunnel else b"uplink:"
+                                server.sendto(prefix + payload, address)
                 except BaseException:
                     os._exit(1)
             os.close(ready_write)
@@ -355,24 +372,19 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                     client.close()
 
             def ipv6_dns_on_uplink():
-                # Observe packets at the simulated physical interface.
-                with socket.socket(socket.AF_PACKET, socket.SOCK_DGRAM, socket.htons(0x86DD)) as capture:
-                    capture.bind(("uplink0", 0))
-                    with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client:
-                        try:
-                            client.sendto(b"dns", ("fd42:1::1", 53))
-                        except OSError:
-                            pass
-                    while select.select([capture], [], [], 0.3)[0]:
-                        packet = capture.recv(65535)
-                        if len(packet) >= 44 and packet[6] == 17 and packet[42:44] == b"\x00\x35":
-                            return True
-                    return False
+                with socket.socket(socket.AF_INET6, socket.SOCK_DGRAM) as client:
+                    client.settimeout(1.5)
+                    try:
+                        client.sendto(b"six", ("fd42:1::1", 53))
+                        return client.recvfrom(512)[0].decode()
+                    except OSError:
+                        return None
 
             try:
                 if os.read(ready_read, 1) != b"R":
                     raise RuntimeError("The resolver namespace did not start")
                 ip("link", "set", "dnspeer0", "netns", str(peer))
+                ip("link", "set", "uplinkpeer0", "netns", str(peer))
                 os.write(start_write, b"S")
                 if os.read(ready_read, 1) != b"S":
                     raise RuntimeError("The resolver did not start")
@@ -402,9 +414,9 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
         self.assertEqual(["tunnel:one", "192.168.1.1"], result["redirected"])
         self.assertTrue(result["present"])
         self.assertTrue(result["removed"])
-        self.assertIsNone(result["after"][0], result)
-        self.assertFalse(result["ipv6_leaked"], result)
-        self.assertTrue(result["ipv6_restored"], result)
+        self.assertEqual(["uplink:two", "192.168.1.1"], result["after"], result)
+        self.assertIsNone(result["ipv6_leaked"], result)
+        self.assertEqual("uplink:six", result["ipv6_restored"], result)
 
 
 if __name__ == "__main__":

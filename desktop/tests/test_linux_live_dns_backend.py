@@ -19,10 +19,12 @@ class LiveDnsBackendTest(unittest.TestCase):
         )
         foreign = 'meta oifname != "ozero42" meta oifkind { "tun", "wireguard", "vti", "vti6", "xfrm", "ovpn" } return'
         self.assertEqual(2, rules.count(foreign))
-        nat, filtering = rules.split("chain output_filter")
+        nat, filtering = rules.split("chain postrouting_filter")
         self.assertLess(nat.index(foreign), nat.index("dnat ip to"))
-        self.assertLess(filtering.index(foreign), filtering.index('meta oifname != "ozero42" reject'))
-        self.assertIn('meta l4proto { tcp, udp } th dport 53 meta oifname != "ozero42" reject', filtering)
+        self.assertIn("type filter hook postrouting priority 0", filtering)
+        self.assertIn("meta skuid >= 0 jump dns_egress", filtering)
+        self.assertLess(filtering.index(foreign), filtering.index('meta oifname != "ozero42" drop'))
+        self.assertIn('meta l4proto { tcp, udp } th dport 53 meta oifname != "ozero42" drop', filtering)
         with self.assertRaises(helper.DnsRedirectError):
             helper.nft_dns_redirect_ruleset(["1.1.1.1"], interface_name='ozero0" return')
 

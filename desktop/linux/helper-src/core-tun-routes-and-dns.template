@@ -571,20 +571,25 @@ def nft_dns_redirect_ruleset(dns_servers, tunnel_ipv6=False, interface_name="oze
         lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 dnat ip6 to " + ipv6[0])
     lines.append("  }")
     lines.extend([
-        "  chain output_filter {",
-        "    type filter hook output priority 0; policy accept;",
+        "  chain postrouting_filter {",
+        "    type filter hook postrouting priority 0; policy accept;",
+        # A socket UID exists for local socket traffic. Forwarded packets have
+        # no local socket, so they cannot enter this chain.
+        "    meta skuid >= 0 jump dns_egress",
+        "  }",
+        "  chain dns_egress {",
         "    ip daddr 127.0.0.0/8 return",
         "    ip6 daddr ::1 return",
         "    " + foreign_tunnel,
         # Existing conntrack entries can bypass the NAT hook. Never allow their
         # DNS packets to escape over the physical link while this lease is active.
-        '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" reject',
+        '    meta l4proto { tcp, udp } th dport 53 meta oifname != "' + interface_name + '" drop',
     ])
     if not ipv4:
-        lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 reject")
+        lines.append("    ip daddr != 127.0.0.0/8 meta l4proto { tcp, udp } th dport 53 drop")
     if not (ipv6 and tunnel_ipv6):
         # Without a tunnel IPv6 resolver an IPv6 query would leave through the physical link.
-        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 reject")
+        lines.append("    meta nfproto ipv6 meta l4proto { tcp, udp } th dport 53 drop")
     lines.append("  }")
     lines.append("}")
     return "\n".join(lines) + "\n"
