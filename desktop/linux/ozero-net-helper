@@ -3832,7 +3832,7 @@ def tunnel_fd_owners(interface_name, proc_root="/proc"):
                         raise HelperError("The tunnel owner identity changed or is incomplete")
                     yield int(process_id), int(uid_match.group(1)), process_name, start_ticks
                     break
-            except (OSError, UnicodeError, StopIteration):
+            except (OSError, UnicodeError):
                 raise HelperError("The tunnel owner inspection is incomplete") from None
 
 
