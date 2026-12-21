@@ -88,48 +88,51 @@ class HelperTunnelFdOwnerTest(unittest.TestCase):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="ascii")
 
-    def test_tunnel_fd_scan_filters_invalid_interfaces_races_and_malformed_processes(self):
+    def write_owner(self, root, pid, descriptor, interface, name="KaringService"):
+        self.write_proc_file(root, pid, "fd/" + str(descriptor), "")
+        self.write_proc_file(root, pid, "fdinfo/" + str(descriptor), "pos:\t0\niff:\t" + interface + "\n")
+        self.write_proc_file(root, pid, "comm", name + "\n")
+        self.write_proc_file(root, pid, "status", "Uid:\t1000\t1000\t1000\t1000\n")
+        self.write_proc_file(root, pid, "stat", str(pid) + " (process) " + " ".join(["S"] + ["0"] * 18 + ["42"]))
+
+    def test_tunnel_fd_scan_finds_high_descriptors_and_all_owners(self):
         self.assertEqual([], list(helper.tunnel_fd_owners("bad/name", "/missing")))
         with mock.patch.object(helper.os, "listdir", side_effect=OSError("proc unavailable")):
-            self.assertEqual([], list(helper.tunnel_fd_owners("tun0", "/missing")))
+            with self.assertRaises(helper.HelperError):
+                list(helper.tunnel_fd_owners("tun0", "/missing"))
         with mock.patch.object(helper.os, "listdir", return_value=[str(i) for i in range(4097)]), \
                 mock.patch.object(helper, "proc_start_ticks") as ticks:
-            self.assertEqual([], list(helper.tunnel_fd_owners("tun0", "/proc")))
+            with self.assertRaises(helper.HelperError):
+                list(helper.tunnel_fd_owners("tun0", "/missing"))
         ticks.assert_not_called()
 
         with tempfile.TemporaryDirectory() as root:
-            self.write_proc_file(root, 10, "fdinfo/3", "pos:\t0\niff:\tother0\n")
-            self.write_proc_file(root, 10, "comm", "ozero-client\n")
-            self.write_proc_file(root, 10, "status", "Name:\tozero-client\nUid:\t1000\t1000\t1000\t1000\n")
-            self.write_proc_file(root, 11, "fdinfo/3", "pos:\t0\niff:\ttun0\n")
-            self.write_proc_file(root, 11, "comm", "another\n")
-            self.write_proc_file(root, 11, "status", "Uid:\t1000\n")
-            self.write_proc_file(root, 12, "fdinfo/3", "iff:\ttun0\n")
-            self.write_proc_file(root, 12, "comm", "bad/name\n")
-            self.write_proc_file(root, 12, "status", "Uid:\t1000\n")
-            with mock.patch.object(helper, "proc_start_ticks", side_effect=[None, 10, 10, 10, 10, 10]):
+            self.write_owner(root, 10, 3, "other0")
+            for descriptor in range(128):
+                self.write_proc_file(root, 11, "fd/" + str(descriptor), "")
+            self.write_owner(root, 11, 512, "tun0")
+            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda path: path.endswith(("/10/fd/3", "/11/fd/512"))):
                 owners = list(helper.tunnel_fd_owners("tun0", root))
-        self.assertEqual([(11, 1000, "another", 10)], owners)
+            self.assertEqual([(11, 1000, "KaringService", 42)], owners)
+            self.write_owner(root, 12, 129, "tun0", "openvpn")
+            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=lambda path: path.endswith(("/10/fd/3", "/11/fd/512", "/12/fd/129"))):
+                self.assertEqual([(11, 1000, "KaringService", 42), (12, 1000, "openvpn", 42)],
+                                 list(helper.tunnel_fd_owners("tun0", root)))
+                self.assertIsNone(helper.find_tunnel_fd_owner("tun0", root))
 
-    def test_tunnel_fd_scan_skips_unreadable_descriptors_and_rechecks_process_identity(self):
+    def test_tunnel_fd_scan_refuses_incomplete_or_changed_identity(self):
         with tempfile.TemporaryDirectory() as root:
-            for pid in (10, 11):
-                (Path(root) / str(pid) / "fdinfo").mkdir(parents=True)
-            (Path(root) / "11" / "fdinfo" / "0").write_text("iff:\ttun0\n", encoding="ascii")
-            (Path(root) / "11" / "comm").write_text("safe-name\n", encoding="ascii")
-            (Path(root) / "11" / "status").write_text("Uid:\t1000\n", encoding="ascii")
-            original_open = open
-
-            def selective_open(path, *args, **kwargs):
-                if str(path).endswith("/10/fdinfo/0"):
-                    raise PermissionError("denied")
-                return original_open(path, *args, **kwargs)
-
-            with mock.patch.object(helper.os, "listdir", side_effect=lambda path: ["10", "11"] if path == root else ["0"]), \
-                    mock.patch.object(helper, "proc_start_ticks", side_effect=[1, 2, 3]):
-                # A start-time change while examining the FD makes the entry stale.
-                with mock.patch("builtins.open", side_effect=selective_open):
-                    self.assertEqual([], list(helper.tunnel_fd_owners("tun0", root)))
+            self.write_owner(root, 11, 500, "tun0")
+            with mock.patch.object(helper, "tunnel_fd_is_device", side_effect=PermissionError()):
+                with self.assertRaises(helper.HelperError):
+                    list(helper.tunnel_fd_owners("tun0", root))
+            with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True), \
+                    mock.patch.object(helper, "proc_start_ticks", side_effect=[42, 43]):
+                with self.assertRaises(helper.HelperError):
+                    list(helper.tunnel_fd_owners("tun0", root))
+            with mock.patch.object(helper.time, "monotonic", side_effect=[0, 6]):
+                with self.assertRaisesRegex(helper.HelperError, "timed out"):
+                    list(helper.tunnel_fd_owners("tun0", root))
 
 
 class HelperTgwssUnderlayTest(unittest.TestCase):
