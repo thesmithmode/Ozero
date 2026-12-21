@@ -1,0 +1,111 @@
+package ru.ozero.desktop.vpn.windows
+
+import ru.ozero.desktop.vpn.routing.RouteConfigurationException
+import ru.ozero.desktop.vpn.routing.WindowsRouteConfigurator
+import java.util.Base64
+
+internal object WindowsNativeVpnHandover {
+    private val discover = """
+        ${'$'}ErrorActionPreference = 'Stop'
+        ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
+        ${'$'}candidates = @()
+        foreach (${'$'}family in @('IPv4', 'IPv6')) {
+            ${'$'}prefix = if (${'$'}family -eq 'IPv4') { '0.0.0.0/0' } else { '::/0' }
+            ${'$'}interfaces = @(Get-NetIPInterface -AddressFamily ${'$'}family -PolicyStore ActiveStore)
+            ${'$'}routes = @(Get-NetRoute -AddressFamily ${'$'}family -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
+            ${'$'}ranked = @(foreach (${'$'}route in ${'$'}routes) {
+                ${'$'}ip = @(${'$'}interfaces | Where-Object InterfaceIndex -eq ${'$'}route.InterfaceIndex)
+                if (${'$'}ip.Count -eq 1) {
+                    [pscustomobject]@{ Index = ${'$'}route.InterfaceIndex; Metric = [long]${'$'}route.RouteMetric + [long]${'$'}ip[0].InterfaceMetric }
+                }
+            })
+            ${'$'}ranked = @(${'$'}ranked | Sort-Object Metric)
+            if (${'$'}ranked.Count -eq 0) { continue }
+            ${'$'}best = @(${'$'}ranked | Where-Object Metric -eq ${'$'}ranked[0].Metric | Select-Object -ExpandProperty Index -Unique)
+            if (${'$'}best.Count -ne 1) { continue }
+            ${'$'}selected = @(${'$'}interfaces | Where-Object InterfaceIndex -eq ${'$'}best[0])
+            if (${'$'}selected.Count -ne 1) { continue }
+            ${'$'}matches = @(${'$'}profiles | Where-Object {
+                ${'$'}_.ConnectionStatus -eq 'Connected' -and -not ${'$'}_.SplitTunneling -and
+                    ${'$'}_.Name -eq ${'$'}selected[0].InterfaceAlias
+            })
+            if (${'$'}matches.Count -eq 1) { ${'$'}candidates += ${'$'}matches[0] }
+        }
+        ${'$'}unique = @(${'$'}candidates | Sort-Object Guid -Unique)
+        if (${'$'}unique.Count -gt 1) { throw 'Multiple native VPN default routes' }
+        if (${'$'}unique.Count -eq 1) {
+            ${'$'}profile = ${'$'}unique[0]
+            if (@(${'$'}profiles | Where-Object Name -eq ${'$'}profile.Name).Count -ne 1) { throw 'Ambiguous VPN profile' }
+            ${'$'}encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(${'$'}profile.Name))
+            Write-Output ('VPN|' + ${'$'}encoded + '|' + [string]${'$'}profile.RememberCredential)
+        }
+    """.trimIndent()
+
+    fun <T> withHandover(consent: Boolean, start: () -> T): T {
+        if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
+        val rollback = acquire(consent)
+        try {
+            return start()
+        } catch (failure: Throwable) {
+            throw rollback.onFailure(failure)
+        }
+    }
+
+    private fun acquire(consent: Boolean): Rollback {
+        val runner = WindowsRouteConfigurator.PowerShellRunner()
+        val snapshot = runner.run(discover, emptyMap()).lineSequence().firstOrNull { it.startsWith("VPN|") }
+            ?: return Rollback {}
+        val fields = snapshot.split('|')
+        require(fields.size == 3) { "Invalid native VPN snapshot" }
+        val name = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
+        require(name.isNotBlank() && !name.startsWith("/") && '\u0000' !in name) { "Invalid native VPN profile name" }
+        if (!consent) throw RouteConfigurationException("A native Windows VPN owns the default route. Connect manually to hand over.")
+        val remembered = fields[2].equals("True", ignoreCase = true)
+        val environment = mapOf("VPN_NAME" to name)
+        val disconnect = discover + """
+
+            if (${'$'}unique.Count -ne 1 -or ${'$'}unique[0].Name -ne ${'$'}env:OZERO_VPN_NAME) { throw 'Native VPN changed' }
+            ${'$'}folder = if (${'$'}unique[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }
+            ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
+            & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" /disconnect *> ${'$'}null
+            if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
+        """.trimIndent()
+        val rollback = Rollback {
+            if (!remembered) throw RouteConfigurationException("Previous Windows VPN was disconnected and requires manual reconnection")
+            runner.run(
+                """
+                    ${'$'}ErrorActionPreference = 'Stop'
+                    ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
+                    ${'$'}matches = @(${'$'}profiles | Where-Object Name -eq ${'$'}env:OZERO_VPN_NAME)
+                    if (${'$'}matches.Count -ne 1 -or -not ${'$'}matches[0].RememberCredential) { throw 'VPN profile unavailable' }
+                    if (${'$'}matches[0].ConnectionStatus -ne 'Disconnected') { return }
+                    ${'$'}folder = if (${'$'}matches[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }
+                    ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
+                    & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" *> ${'$'}null
+                    if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN reconnect failed' }
+                """.trimIndent(),
+                environment,
+            )
+        }
+        try {
+            runner.run(disconnect, environment)
+        } catch (failure: Throwable) {
+            throw rollback.onFailure(failure)
+        }
+        return rollback
+    }
+
+    class Rollback(private val restore: () -> Unit) {
+        fun onFailure(failure: Throwable): Throwable {
+            try {
+                restore()
+            } catch (recovery: Throwable) {
+                return RouteConfigurationException(
+                    "Windows VPN handover failed; the previous VPN may need manual reconnection",
+                    failure,
+                ).also { it.addSuppressed(recovery) }
+            }
+            return failure
+        }
+    }
+}

@@ -497,7 +497,7 @@ class DesktopWarpConnection internal constructor(
                 )
                 HostPlatform.WINDOWS -> (
                     windowsWarpSessionStarter ?: { config, bypass, egress, stage ->
-                        WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, stage)
+                        WindowsNetworkBrokerClient.shared.startWarpSession(config, bypass, egress, stage, consentHandover)
                     }
                     )(runtimeProfile, bypassLan, egressOnly, ::reportWindowsStartupStage)
                 HostPlatform.UNSUPPORTED -> throw UnsupportedOperationException(

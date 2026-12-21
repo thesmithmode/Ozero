@@ -7,6 +7,7 @@ import com.sun.jna.WString
 import ru.ozero.desktop.vpn.routing.RouteConfigurationException
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
+import ru.ozero.desktop.vpn.windows.WindowsNativeVpnHandover
 import ru.ozero.desktop.vpn.windows.WindowsEgressGuard
 import ru.ozero.desktop.vpn.forwarder.HevProcessHandle
 import java.io.DataInputStream
@@ -122,6 +123,11 @@ class WindowsNetworkBrokerClient internal constructor(
     @Volatile private var activeLease: BrokerLease? = null
 
     override fun activate(plan: RoutePlan): AutoCloseable {
+        if (activeLease != null) return activateRoutes(plan)
+        return WindowsNativeVpnHandover.withHandover(plan.consentHandover) { activateRoutes(plan) }
+    }
+
+    private fun activateRoutes(plan: RoutePlan): AutoCloseable {
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
         val existing = activeLease
         if (existing != null) {
@@ -158,6 +164,16 @@ class WindowsNetworkBrokerClient internal constructor(
         bypassLan: Boolean,
         egressOnly: Boolean,
         onStage: (String) -> Unit = {},
+        consentHandover: Boolean = false,
+    ): WindowsWarpBrokerSession = WindowsNativeVpnHandover.withHandover(consentHandover) {
+        startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
+    }
+
+    private fun startWarpSessionInternal(
+        configIni: String,
+        bypassLan: Boolean,
+        egressOnly: Boolean,
+        onStage: (String) -> Unit,
     ): WindowsWarpBrokerSession {
         val reportStage: (String) -> Unit = { stage -> runCatching { onStage(stage) } }
         reportStage("broker-pipe-open-started")
