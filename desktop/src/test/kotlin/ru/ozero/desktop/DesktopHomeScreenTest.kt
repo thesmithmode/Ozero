@@ -560,14 +560,13 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `unavailable engine opens settings without changing or disconnecting the active session`() = runComposeUiTest {
+    fun `unconfigured engine selection does not disconnect or open settings`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("SINGBOX")
         val events = mutableListOf<String>()
         setContent {
             home(
                 state = DesktopVpnController.State.ACTIVE_UNVERIFIED,
                 manualEngineId = selected.value,
-                isEngineAvailable = { it != "GFVPN" },
                 onManualEngineSelect = {
                     selected.value = it
                     events += "select:$it"
@@ -581,8 +580,8 @@ class DesktopHomeScreenTest {
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}GFVPN").performScrollTo().performClick()
 
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
-        assertEquals("SINGBOX", selected.value)
-        assertEquals(listOf("settings:GFVPN"), events)
+        assertEquals("GFVPN", selected.value)
+        assertEquals(listOf("select:GFVPN"), events)
     }
 
     @Test
@@ -938,7 +937,6 @@ class DesktopHomeScreenTest {
         onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onUnavailableEngine: (String) -> Unit = {},
-        isEngineAvailable: (String) -> Boolean = { true },
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
         onCancelConnect: () -> Unit = {},
@@ -1000,7 +998,6 @@ class DesktopHomeScreenTest {
                         onDisconnect = onDisconnect,
                         onDisconnectOther = onDisconnectOther,
                         onOpenManualEngineSettings = onUnavailableEngine,
-                        isEngineAvailable = isEngineAvailable,
                     ),
                 )
             }

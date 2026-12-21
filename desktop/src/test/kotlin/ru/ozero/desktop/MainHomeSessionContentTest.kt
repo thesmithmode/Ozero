@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -178,12 +179,32 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
     }
 
     @Test
-    fun `selecting an unconfigured engine preserves the active session`() {
+    fun `an unconfigured engine is saved before opening its parameters while idle`() {
+        content(configure = {
+            userPreferences = userPreferences.copy(manualEngineId = "SINGBOX", operaServerAddress = null)
+            preferencesStore.save(userPreferences)
+        }) { state ->
+            click(onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA"))
+            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            assertEquals(false, state.autoConnectPending)
+            assertNull(state.homeSwitchSelection)
+            onNodeWithText("Отключено").assertExists()
+            click("Параметры")
+            assertEquals(SettingsDestination.Opera, state.settingsDestination)
+            click(onNodeWithContentDescription("Назад"))
+            assertEquals(DesktopTab.Home, state.selectedTab)
+            assertEquals("OPERA", state.userPreferences.manualEngineId)
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(value = State::class, names = ["STARTING", "VERIFIED"])
+    fun `selecting an unconfigured engine preserves the active session`(sessionState: State) {
         content(configure = {
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
             userPreferences = userPreferences.copy(manualEngineId = "WARP", operaServerAddress = null)
             preferencesStore.save(userPreferences)
-            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = State.VERIFIED)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "warp", state = sessionState)
         }) { state ->
             val opera = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}OPERA")
             blockWrites(DesktopPaths.current.preferences()) {
@@ -193,12 +214,14 @@ internal class MainHomeSessionContentTest : MainAppContentFixture() {
             }
             click(opera)
             assertEquals("OPERA", state.userPreferences.manualEngineId)
-            assertEquals(State.VERIFIED, state.proxyConnectionSnapshot.state)
+            assertEquals("OPERA", state.preferencesStore.load().manualEngineId)
+            assertEquals(sessionState, state.proxyConnectionSnapshot.state)
+            assertNull(state.homeSwitchSelection)
             assertEquals(false, state.autoConnectPending)
             onNodeWithText("Переключить движок").assertDoesNotExist()
             click("Параметры")
             assertEquals(SettingsDestination.Opera, state.settingsDestination)
-            assertEquals(State.VERIFIED, state.proxyConnectionSnapshot.state)
+            assertEquals(sessionState, state.proxyConnectionSnapshot.state)
         }
     }
 

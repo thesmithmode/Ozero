@@ -121,7 +121,6 @@ internal fun HomePage(
                 engineAutoPriority = engineAutoPriority,
                 onManualEngineSelect = onManualEngineSelect,
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
-                isEngineAvailable = actions.isEngineAvailable,
             ) {
                 HomeStatusCards(model.session, compact)
             }
@@ -301,7 +300,6 @@ internal class DesktopHomePageActions(
     val onDisconnectOther: () -> Unit,
     val onOpenManualEngineSettings: (String) -> Unit,
     val onAutoConnect: () -> Unit = {},
-    val isEngineAvailable: (String) -> Boolean = { true },
 )
 
 @Composable
@@ -495,7 +493,6 @@ private fun HomeConnectionControls(
     engineAutoPriority: List<String>,
     onManualEngineSelect: (String?) -> Boolean,
     onUnavailableEngine: (String) -> Unit,
-    isEngineAvailable: (String) -> Boolean,
     statusCards: @Composable () -> Unit,
 ) {
     Column(
@@ -508,7 +505,7 @@ private fun HomeConnectionControls(
             selectedEngineId = selectedEngineId,
             engineOrder = engineAutoPriority,
             onSelect = { engineId ->
-                if (engineId != null && (engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS || !isEngineAvailable(engineId))) {
+                if (engineId != null && engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS) {
                     onUnavailableEngine(engineId)
                 } else {
                     onManualEngineSelect(engineId)
