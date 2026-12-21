@@ -69,7 +69,9 @@ class DesktopWarpLinuxExitLeaseTest {
         ) { stops.incrementAndGet() }
         val session = LinuxWarpSessionProvider.LinuxWarpSession(lease)
         val connection = DesktopWarpConnection(startupOutcomeProvider = { _, _ ->
-            DesktopWarpConnection.StartupOutcome.Started(session, peerHandshakeConfirmed = true, onExit = session.onExit)
+            DesktopWarpConnection.StartupOutcome.Started(
+                session, peerHandshakeConfirmed = true, onExit = session.onExit,
+            )
         })
 
         try {

@@ -101,7 +101,9 @@ class DesktopMasquePolicyProofTest {
 
     private class ProofProcess : Process() {
         private val exit = CompletableFuture<Process>()
-        @Volatile private var alive = true
+
+        @Volatile
+        private var alive = true
 
         override fun getOutputStream(): OutputStream = ByteArrayOutputStream()
         override fun getInputStream(): InputStream = ByteArrayInputStream(ByteArray(0))
