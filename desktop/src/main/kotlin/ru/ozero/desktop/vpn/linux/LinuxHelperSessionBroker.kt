@@ -695,6 +695,8 @@ internal class LinuxHelperSessionBrokerClient(
     @Volatile
     private var cleanupCompleted = false
 
+    private var closeCompleted = false
+
     @Volatile
     private var authorizationReceived = false
 
@@ -1385,8 +1387,10 @@ internal class LinuxHelperSessionBrokerClient(
         if (closed.get()) throw LinuxHelperBrokerException("Linux helper session broker is closed")
     }
 
+    @Synchronized
     override fun close() {
-        if (!closed.compareAndSet(false, true)) return
+        if (closeCompleted) return
+        closed.set(true)
         val launched = process
         if (launched != null) {
             if (failure.get() == null) {
@@ -1421,6 +1425,7 @@ internal class LinuxHelperSessionBrokerClient(
             }
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
+        closeCompleted = true
     }
 
     private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
