@@ -42,15 +42,18 @@ internal object DesktopVpnRoutes {
             Triple("-4", routes, listOf("1.1.1.1", "149.112.112.112")),
             Triple("-6", routes6, listOf("2606:4700:4700::1111", "2620:fe::fe")),
         )) {
-            val prefixes = mutableMapOf<String, MutableSet<String>>()
+            val prefixes = mutableMapOf<Pair<String, String>, MutableSet<String>>()
             for (index in 0 until array.length()) {
                 val route = array.getJSONObject(index)
                 val name = route.optString("dev")
-                if (name in tunnels) prefixes.getOrPut(name) { mutableSetOf() }.add(route.optString("dst"))
+                if (name in tunnels) {
+                    val table = route.optString("table", "main")
+                    prefixes.getOrPut(name to table) { mutableSetOf() }.add(route.optString("dst"))
+                }
             }
-            val candidates = prefixes.filter { (name, routesForFamily) ->
-                !name.startsWith("ozero", ignoreCase = true) && coversDefault(routesForFamily)
-            }.keys
+            val candidates = prefixes.filter { (key, routesForFamily) ->
+                !key.first.startsWith("ozero", ignoreCase = true) && coversDefault(routesForFamily, family)
+            }.keys.map { it.first }.toSet()
             if (candidates.isEmpty()) continue
             val selected = destinations.flatMap { address ->
                 // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
@@ -67,7 +70,7 @@ internal object DesktopVpnRoutes {
         return owners
     }
 
-    private fun windows(): Set<DesktopVpnRouteOwner> {
+    internal fun windows(runCommand: (List<String>) -> String = ::command): Set<DesktopVpnRouteOwner> {
         val script = """
             [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new()
             ${'$'}ErrorActionPreference = 'Stop'
@@ -86,35 +89,50 @@ internal object DesktopVpnRoutes {
                     ${'$'}_.DestinationPrefix -in @('0.0.0.0/0', '::/0', '0.0.0.0/1', '128.0.0.0/1', '::/1', '8000::/1')
                 })
                 if (${'$'}possible.Count -eq 0) { continue }
-                ${'$'}addresses = if (${'$'}family -eq 'IPv4') { @('1.1.1.1', '9.9.9.9') } else { @('2606:4700:4700::1111', '2620:fe::fe') }
+                ${'$'}addresses = if (${'$'}family -eq 'IPv4') { @('1.1.1.1', '149.112.112.112') } else { @('2606:4700:4700::1111', '2620:fe::fe') }
+                ${'$'}indices = @()
                 foreach (${'$'}address in ${'$'}addresses) {
                     ${'$'}found = @(Find-NetRoute -RemoteIPAddress ${'$'}address -ErrorAction Stop | Where-Object { ${'$'}_.DestinationPrefix })
                     if (${'$'}found.Count -eq 0) { throw 'Route lookup returned no route' }
-                    ${'$'}selected[${'$'}family] += ${'$'}found.InterfaceIndex
+                    ${'$'}indices += ${'$'}found.InterfaceIndex
                 }
+                ${'$'}unique = @(${'$'}indices | Select-Object -Unique)
+                if (${'$'}unique.Count -eq 1) { ${'$'}selected[${'$'}family] = ${'$'}unique }
             }
             ${'$'}rows = @(${'$'}routes | ForEach-Object {
                 if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
-                    @{ name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name; description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description; prefix = ${'$'}_.DestinationPrefix }
+                    @{ name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name; description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description; prefix = ${'$'}_.DestinationPrefix; family = ${'$'}_.AddressFamily.ToString() }
                 }
             })
             ConvertTo-Json -InputObject ${'$'}rows -Compress -Depth 4
         """.trimIndent()
-        val rows = JSONArray(command(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)))
-        val prefixes = mutableMapOf<DesktopVpnRouteOwner, MutableSet<String>>()
+        val rows = JSONArray(runCommand(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)))
+        val prefixes = mutableMapOf<Pair<DesktopVpnRouteOwner, String>, MutableSet<String>>()
         for (index in 0 until rows.length()) {
             val row: JSONObject = rows.getJSONObject(index)
             val owner = DesktopVpnRouteOwner(row.getString("name"), row.getString("description"))
             if (owner.interfaceName.startsWith("ozero", ignoreCase = true)) continue
-            prefixes.getOrPut(owner) { mutableSetOf() }.add(row.getString("prefix"))
+            prefixes.getOrPut(owner to row.getString("family")) { mutableSetOf() }.add(row.getString("prefix"))
         }
-        return prefixes.filterValues(::coversDefault).keys
+        return prefixes.filter { (key, values) ->
+            when (key.second) {
+                "IPv4" -> coversDefault(values, "-4")
+                "IPv6" -> coversDefault(values, "-6")
+                else -> false
+            }
+        }.keys.map { it.first }.toSet()
+    }
+
+    private fun coversDefault(prefixes: Set<String>, family: String): Boolean = when (family) {
+        "-4" -> "default" in prefixes || "0.0.0.0/0" in prefixes ||
+            ("0.0.0.0/1" in prefixes && "128.0.0.0/1" in prefixes)
+        "-6" -> "default" in prefixes || "::/0" in prefixes ||
+            ("::/1" in prefixes && "8000::/1" in prefixes)
+        else -> false
     }
 
     internal fun coversDefault(prefixes: Set<String>): Boolean =
-        "default" in prefixes || "0.0.0.0/0" in prefixes || "::/0" in prefixes ||
-            ("0.0.0.0/1" in prefixes && "128.0.0.0/1" in prefixes) ||
-            ("::/1" in prefixes && "8000::/1" in prefixes)
+        coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
 
 internal class DesktopVpnTakeoverDetector {

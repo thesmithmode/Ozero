@@ -28,63 +28,127 @@ internal fun isKaringOwner(owner: String?): Boolean =
 internal object KaringScheme {
     private const val DISCONNECT = "karing://disconnect?background=true"
     private const val CONNECT = "karing://connect?background=true"
+    internal data class DesktopEntry(val path: String, val content: String)
 
     fun send(connect: Boolean): Boolean = runCatching {
-        val uri = if (connect) CONNECT else DISCONNECT
         when {
-            System.getProperty("os.name").startsWith("Linux", true) -> linux(uri)
-            System.getProperty("os.name").startsWith("Windows", true) -> windows(uri)
+            System.getProperty("os.name").startsWith("Linux", true) -> linux(
+                connect,
+                queryHandler = {
+                    BoundedProcessOutput.run(
+                        { ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing").redirectErrorStream(true).start() },
+                        3_000,
+                        1_024,
+                    ).trim()
+                },
+                readDesktop = ::readDesktop,
+                launch = { path, uri ->
+                    awaitLaunch(
+                        ProcessBuilder("gio", "launch", path, uri)
+                            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                            .redirectError(ProcessBuilder.Redirect.DISCARD)
+                            .start(),
+                    )
+                },
+            )
+            System.getProperty("os.name").startsWith("Windows", true) -> windows(
+                connect,
+                choice = ::windowsChoice,
+                command = { progId ->
+                    Advapi32Util.registryGetStringValue(
+                        WinReg.HKEY_CLASSES_ROOT,
+                        """$progId\shell\open\command""",
+                        "",
+                    )
+                },
+                fileExists = { Files.isRegularFile(Path.of(it)) },
+                launch = { uri -> Shell32.INSTANCE.ShellExecute(null, "open", uri, null, null, 4).toLong() },
+            )
             else -> false
         }
     }.getOrDefault(false)
 
-    private fun linux(uri: String): Boolean {
-        val handler = BoundedProcessOutput.run(
-            { ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing").redirectErrorStream(true).start() },
-            3_000,
-            1_024,
-        ).trim()
-        if (handler != "karing.desktop") return false
+    internal fun linux(
+        connect: Boolean,
+        queryHandler: () -> String,
+        readDesktop: (String) -> DesktopEntry?,
+        launch: (String, String) -> Boolean,
+    ): Boolean {
+        return runCatching {
+            val handler = queryHandler().trim()
+            if (handler != "karing.desktop") return false
+            val desktop = readDesktop(handler) ?: return false
+            val lines = desktop.content.lineSequence().map { it.trim() }
+            var inEntry = false
+            var exec: String? = null
+            for (line in lines) {
+                if (line.startsWith("[")) {
+                    inEntry = line == "[Desktop Entry]"
+                } else if (inEntry && line.startsWith("Exec=")) {
+                    if (exec != null) return false
+                    exec = line.removePrefix("Exec=")
+                }
+            }
+            val value = exec ?: return false
+            // Desktop Exec is not a shell command. Only accept an exact executable token.
+            val token = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))(?:\s|$)""").find(value)
+                ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
+            if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) return false
+            launch(desktop.path, if (connect) CONNECT else DISCONNECT)
+        }.getOrDefault(false)
+    }
+
+    private fun readDesktop(handler: String): DesktopEntry? {
         val home = System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }
             ?: Path.of(System.getProperty("user.home"), ".local", "share").toString()
         val dirs = System.getenv("XDG_DATA_DIRS")?.takeIf { it.isNotBlank() } ?: "/usr/local/share:/usr/share"
         val desktop = (listOf(home) + dirs.split(':')).asSequence()
             .filter { Path.of(it).isAbsolute }
             .map { Path.of(it, "applications", handler) }
-            .firstOrNull { Files.isRegularFile(it) } ?: return false
-        val entry = Files.readString(desktop)
-        val exec = entry.lineSequence().firstOrNull { it.startsWith("Exec=") }?.removePrefix("Exec=") ?: return false
-        if (!Regex("""(?:^|/|")karing(?:[" ]|$)""", RegexOption.IGNORE_CASE).containsMatchIn(exec)) return false
-        val process = ProcessBuilder("gio", "launch", desktop.toString(), uri)
-            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-            .redirectError(ProcessBuilder.Redirect.DISCARD)
-            .start()
-        if (!process.waitFor(5, TimeUnit.SECONDS)) {
+            .firstOrNull { Files.isRegularFile(it) } ?: return null
+        return DesktopEntry(desktop.toString(), Files.readString(desktop))
+    }
+
+    internal fun awaitLaunch(process: Process): Boolean {
+        val completed = try {
+            process.waitFor(5, TimeUnit.SECONDS)
+        } catch (_: InterruptedException) {
+            process.destroy()
+            Thread.currentThread().interrupt()
+            return false
+        }
+        if (!completed) {
             process.destroy()
             return false
         }
         return process.exitValue() == 0
     }
 
-    private fun windows(uri: String): Boolean {
+    private fun windowsChoice(): String? {
         val choiceKey = """Software\Microsoft\Windows\Shell\Associations\UrlAssociations\karing\UserChoice"""
-        val progId = if (Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, choiceKey)) {
+        return if (Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, choiceKey)) {
             Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, choiceKey, "ProgId")
-        } else {
-            "karing"
-        }
-        if (!Regex("[A-Za-z0-9._-]+").matches(progId)) return false
-        val command = Advapi32Util.registryGetStringValue(
-            WinReg.HKEY_CLASSES_ROOT,
-            """$progId\shell\open\command""",
-            "",
-        )
-        val executable = Regex("""^\s*(?:"([^"]+)"|([^\s]+))""").find(command)
-            ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
-        val path = Path.of(executable)
-        if (!path.isAbsolute || !path.fileName.toString().equals("karing.exe", true) || !Files.isRegularFile(path)) return false
-        val result = Shell32.INSTANCE.ShellExecute(null, "open", uri, null, null, 4)
-        return result.toLong() > 32
+        } else null
+    }
+
+    internal fun windows(
+        connect: Boolean,
+        choice: () -> String?,
+        command: (String) -> String,
+        fileExists: (String) -> Boolean,
+        launch: (String) -> Long,
+    ): Boolean {
+        return runCatching {
+            val progId = choice() ?: "karing"
+            if (!Regex("[A-Za-z0-9._-]+").matches(progId)) return false
+            val executable = Regex("""^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)""").find(command(progId))
+                ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
+            val absolute = Regex("""^[A-Za-z]:[\\/].+|^\\\\[^\\/]+[\\/][^\\/]+[\\/].+""").matches(executable)
+            if (!absolute || !executable.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) ||
+                !fileExists(executable)
+            ) return false
+            launch(if (connect) CONNECT else DISCONNECT) > 32
+        }.getOrDefault(false)
     }
 }
 
