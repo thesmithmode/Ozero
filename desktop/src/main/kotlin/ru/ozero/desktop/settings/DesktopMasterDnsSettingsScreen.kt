@@ -41,6 +41,7 @@ fun DesktopMasterDnsSettingsScreen(
     onDisconnect: () -> Unit,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    showTitle: Boolean = true,
 ) {
     var toml by remember(configToml) { mutableStateOf(configToml) }
     var resolverText by remember(resolvers) { mutableStateOf(resolvers.joinToString("\n")) }
@@ -53,7 +54,7 @@ fun DesktopMasterDnsSettingsScreen(
         modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("MasterDNS", style = MaterialTheme.typography.titleLarge)
+        if (showTitle) Text("MasterDNS", style = MaterialTheme.typography.titleLarge)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text("Подключение", style = MaterialTheme.typography.titleSmall)

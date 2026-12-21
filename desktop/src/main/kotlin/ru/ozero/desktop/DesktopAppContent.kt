@@ -860,6 +860,7 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
     DesktopGfVpnSettingsScreen(
         modifier = modifier,
         scrollState = gfVpnSettingsScrollState,
+        showTitle = false,
         settings = gfVpnSettings,
         nodes = gfVpnNodes,
         latencies = gfVpnLatencies,
@@ -891,6 +892,7 @@ private fun DesktopAppState.AppSettingsMasterDns(modifier: Modifier) {
     DesktopMasterDnsSettingsScreen(
         modifier = modifier,
         scrollState = masterDnsSettingsScrollState,
+        showTitle = false,
         configToml = masterDnsConfig.configToml,
         resolvers = masterDnsConfig.resolvers,
         autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,

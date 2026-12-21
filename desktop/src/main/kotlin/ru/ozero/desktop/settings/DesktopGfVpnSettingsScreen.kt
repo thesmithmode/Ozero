@@ -90,6 +90,7 @@ fun DesktopGfVpnSettingsScreen(
     actions: DesktopGfVpnActions,
     modifier: Modifier = Modifier,
     scrollState: ScrollState = rememberScrollState(),
+    showTitle: Boolean = true,
 ) {
     var manual by remember(settings.manualLinks) { mutableStateOf(settings.manualLinks) }
     var subscriptions by remember(settings.subscriptionUrls) {
@@ -107,7 +108,7 @@ fun DesktopGfVpnSettingsScreen(
         modifier = modifier.fillMaxWidth().padding(16.dp).verticalScroll(scrollState),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        Text("gfVPN", style = MaterialTheme.typography.titleLarge)
+        if (showTitle) Text("gfVPN", style = MaterialTheme.typography.titleLarge)
         DesktopGfVpnConnectionCard(
             presentation = presentation,
             state = state,
@@ -213,6 +214,7 @@ private fun DesktopGfVpnConnectionCard(
                     "для выбранного сервера и пропускает трафик через маршрутизацию Ozero.",
                 style = MaterialTheme.typography.bodyMedium,
             )
+            Text(desktopString("gfvpn_trust_warning"), style = MaterialTheme.typography.bodySmall)
             Text(
                 presentation.status,
                 color = if (state == DesktopVpnController.State.FAILED) {

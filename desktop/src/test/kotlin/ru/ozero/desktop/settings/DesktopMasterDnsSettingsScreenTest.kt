@@ -50,6 +50,7 @@ class DesktopMasterDnsSettingsScreenTest {
             }
         }
 
+        onNodeWithText("MasterDNS").assertExists()
         onNodeWithText("Отключено").assertExists()
         onNodeWithText("Подключить MasterDNS").assertIsNotEnabled()
         onNodeWithText("Сохранить конфигурацию").assertIsNotEnabled()

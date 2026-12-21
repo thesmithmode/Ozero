@@ -170,7 +170,11 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     clickText(if (destination == "Статистика трафика") "История сессий" else destination)
                     val title = if (destination == "ByeDPI args") "ByeDPI" else destination
                     assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
+                    if (destination == "gfVPN" || destination == "MasterDNS") {
+                        onAllNodesWithText(title).assertCountEquals(1)
+                    }
                     if (destination == "gfVPN") {
+                        onNodeWithText("Встроенное стороннее ядро работает с правами приложения.").assertExists()
                         onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
                         onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
                     }

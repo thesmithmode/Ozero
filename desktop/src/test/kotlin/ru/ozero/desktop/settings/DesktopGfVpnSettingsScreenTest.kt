@@ -77,6 +77,7 @@ class DesktopGfVpnSettingsScreenTest {
     @Test
     fun emptyCatalogExplainsSetupAndDisablesConnectAndRefresh() = runComposeUiTest {
         setContent { Screen(GfVpnV2Settings(), emptyList()) }
+        onAllNodesWithText("gfVPN").assertCountEquals(1)
         onNodeWithText("Добавьте ссылку на сервер или подписку.").assertIsDisplayed()
         onNodeWithText("Подключить gfVPN").assertIsNotEnabled()
         onNodeWithText("Обновить подписки").performScrollTo().assertIsNotEnabled()
