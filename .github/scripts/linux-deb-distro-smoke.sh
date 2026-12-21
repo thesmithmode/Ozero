@@ -46,6 +46,9 @@ as_root apt-get install -y -qq xvfb xauth python3 "$package"
 launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
 test -x "$launcher"
 test -x /usr/libexec/ozero/ozero-net-helper
+test -x /usr/libexec/ozero/ozero-auth-agent
+test "$(stat -c '%U:%G:%a' /usr/libexec/ozero/ozero-auth-agent)" = root:root:755
+test -x /usr/bin/pkexec
 cmp -s "$repo_root/desktop/linux/ozero-net-helper" /usr/libexec/ozero/ozero-net-helper
 
 if [[ "$(id -u)" -eq 0 ]]; then

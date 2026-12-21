@@ -753,8 +753,9 @@ internal object BrokerSmokeChecks {
 
     fun verifySingleLaunch(count: Int, commands: List<List<String>>, helper: Path) {
         check(count == 1) { "Expected one helper broker launch, got $count" }
-        check(commands.singleOrNull() == listOf("/usr/bin/pkexec", helper.toString(), "session")) {
-            "The production broker factory did not build the exact installed pkexec session command"
+        check(helper == Path.of("/usr/libexec/ozero/ozero-net-helper")) { "Unexpected installed helper path" }
+        check(commands.singleOrNull() == listOf("/usr/libexec/ozero/ozero-auth-agent")) {
+            "The production broker factory did not build the exact installed authentication agent command"
         }
     }
 

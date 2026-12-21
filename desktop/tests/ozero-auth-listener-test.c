@@ -2,13 +2,21 @@
 #define OZERO_AUTH_TEST
 #define OZERO_SESSION_INITIATE(session) fake_session_initiate(session)
 #define OZERO_SESSION_CANCEL(session) g_signal_emit_by_name(session, "completed", FALSE)
+#define OZERO_SESSION_RESPONSE(session, answer) fake_session_response(session, answer)
 static void fake_session_initiate(void *session);
+static void fake_session_response(void *session, const char *answer);
 #include "../linux/ozero-auth-agent.c"
 
 static unsigned starts;
+static unsigned responses;
 static void fake_session_initiate(void *session) {
     g_assert_nonnull(session);
     ++starts;
+}
+static void fake_session_response(void *session, const char *answer) {
+    g_assert_nonnull(session);
+    g_assert_true(strcmp(answer, "test-input") == 0);
+    ++responses;
 }
 
 typedef struct {
@@ -49,7 +57,54 @@ static void begin(OzeroListener *listener, GCancellable *cancel, Result *r,
     g_object_unref(details);
 }
 
-int main(void) {
+static void check_gtk_form(void) {
+    OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
+    Result result = {0};
+    begin(listener, NULL, &result, OZERO_AUTH_ACTION);
+    request(listener->session, "Password:", FALSE, listener);
+    g_assert_true(gtk_widget_get_visible(listener->dialog));
+    g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(listener->entry)));
+    g_assert_cmpint(gtk_entry_get_input_purpose(GTK_ENTRY(listener->entry)), ==, GTK_INPUT_PURPOSE_PASSWORD);
+    gtk_dialog_response(GTK_DIALOG(listener->dialog), GTK_RESPONSE_OK);
+    g_assert_cmpuint(responses, ==, 0);
+    g_assert_true(gtk_widget_get_visible(listener->dialog));
+    gtk_entry_set_text(GTK_ENTRY(listener->entry), "test-input");
+    gtk_dialog_response(GTK_DIALOG(listener->dialog), GTK_RESPONSE_OK);
+    g_assert_cmpuint(responses, ==, 1);
+    g_assert_cmpstr(gtk_entry_get_text(GTK_ENTRY(listener->entry)), ==, "");
+    g_assert_false(gtk_widget_get_visible(listener->dialog));
+    unsigned previous_starts = starts;
+    completed(listener->session, FALSE, listener);
+    while (starts == previous_starts) g_main_context_iteration(NULL, TRUE);
+    g_assert_nonnull(listener->notice);
+    request(listener->session, "Password:", FALSE, listener);
+    g_assert_null(listener->notice);
+    g_assert_false(gtk_entry_get_visibility(GTK_ENTRY(listener->entry)));
+    GtkEntryBuffer *buffer = g_object_ref(gtk_entry_get_buffer(GTK_ENTRY(listener->entry)));
+    gtk_entry_set_text(GTK_ENTRY(listener->entry), "test-input");
+    gtk_dialog_response(GTK_DIALOG(listener->dialog), GTK_RESPONSE_CANCEL);
+    g_assert_cmpstr(gtk_entry_buffer_get_text(buffer), ==, "");
+    g_object_unref(buffer);
+    assert_error(&result, POLKIT_ERROR_CANCELLED);
+    g_assert_cmpuint(responses, ==, 1);
+    g_object_unref(listener);
+
+    PolkitIdentity *own = polkit_unix_user_new(getuid());
+    PolkitIdentity *other = polkit_unix_user_new(getuid() == 0 ? 1 : 0);
+    g_assert_null(identity_caption(own));
+    gchar *caption = identity_caption(other);
+    g_assert_nonnull(caption);
+    g_free(caption);
+    g_object_unref(own);
+    g_object_unref(other);
+}
+
+int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--gtk") == 0) {
+        g_assert_true(gtk_init_check(NULL, NULL));
+        check_gtk_form();
+        return 0;
+    }
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
     Result rejected = {0}, active = {0}, repeated = {0};
     begin(listener, NULL, &rejected, "org.other.action");

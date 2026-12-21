@@ -35,11 +35,11 @@ class DesktopLinuxPackageSmokeReadinessDiagnosticsTest {
                 val failure = assertThrows(IllegalStateException::class.java) {
                     DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(
                         store,
-                    ) { path, fixture, _ ->
+                    ) { _, fixture, _ ->
                         LinuxHelperSessionBrokerClient(
                             // The smoke harness records these arguments and only starts its own sleep fixture.
                             launchBroker = {
-                                fixture(listOf("/usr/bin/pkexec", path.toString(), "session")).also(processes::add)
+                                fixture(listOf("/usr/libexec/ozero/ozero-auth-agent")).also(processes::add)
                             },
                             startupTimeoutMillis = 100,
                             defaultRequestTimeoutMillis = 1000,

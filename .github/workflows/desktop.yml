@@ -1388,7 +1388,7 @@ jobs:
       - name: Install Debian packaging tools
         run: |
           timeout 5m sudo apt-get update
-          timeout 5m sudo apt-get install -y fakeroot build-essential pkg-config libgtk-3-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev libx11-dev
+          timeout 5m sudo apt-get install -y fakeroot build-essential pkg-config libgtk-3-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev libx11-dev xvfb xauth
       - name: Check Linux authentication request policy
         run: |
           cc -std=c11 -Wall -Wextra -Werror desktop/tests/ozero-auth-policy-test.c -o "$RUNNER_TEMP/ozero-auth-policy-test"
@@ -1396,6 +1396,12 @@ jobs:
           cc -std=c11 -Wall -Wextra desktop/tests/ozero-auth-listener-test.c -o "$RUNNER_TEMP/ozero-auth-listener-test" \
             $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11)
           G_DEBUG=fatal-warnings timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test"
+          xvfb-run -a env G_DEBUG=fatal-warnings timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test" --gtk
+          cc -std=c11 -Wall -Wextra desktop/linux/ozero-auth-agent.c -o "$RUNNER_TEMP/ozero-auth-agent" \
+            $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11)
+          status=0
+          env -u DISPLAY -u WAYLAND_DISPLAY GDK_BACKEND=x11 "$RUNNER_TEMP/ozero-auth-agent" || status=$?
+          test "$status" -eq 80
       - name: Build Debian package
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper
@@ -1511,11 +1517,15 @@ jobs:
           launcher="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print}')"
           test -x "$launcher"
           helper=/usr/libexec/ozero/ozero-net-helper
+          agent=/usr/libexec/ozero/ozero-auth-agent
           policy=/usr/share/polkit-1/actions/org.ozero.vpn.policy
           test -x "$helper"
           cmp -s desktop/linux/ozero-net-helper "$helper"
           test "$(stat -c '%U:%G:%a' "$helper")" = root:root:755
           grep -Fqx "$package_name: $helper" < <(dpkg-query -S "$helper")
+          test -x "$agent"
+          test "$(stat -c '%U:%G:%a' "$agent")" = root:root:755
+          grep -Fqx "$package_name: $agent" < <(dpkg-query -S "$agent")
           test -f "$policy"
           test "$(stat -c '%U:%G:%a' "$policy")" = root:root:644
           grep -Fqx "$package_name: $policy" < <(dpkg-query -S "$policy")
@@ -1741,6 +1751,7 @@ jobs:
             /opt/ozero/lib/ozero-Ozero.desktop \
             /usr/share/applications/ozero-Ozero.desktop \
             /usr/libexec/ozero/ozero-net-helper \
+            /usr/libexec/ozero/ozero-auth-agent \
             /usr/share/polkit-1/actions/org.ozero.vpn.policy; do
             if sudo test -e "$path"; then
               echo "::error::Debian purge left a package-owned path: $path"

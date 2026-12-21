@@ -10,8 +10,8 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 internal class BrokerSmokeChecksTest {
     @Test
     fun `unknown leases cannot launch and installed sessions must use exactly one matching command`() {
-        val helper = Path.of("/opt/ozero/helper")
-        val command = listOf("/usr/bin/pkexec", helper.toString(), "session")
+        val helper = Path.of("/usr/libexec/ozero/ozero-net-helper")
+        val command = listOf("/usr/libexec/ozero/ozero-auth-agent")
         val commands = listOf(command)
         BrokerSmokeChecks.verifyNoLaunch(0, emptyList())
         BrokerSmokeChecks.verifySingleLaunch(1, commands, helper)
@@ -22,8 +22,12 @@ internal class BrokerSmokeChecksTest {
                 BrokerSmokeChecks.verifySingleLaunch(count, commands, helper)
             }
         }
-        for (bad in listOf(emptyList(), commands + commands, listOf(command + "extra"), listOf(command.drop(1)))) {
+        for (bad in listOf(emptyList(), commands + commands, listOf(command + "extra"), listOf(command.drop(1)),
+            listOf(listOf("/usr/bin/pkexec", helper.toString(), "session")))) {
             assertThrows(IllegalStateException::class.java) { BrokerSmokeChecks.verifySingleLaunch(1, bad, helper) }
+        }
+        assertThrows(IllegalStateException::class.java) {
+            BrokerSmokeChecks.verifySingleLaunch(1, commands, Path.of("/opt/ozero/helper"))
         }
     }
 

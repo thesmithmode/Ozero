@@ -332,12 +332,12 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     }
 
     internal fun brokerCommand(command: List<String>, pkexecAuthorized: Boolean, uid: Long): List<String> {
-        val expected = listOf("/usr/bin/pkexec", HELPER_PATH, "session")
+        val expected = listOf("/usr/libexec/ozero/ozero-auth-agent")
         check(command == expected) {
-            "Installed helper broker did not request the standard pkexec session command"
+            "Installed helper broker did not request the standard authentication agent"
         }
         return if (pkexecAuthorized) {
-            expected
+            listOf("/usr/bin/pkexec", "--disable-internal-agent", HELPER_PATH, "session")
         } else {
             listOf("/usr/bin/sudo", "-n", "/usr/bin/env", "PKEXEC_UID=$uid", HELPER_PATH, "session")
         }

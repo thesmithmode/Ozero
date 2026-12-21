@@ -16,6 +16,7 @@
 #include <string.h>
 #include <fcntl.h>
 #include <stdlib.h>
+#include <pwd.h>
 #include "ozero-auth-policy.h"
 
 #define PKEXEC "/usr/bin/pkexec"
@@ -25,6 +26,9 @@
 #endif
 #ifndef OZERO_SESSION_CANCEL
 #define OZERO_SESSION_CANCEL(session) polkit_agent_session_cancel(session)
+#endif
+#ifndef OZERO_SESSION_RESPONSE
+#define OZERO_SESSION_RESPONSE(session, answer) polkit_agent_session_response(session, answer)
 #endif
 
 typedef struct {
@@ -63,6 +67,26 @@ static void clear_secret(gchar *text) {
 
 static void clear_entry(OzeroListener *self) {
     if (self->entry) gtk_entry_set_text(GTK_ENTRY(self->entry), "");
+}
+
+/* Polkit can select an administrator other than the desktop user. */
+static gchar *identity_caption(PolkitIdentity *identity) {
+    gchar *name = NULL;
+    if (POLKIT_IS_UNIX_USER(identity)) {
+        uid_t uid = polkit_unix_user_get_uid(POLKIT_UNIX_USER(identity));
+        if (uid == getuid()) return NULL;
+        struct passwd entry, *found = NULL;
+        char buffer[16384];
+        if (getpwuid_r(uid, &entry, buffer, sizeof(buffer), &found) == 0 && found)
+            name = g_strdup(found->pw_name);
+        else name = g_strdup_printf("UID %lu", (unsigned long)uid);
+    } else if (identity) {
+        name = polkit_identity_to_string(identity);
+    }
+    if (!name) return NULL;
+    gchar *caption = g_strdup_printf(tr("Authenticate as %s", "Авторизация от имени %s"), name);
+    g_free(name);
+    return caption;
 }
 
 static void finish_request(OzeroListener *self, AuthResult result) {
@@ -161,7 +185,7 @@ static void dialog_response(GtkDialog *dialog, gint response, gpointer data) {
     gtk_widget_hide(GTK_WIDGET(dialog));
     self->submitted = TRUE;
     self->attempts++;
-    polkit_agent_session_response(self->session, answer);
+    OZERO_SESSION_RESPONSE(self->session, answer);
     clear_secret(answer);
 }
 
@@ -226,6 +250,13 @@ static void request(PolkitAgentSession *session, const gchar *prompt, gboolean e
         "Для запуска VPN-сессии Ozero нужны права администратора."));
     gtk_label_set_line_wrap(GTK_LABEL(label), TRUE);
     gtk_box_pack_start(GTK_BOX(box), label, FALSE, FALSE, 8);
+    gchar *caption = identity_caption(self->identity);
+    if (caption) {
+        GtkWidget *account = gtk_label_new(caption);
+        gtk_label_set_line_wrap(GTK_LABEL(account), TRUE);
+        gtk_box_pack_start(GTK_BOX(box), account, FALSE, FALSE, 4);
+        g_free(caption);
+    }
     if (self->notice) {
         GtkWidget *notice = gtk_label_new(self->notice);
         gtk_label_set_line_wrap(GTK_LABEL(notice), TRUE);

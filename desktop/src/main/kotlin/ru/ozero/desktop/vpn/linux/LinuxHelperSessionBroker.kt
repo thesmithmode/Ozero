@@ -1550,6 +1550,7 @@ internal object LinuxHelperSessionBroker {
     fun isAvailable(): Boolean = runCatching {
         requireTrustedExecutable(Path.of(PKEXEC))
         requireTrustedExecutable(Path.of(HELPER))
+        requireTrustedExecutable(Path.of("/usr/libexec/ozero/ozero-auth-agent"))
         true
     }.getOrDefault(false)
 
