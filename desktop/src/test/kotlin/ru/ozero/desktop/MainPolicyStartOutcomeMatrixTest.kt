@@ -100,6 +100,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
             capabilities,
             routing,
         ).apply {
+            karingHandover = offlineKaringHandover()
             profile = this@MainPolicyStartOutcomeMatrixTest.profile.value
             userPreferences = preferences.value
             masqueSettings = masque.value

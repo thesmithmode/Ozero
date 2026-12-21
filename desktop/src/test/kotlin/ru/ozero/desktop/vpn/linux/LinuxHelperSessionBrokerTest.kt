@@ -33,6 +33,35 @@ class LinuxHelperSessionBrokerTest {
     lateinit var tempDir: Path
 
     @Test
+    fun `Karing preflight uses a read-only request and preserves helper failures`() {
+        val requests = mutableListOf<JSONObject>()
+        val process = FakeBrokerProcess(responseOverride = { request ->
+            requests += request
+            if (requests.size == 1) {
+                JSONObject()
+                    .put("requestId", request.getString("requestId"))
+                    .put("ok", true)
+                    .put("result", JSONObject().put("interface", "tun0").put("owner", "karing"))
+            } else {
+                JSONObject()
+                    .put("requestId", request.getString("requestId"))
+                    .put("ok", false)
+                    .put("error", "inspection failed")
+                    .put("error_code", "HELPER_FAILED")
+                    .put("error_params", JSONObject())
+            }
+        })
+        newClient(process).use { client ->
+            assertEquals("tun0", client.karingPreflight().getString("interface"))
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) { client.karingPreflight() }
+            assertEquals("HELPER_FAILED", failure.errorCode)
+            assertEquals(listOf("karing-preflight", "karing-preflight"), requests.map { it.getString("operation") })
+            assertTrue(requests.all { it.isNull("payload") })
+            assertTrue(requests[0].getString("leaseId") != requests[1].getString("leaseId"))
+        }
+    }
+
+    @Test
     fun `structured helper errors map to safe Russian advice`() {
         assertEquals(
             "Обнаружен конфликт маршрутизации. Отключите этот VPN в его приложении или NetworkManager " +

@@ -41,7 +41,16 @@ class DesktopVpnTakeoverDetectorTest {
             """[{"dev":"tun0","table":2022}]"""
         }
         assertEquals(setOf(existing), owners)
-        assertEquals(listOf("1.1.1.1", "9.9.9.9"), lookedUp)
+        assertEquals(listOf("1.1.1.1", "149.112.112.112"), lookedUp)
+    }
+
+    @Test
+    fun `split defaults must select the tunnel for both IPv4 halves`() {
+        val routes = """[{"dst":"0.0.0.0/1","dev":"tun0"},{"dst":"128.0.0.0/1","dev":"tun0"}]"""
+        val owners = linuxSnapshot(routes, "[]") { address ->
+            if (address == "1.1.1.1") """[{"dev":"tun0"}]""" else """[{"dev":"eth0"}]"""
+        }
+        assertTrue(owners.isEmpty())
     }
 
     @Test

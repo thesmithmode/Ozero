@@ -66,13 +66,13 @@ class KaringHandoverTest {
     fun `Linux preflight disconnects before starting the engine`() = runBlocking {
         val events = mutableListOf<String>()
         val route = DesktopVpnRouteOwner("tun0", "tun0")
-        val routes = ArrayDeque(listOf(setOf(route), emptySet(), emptySet()))
+        val routes = ArrayDeque(listOf(setOf(route), setOf(route), emptySet(), emptySet()))
         val handover = KaringHandover(
-            { routes.removeFirst() },
-            { events += if (it) "connect" else "disconnect"; true },
-            { false },
-            {},
             linuxPreflight = { events += "verify"; route.copy(displayName = "karing") },
+            snapshot = { routes.removeFirst() },
+            send = { events += if (it) "connect" else "disconnect"; true },
+            windows = { false },
+            pause = {},
         )
         val result = handover.start(true, true) {
             events += "start"
@@ -86,25 +86,84 @@ class KaringHandoverTest {
     @Test
     fun `Linux authorization failure does not start or retry`() = runBlocking {
         val handover = KaringHandover(
-            { error("unexpected route lookup") },
-            { error("unexpected command") },
-            { false },
-            linuxPreflight = { throw IllegalStateException("authorization denied") },
+            linuxPreflight = {
+                throw ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException("denied", errorCode = "POLKIT_CANCELLED")
+            },
+            snapshot = { setOf(karing) },
+            send = { error("unexpected command") },
+            windows = { false },
         )
         val result = handover.start(true, true) { error("unexpected start") }
-        assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
+        val failure = result as DesktopEngineStartOutcome.Failed
+        assertEquals("ROUTING_POLICY_UNVERIFIED", failure.errorCode)
+        assertEquals(true, failure.message.contains("отменён"))
     }
 
     @Test
     fun `Linux preflight is skipped without explicit tunnel consent`() = runBlocking {
         val handover = KaringHandover(
-            { error("unexpected route lookup") },
-            { error("unexpected command") },
-            { false },
             linuxPreflight = { error("unexpected authorization") },
+            snapshot = { error("unexpected route lookup") },
+            send = { error("unexpected command") },
+            windows = { false },
         )
         assertEquals(DesktopEngineStartOutcome.Started, handover.start(false, true) { DesktopEngineStartOutcome.Started })
         assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, false) { DesktopEngineStartOutcome.Started })
+    }
+
+    @Test
+    fun `delayed disconnect is observed before retry`() = runBlocking {
+        var polls = 0
+        var pauses = 0
+        val commands = mutableListOf<Boolean>()
+        val handover = KaringHandover(
+            snapshot = { if (polls++ < 4) setOf(karing) else emptySet() },
+            send = { commands += it; true },
+            windows = { false },
+            pause = { pauses++ },
+        )
+        var starts = 0
+        val result = handover.start(true, true) {
+            if (starts++ == 0) conflict else DesktopEngineStartOutcome.Started
+        }
+        assertEquals(DesktopEngineStartOutcome.Started, result)
+        assertEquals(true, pauses > 2)
+        assertEquals(listOf(false), commands)
+        handover.finish(true, false)
+    }
+
+    @Test
+    fun `instant pauses cannot loop indefinitely and competing routes prevent restoration`() = runBlocking {
+        var polls = 0
+        val commands = mutableListOf<Boolean>()
+        val other = DesktopVpnRouteOwner("tun1", "other")
+        val handover = KaringHandover(
+            snapshot = { if (polls++ < 14) setOf(karing) else setOf(other) },
+            send = { commands += it; true },
+            windows = { false },
+            pause = {},
+        )
+        val result = handover.start(true, true) { conflict }
+        assertEquals(true, result is DesktopEngineStartOutcome.Failed)
+        assertEquals(listOf(false), commands)
+        assertEquals(true, polls <= 18)
+    }
+
+    @Test
+    fun `cancellation after disconnect restores only after routes clear`() = runBlocking {
+        var cancelled = false
+        var polls = 0
+        val commands = mutableListOf<Boolean>()
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { if (polls++ < 4) setOf(karing) else emptySet() },
+            send = { commands += it; if (!it) cancelled = true; true },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+        assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) { conflict })
+        assertEquals(listOf(false, true), commands)
     }
 
     @Test
@@ -214,10 +273,12 @@ class KaringHandoverTest {
     fun `cancel before retry never starts or reconnects`() {
         val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(
-            { setOf(karing) },
-            { commands += it; true },
-            { false },
-            { throw CancellationException("cancelled") },
+            linuxPreflight = null,
+            snapshot = { setOf(karing) },
+            send = { commands += it; true },
+            windows = { false },
+            pause = { throw CancellationException("cancelled") },
+            restorePause = {},
         )
         assertThrows(CancellationException::class.java) {
             runBlocking { handover.start(true, true) { conflict } }
