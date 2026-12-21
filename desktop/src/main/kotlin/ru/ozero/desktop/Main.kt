@@ -479,7 +479,11 @@ private fun DesktopAppState.DesktopSession() {
         engineUnavailableReason?.let { recordDesktopEvent(DesktopLogStore.Level.WARN, "Connection", it) }
     }
 
-    LaunchedEffect(activeEngineId) {
+    LaunchedEffect(activeEngineId, policyRuntime.currentPolicySession) {
+        val lookupSession = desktopConnectionIpMetadata?.session
+        if (lookupSession != null && lookupSession !== policyRuntime.currentPolicySession) {
+            cancelDesktopIpMetadataLookup()
+        }
         if (activeEngineId == null) {
             if (previousActiveEngineId != null) cancelDesktopIpMetadataLookup()
         } else {

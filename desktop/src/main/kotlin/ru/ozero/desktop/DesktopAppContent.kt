@@ -241,6 +241,7 @@ private fun DesktopAppState.requestHomeSelectionSwitch(
 
 private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = DesktopHomePageActions(
     onAutoConnectHandled = { autoConnectStartupHandled = true },
+    onRefreshIp = refreshDesktopHomeIp,
     onAutoConnectUnavailable = {
         autoStartError =
             "Автоподключение не выполнено: настройте выбранный движок и его профиль."
@@ -309,6 +310,7 @@ internal fun DesktopAppState.homeModel(
                     runtime,
                     policyResult,
                     desktopConnectionIpMetadata,
+                    policyRuntime.currentPolicySession,
                 ),
             ),
             warpSnapshot = warp,

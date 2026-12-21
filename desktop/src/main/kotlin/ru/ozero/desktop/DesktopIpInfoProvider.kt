@@ -27,6 +27,8 @@ internal data class DesktopIpInfo(
 internal data class DesktopConnectionIpMetadata(
     val engineId: String,
     val info: DesktopIpInfo?,
+    val loading: Boolean = false,
+    val session: ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession? = null,
 )
 
 internal class DesktopIpInfoProvider(

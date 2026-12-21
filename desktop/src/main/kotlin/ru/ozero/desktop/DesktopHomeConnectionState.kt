@@ -118,8 +118,13 @@ internal fun desktopHomeIpMetadata(
     engineId: String?,
     result: LinuxPolicyProbeResult?,
     legacy: DesktopConnectionIpMetadata?,
+    session: ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession? = null,
 ): DesktopConnectionIpMetadata? = when {
     engineId == null -> null
+    access == DesktopHomeAccess.Checking && session != null && session.engineId.equals(engineId, ignoreCase = true) ->
+        DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
+    access == DesktopHomeAccess.Confirmed && session != null && legacy != null && legacy.session === session &&
+        legacy.engineId.equals(engineId, ignoreCase = true) -> legacy
     access == DesktopHomeAccess.Confirmed && result is LinuxPolicyProbeResult.Verified ->
         DesktopConnectionIpMetadata(engineId, result.info)
     access == DesktopHomeAccess.Standard -> legacy?.takeIf { it.engineId.equals(engineId, ignoreCase = true) }

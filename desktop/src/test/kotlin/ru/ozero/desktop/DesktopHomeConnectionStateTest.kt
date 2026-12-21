@@ -11,6 +11,27 @@ import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
     @Test
+    fun `IP refresh belongs to the exact verified session even on same engine reconnect`() {
+        val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+            ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+            emptyList(),
+        )
+        val old = ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession(policy, "WARP", "1.1.1.1")
+        val current = ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession(policy, "WARP", "1.1.1.1")
+        val info = DesktopIpInfo("192.0.2.1", null, null, null)
+        val evidence = LinuxPolicyProbeResult.Verified(info)
+        val loading = DesktopConnectionIpMetadata("WARP", null, loading = true, session = current)
+        assertEquals(loading, desktopHomeIpMetadata(DesktopHomeAccess.Checking, "WARP", null, null, current))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Checking, "FPTN", null, null, current))
+        assertEquals(loading, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", evidence, loading, current))
+        assertEquals(
+            DesktopConnectionIpMetadata("WARP", info),
+            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", evidence, loading, old),
+        )
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Unconfirmed, "WARP", evidence, loading, current))
+    }
+
+    @Test
     fun `URnetwork transport alone remains unverified on the home screen`() {
         val expected = mapOf(
             UrnetworkDesktopConnection.State.STOPPED to DesktopVpnController.State.STOPPED,

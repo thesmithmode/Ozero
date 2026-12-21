@@ -1,0 +1,52 @@
+package ru.ozero.desktop
+
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+
+/** Refresh only through the same route-bound verifier used to establish this session. */
+internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
+    val session = policyRuntime.currentPolicySession ?: return@refresh
+    val probe = policyProbe ?: return@refresh
+    if (policyRuntime.snapshot().state != DesktopVpnController.State.VERIFIED ||
+        session.probeResult !is LinuxPolicyProbeResult.Verified ||
+        desktopIpMetadataLookupJob.get()?.isActive == true
+    ) return@refresh
+
+    val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
+    lateinit var lookup: Job
+    lookup = coroutineScope.launch(start = CoroutineStart.LAZY) {
+        try {
+            val result = try {
+                withContext(Dispatchers.IO) { probe.verify(session) }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                null
+            }
+            if (desktopIpMetadataRequestGeneration.get() == generation &&
+                policyRuntime.currentPolicySession === session &&
+                policyRuntime.snapshot().state == DesktopVpnController.State.VERIFIED
+            ) {
+                desktopConnectionIpMetadata = DesktopConnectionIpMetadata(
+                    session.engineId,
+                    (result as? LinuxPolicyProbeResult.Verified)?.info,
+                    session = session,
+                )
+            }
+        } finally {
+            if (desktopIpMetadataLookupJob.compareAndSet(lookup, null)) {
+                desktopIpMetadataLookupEngineId.compareAndSet(session.engineId, null)
+            }
+        }
+    }
+    desktopIpMetadataLookupEngineId.set(session.engineId)
+    desktopIpMetadataLookupJob.set(lookup)
+    desktopConnectionIpMetadata = DesktopConnectionIpMetadata(session.engineId, null, loading = true, session = session)
+    lookup.start()
+}

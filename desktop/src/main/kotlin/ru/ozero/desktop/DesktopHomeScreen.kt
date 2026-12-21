@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -122,7 +123,7 @@ internal fun HomePage(
                 onManualEngineSelect = onManualEngineSelect,
                 onUnavailableEngine = actions.onOpenManualEngineSettings,
             ) {
-                HomeStatusCards(model.session, compact)
+                HomeStatusCards(model.session, compact, actions.onRefreshIp)
             }
         }
     }
@@ -223,13 +224,16 @@ private fun HomePowerControl(
 }
 
 @Composable
-private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean) {
+private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean, onRefreshIp: () -> Unit) {
     val inset = OzeroDesktopTokens.MainHorizontalPadding
     val connectionIpMetadata = session.connection.ipMetadata
     val activeProxyEndpoint = session.connection.activeProxyEndpoint
     val liveTraffic = session.liveTraffic
     if (connectionIpMetadata != null) {
-        DesktopIpInfoCard(connectionIpMetadata.info, Modifier.padding(horizontal = inset))
+        DesktopIpInfoCard(
+            connectionIpMetadata,
+            Modifier.padding(horizontal = inset).clickable(onClick = onRefreshIp),
+        )
     }
     if (activeProxyEndpoint != null) {
         DesktopProxyEndpointCard(
@@ -300,19 +304,32 @@ internal class DesktopHomePageActions(
     val onDisconnectOther: () -> Unit,
     val onOpenManualEngineSettings: (String) -> Unit,
     val onAutoConnect: () -> Unit = {},
+    val onRefreshIp: () -> Unit = {},
 )
 
 @Composable
-private fun DesktopIpInfoCard(info: DesktopIpInfo?, modifier: Modifier) {
+private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: Modifier) {
     ExitNodeCard(title = desktopString("ip_card_title"), modifier = modifier) {
-        if (info == null) {
-            Text(
-                desktopString("desktop_ip_unknown"),
+        val info = metadata.info
+        when {
+            metadata.loading -> Text(
+                desktopString("ip_card_loading"),
                 style = MaterialTheme.typography.titleMedium,
                 color = OzeroDesktopPalette.Text,
             )
-        } else {
-            ExitNodeValue(
+            info == null -> {
+                Text(
+                    desktopString("ip_card_error", desktopString("desktop_ip_unknown")),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.error,
+                )
+                Text(
+                    desktopString("ip_card_refresh"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = OzeroDesktopPalette.Aqua,
+                )
+            }
+            else -> ExitNodeValue(
                 ip = info.ip,
                 country = info.country,
                 city = info.city,

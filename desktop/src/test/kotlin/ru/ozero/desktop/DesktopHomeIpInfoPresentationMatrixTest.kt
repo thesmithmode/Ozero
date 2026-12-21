@@ -8,8 +8,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -21,10 +23,11 @@ class DesktopHomeIpInfoPresentationMatrixTest {
     @Test
     fun `ip card handles unavailable data optional location and country flag forms`() = runComposeUiTest {
         var metadata by mutableStateOf<DesktopConnectionIpMetadata?>(null)
+        var refreshes = 0
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(900.dp, 900.dp)) {
-                    HomePage(model = model(metadata), actions = actions())
+                Box(Modifier.size(360.dp, 640.dp)) {
+                    HomePage(model = model(metadata), actions = actions { refreshes++ })
                 }
             }
         }
@@ -33,7 +36,14 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         metadata = DesktopConnectionIpMetadata("WARP", null)
         waitForIdle()
         onNodeWithText("Выходной узел").assertExists()
-        onNodeWithText("IP не определён").assertExists()
+        onNodeWithText("Не удалось получить IP: IP не определён").assertExists()
+        onNodeWithText("Обновить").performClick()
+        assertEquals(1, refreshes)
+
+        metadata = DesktopConnectionIpMetadata("WARP", null, loading = true)
+        waitForIdle()
+        onNodeWithText("Определяем IP…").assertExists()
+        onNodeWithText("Обновить").assertDoesNotExist()
 
         metadata = info(null)
         waitForIdle()
@@ -112,7 +122,7 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         showCancelConnect = false,
     )
 
-    private fun actions() = DesktopHomePageActions(
+    private fun actions(onRefresh: () -> Unit = {}) = DesktopHomePageActions(
         onAutoConnectHandled = {},
         onAutoConnectUnavailable = {},
         onManualEngineSelect = { true },
@@ -121,5 +131,6 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         onDisconnect = {},
         onDisconnectOther = {},
         onOpenManualEngineSettings = {},
+        onRefreshIp = onRefresh,
     )
 }
