@@ -276,6 +276,29 @@ class DesktopSingboxProcessLifecycleMatrixTest {
     }
 
     @Test
+    fun `interruption during a successful probe prevents publication`() {
+        val child = Running()
+        val directory = Files.createDirectory(temp.resolve("interrupted-probe"))
+        val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            if ("check" in builder.command()) Exited(0) else child
+        })
+        try {
+            val result = runtime.start("{}", directory, readinessProbe = {
+                Thread.currentThread().interrupt()
+                true
+            })
+            assertTrue((result as DesktopSingboxProcess.State.Failed).message.contains("InterruptedException"))
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertFalse(child.isAlive)
+            assertNull(runtime.runningExitSignal())
+        } finally {
+            Thread.interrupted()
+            runtime.close()
+        }
+        assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+    }
+
+    @Test
     fun `exiting during a successful readiness probe prevents publication`() {
         val child = Running()
         val directory = Files.createDirectory(temp.resolve("private"))
@@ -393,7 +416,9 @@ class DesktopSingboxProcessLifecycleMatrixTest {
     fun `stop from exit observer cannot restart the runtime during shutdown`() {
         val directory = Files.createDirectory(temp.resolve("shutdown"))
         val child = Running()
+        val launches = AtomicInteger()
         val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+            launches.incrementAndGet()
             if ("check" in builder.command()) Exited(0) else child
         })
         runtime.use {
@@ -403,6 +428,7 @@ class DesktopSingboxProcessLifecycleMatrixTest {
             }
             assertEquals(DesktopSingboxProcess.State.Stopped, it.stop())
             assertEquals(List(2) { DesktopSingboxProcess.State.Stopped }, observed.toCompletableFuture().join())
+            assertEquals(2, launches.get())
             assertFalse(child.isAlive)
             assertTrue(Files.list(directory).use { files -> !files.findAny().isPresent })
         }

@@ -40,10 +40,11 @@ class DesktopSingboxProcess(
     private var generation = 0L
     private var startupOperation: StartupOperation? = null
     private var stopping = false
+    private var stopCleanupComplete = false
     private val pendingProcessCleanup = LinkedHashMap<Process, Path?>()
 
     fun state(): State = synchronized(lock) {
-        if (stopping) State.Failed("sing-box shutdown is in progress.") else currentState
+        if (stopping && !stopCleanupComplete) State.Failed("sing-box shutdown is in progress.") else currentState
     }
 
     fun exitSignal(): CompletionStage<Int>? = synchronized(lock) {
@@ -88,7 +89,9 @@ class DesktopSingboxProcess(
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
-        private fun currentStateSnapshot(): State = state()
+        private fun currentStateSnapshot(): State = synchronized(lock) {
+            if (stopping && !stopCleanupComplete) State.Stopped else currentState
+        }
 
         fun start(
             configJson: String,
@@ -167,7 +170,7 @@ class DesktopSingboxProcess(
                 runCheck(config, operation)
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                failStartup(operation, "Sing-box validation was interrupted.", config)
+                failStartup(operation, "Sing-box validation failed (InterruptedException).", config)
                 return false
             } catch (error: Exception) {
                 failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
@@ -198,7 +201,7 @@ class DesktopSingboxProcess(
                 )
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                failStartup(operation, "Sing-box startup was interrupted.", config)
+                failStartup(operation, "Sing-box startup failed (InterruptedException).", config)
                 return null
             } catch (error: Exception) {
                 failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
@@ -234,7 +237,7 @@ class DesktopSingboxProcess(
             } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
                 terminateProcess(process, config)
-                return failStartup(operation, "Sing-box startup was interrupted.", config)
+                return failStartup(operation, "Sing-box startup failed (InterruptedException).", config)
             } catch (error: Exception) {
                 terminateProcess(process, config)
                 return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
@@ -273,11 +276,14 @@ class DesktopSingboxProcess(
             if (process.waitFor(150, TimeUnit.MILLISECONDS) || !process.isAlive || !isCurrent(operation)) {
                 return false
             }
+            throwIfInterrupted()
             if (readinessProbe == null) return true
             val deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(timeoutMillis)
             while (true) {
                 if (!isCurrent(operation) || !process.isAlive) return false
-                if (readinessProbe()) return process.isAlive && isCurrent(operation)
+                val ready = readinessProbe()
+                throwIfInterrupted()
+                if (ready) return process.isAlive && isCurrent(operation)
                 val remaining = deadline - System.nanoTime()
                 if (remaining <= 0) return false
                 LockSupport.parkNanos(minOf(remaining, TimeUnit.MILLISECONDS.toNanos(50)))
@@ -291,8 +297,11 @@ class DesktopSingboxProcess(
 
     fun stop(): State {
         val snapshot = synchronized(lock) {
-            if (stopping) return State.Failed("sing-box shutdown is in progress.")
+            if (stopping) {
+                return if (stopCleanupComplete) currentState else State.Failed("sing-box shutdown is in progress.")
+            }
             stopping = true
+            stopCleanupComplete = false
             generation += 1
             val operation = startupOperation
             startupOperation = null
@@ -319,19 +328,26 @@ class DesktopSingboxProcess(
             )
         }
 
-        snapshot.exitSignal?.cancel(false)
         snapshot.processes.forEach { cleanup -> terminateProcess(cleanup.process, cleanup.config) }
         val retainedConfigs = synchronized(lock) { pendingProcessCleanup.values.filterNotNull().toSet() }
         snapshot.configs
             .filterNot(retainedConfigs::contains)
             .filterNot(snapshot.deferredConfigs::contains)
             .forEach(::deleteConfig)
-        return synchronized(lock) {
+        synchronized(lock) {
             if (generation == snapshot.generation) {
-                stopping = false
                 if (pendingProcessCleanup.keys.any { it.isAlive }) {
                     currentState = State.Failed("sing-box process did not stop.")
                 }
+                stopCleanupComplete = true
+            }
+        }
+        // Observers may call stop/start synchronously. Keep the start gate closed until they return.
+        snapshot.exitSignal?.cancel(false)
+        return synchronized(lock) {
+            if (generation == snapshot.generation) {
+                stopping = false
+                stopCleanupComplete = false
             }
             currentState
         }
@@ -389,6 +405,7 @@ class DesktopSingboxProcess(
         }
         val timedOut = try {
             captureOutput(process)
+            throwIfInterrupted()
             !process.waitFor(startupTimeoutSeconds, TimeUnit.SECONDS)
         } catch (error: InterruptedException) {
             Thread.currentThread().interrupt()
@@ -427,6 +444,10 @@ class DesktopSingboxProcess(
 
     private fun isCurrentLocked(operation: StartupOperation): Boolean =
         startupOperation === operation && generation == operation.generation && !stopping
+
+    private fun throwIfInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw InterruptedException("sing-box startup interrupted")
+    }
 
     private fun failStartup(operation: StartupOperation, message: String, config: Path? = null): State {
         val (failedState, configToDelete) = synchronized(lock) {
