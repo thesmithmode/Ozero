@@ -101,6 +101,12 @@ class LinuxHelperSessionBrokerTest {
         val karing =
             linuxHelperFailureText("ROUTE_CONFLICT", JSONObject().put("interface", "tun0").put("owner", "karing"))
         assertTrue(karing.contains("Karing"), karing)
+        val karingService = linuxHelperFailureText(
+            "ROUTE_CONFLICT",
+            JSONObject().put("interface", "tun0").put("owner", "karingService"),
+        )
+        assertTrue(karingService.contains("с VPN Karing"), karingService)
+        assertTrue(karingService.contains("Отключите VPN в Karing"), karingService)
         assertEquals("WireGuard", linuxConflictingVpnProduct("wg0", null)?.name)
         assertEquals("WireGuard", linuxConflictingVpnProduct("vpn0", "wireguard")?.name)
         assertEquals("Cloudflare WARP", linuxConflictingVpnProduct("CloudflareWARP", null)?.name)
