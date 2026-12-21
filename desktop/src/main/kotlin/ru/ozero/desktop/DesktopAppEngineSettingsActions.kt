@@ -12,6 +12,7 @@ import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.DesktopProxyTargetAvailability
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
@@ -107,13 +108,26 @@ internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
     val disconnect = policyRuntime.disconnectIfOwnedBy("fptn")
     if (disconnect != null) {
-        disconnect.whenComplete { _, _ ->
-            SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
-        }
+        refreshFptnAfterDisconnect(disconnect)
     } else {
         fptnConnection.disconnect()
         fptnSnapshot = fptnConnection.snapshot()
     }
+}
+
+private fun DesktopAppState.refreshFptnAfterDisconnect(disconnect: CompletableFuture<Boolean>) {
+    disconnect.whenComplete { _, _ ->
+        SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
+    }
+}
+
+internal fun DesktopAppState.disconnectPolicyForTakeover(session: PolicySession) {
+    if (policyRuntime.currentPolicySession !== session) return
+    val isFptn = session.engineId == "fptn"
+    if (isFptn) fptnConnectionError = null
+    cancelDesktopIpMetadataLookup()
+    val disconnect = policyRuntime.disconnectSession(session)
+    if (isFptn) refreshFptnAfterDisconnect(disconnect)
 }
 
 internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {

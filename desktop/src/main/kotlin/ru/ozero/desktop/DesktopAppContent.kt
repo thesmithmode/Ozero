@@ -230,7 +230,7 @@ private fun DesktopAppState.clearHomeSwitch() {
     homeSwitchSelection = null
 }
 
-private fun DesktopAppState.cancelHomeSwitch() {
+internal fun DesktopAppState.cancelHomeSwitch() {
     val switching = homeSwitchSelection != null
     clearHomeSwitch()
     if (switching && autoConnectPending) autoConnectCoordinator.cancel()

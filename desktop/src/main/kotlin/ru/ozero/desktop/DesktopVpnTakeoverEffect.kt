@@ -48,10 +48,10 @@ internal fun policyTakeoverOwner(
 internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     val verifiedOwner = verifiedConnectionOwner()
     val session = policyRuntime.currentPolicySession
-    val snapshot = policyRuntime.snapshot()
+    val policySnapshot = policyRuntime.snapshot()
     val stableSession = session?.takeIf { it === policyRuntime.currentPolicySession }
     var verifiedSession by remember { mutableStateOf<PolicySession?>(null) }
-    val policyOwner = policyTakeoverOwner(snapshot, stableSession, verifiedSession)
+    val policyOwner = policyTakeoverOwner(policySnapshot, stableSession, verifiedSession)
     SideEffect { verifiedSession = stableSession.takeIf { policyOwner != null } }
     val owner = if (verifiedOwner == null || verifiedOwner.startsWith("policy:")) policyOwner else verifiedOwner
     val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
@@ -95,12 +95,8 @@ private fun DesktopAppState.yieldToExternalVpn(owner: String, session: PolicySes
     }
     when {
         session != null -> {
-            val switching = homeSwitchSelection != null
-            homeSwitchQueued = false
-            homeSwitchSelection = null
-            if (switching && autoConnectPending) autoConnectCoordinator.cancel()
-            cancelDesktopIpMetadataLookup()
-            policyRuntime.disconnectSession(session)
+            cancelHomeSwitch()
+            disconnectPolicyForTakeover(session)
         }
         owner == "singbox" -> connection.disconnect()
         else -> disconnectHomeOther()
