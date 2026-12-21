@@ -61,6 +61,12 @@ class FptnRunnerProtocolAndCleanupTest {
                 assertTrue(failure.message.orEmpty().contains(expected), failure.message)
                 assertFalse(failure.message.orEmpty().contains("broken"))
             }
+            val privateInput = "private native output"
+            val malformed = assertThrows(IllegalStateException::class.java) {
+                connection.event(privateInput.reader().buffered())
+            }
+            assertTrue(malformed.message.orEmpty().contains("${privateInput.length} characters"))
+            assertFalse(malformed.message.orEmpty().contains(privateInput))
             child.alive = false
             val reader = "unread".reader().buffered()
             val failure = assertThrows(IllegalStateException::class.java) { connection.event(reader) }

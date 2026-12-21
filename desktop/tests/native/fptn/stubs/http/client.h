@@ -1,6 +1,8 @@
 #pragma once
 
 #include <cstdlib>
+#include <cstdio>
+#include <iostream>
 #include <stdexcept>
 #include <string_view>
 #include "fptn-protocol-lib/https/connection_config.h"
@@ -17,6 +19,12 @@ struct Client {
   }
 
   bool Login(const std::string& username, const std::string& password) {
+    if (fixture::scenario == "stdout_log" || fixture::scenario == "stdout_log_fail") {
+      std::printf("native C log: %s\n", password.c_str());
+      std::cout << "native C++ log: " << password << std::endl;
+      std::fflush(stdout);
+      if (fixture::scenario == "stdout_log_fail") return false;
+    }
     if (fixture::observe_credentials) fixture::observe_credentials(username, password);
     if (fixture::scenario == "throw") throw std::runtime_error(password);
     return username == "u" && password == "p" && !config.common.sni.empty();
