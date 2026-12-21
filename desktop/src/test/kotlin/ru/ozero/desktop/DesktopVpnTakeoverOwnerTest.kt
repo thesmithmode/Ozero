@@ -9,6 +9,37 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class DesktopVpnTakeoverOwnerTest : MainDesktopActionFixture() {
     @Test
+    fun `ownership falls through settled sessions in priority order`() {
+        with(desktop) {
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(
+                engineId = "singbox", state = State.VERIFIED, operationPending = false,
+            )
+            connectionSnapshot = connectionSnapshot.copy(state = State.VERIFIED, operationPending = false)
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.VERIFIED, operationPending = false,
+            )
+            fptnSnapshot = fptnSnapshot.copy(state = State.VERIFIED, operationPending = false)
+            byeDpiState = State.VERIFIED
+            byeDpiOperationPending = false
+            urNetworkSnapshot = urNetworkSnapshot.copy(state = UrnetworkDesktopConnection.State.VERIFIED)
+
+            assertEquals("policy:singbox", verifiedConnectionOwner())
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(operationPending = true)
+            assertEquals("singbox", verifiedConnectionOwner())
+            connectionSnapshot = connectionSnapshot.copy(operationPending = true)
+            assertEquals("warp", verifiedConnectionOwner())
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(operationPending = true)
+            assertEquals("fptn", verifiedConnectionOwner())
+            fptnSnapshot = fptnSnapshot.copy(operationPending = true)
+            assertEquals("byedpi", verifiedConnectionOwner())
+            byeDpiOperationPending = true
+            assertEquals("urnetwork", verifiedConnectionOwner())
+            urNetworkSnapshot = urNetworkSnapshot.copy(state = UrnetworkDesktopConnection.State.STOPPED)
+            assertNull(verifiedConnectionOwner())
+        }
+    }
+
+    @Test
     fun `only verified sessions without pending operations own the connection`() {
         with(desktop) {
             for (state in State.entries) {
