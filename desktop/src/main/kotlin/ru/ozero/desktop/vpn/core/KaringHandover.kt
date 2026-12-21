@@ -8,18 +8,19 @@ import java.nio.file.Path
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.currentCoroutineContext
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnRoutes
-import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
+import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
 internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
@@ -127,12 +128,20 @@ internal fun cancelKaringHandover(engineId: String): Boolean = karingCancellatio
 internal fun cancelCurrentKaringHandover(): Boolean = karingCancellation.cancelCurrent()
 
 internal class KaringHandover(
+    private val linuxPreflight: (() -> DesktopVpnRouteOwner?)?,
     private val snapshot: () -> Set<DesktopVpnRouteOwner>?,
     private val send: (Boolean) -> Boolean,
     private val windows: () -> Boolean,
     private val pause: suspend () -> Unit = { delay(1_000) },
-    private val linuxPreflight: (() -> DesktopVpnRouteOwner?)? = null,
+    private val restorePause: suspend () -> Unit = { delay(1_000) },
 ) {
+    constructor(
+        snapshot: () -> Set<DesktopVpnRouteOwner>?,
+        send: (Boolean) -> Boolean,
+        windows: () -> Boolean,
+        pause: suspend () -> Unit = { delay(1_000) },
+    ) : this(null, snapshot, send, windows, pause)
+
     private val owner = AtomicReference<Job?>(null)
 
     suspend fun start(
@@ -147,15 +156,15 @@ internal class KaringHandover(
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val verifiedLinuxRoute = if (consent && systemVpn && !windows() && linuxPreflight != null) {
             try {
-                withContext(Dispatchers.IO) { linuxPreflight.invoke() }
+                withContext(Dispatchers.IO) {
+                    val localRoutes = snapshot()
+                        ?: throw IllegalStateException("Local VPN routes are unavailable")
+                    if (localRoutes.isEmpty()) null else linuxPreflight.invoke()
+                }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                return DesktopEngineStartOutcome.Failed(
-                    true,
-                    "Не удалось проверить маршруты VPN. Проверьте системное разрешение.",
-                    errorCode = "ROUTING_POLICY_UNVERIFIED",
-                )
+            } catch (failure: Exception) {
+                return preflightFailure(failure)
             }
         } else null
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -194,8 +203,8 @@ internal class KaringHandover(
                 withContext(Dispatchers.IO) { linuxPreflight.invoke() }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
-                return initial
+            } catch (failure: Exception) {
+                return preflightFailure(failure)
             }
             if (!route.interfaceName.equals(verified?.interfaceName, true)) return initial
         }
@@ -215,7 +224,7 @@ internal class KaringHandover(
             if (!dispatched) return failure.copy(message = "Не удалось отправить команду отключения Karing.")
             var emptyObservations = 0
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-            repeat(3) { attempt ->
+            repeat(13) { attempt ->
                 if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
                 if (System.nanoTime() >= deadline) {
                     return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
@@ -230,7 +239,7 @@ internal class KaringHandover(
                     retryResult = start()
                     return checkNotNull(retryResult)
                 }
-                if (attempt < 2) pause()
+                if (attempt < 12) pause()
             }
             return failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
         } finally {
@@ -260,23 +269,33 @@ internal class KaringHandover(
         if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
         return withContext(NonCancellable + Dispatchers.IO) {
             var observed = snapshot()
-            repeat(3) {
-                if (pendingDisconnect != null &&
-                    observed?.singleOrNull()?.interfaceName.equals(pendingDisconnect, true)
-                ) {
-                    delay(1_000)
-                    observed = snapshot()
+            for (attempt in 0 until 12) {
+                if (pendingDisconnect == null ||
+                    observed?.singleOrNull()?.interfaceName?.equals(pendingDisconnect, true) != true
+                ) break
+                restorePause()
+                observed = snapshot()
+            }
+            val finalRoutes = observed
+            when {
+                finalRoutes == null || finalRoutes.isNotEmpty() -> KaringRestoreResult.SKIPPED
+                send(true) -> KaringRestoreResult.RESTORED
+                else -> {
+                    java.util.logging.Logger.getLogger("KaringHandover")
+                        .warning("Не удалось восстановить подключение Karing.")
+                    KaringRestoreResult.FAILED
                 }
             }
-            if (observed == null || observed.isNotEmpty()) {
-                KaringRestoreResult.SKIPPED
-            } else if (send(true)) {
-                KaringRestoreResult.RESTORED
-            } else {
-                java.util.logging.Logger.getLogger("KaringHandover").warning("Не удалось восстановить подключение Karing.")
-                KaringRestoreResult.FAILED
-            }
         }
+    }
+
+    private fun preflightFailure(failure: Exception): DesktopEngineStartOutcome.Failed {
+        val message = when ((failure as? LinuxHelperBrokerException)?.errorCode) {
+            "POLKIT_CANCELLED" -> "Запрос системного разрешения отменён. Повторите подключение и подтвердите запрос."
+            "POLKIT_FAILED" -> "Не удалось получить системное разрешение для проверки VPN."
+            else -> "Не удалось проверить маршруты VPN."
+        }
+        return DesktopEngineStartOutcome.Failed(true, message, errorCode = "ROUTING_POLICY_UNVERIFIED")
     }
 
     private suspend fun routes(): Set<DesktopVpnRouteOwner>? = withContext(Dispatchers.IO) { snapshot() }
@@ -288,7 +307,7 @@ internal class KaringHandover(
         if (windows()) isKaringAdapter(route.displayName) else isKaringOwner(route.displayName)
 }
 
-private val karingHandover = KaringHandover(
+internal val defaultKaringHandover = KaringHandover(
     snapshot = DesktopVpnRoutes::snapshot,
     send = KaringScheme::send,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
@@ -311,12 +330,13 @@ internal suspend fun startWithKaringHandover(
     engineId: String,
     isCancelled: () -> Boolean = { false },
     onRestoreFailed: () -> Unit = {},
+    handover: KaringHandover = defaultKaringHandover,
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
     if (consent && systemVpn && !karingCancellation.register(attempt)) return DesktopEngineStartOutcome.Rejected
     return try {
-        karingHandover.start(
+        handover.start(
             consent, systemVpn,
             isCancelled = { attempt.cancelled.get() || isCancelled() },
             onRestoreFailed = onRestoreFailed,
@@ -332,6 +352,7 @@ internal suspend fun startWithKaringHandover(
 internal suspend fun finishKaringHandover(
     success: Boolean,
     cleanupComplete: Boolean = false,
+    handover: KaringHandover = defaultKaringHandover,
 ): KaringRestoreResult {
-    return karingHandover.finish(success, cleanupComplete)
+    return handover.finish(success, cleanupComplete)
 }

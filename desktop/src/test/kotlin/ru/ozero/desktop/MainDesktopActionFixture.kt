@@ -45,6 +45,7 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
             initialOnboarding = true,
             byeDpiCapabilities = capabilities,
         ).apply {
+            karingHandover = offlineKaringHandover()
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = false)
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
         }

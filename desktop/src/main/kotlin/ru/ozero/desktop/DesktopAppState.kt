@@ -62,6 +62,7 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.defaultKaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 
@@ -85,6 +86,7 @@ internal class DesktopAppState(
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
 ) {
+    var karingHandover = defaultKaringHandover
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
     var ui: DesktopAppUiOverrides
         get() = checkNotNull(uiState.value)

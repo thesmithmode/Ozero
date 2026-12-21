@@ -3658,10 +3658,26 @@ def validate_route_network_state(
 
 
 def karing_preflight_route(uid):
+    links = query_ip_json(["-d", "link", "show"])
+    if not isinstance(links, list):
+        raise HelperError("The local link state could not be inspected")
+    tunnels = {
+        link["ifname"]
+        for link in links
+        if isinstance(link, dict)
+        and isinstance(link.get("ifname"), str)
+        and re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", link["ifname"])
+        and not link["ifname"].lower().startswith("ozero")
+        and "UP" in link.get("flags", [])
+        and isinstance(link.get("linkinfo"), dict)
+        and link["linkinfo"].get("info_kind") in {"tun", "wireguard", "vti", "vti6", "xfrm", "ovpn"}
+    }
+    if not tunnels:
+        return {}
     candidates = set()
     for family, destinations, halves in (
-        (4, ("1.1.1.1", "208.67.222.222"), {"0.0.0.0/1", "128.0.0.0/1"}),
-        (6, ("2606:4700:4700::1111", "9000::1"), {"::/1", "8000::/1"}),
+        (4, ("1.1.1.1", "149.112.112.112"), {"0.0.0.0/1", "128.0.0.0/1"}),
+        (6, ("2606:4700:4700::1111", "2620:fe::fe"), {"::/1", "8000::/1"}),
     ):
         routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
         if not isinstance(routes, list):
@@ -3671,13 +3687,9 @@ def karing_preflight_route(uid):
             if not isinstance(route, dict):
                 continue
             device = route.get("dev")
-            if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
-                continue
-            if device.lower().startswith("ozero"):
-                continue
-            key = (device, str(route.get("table", "main")))
             destination = route.get("dst")
-            if isinstance(destination, str):
+            if device in tunnels and isinstance(destination, str):
+                key = (device, str(route.get("table", "main")))
                 prefixes.setdefault(key, set()).add(destination)
         eligible = {
             device for (device, _), values in prefixes.items()
@@ -3688,16 +3700,19 @@ def karing_preflight_route(uid):
         selected = set()
         for destination in destinations:
             lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
-            if not isinstance(lookup, list) or not lookup or any(not isinstance(row, dict) for row in lookup):
+            if not isinstance(lookup, list) or not lookup or any(
+                not isinstance(row, dict) or not isinstance(row.get("dev"), str) for row in lookup
+            ):
                 raise HelperError("The local route table could not be inspected")
-            selected.update(row.get("dev") for row in lookup)
+            selected.update(row["dev"] for row in lookup)
         if len(selected) == 1:
             candidates.update(eligible & selected)
     if len(candidates) != 1:
         return {}
     device = next(iter(candidates))
     owners = list(tunnel_fd_owners(device))
-    if len(owners) != 1 or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}:
+    if (len(owners) != 1 or owners[0][1] not in {0, uid}
+            or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}):
         return {}
     return {"interface": device, "owner": "karing"}
 

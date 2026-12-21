@@ -32,7 +32,15 @@ import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
 import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
+import ru.ozero.desktop.vpn.core.KaringHandover
 import ru.ozero.desktop.vpn.linux.LinuxDesktopVpnRuntime
+
+internal fun offlineKaringHandover() = KaringHandover(
+    snapshot = { emptySet() },
+    send = { error("Unexpected Karing command") },
+    windows = { false },
+    linuxPreflight = { error("Unexpected privileged preflight") },
+)
 
 @OptIn(ExperimentalTestApi::class)
 internal fun ComposeUiTest.scrollSettingsPageToTarget(scrollState: ScrollState, targetTag: String) {
@@ -98,6 +106,7 @@ internal class DesktopAppTestFixture(
         navigationState,
         initialOnboarding = false,
     ).apply {
+        karingHandover = offlineKaringHandover()
         ui = DesktopAppUiOverrides(
             chooseWarpProfileFile = { warpProfileFile },
             chooseSingboxProfileFile = { singboxProfileFile },

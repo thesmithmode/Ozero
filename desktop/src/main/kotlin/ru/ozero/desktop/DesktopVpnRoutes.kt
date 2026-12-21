@@ -39,7 +39,7 @@ internal object DesktopVpnRoutes {
         }
         val owners = mutableSetOf<DesktopVpnRouteOwner>()
         for ((family, array, destinations) in listOf(
-            Triple("-4", routes, listOf("1.1.1.1", "9.9.9.9")),
+            Triple("-4", routes, listOf("1.1.1.1", "149.112.112.112")),
             Triple("-6", routes6, listOf("2606:4700:4700::1111", "2620:fe::fe")),
         )) {
             val prefixes = mutableMapOf<String, MutableSet<String>>()
@@ -60,7 +60,9 @@ internal object DesktopVpnRoutes {
                 require(devices.isNotEmpty())
                 devices
             }.toSet()
-            owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
+            if (selected.size == 1) {
+                owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
+            }
         }
         return owners
     }

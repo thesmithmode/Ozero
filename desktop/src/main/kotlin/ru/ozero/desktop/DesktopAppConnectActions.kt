@@ -131,6 +131,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         consentHandover,
                         systemVpn = expectedPolicyEngineId != null,
                         engineId = engineId,
+                        handover = karingHandover,
                         isCancelled = { warpCancellation?.get() == true },
                         onRestoreFailed = {
                             recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
@@ -253,7 +254,8 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     handoverSucceeded = true
                     finalized
                 } finally {
-                    if (finishKaringHandover(handoverSucceeded, handoverCleanupComplete) == KaringRestoreResult.FAILED) {
+                    val restore = finishKaringHandover(handoverSucceeded, handoverCleanupComplete, karingHandover)
+                    if (restore == KaringRestoreResult.FAILED) {
                         recordDesktopEvent(DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.")
                     }
                 }
