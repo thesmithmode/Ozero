@@ -1,5 +1,9 @@
 package ru.ozero.desktop.settings
 
+import org.json.JSONObject
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
+
 /** Shared production path for recording a failed connection and its sanitized stack details. */
 object DesktopConnectionDiagnostics {
     private val operaToken = Regex("\\bopera\\b")
@@ -11,6 +15,23 @@ object DesktopConnectionDiagnostics {
             ?.takeIf(String::isNotBlank)
             ?.let(::userFacingFailureText)
             ?: userFacingFailureText(fallback)
+
+    fun sanitizeFailure(failure: Throwable?, fallback: String): String {
+        val details = linuxHelperFailureDetails(failure)
+        if (details != null) {
+            val params = JSONObject()
+            details.conflictInterface?.let { params.put("interface", it) }
+            details.conflictOwner?.let { params.put("owner", it) }
+            return sanitizeMessage(linuxHelperFailureText(details.errorCode, params), fallback)
+        }
+        val visited = mutableSetOf<Throwable>()
+        var current = failure
+        while (current != null && visited.add(current)) {
+            if (current is kotlinx.coroutines.CancellationException) return "Подключение отменено."
+            current = current.cause
+        }
+        return sanitizeMessage(failure?.message, fallback)
+    }
 
     private fun userFacingFailureText(value: String): String {
         if (value.any { it in '\u0400'..'\u04ff' }) return value
