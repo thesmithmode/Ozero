@@ -121,15 +121,26 @@ internal fun desktopHomeIpMetadata(
     session: ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession? = null,
 ): DesktopConnectionIpMetadata? = when {
     engineId == null -> null
-    access == DesktopHomeAccess.Checking && session != null && session.engineId.equals(engineId, ignoreCase = true) ->
+    access == DesktopHomeAccess.Checking && session != null && homePolicyEngineMatches(session.engineId, engineId) ->
         DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
     access == DesktopHomeAccess.Confirmed && session != null && legacy != null && legacy.session === session &&
-        legacy.engineId.equals(engineId, ignoreCase = true) -> legacy
-    access == DesktopHomeAccess.Confirmed && result is LinuxPolicyProbeResult.Verified ->
-        DesktopConnectionIpMetadata(engineId, result.info)
-    access == DesktopHomeAccess.Standard -> legacy?.takeIf { it.engineId.equals(engineId, ignoreCase = true) }
+        homePolicyEngineMatches(legacy.engineId, engineId) -> legacy
+    access == DesktopHomeAccess.Confirmed && session != null && homePolicyEngineMatches(session.engineId, engineId) &&
+        result is LinuxPolicyProbeResult.Verified ->
+        DesktopConnectionIpMetadata(
+            engineId,
+            result.info,
+            session = session,
+        )
     else -> null
 }
+
+private fun homePolicyEngineMatches(policyEngineId: String, homeEngineId: String): Boolean =
+    policyEngineId.equals(homeEngineId, ignoreCase = true) ||
+        (
+            policyEngineId.equals("byedpi-singbox", ignoreCase = true) &&
+                homeEngineId.equals("BYEDPI", ignoreCase = true)
+        )
 
 internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
     return autoConnectPending ||

@@ -7,16 +7,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopHomeIpInfoPresentationMatrixTest {
@@ -33,21 +37,23 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         }
 
         onNodeWithText("Выходной узел").assertDoesNotExist()
-        metadata = DesktopConnectionIpMetadata("WARP", null)
+        metadata = DesktopConnectionIpMetadata("WARP", null, session = policySession)
         waitForIdle()
         onNodeWithText("Выходной узел").assertExists()
         onNodeWithText("Не удалось получить IP: IP не определён").assertExists()
         onNodeWithText("Обновить").performClick()
         assertEquals(1, refreshes)
 
-        metadata = DesktopConnectionIpMetadata("WARP", null, loading = true)
+        metadata = DesktopConnectionIpMetadata("WARP", null, loading = true, session = policySession)
         waitForIdle()
         onNodeWithText("Определяем IP…").assertExists()
         onNodeWithText("Обновить").assertDoesNotExist()
+        onNodeWithText("Выходной узел").assertHasNoClickAction()
 
         metadata = info(null)
         waitForIdle()
         onNodeWithText("203.0.113.7").assertExists()
+        onNodeWithText("Выходной узел").assertHasNoClickAction()
         onNodeWithText("Austin, United States").assertDoesNotExist()
         // Android IpCardExitNodeValue: a known IP without country still shows «Страна неизвестна».
         onNodeWithText("Страна неизвестна").assertExists()
@@ -72,6 +78,12 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         onNodeWithText("Onlyland").assertDoesNotExist()
         onNodeWithText("Страна неизвестна").assertExists()
     }
+
+    private val policySession = DesktopPolicyRuntime.PolicySession(
+        DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+        "WARP",
+        "1.1.1.1",
+    )
 
     private fun info(
         countryCode: String?,
@@ -111,6 +123,7 @@ class DesktopHomeIpInfoPresentationMatrixTest {
                 operationPending = false,
             ),
             liveTraffic = DesktopLiveTraffic.EMPTY,
+            access = DesktopHomeAccess.Confirmed,
         ),
         controls = DesktopHomePageControls(
             manualEngineId = null,

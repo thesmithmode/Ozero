@@ -47,7 +47,8 @@ import ru.ozero.app.ui.components.ConnectionStatus
 import ru.ozero.app.ui.components.DockTab
 import ru.ozero.app.ui.components.EngineChipsRow
 import ru.ozero.app.ui.components.ExitNodeCard
-import ru.ozero.app.ui.components.ExitNodeValue
+import ru.ozero.app.ui.components.ExitNodeStatus
+import ru.ozero.app.ui.components.ExitNodeStatusValue
 import ru.ozero.app.ui.components.OzeroBackground
 import ru.ozero.app.ui.components.OzeroBackgroundState
 import ru.ozero.app.ui.components.PowerDisc
@@ -556,37 +557,23 @@ internal fun IpInfoCard(
 
 @Composable
 private fun IpCardExitNodeValue(state: IpInfoState) {
-    when (state) {
-        is IpInfoState.Idle, is IpInfoState.Loading -> Text(
-            text = stringResource(R.string.ip_card_loading),
-            style = MaterialTheme.typography.titleMedium,
-            color = OzeroPalette.Text,
-        )
-        is IpInfoState.AutoSelected -> Text(
-            text = stringResource(R.string.urnetwork_auto_select),
-            style = MaterialTheme.typography.titleMedium,
-            color = OzeroPalette.Text,
-        )
-        is IpInfoState.Loaded -> ExitNodeValue(
+    val status = when (state) {
+        IpInfoState.Idle, IpInfoState.Loading -> ExitNodeStatus.Loading
+        IpInfoState.AutoSelected -> ExitNodeStatus.TextValue(stringResource(R.string.urnetwork_auto_select))
+        is IpInfoState.Loaded -> ExitNodeStatus.Value(
             ip = state.info.ip,
             country = state.info.country,
             city = state.info.city,
             flag = if (state.info.countryCode?.length == 2) CountryFlag.emoji(state.info.countryCode) else null,
-            unknown = stringResource(R.string.ip_card_country_unknown),
         )
-        is IpInfoState.Error -> {
-            Text(
-                text = stringResource(R.string.ip_card_error, state.message),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error,
-            )
-            Text(
-                text = stringResource(R.string.ip_card_refresh),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroPalette.Aqua,
-            )
-        }
+        is IpInfoState.Error -> ExitNodeStatus.Error(stringResource(R.string.ip_card_error, state.message))
     }
+    ExitNodeStatusValue(
+        status = status,
+        loadingText = stringResource(R.string.ip_card_loading),
+        refreshText = stringResource(R.string.ip_card_refresh),
+        unknownText = stringResource(R.string.ip_card_country_unknown),
+    )
 }
 
 @Composable

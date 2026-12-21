@@ -25,10 +25,24 @@ class DesktopHomeConnectionStateTest {
         assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Checking, "FPTN", null, null, current))
         assertEquals(loading, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", evidence, loading, current))
         assertEquals(
-            DesktopConnectionIpMetadata("WARP", info),
+            DesktopConnectionIpMetadata("WARP", info, session = old),
             desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", evidence, loading, old),
         )
         assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Unconfirmed, "WARP", evidence, loading, current))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "FPTN", evidence, loading, current))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", evidence, loading))
+        val chained = ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession(
+            policy, "byedpi-singbox", "1.1.1.1",
+        )
+        val refreshed = DesktopConnectionIpMetadata("byedpi-singbox", info, session = chained)
+        assertEquals(
+            refreshed,
+            desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "BYEDPI", evidence, refreshed, chained),
+        )
+        assertEquals(
+            DesktopConnectionIpMetadata("BYEDPI", null, loading = true, session = chained),
+            desktopHomeIpMetadata(DesktopHomeAccess.Checking, "BYEDPI", null, null, chained),
+        )
     }
 
     @Test
@@ -256,7 +270,15 @@ class DesktopHomeConnectionStateTest {
         val chain = proxy(verified).copy(engineId = "byedpi-singbox")
         val checked = desktopHomeAccess(chain, verified, true, evidence)
         assertEquals(DesktopHomeAccess.Confirmed, checked)
-        assertEquals(old, desktopHomeIpMetadata(checked, "BYEDPI", evidence, null))
+        val session = ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession(
+            ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+                ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+                emptyList(),
+            ),
+            "byedpi-singbox",
+            "1.1.1.1",
+        )
+        assertEquals(old.copy(session = session), desktopHomeIpMetadata(checked, "BYEDPI", evidence, null, session))
         assertEquals(DesktopPowerDiscState.Connected, checked.powerState(DesktopPowerDiscState.Connected))
     }
 
@@ -290,7 +312,7 @@ class DesktopHomeConnectionStateTest {
         )
         val legacy = desktopHomeAccess(policy, stopped, false, null)
         assertEquals(DesktopHomeAccess.Standard, legacy)
-        assertEquals(old, desktopHomeIpMetadata(legacy, "warp", null, old))
+        assertEquals(null, desktopHomeIpMetadata(legacy, "warp", null, old))
     }
 
     @Test

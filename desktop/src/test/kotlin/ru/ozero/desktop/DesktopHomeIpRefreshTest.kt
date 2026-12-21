@@ -1,0 +1,68 @@
+package ru.ozero.desktop
+
+import java.util.concurrent.atomic.AtomicBoolean
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
+import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
+
+class DesktopHomeIpRefreshTest {
+    private val session = DesktopPolicyRuntime.PolicySession(
+        DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+        "WARP",
+        "1.1.1.1",
+    )
+    private val info = DesktopIpInfo("192.0.2.1", null, null, null)
+
+    @Test
+    fun `successful refresh publishes verified info for the captured session`() = runBlocking {
+        var published: DesktopConnectionIpMetadata? = null
+        refreshDesktopHomeIpSession(
+            session,
+            DesktopPolicyProbe { LinuxPolicyProbeResult.Verified(info) },
+            { true },
+        ) { published = it }
+        assertEquals(DesktopConnectionIpMetadata("WARP", info, session = session), published)
+    }
+
+    @Test
+    fun `session change prevents publishing and prevents starting a stale refresh`() = runBlocking {
+        val current = AtomicBoolean(true)
+        var published: DesktopConnectionIpMetadata? = null
+        val probe = DesktopPolicyProbe {
+            current.set(false)
+            LinuxPolicyProbeResult.Verified(info)
+        }
+        refreshDesktopHomeIpSession(session, probe, current::get) { published = it }
+        assertNull(published)
+        var invoked = false
+        refreshDesktopHomeIpSession(session, DesktopPolicyProbe {
+            invoked = true
+            LinuxPolicyProbeResult.Verified(info)
+        }, current::get) { published = it }
+        assertEquals(false, invoked)
+        assertNull(published)
+    }
+
+    @Test
+    fun `failed probes publish an error and cancellation propagates`() {
+        runBlocking {
+            var published: DesktopConnectionIpMetadata? = null
+            refreshDesktopHomeIpSession(session, DesktopPolicyProbe { error("failed") }, { true }) { published = it }
+            assertEquals(DesktopConnectionIpMetadata("WARP", null, session = session), published)
+        }
+        assertThrows(CancellationException::class.java) {
+            runBlocking {
+                refreshDesktopHomeIpSession(session, DesktopPolicyProbe { throw CancellationException() }, { true }) {
+                    error("Cancelled refresh must not publish")
+                }
+            }
+        }
+    }
+}
