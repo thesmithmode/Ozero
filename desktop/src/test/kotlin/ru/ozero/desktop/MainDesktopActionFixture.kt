@@ -28,16 +28,21 @@ internal abstract class MainDesktopActionFixture : MainOrchestrationFixture() {
 
     protected open fun createWarpConnection() = DesktopWarpConnection()
 
+    protected open fun createFptnConnection() = FptnDesktopConnection()
+
+    protected open fun createUrnetworkConnection() =
+        UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test"))
+
     private val state = lazy {
         val policy = DesktopRoutingPolicyStore()
         DesktopAppState(
             SingboxDesktopConnection(),
             createWarpConnection(),
             LinuxDesktopVpnRuntime(),
-            FptnDesktopConnection(),
+            createFptnConnection(),
             DesktopTrafficStatsStore(),
             DesktopAutoConnectCoordinator(),
-            UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test")),
+            createUrnetworkConnection(),
             DesktopPolicyRuntime(policy),
             policy,
             DesktopLogStore(),
