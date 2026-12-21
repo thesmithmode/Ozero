@@ -1,0 +1,65 @@
+package ru.ozero.app.ui
+
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
+import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.unit.dp
+import kotlin.test.assertEquals
+import ru.ozero.app.ui.components.EngineChip
+import ru.ozero.app.ui.components.POWER_DISC_TEST_TAG
+import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.components.SharedPowerDisc
+import ru.ozero.enginescore.EngineId
+
+/** Runs against the same production components in both Compose test hosts. */
+internal class SharedHomeControlsChecks(
+    private val ui: SemanticsNodeInteractionsProvider,
+    private val render: (@Composable () -> Unit) -> Unit,
+) {
+    fun controlsAtPhoneWidth() {
+        val connected = mutableStateOf(false)
+        val selected = mutableStateOf<EngineId?>(null)
+        render {
+            Column(Modifier.width(360.dp).testTag("home_frame"), horizontalAlignment = Alignment.CenterHorizontally) {
+                Box(Modifier.size(204.dp), contentAlignment = Alignment.Center) {
+                    SharedPowerDisc(
+                        state = if (connected.value) PowerDiscState.Connected else PowerDiscState.Off,
+                        onClick = { connected.value = true },
+                        contentDescription = if (connected.value) "Disconnect" else "Connect",
+                        diameter = 204.dp,
+                        enabled = !connected.value,
+                        animateIdle = false,
+                    ) { logo -> Box(logo) {} }
+                }
+                EngineChip(null, selected.value == null, "Auto", "auto_chip", { selected.value = it })
+                EngineChip(EngineId.SINGBOX, selected.value == EngineId.SINGBOX, "Auto", "engine_chip", {
+                    selected.value = it
+                })
+            }
+        }
+        val frame = ui.onNodeWithTag("home_frame").getUnclippedBoundsInRoot()
+        assertEquals(360.dp, frame.right - frame.left)
+        val disc = ui.onNodeWithTag(POWER_DISC_TEST_TAG)
+        val bounds = disc.getUnclippedBoundsInRoot()
+        assertEquals(160.dp, bounds.right - bounds.left)
+        assertEquals(160.dp, bounds.bottom - bounds.top)
+        disc.assertContentDescriptionEquals("Connect").performClick()
+        disc.assertContentDescriptionEquals("Disconnect").assertIsNotEnabled()
+        ui.onNodeWithTag("auto_chip").assertIsSelected()
+        ui.onNodeWithTag("engine_chip").performClick().assertIsSelected()
+        ui.onNodeWithTag("auto_chip").performClick().assertIsSelected()
+    }
+}
