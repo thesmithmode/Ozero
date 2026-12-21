@@ -165,6 +165,51 @@ def validate_route_network_state(
             return validate_route_network_state(interface_name)
 
 
+def karing_preflight_route(uid):
+    candidates = set()
+    for family, destinations, halves in (
+        (4, ("1.1.1.1", "208.67.222.222"), {"0.0.0.0/1", "128.0.0.0/1"}),
+        (6, ("2606:4700:4700::1111", "9000::1"), {"::/1", "8000::/1"}),
+    ):
+        routes = query_ip_json(["-" + str(family), "route", "show", "table", "all"])
+        if not isinstance(routes, list):
+            raise HelperError("The local route table could not be inspected")
+        prefixes = {}
+        for route in routes:
+            if not isinstance(route, dict):
+                continue
+            device = route.get("dev")
+            if not isinstance(device, str) or not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", device):
+                continue
+            if device.lower().startswith("ozero"):
+                continue
+            key = (device, str(route.get("table", "main")))
+            destination = route.get("dst")
+            if isinstance(destination, str):
+                prefixes.setdefault(key, set()).add(destination)
+        eligible = {
+            device for (device, _), values in prefixes.items()
+            if values & {"default", "0.0.0.0/0", "::/0"} or halves <= values
+        }
+        if not eligible:
+            continue
+        selected = set()
+        for destination in destinations:
+            lookup = query_ip_json(["-" + str(family), "route", "get", destination, "uid", str(uid)])
+            if not isinstance(lookup, list) or not lookup or any(not isinstance(row, dict) for row in lookup):
+                raise HelperError("The local route table could not be inspected")
+            selected.update(row.get("dev") for row in lookup)
+        if len(selected) == 1:
+            candidates.update(eligible & selected)
+    if len(candidates) != 1:
+        return {}
+    device = next(iter(candidates))
+    owners = list(tunnel_fd_owners(device))
+    if len(owners) != 1 or owners[0][2].lower() not in {"karing", "karingservice", "karingservices"}:
+        return {}
+    return {"interface": device, "owner": "karing"}
+
+
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
     owner = next(tunnel_fd_owners(interface_name, proc_root), None)
     return None if owner is None else (owner[1], owner[2])

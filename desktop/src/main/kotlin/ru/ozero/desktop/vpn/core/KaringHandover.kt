@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
@@ -18,6 +19,7 @@ import kotlinx.coroutines.withContext
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnRoutes
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
+import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
 
 internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
@@ -129,6 +131,7 @@ internal class KaringHandover(
     private val send: (Boolean) -> Boolean,
     private val windows: () -> Boolean,
     private val pause: suspend () -> Unit = { delay(1_000) },
+    private val linuxPreflight: (() -> DesktopVpnRouteOwner?)? = null,
 ) {
     private val owner = AtomicReference<Job?>(null)
 
@@ -142,9 +145,23 @@ internal class KaringHandover(
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        val preflight = if (consent && systemVpn && windows()) {
-            val route = routes()?.singleOrNull()
-            if (route != null && isKaringAdapter(route.displayName)) {
+        val verifiedLinuxRoute = if (consent && systemVpn && !windows() && linuxPreflight != null) {
+            try {
+                withContext(Dispatchers.IO) { linuxPreflight.invoke() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return DesktopEngineStartOutcome.Failed(
+                    true,
+                    "Не удалось проверить маршруты VPN. Проверьте системное разрешение.",
+                    errorCode = "ROUTING_POLICY_UNVERIFIED",
+                )
+            }
+        } else null
+        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        val preflight = if (consent && systemVpn) {
+            val route = if (windows()) routes()?.singleOrNull()?.takeIf { isVerifiedKaring(it) } else verifiedLinuxRoute
+            if (route != null) {
                 DesktopEngineStartOutcome.Failed(
                     cleanupComplete = true,
                     message = "Обнаружен активный VPN Karing.",
@@ -170,8 +187,18 @@ internal class KaringHandover(
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val route = routes()?.singleOrNull() ?: return initial
         if (!route.interfaceName.equals(failure.conflictInterface, true) ||
-            (windows() && !isKaringAdapter(route.displayName))
+            (windows() && !isVerifiedKaring(route))
         ) return initial
+        if (!windows() && linuxPreflight != null) {
+            val verified = try {
+                withContext(Dispatchers.IO) { linuxPreflight.invoke() }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                return initial
+            }
+            if (!route.interfaceName.equals(verified?.interfaceName, true)) return initial
+        }
         val job = currentCoroutineContext()[Job] ?: return initial
         if (!owner.compareAndSet(null, job)) return initial
         var dispatched = false
@@ -210,7 +237,9 @@ internal class KaringHandover(
             if (retryResult != DesktopEngineStartOutcome.Started) {
                 val cleaned = !retryInvoked || (retryResult as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
                 if (dispatched) {
-                    if (finishOwned(job, false, cleaned) == KaringRestoreResult.FAILED) onRestoreFailed()
+                    if (finishOwned(job, false, cleaned, failure.conflictInterface.takeIf { !retryInvoked }) ==
+                        KaringRestoreResult.FAILED
+                    ) onRestoreFailed()
                 } else owner.compareAndSet(job, null)
             }
         }
@@ -221,11 +250,24 @@ internal class KaringHandover(
         return finishOwned(job, success, cleanupComplete)
     }
 
-    private suspend fun finishOwned(job: Job, success: Boolean, cleanupComplete: Boolean): KaringRestoreResult {
+    private suspend fun finishOwned(
+        job: Job,
+        success: Boolean,
+        cleanupComplete: Boolean,
+        pendingDisconnect: String? = null,
+    ): KaringRestoreResult {
         if (!owner.compareAndSet(job, null)) return KaringRestoreResult.SKIPPED
         if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
         return withContext(NonCancellable + Dispatchers.IO) {
-            val observed = snapshot()
+            var observed = snapshot()
+            repeat(3) {
+                if (pendingDisconnect != null &&
+                    observed?.singleOrNull()?.interfaceName.equals(pendingDisconnect, true)
+                ) {
+                    delay(1_000)
+                    observed = snapshot()
+                }
+            }
             if (observed == null || observed.isNotEmpty()) {
                 KaringRestoreResult.SKIPPED
             } else if (send(true)) {
@@ -241,12 +283,26 @@ internal class KaringHandover(
 
     private fun isKaringAdapter(name: String): Boolean =
         Regex("""\bkaring\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
+
+    private fun isVerifiedKaring(route: DesktopVpnRouteOwner): Boolean =
+        if (windows()) isKaringAdapter(route.displayName) else isKaringOwner(route.displayName)
 }
 
 private val karingHandover = KaringHandover(
     snapshot = DesktopVpnRoutes::snapshot,
     send = KaringScheme::send,
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
+    linuxPreflight = if (System.getProperty("os.name").startsWith("Linux", true)) {
+        {
+            val result = LinuxHelperSessionBroker.karingPreflight()
+            if (result.length() == 0) null else {
+                require(result.length() == 2 && result.getString("owner") == "karing")
+                val name = result.getString("interface")
+                require(Regex("[A-Za-z0-9_.-]{1,15}").matches(name))
+                DesktopVpnRouteOwner(name, "karing")
+            }
+        }
+    } else null,
 )
 
 internal suspend fun startWithKaringHandover(
