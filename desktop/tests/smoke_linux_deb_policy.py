@@ -113,13 +113,13 @@ def stub(uid):
 
 def install_private_resolver():
     calls, _, _, _, _, state, shim = lab.deb.write_resolvectl_shim(LAB)
+    lab.prepare_resolver(Path("/run"), Path("/etc"))
+    target = Path("/etc/resolv.conf").resolve()
+    require(target in (Path("/run/systemd/resolve/stub-resolv.conf"),
+                       Path("/run/systemd/resolve/resolv.conf")), "Unexpected resolver target")
     lab.command("/usr/bin/mount", "--bind", str(shim), "/usr/bin/resolvectl")
     private = LAB / "resolv.conf"
     private.write_text("nameserver 127.0.0.53\noptions timeout:4 attempts:1\n")
-    target = Path("/etc/resolv.conf").resolve()
-    if target.is_relative_to("/run"):
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.touch()
     lab.command("/usr/bin/mount", "--bind", str(private), str(target))
     return calls, state
 
@@ -157,6 +157,8 @@ def exercise(uid, launcher):
     namespace = lab.command(*lab.netns(client), "/usr/bin/readlink", "/proc/self/ns/net")
     (LAB / "client-netns").write_text(namespace)
     calls, state = install_private_resolver()
+    helper = SimpleNamespace(**runpy.run_path(lab.deb.HELPER))
+    require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
     with ExitStack() as stack:
         upstream = start_service(stack, server, user.pw_name, "peer", uid)
         resolver = start_service(stack, client, user.pw_name, "stub", uid)
