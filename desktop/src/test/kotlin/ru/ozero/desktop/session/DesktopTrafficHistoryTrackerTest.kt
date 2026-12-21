@@ -97,6 +97,45 @@ class DesktopTrafficHistoryTrackerTest {
     }
 
     @Test
+    fun `switching directly between Linux and WARP never mixes chart counters or session clocks`() {
+        val tracker = tracker(linuxHost = true)
+        val linux = idle.copy(byeDpiState = DesktopVpnController.State.VERIFIED)
+        counters("ozero", 100, 200)
+        tracker.observe(linux, 1_000)
+        counters("ozero", 300, 500)
+        tracker.observe(linux, 2_000)
+        val firstWarp = tracker.observe(warp(DesktopWarpConnection.State.VERIFIED, 800, 900), 3_000)
+        val warpStart = requireNotNull(firstWarp.liveTraffic)
+        assertEquals(3_000L, warpStart.sessionStartMs)
+        assertTrue(warpStart.samples.isEmpty())
+        assertEquals(0.0, warpStart.rxBps)
+        counters("ozero", 700, 800)
+        val linuxRestart = requireNotNull(tracker.observe(linux, 4_000).liveTraffic)
+        assertEquals(4_000L, linuxRestart.sessionStartMs)
+        assertTrue(linuxRestart.samples.isEmpty())
+        assertEquals(0L, linuxRestart.rxBytes)
+    }
+
+    @Test
+    fun `WARP buffers changing samples between checkpoints and clean exit persists the latest totals`() {
+        val tracker = tracker(linuxHost = false, checkpointMillis = 15_000)
+        val path = directory.resolve("traffic.json")
+        val active = DesktopWarpConnection.State.VERIFIED
+        tracker.observe(warp(active, 100, 50), 1_000)
+        val initial = Files.readString(path)
+        tracker.observe(warp(active, 200, 80), 1_250)
+        assertEquals(initial, Files.readString(path))
+        tracker.observe(warp(active, 300, 120), 16_000)
+        assertFalse(initial == Files.readString(path))
+        tracker.observe(warp(active, 400, 180), 16_250)
+        store.finishRunningSessions(16_300, failed = false)
+        val saved = DesktopTrafficStatsStore(path).load().single()
+        assertEquals(400L, saved.rxBytes)
+        assertEquals(180L, saved.txBytes)
+        assertEquals(DesktopSessionStatus.DISCONNECTED, saved.status)
+    }
+
+    @Test
     fun `windows hosts still record policy sessions without linux counters`() {
         val tracker = tracker(linuxHost = false)
         val verified = idle.copy(

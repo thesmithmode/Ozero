@@ -45,7 +45,7 @@ internal class DesktopTrafficHistoryTracker(
     private var warpSessionId: String? = null
     private var warpStartAttempted = false
     private var lastCheckpointAt = 0L
-    private var sampledLinuxSession: String? = null
+    private var liveTrafficSource: String? = null
     private var linuxSessionSequence = 0L
     private var activeLinuxSessionId: Long? = null
     private var warpSessions: List<DesktopTrafficSession>? = null
@@ -84,8 +84,9 @@ internal class DesktopTrafficHistoryTracker(
             else -> null
         }
         val linuxInterface = linuxSession?.substringAfterLast(':')
-        if (!warpOpen && sampledLinuxSession != linuxSession) {
-            sampledLinuxSession = linuxSession
+        val source = if (warpOpen) "warp" else linuxSession
+        if (liveTrafficSource != source) {
+            liveTrafficSource = source
             liveTraffic = history.reset()
             sampler.reset()
             activeLinuxSessionId = linuxInterface?.let { ++linuxSessionSequence }
@@ -151,7 +152,7 @@ internal class DesktopTrafficHistoryTracker(
         if (id != null && open && counters != null) {
             val checkpoint = now - lastCheckpointAt >= checkpointMillis
             runCatching {
-                store.updateTraffic(id, counters.first, counters.second)
+                store.updateTraffic(id, counters.first, counters.second, persistNow = false)
                 if (checkpoint) store.checkpoint()
             }.onSuccess { if (checkpoint) lastCheckpointAt = now }
                 .onFailure { fail("Не удалось сохранить счётчики WARP в истории статистики.") }

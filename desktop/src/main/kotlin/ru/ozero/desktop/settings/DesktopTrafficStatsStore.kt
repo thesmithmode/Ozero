@@ -83,7 +83,7 @@ internal class DesktopTrafficStatsStore(
     }
 
     @Synchronized
-    fun updateTraffic(id: String, rxBytes: Long, txBytes: Long) {
+    fun updateTraffic(id: String, rxBytes: Long, txBytes: Long, persistNow: Boolean = true) {
         require(rxBytes >= 0L && txBytes >= 0L) { "Traffic counters must be nonnegative" }
         val current = ensureLoaded()
         val index = current.indexOfFirst { it.id == id && it.status == DesktopSessionStatus.RUNNING }
@@ -94,6 +94,11 @@ internal class DesktopTrafficStatsStore(
             txBytes = maxOf(session.txBytes ?: 0L, txBytes),
         )
         if (updated == session) return
+        if (!persistNow) {
+            // High-frequency samples are flushed by the next checkpoint or session finalization.
+            current[index] = updated
+            return
+        }
         val before = current.toList()
         current[index] = updated
         persistOrRestore(current, before)
