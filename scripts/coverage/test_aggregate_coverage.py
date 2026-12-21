@@ -164,9 +164,28 @@ class AggregateTest(unittest.TestCase):
 
     def test_remainder_partition_keeps_nested_classes_with_their_owner(self):
         shards = [name for name, pattern in coverage.WINDOWS_SHARDS.items() if not pattern]
+        overrides = json.loads(Path("scripts/coverage/windows_shard_overrides.json").read_text())
+
         def shard_for(path):
             owner = path.removesuffix(".class").split("$", 1)[0]
+            if owner.replace("/", ".") in overrides:
+                return overrides[owner.replace("/", ".")]
             return shards[hashlib.sha256(owner.encode()).digest()[0] % len(shards)]
+
+        self.assertEqual(overrides, {
+            "ru.ozero.desktop.settings.WarpProfileSettingsDraftAndRuntimeTest": "remaining-tests-3",
+            "ru.ozero.desktop.SharedUiContractTest": "remaining-tests-5",
+            "ru.ozero.desktop.settings.DesktopBackupScreenTest": "remaining-tests-5",
+        })
+        for owner, target in overrides.items():
+            self.assertIn(target, shards)
+            for pattern in filter(None, coverage.WINDOWS_SHARDS.values()):
+                self.assertFalse(fnmatch.fnmatchcase(owner, pattern))
+            path = owner.replace(".", "/")
+            self.assertEqual(shard_for(path + ".class"), target)
+            self.assertEqual(shard_for(path + "$Nested.class"), target)
+            original = shards[hashlib.sha256(path.encode()).digest()[0] % len(shards)]
+            self.assertEqual(original, "remaining-tests-6")
 
         assignments = set()
         for i in range(100):
@@ -181,6 +200,9 @@ class AggregateTest(unittest.TestCase):
         script = Path(".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("MessageDigest.getInstance('SHA-256')", script)
         self.assertIn("remainderIndex", script)
+        self.assertIn("windows_shard_overrides.json", script)
+        self.assertIn("overrides[owner.replace('/', '.')]", script)
+        self.assertIn("Missing Windows shard override class", script)
         desktop = Path(".github/workflows/desktop.yml").read_text()
         job = desktop.split("  windows-tests:", 1)[1].split("  windows-service-package-contract:", 1)[0]
         matrix = re.search(r"^ +shard: \[(.+)\]$", job, re.MULTILINE).group(1).split(", ")
