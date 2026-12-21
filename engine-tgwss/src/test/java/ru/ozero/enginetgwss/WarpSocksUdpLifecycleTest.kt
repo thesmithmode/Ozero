@@ -16,7 +16,7 @@ class WarpSocksUdpLifecycleTest {
     @Test
     fun `closing client control stream releases upstream association`() {
         withAssociation { client, upstream ->
-            client.getOutputStream().write(42)
+            client.shutdownOutput()
             assertEquals(-1, upstream.getInputStream().read())
         }
     }

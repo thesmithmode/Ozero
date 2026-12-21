@@ -105,6 +105,7 @@ class KaringHandoverLifecycleTest {
             },
             windows = { false },
             pause = {},
+            restorePause = {},
         )
         var starts = 0
         val failure = DesktopEngineStartOutcome.Failed(true, "retry failed")
@@ -156,7 +157,7 @@ class KaringHandoverLifecycleTest {
         try {
             activeRoute.set(true)
             val second = handover.start(true, true) { conflict }
-            assertEquals(conflict, second)
+            assertEquals(DesktopEngineStartOutcome.Rejected, second)
             assertFalse(first.isCompleted)
             assertEquals(listOf(false), commands)
             activeRoute.set(false)
