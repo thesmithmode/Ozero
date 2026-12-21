@@ -2,13 +2,15 @@
 
 import argparse
 import json
+import os
 import re
-import subprocess
+import shutil
 import sys
+import tarfile
 import tempfile
 import xml.etree.ElementTree as ET
 from collections import defaultdict
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -99,10 +101,7 @@ def selected_test_files(root=TEST_ROOT):
 def collect_test_results(result_dir):
     collected = defaultdict(lambda: {"tests": 0, "failures": 0, "errors": 0, "skipped": 0})
     for report in sorted(Path(result_dir).glob("TEST-*.xml")):
-        try:
-            root = ET.parse(report).getroot()
-        except (ET.ParseError, OSError):
-            continue
+        root = ET.parse(report).getroot()
         for case in root.iter("testcase"):
             class_name = case.get("classname") or ""
             if not class_name:
@@ -113,6 +112,45 @@ def collect_test_results(result_dir):
             counts["errors"] += int(case.find("error") is not None)
             counts["skipped"] += int(case.find("skipped") is not None)
     return collected
+
+
+def restore_junit(archive_path, destination, run_id, sha):
+    """Read only the JUnit reports and provenance from the shared Linux artifact."""
+    if not re.fullmatch(r"[0-9]+", run_id or "") or not re.fullmatch(r"[0-9a-f]{40}", sha or ""):
+        raise ValueError("Missing or invalid GitHub run ID or SHA")
+    origin_name = "desktop/build/jacoco/linux-origin.txt"
+    completed_name = "desktop/build/jacoco/linux-completed.txt"
+    report_dir = PurePosixPath("desktop/build/test-results/test")
+    origin = None
+    completed = None
+    reports = set()
+    destination.mkdir(parents=True, exist_ok=True)
+    with tarfile.open(archive_path, "r:*") as archive:
+        for member in archive:
+            name = PurePosixPath(member.name)
+            if name.is_absolute() or ".." in name.parts:
+                raise ValueError("Unsafe path in Linux test artifact")
+            if str(name) == origin_name:
+                if origin is not None or not member.isfile() or member.size > 256:
+                    raise ValueError("Invalid Linux test provenance")
+                with archive.extractfile(member) as stream:
+                    origin = stream.read().decode("utf-8").strip()
+            elif str(name) == completed_name:
+                if completed is not None or not member.isfile() or member.size > 256:
+                    raise ValueError("Invalid Linux test completion marker")
+                with archive.extractfile(member) as stream:
+                    completed = stream.read().decode("utf-8").strip()
+            elif name.parent == report_dir and re.fullmatch(r"TEST-[^/]+\.xml", name.name):
+                if name.name in reports or not member.isfile():
+                    raise ValueError("Invalid or duplicate JUnit report")
+                reports.add(name.name)
+                with archive.extractfile(member) as stream, (destination / name.name).open("wb") as output:
+                    shutil.copyfileobj(stream, output)
+    if origin != f"{run_id} {sha}":
+        raise ValueError("Linux test artifact provenance does not match this run and SHA")
+    if not reports:
+        raise ValueError("Linux test artifact contains no JUnit reports")
+    return completed == "linux"
 
 
 def engine_results(test_results, missing_sources=None):
@@ -144,11 +182,11 @@ def engine_results(test_results, missing_sources=None):
     return outcomes
 
 
-def markdown_report(outcomes, gradle_status):
+def markdown_report(outcomes, artifact_error=None):
     lines = [
         "# Linux engine contract tests",
         "",
-        f"Gradle invocation exit code: {gradle_status}",
+        f"Linux test artifact: {'invalid: ' + artifact_error if artifact_error else 'verified'}",
         "",
         "These are deterministic offline Kotlin contracts. They do not prove VPN connectivity or routed traffic. Native traffic checks remain in the existing Linux routing and functional smoke jobs.",
         "",
@@ -177,6 +215,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser()
     parser.add_argument("--output-dir", type=Path, default=Path("desktop/build/engine-contract-ci"))
     parser.add_argument("--verify-selection-only", action="store_true")
+    parser.add_argument("--archive", type=Path)
     args = parser.parse_args(argv)
     output_dir = args.output_dir.resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
@@ -189,51 +228,34 @@ def main(argv=None):
         print(f"Verified deterministic Kotlin selection for {len(ENGINES)} engine IDs.")
         return 0
 
+    artifact_error = None
     with tempfile.TemporaryDirectory(prefix="ozero-engine-ci-") as temporary:
-        temp_dir = Path(temporary)
-        result_dir = ROOT / "desktop/build/test-results/test"
-        if result_dir.exists():
-            import shutil
-
-            shutil.rmtree(result_dir)
-        (ROOT / "desktop/build/reports/tests/test").mkdir(parents=True, exist_ok=True)
-        gradle_log = temp_dir / "gradle.log"
-        init_script = temp_dir / "no-fail-fast.gradle"
-        init_script.write_text(
-            "allprojects { tasks.withType(org.gradle.api.tasks.testing.Test).configureEach { failFast = false } }\n",
-            encoding="utf-8",
-        )
-        command = [
-            "./gradlew",
-            "--init-script",
-            str(init_script),
-            "--continue",
-            "-p",
-            "desktop",
-            "test",
-            "--console=plain",
-        ]
-        for spec in ENGINES.values():
-            for class_name in spec["classes"]:
-                command.extend(("--tests", class_name))
         try:
-            with gradle_log.open("wb") as stream:
-                result = subprocess.run(command, cwd=ROOT, stdout=stream, stderr=subprocess.STDOUT, timeout=1500)
-            gradle_status = result.returncode
-        except subprocess.TimeoutExpired:
-            gradle_status = 124
-            gradle_log.write_text("Gradle engine contract test invocation timed out.\n", encoding="utf-8")
-        (output_dir / "gradle.log").write_text(sanitize_log(gradle_log.read_text(errors="replace")), encoding="utf-8")
-    test_results = collect_test_results(ROOT / "desktop/build/test-results/test")
+            if args.archive is None:
+                raise ValueError("Missing Linux test artifact")
+            result_dir = Path(temporary)
+            completed = restore_junit(args.archive, result_dir, os.environ.get("GITHUB_RUN_ID"), os.environ.get("GITHUB_SHA"))
+            test_results = collect_test_results(result_dir)
+            diagnostics = output_dir / "junit"
+            diagnostics.mkdir(exist_ok=True)
+            for report in result_dir.glob("TEST-*.xml"):
+                (diagnostics / report.name).write_text(sanitize_log(report.read_text(encoding="utf-8")), encoding="utf-8")
+            if not completed:
+                artifact_error = "Linux test invocation did not complete successfully"
+        except (ValueError, OSError, tarfile.TarError, ET.ParseError, UnicodeError) as error:
+            artifact_error = sanitize_log(str(error))
+            test_results = {}
     outcomes = engine_results(test_results, missing_sources)
-    report = markdown_report(outcomes, gradle_status)
+    report = markdown_report(outcomes, artifact_error)
     (output_dir / "summary.md").write_text(report, encoding="utf-8")
-    (output_dir / "results.json").write_text(json.dumps({"gradle_exit_code": gradle_status, "engines": outcomes}, indent=2) + "\n", encoding="utf-8")
+    (output_dir / "results.json").write_text(json.dumps({"artifact_error": artifact_error, "engines": outcomes}, indent=2) + "\n", encoding="utf-8")
     print(report)
+    if artifact_error:
+        print("::error title=Linux engine test artifact::" + artifact_error)
     for engine_id, outcome in outcomes.items():
         if outcome["status"] != "passed":
             print(f"::error title=Linux engine {engine_id}::{outcome['status']}; see per-engine report artifact.")
-    if gradle_status != 0 or missing_sources or any(item["status"] != "passed" for item in outcomes.values()):
+    if artifact_error or missing_sources or any(item["status"] != "passed" for item in outcomes.values()):
         return 1
     return 0
 

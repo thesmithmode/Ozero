@@ -638,7 +638,10 @@ class DesktopWarpConnectionStartupAttemptTest {
             val attempt = connection.connect(profile(), "Primary")
             val snapshotAtCompletion = attempt.thenApply { connection.snapshot() }
 
-            assertEquals(DesktopWarpConnection.StartupAttemptResult.Active, attempt.get(2, TimeUnit.SECONDS))
+            assertEquals(
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending,
+                attempt.get(2, TimeUnit.SECONDS),
+            )
             val snapshot = snapshotAtCompletion.get(2, TimeUnit.SECONDS)
             assertEquals(DesktopWarpConnection.State.FAILED, snapshot.state)
             assertFalse(snapshot.operationPending)

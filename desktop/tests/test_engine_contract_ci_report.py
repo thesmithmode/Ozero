@@ -1,6 +1,9 @@
 import importlib.util
+import io
+import tarfile
 import tempfile
 import unittest
+import xml.etree.ElementTree as ET
 from pathlib import Path
 
 
@@ -47,7 +50,7 @@ class EngineContractCiReportTest(unittest.TestCase):
         self.assertEqual(outcomes["WARP"]["status"], "not-run")
         self.assertIn("offline", outcomes["TGWSS"]["coverage"])
         self.assertIn("no connectivity or traffic assertion", outcomes["TGWSS"]["coverage"])
-        report = engine_ci.markdown_report(outcomes, 1)
+        report = engine_ci.markdown_report(outcomes)
         self.assertIn("do not prove VPN connectivity or routed traffic", report)
         self.assertIn("existing Linux routing and functional smoke jobs", report)
 
@@ -55,6 +58,32 @@ class EngineContractCiReportTest(unittest.TestCase):
         outcomes = engine_ci.engine_results({}, {"SINGBOX": ["missing test source"]})
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
+
+    def test_artifact_requires_matching_origin_and_real_junit(self):
+        sha = "a" * 40
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            archive = root / "linux.tar"
+            with tarfile.open(archive, "w") as tar:
+                for name, data in (
+                    ("desktop/build/jacoco/linux-origin.txt", f"123 {sha}\n".encode()),
+                    ("desktop/build/jacoco/linux-completed.txt", b"linux\n"),
+                    ("desktop/build/test-results/test/TEST-example.xml", b"<testsuite/>"),
+                ):
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    tar.addfile(member, io.BytesIO(data))
+            self.assertTrue(engine_ci.restore_junit(archive, root / "reports", "123", sha))
+            self.assertTrue((root / "reports/TEST-example.xml").is_file())
+            for run_id, revision in (("124", sha), ("123", "b" * 40), ("", sha)):
+                with self.subTest(run_id=run_id, revision=revision), self.assertRaises(ValueError):
+                    engine_ci.restore_junit(archive, root / "other", run_id, revision)
+
+    def test_corrupt_junit_does_not_silently_pass(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            Path(temp_dir, "TEST-invalid.xml").write_text("<testsuite>", encoding="utf-8")
+            with self.assertRaises(ET.ParseError):
+                engine_ci.collect_test_results(temp_dir)
 
 
 if __name__ == "__main__":

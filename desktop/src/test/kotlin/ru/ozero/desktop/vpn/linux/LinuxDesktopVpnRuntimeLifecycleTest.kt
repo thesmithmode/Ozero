@@ -105,8 +105,46 @@ class LinuxDesktopVpnRuntimeLifecycleTest {
         fixture.runtime.close()
     }
 
+    @Test
+    fun `non closeable engine still releases its session on stop`() {
+        assumeLinuxX64()
+        val events = mutableListOf<String>()
+        val fixture = fixture(events, closeableEngine = false)
+
+        fixture.runtime.connect("fptn", "{}")
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.runtime.stop())
+        assertTrue(fixture.runtime.startupCleanupComplete)
+        assertEquals(
+            listOf("engine-start", "hev-start", "route-activate", "hev-close", "proxy-close", "route-close"),
+            events,
+        )
+        fixture.runtime.close()
+    }
+
+    @Test
+    fun `non closeable engine releases its session when publication fails`() {
+        assumeLinuxX64()
+        val events = mutableListOf<String>()
+        val failure = IllegalStateException("publication failed")
+        val fixture = fixture(events, closeableEngine = false, afterConnect = { throw failure })
+
+        assertSame(failure, assertThrows(IllegalStateException::class.java) { fixture.runtime.connect("fptn", "{}") })
+        assertSame(failure, fixture.runtime.failure)
+        assertEquals(DesktopVpnController.State.FAILED, fixture.runtime.state)
+        assertNull(fixture.runtime.selectedEngineId)
+        assertTrue(fixture.runtime.startupCleanupComplete)
+        assertEquals(
+            listOf("engine-start", "hev-start", "route-activate", "hev-close", "proxy-close", "route-close"),
+            events,
+        )
+        assertEquals(DesktopVpnController.State.STOPPED, fixture.runtime.stop())
+        fixture.runtime.close()
+    }
+
     private fun fixture(
         events: MutableList<String>,
+        closeableEngine: Boolean = true,
+        afterConnect: () -> Unit = {},
         closeEngine: () -> Unit = { events += "engine-close" },
     ): Fixture {
         val engine = object : DesktopProxyEngine, AutoCloseable {
@@ -143,7 +181,8 @@ class LinuxDesktopVpnRuntimeLifecycleTest {
                 events += "hev-start"
                 process
             },
-            engineFactory = { engine },
+            engineFactory = { if (closeableEngine) engine else object : DesktopProxyEngine by engine {} },
+            afterControllerConnect = afterConnect,
         )
         return Fixture(runtime)
     }

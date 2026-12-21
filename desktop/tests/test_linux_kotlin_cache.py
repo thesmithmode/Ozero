@@ -15,7 +15,6 @@ class LinuxKotlinCacheTest(unittest.TestCase):
     def test_only_requested_jobs_enable_scoped_cache(self):
         for workflow, name, tasks in (
             ("desktop", "desktop-kotlin-tests", 'ktlintCheck detekt'),
-            ("coverage-only", "linux-tests", 'test :shared-routing-ui:jvmTest'),
         ):
             with self.subTest(workflow=workflow):
                 section = job(workflow, name)
@@ -24,6 +23,9 @@ class LinuxKotlinCacheTest(unittest.TestCase):
                 self.assertIn(tasks, section)
                 self.assertIn("setup-gradle@v4", section)
                 self.assertNotIn(" -x ", section)
+        coverage = (ROOT / ".github/workflows/coverage-only.yml").read_text()
+        self.assertNotIn("  linux-tests:", coverage)
+        self.assertNotIn("jvmTest", coverage)
 
     def test_cache_is_limited_and_tests_always_execute(self):
         script = INIT.read_text()

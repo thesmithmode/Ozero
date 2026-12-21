@@ -27,6 +27,7 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             val outcome = DesktopWarpConnection.StartupOutcome.Started(
                 session = session,
                 interfaceName = "ozero-warp0",
+                upstreamHosts = listOf("198.51.100.1"),
                 onExit = CompletableFuture.completedFuture(1),
             )
             DesktopWarpConnection(
@@ -82,6 +83,66 @@ class DesktopWarpConnectionRuntimeMatrixTest {
             assertTrue(connection.stopAndClose())
         }
         assertEquals(1, session.closeCalls.get())
+    }
+
+    @Test
+    fun `egress target respects IPv6 preference and preserves handshake status`() {
+        for (ipv6Enabled in listOf(false, true)) {
+            val session = RecordingSession()
+            val connection = DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session = session,
+                        interfaceName = "ozero-warp0",
+                        upstreamHosts = listOf("198.51.100.1"),
+                        peerHandshakeConfirmed = true,
+                    )
+                },
+            )
+            connection.use {
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.Active,
+                    it.connectEgressOnly(profile(), "Egress", ipv6Enabled = ipv6Enabled).get(3, TimeUnit.SECONDS),
+                )
+                val target = checkNotNull(it.egressTarget())
+                assertEquals(
+                    if (ipv6Enabled) listOf("10.64.0.2/32", "fd00::2/128") else listOf("10.64.0.2/32"),
+                    target.addresses,
+                )
+                assertTrue(target.peerHandshakeConfirmed)
+                assertTrue(it.snapshot().peerHandshakeConfirmed)
+            }
+            assertEquals(1, session.closeCalls.get())
+        }
+    }
+
+    @Test
+    fun `invalid egress metadata rolls back the started session`() {
+        for ((interfaceName, upstreamHosts) in listOf(
+            "tun0" to listOf("198.51.100.1"),
+            "ozero-warp0" to emptyList(),
+        )) {
+            val session = RecordingSession()
+            val connection = DesktopWarpConnection(
+                egressStartupOutcomeProvider = { _, _ ->
+                    DesktopWarpConnection.StartupOutcome.Started(
+                        session = session,
+                        interfaceName = interfaceName,
+                        upstreamHosts = upstreamHosts,
+                    )
+                },
+            )
+            connection.use {
+                assertEquals(
+                    DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete,
+                    it.connectEgressOnly(profile(), "Egress").get(3, TimeUnit.SECONDS),
+                )
+                assertEquals(DesktopWarpConnection.State.STOPPED, it.snapshot().state)
+                assertFalse(it.snapshot().sessionPresent)
+                assertNull(it.egressTarget())
+            }
+            assertEquals(1, session.closeCalls.get())
+        }
     }
 
     @Test

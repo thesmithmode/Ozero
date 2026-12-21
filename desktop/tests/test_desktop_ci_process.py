@@ -34,7 +34,9 @@ class DesktopCiProcessTest(unittest.TestCase):
 
         self.assertIn("PC", self.branches_for(self.desktop_workflow, "push"))
         self.assertIn("PC", self.branches_for(self.wrapper_workflow, "push"))
-        self.assertIn("PC", self.branches_for(self.ci_workflow, "push"))
+        self.assertNotIn("PC", self.branches_for(self.ci_workflow, "push"))
+        self.assertRegex(self.ci_workflow, r"(?m)^  workflow_call:")
+        self.assertIn("uses: ./.github/workflows/ci.yml", self.job_block("android-ci"))
         self.assertIn("dev", self.branches_for(self.ci_workflow, "push"))
 
     def test_desktop_manual_and_reusable_entry_points_remain_available(self):
@@ -71,12 +73,22 @@ class DesktopCiProcessTest(unittest.TestCase):
             "windows-routing-smokes",
             "windows-functional-smokes",
             "windows-tests",
+            "android-ci",
+            "repository-native-coverage",
+            "whole-repository-coverage",
             "windows-service-package-contract",
             "windows-package",
             "windows-exe",
         ):
             with self.subTest(job=required_job):
                 self.assertIn(f"needs.{required_job}.result", final_gate)
+
+        for marker in ("REPOSITORY_COVERAGE_REQUIRED", "refs/heads/PC-grok-bot", "inputs.desktop-ref == ''"):
+            self.assertIn(marker, final_gate)
+        whole = self.job_block("whole-repository-coverage")
+        for dependency in ("android-ci", "repository-native-coverage", "desktop-kotlin-coverage"):
+            self.assertIn(dependency, whole)
+        self.assertIn("--android-shards", whole)
 
     def test_each_required_desktop_block_records_its_checked_sha(self):
         jobs = (
@@ -94,6 +106,7 @@ class DesktopCiProcessTest(unittest.TestCase):
             "windows-routing-smokes",
             "windows-functional-smokes",
             "windows-tests",
+            "windows-test-compile",
             "windows-service-package-contract",
             "windows-package",
             "windows-exe",

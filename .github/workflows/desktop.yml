@@ -35,6 +35,20 @@ permissions:
   contents: read
 
 jobs:
+  android-ci:
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+
+  repository-native-coverage:
+    if: github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    uses: ./.github/workflows/coverage-only.yml
+    permissions:
+      contents: read
+
   desktop-linux-helper-tests:
     if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
     name: Desktop Linux helper tests
@@ -54,8 +68,16 @@ jobs:
           python-version: '3.12.16'
       - name: Install helper coverage tool
         run: python -m pip install coverage==7.6.12
+      - name: Prepare real-kernel helper E2E prerequisites
+        shell: bash
+        run: |
+          if ! command -v nft >/dev/null || ! command -v ip >/dev/null; then
+            sudo apt-get update
+            sudo apt-get install -y nftables iproute2
+          fi
+          sudo "$(command -v python)" -c 'import os, shutil; assert hasattr(os, "unshare") and os.path.exists("/usr/sbin/nft") and shutil.which("ip"), "Network namespace prerequisites missing"'
       - name: Run real-kernel helper E2E tests in isolated network namespaces
-        run: sudo python3 -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
+        run: sudo "$(command -v python)" -m unittest discover -s desktop/tests -p 'test_*.py' -k NetnsE2E -v
       - name: Check assembled root helper sources
         run: python3 desktop/scripts/assemble-linux-net-helper.py --check
       - name: Run desktop network helper tests with coverage
@@ -63,11 +85,34 @@ jobs:
         shell: bash
         run: |
           set -o pipefail
-          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' \
-            -m unittest discover -s desktop/tests -p 'test_*.py' 2>&1 \
+          python -m coverage run --branch --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' \
+            desktop/scripts/run_desktop_helper_tests.py 2>&1 \
             | tee "$RUNNER_TEMP/desktop-network-helper-tests.log"
       - name: Enforce root helper coverage
-        run: python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+        run: |
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py' --fail-under=95
+          python -m coverage report --include='desktop/linux/ozero-net-helper,desktop/linux/helper-src/protocol.py,desktop/linux/helper-src/lease_state.py,desktop/linux/helper-src/singbox_validation.py,desktop/linux/helper-src/request_validation.py,desktop/linux/helper-src/process_request_validation.py,desktop/linux/helper-src/warp_validation.py,desktop/src/main/resources/linux_policy_probe.py' --fail-under=95
+      - name: Export Python line and branch coverage
+        if: always()
+        run: |
+          python -m coverage xml
+          python -m coverage json -o coverage.json
+      - name: Record Python coverage origin
+        if: always()
+        run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
+      - name: Upload Python coverage
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-python
+          include-hidden-files: true
+          path: |
+            .coverage
+            coverage.xml
+            coverage.json
+            coverage-origin.txt
+          if-no-files-found: warn
+          retention-days: 7
       - name: Summarize desktop network helper test failures
         if: always()
         run: |
@@ -209,7 +254,7 @@ jobs:
         run: |
           set -o pipefail
           tasks=(test :shared-routing-ui:jvmTest ktlintCheck detekt)
-          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --console=plain --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle 2>&1 \
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop "${tasks[@]}" --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle 2>&1 \
             | tee "$RUNNER_TEMP/desktop-kotlin-coverage.log"
       - name: Summarize desktop Kotlin test and coverage results
         if: always()
@@ -282,11 +327,18 @@ jobs:
           test -s shared-routing-ui/build/jacoco/jvmTest.exec
           test -d desktop/build/classes/kotlin/main
           test -d shared-routing-ui/build/classes/kotlin/jvm/main
-          paths=(desktop/build/jacoco/test.exec shared-routing-ui/build/jacoco/jvmTest.exec)
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/linux-origin.txt
+          test -d desktop/build/test-results/test
+          test -d shared-routing-ui/build/test-results/jvmTest
+          paths=(desktop/build/jacoco/test.exec desktop/build/jacoco/linux-origin.txt shared-routing-ui/build/jacoco/jvmTest.exec desktop/build/test-results/test shared-routing-ui/build/test-results/jvmTest)
+          if [[ "${{ steps.desktop-coverage.outcome }}" == success ]]; then
+            printf 'linux\n' > desktop/build/jacoco/linux-completed.txt
+            paths+=(desktop/build/jacoco/linux-completed.txt)
+          fi
           for directory in desktop/build/classes/kotlin/main desktop/build/classes/java/main shared-routing-ui/build/classes/kotlin/jvm/main shared-routing-ui/build/classes/java/jvm/main; do
             if [[ -d "$directory" ]]; then paths+=("$directory"); fi
           done
-          tar -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
+          tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
       - name: Upload Linux JaCoCo execution data
         if: ${{ !cancelled() && steps.linux-jacoco-package.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
@@ -337,6 +389,8 @@ jobs:
           if tar -tf "$archive" | grep -Fx 'desktop/build/classes/java/main/' >/dev/null; then
             test -d desktop/build/classes/java/main
           fi
+          test "$(cat desktop/build/jacoco/linux-origin.txt)" = "$GITHUB_RUN_ID $GITHUB_SHA"
+          test "$(cat desktop/build/jacoco/linux-completed.txt)" = linux
           test -s desktop/build/jacoco/test.exec
           test -s shared-routing-ui/build/jacoco/jvmTest.exec
           test -d desktop/build/classes/kotlin/main
@@ -347,7 +401,7 @@ jobs:
         continue-on-error: true
         with:
           pattern: desktop-jacoco-windows-*
-          path: desktop/build/jacoco/windows
+          path: ${{ runner.temp }}/windows-jacoco
       - name: Require Linux and Windows JaCoCo inputs
         if: always()
         env:
@@ -356,29 +410,47 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
-            echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
-            exit 1
-          fi
           python3 - <<'PY'
           import json
+          import os
           from pathlib import Path
 
           shards = json.loads(Path("scripts/coverage/windows_shards.json").read_text())
           missing = []
           for shard in shards:
-              execution_data = Path("desktop/build/jacoco/windows") / f"desktop-jacoco-windows-{shard}" / "test.exec"
-              if not execution_data.is_file() or execution_data.stat().st_size == 0:
-                  missing.append(shard)
+              source = Path(os.environ["RUNNER_TEMP"]) / "windows-jacoco" / f"desktop-jacoco-windows-{shard}"
+              target = Path("desktop/build/jacoco/windows") / shard
+              for name in ("test.exec", "coverage-origin.txt", "completed.txt"):
+                  file = source / name
+                  if not file.is_file() or not file.stat().st_size:
+                      missing.append(f"{shard}/{name}")
+                      continue
+                  if name == "coverage-origin.txt" and file.read_text().strip() != "${{ github.run_id }} ${{ github.sha }}":
+                      missing.append(f"{shard}/{name} origin mismatch")
+                      continue
+                  if name == "completed.txt" and file.read_text().strip() != shard:
+                      missing.append(f"{shard}/{name} incomplete")
+                      continue
+                  target.mkdir(parents=True, exist_ok=True)
+                  (target / name).write_bytes(file.read_bytes())
           if missing:
               raise SystemExit("Missing or empty Windows JaCoCo data: " + ", ".join(missing))
           PY
-      - name: Generate desktop JaCoCo report from completed tests
+      - name: Require successful Linux and Windows test jobs
         if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestReport -x test -x :shared-routing-ui:jvmTest --console=plain
-      - name: Enforce 95 percent Kotlin line and branch coverage
+        env:
+          LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}
+          WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}
+        run: |
+          if [[ "$LINUX_TESTS_RESULT" != success || "$WINDOWS_TESTS_RESULT" != success ]]; then
+            echo "::error::Kotlin test jobs did not pass (Linux: $LINUX_TESTS_RESULT, Windows: $WINDOWS_TESTS_RESULT)."
+            exit 1
+          fi
+      - name: Generate and verify desktop JaCoCo report from completed tests
         if: always()
-        run: bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest -x jacocoTestReport --console=plain
+        run: |
+          bash .github/scripts/gradle-retry.sh xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
+            jacocoTestReport jacocoTestCoverageVerification -x test -x :shared-routing-ui:jvmTest
       - name: Summarize desktop Kotlin coverage totals
         if: always()
         run: |
@@ -417,6 +489,26 @@ jobs:
             shared-routing-ui/build/jacoco/jvmTest.exec
             desktop/build/reports/tests/test/**
             shared-routing-ui/build/reports/tests/jvmTest/**
+          if-no-files-found: warn
+          retention-days: 7
+
+      - name: Record Desktop coverage origin
+        if: always()
+        run: printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > coverage-origin.txt
+      - name: Upload repository Desktop coverage
+        if: always() && github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-desktop
+          path: |
+            desktop/**/build/reports/jacoco/**
+            desktop/**/build/jacoco/**
+            desktop/**/build/classes/**
+            shared-routing-ui/build/jacoco/**
+            shared-routing-ui/build/classes/**
+            shared-routing-ui/build/test-results/**
+            desktop/**/build/test-results/**
+            coverage-origin.txt
           if-no-files-found: warn
           retention-days: 7
 
@@ -819,13 +911,6 @@ jobs:
         if: matrix.component == 'warp' || matrix.component == 'tgwss-underlay' || matrix.component == 'masque'
         with:
           go-version: '1.25.14'
-      - name: Verify Windows TGWSS helper endpoint and socket setup contracts
-        if: matrix.component == 'tgwss-underlay'
-        shell: pwsh
-        run: |
-          python -m unittest discover -s desktop/tests -p 'test_windows_tgwss_underlay.py'
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          python -m unittest discover -s desktop/tests -p 'test_tgwss_native_cache.py'
       - name: Fingerprint Windows build tools
         id: toolchain
         shell: pwsh
@@ -1238,13 +1323,16 @@ jobs:
 
   linux-engine-contract-ci:
     name: Linux engine contract tests
+    needs: [desktop-kotlin-tests]
     runs-on: ubuntu-22.04
     if: >-
+      always() && !cancelled() && (
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
-    timeout-minutes: 35
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1256,18 +1344,16 @@ jobs:
         with:
           block_sha: ${{ github.event.pull_request.head.sha || github.sha }}
           checkout_sha: ${{ github.sha }}
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      - name: Download Linux test results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          name: desktop-jacoco-linux
+          path: ${{ runner.temp }}/desktop-jacoco-linux
       - name: Run deterministic offline Kotlin engine contracts
-        timeout-minutes: 30
+        timeout-minutes: 5
         env:
           REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
-        run: python3 desktop/scripts/run_engine_contract_ci.py --output-dir "$REPORT_DIR"
+        run: python3 desktop/scripts/run_engine_contract_ci.py --archive "$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar" --output-dir "$REPORT_DIR"
       - name: Summarize Linux engine contract results
         if: always()
         env:
@@ -1284,9 +1370,7 @@ jobs:
         timeout-minutes: 5
         with:
           name: linux-engine-contract-ci-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/linux-engine-contract-ci
-            desktop/build/test-results/test/**/*.xml
+          path: ${{ runner.temp }}/linux-engine-contract-ci
           if-no-files-found: warn
           retention-days: 7
 
@@ -2017,10 +2101,58 @@ jobs:
             exit $gradleExit
           }
 
+  windows-test-compile:
+    if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')
+    name: Compile Windows desktop tests
+    runs-on: windows-2022
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        timeout-minutes: 5
+        with:
+          ref: ${{ inputs.desktop-ref || github.sha }}
+      - uses: ./.github/actions/record-desktop-validation-sha
+        with:
+          block_sha: ${{ github.event.pull_request.head.sha || inputs.desktop-ref || github.sha }}
+          checkout_sha: ${{ inputs.desktop-ref || github.sha }}
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          cache-read-only: true
+      - name: Compile Windows test classes into the shared build cache
+        shell: pwsh
+        run: |
+          $env:MSYS_NO_PATHCONV = '1'
+          bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop compileTestKotlin compileTestJava --build-cache --no-daemon --init-script ../.github/scripts/windows-shared-cache.init.gradle --project-prop kotlin.compiler.execution.strategy=in-process --console=plain
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Package compilation cache with its origin
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
+          $bundle = Join-Path $root 'bundle'
+          $cache = Join-Path $bundle 'cache'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          $entries = @(Get-ChildItem -LiteralPath (Join-Path $root 'cache') -File | Where-Object { $_.Name -match '^[0-9a-f]{32,64}$' })
+          if ($entries.Count -eq 0) { throw 'No Gradle compilation cache entries were produced.' }
+          $entries | Copy-Item -Destination $cache
+          $sha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Set-Content -LiteralPath (Join-Path $bundle 'origin.txt') -Value "$env:GITHUB_RUN_ID $sha" -Encoding ascii
+      - name: Upload Windows compilation cache
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: desktop-windows-test-compile
+          path: ${{ runner.temp }}/oz-windows-compile/bundle/
+          if-no-files-found: error
+          retention-days: 7
+
   windows-tests:
     name: Windows desktop tests (${{ matrix.shard }})
     runs-on: windows-2022
-    needs: [native-windows, native-windows-fptn]
+    needs: [native-windows, native-windows-fptn, windows-test-compile]
     strategy:
       fail-fast: false
       matrix:
@@ -2044,7 +2176,25 @@ jobs:
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
         with:
-          cache-read-only: ${{ github.event_name == 'pull_request' || matrix.shard != 'remaining-tests-1' }}
+          cache-read-only: true
+      - name: Download Windows compilation cache
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        timeout-minutes: 10
+        with:
+          name: desktop-windows-test-compile
+          path: ${{ runner.temp }}/oz-windows-compile/bundle
+      - name: Verify and restore Windows compilation cache
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
+          $bundle = Join-Path $root 'bundle'
+          $sha = (git rev-parse HEAD).Trim()
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $origin = (Get-Content -LiteralPath (Join-Path $bundle 'origin.txt') -Raw).Trim()
+          if ($origin -ne "$env:GITHUB_RUN_ID $sha") { throw 'Windows compilation cache origin mismatch.' }
+          $cache = Join-Path $root 'cache'
+          New-Item -ItemType Directory -Force -Path $cache | Out-Null
+          Copy-Item -Path (Join-Path $bundle 'cache/*') -Destination $cache
       - name: Download Windows native runtimes
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
@@ -2060,7 +2210,8 @@ jobs:
           $log = Join-Path $env:RUNNER_TEMP 'ozero-desktop-gradle.log'
           $env:MSYS_NO_PATHCONV = '1'
           $gradleArgs = @('cmd.exe', '/d', '/c', 'gradlew.bat', '-p', 'desktop', 'test')
-          $gradleArgs += @('--build-cache', '--init-script', '../.github/scripts/windows-coverage.init.gradle')
+          $gradleArgs += @('--build-cache', '--init-script', '../.github/scripts/windows-shared-cache.init.gradle')
+          $gradleArgs += @('--init-script', '../.github/scripts/windows-coverage.init.gradle')
           $gradleArgs += @('--project-prop', 'kotlin.compiler.execution.strategy=in-process', '--console=plain')
           bash .github/scripts/gradle-retry.sh @gradleArgs 2>&1 | Tee-Object -FilePath $log
           $gradleExit = $LASTEXITCODE
@@ -2074,6 +2225,10 @@ jobs:
           if (-not (Select-String -LiteralPath $log -Pattern '^BUILD SUCCESSFUL in ' -Quiet)) {
             throw 'Gradle wrapper returned success without reporting a successful Windows test shard.'
           }
+          if (-not (Get-ChildItem desktop/build/test-results/test -Filter 'TEST-*.xml' -File)) {
+            throw 'Windows test shard produced no JUnit reports.'
+          }
+          Set-Content -LiteralPath desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
       - name: Summarize slowest Windows test classes
         if: always()
         shell: pwsh
@@ -2087,14 +2242,23 @@ jobs:
           path: desktop/build/reports/tests/test/**
           if-no-files-found: ignore
           retention-days: 7
+      - name: Record coverage run and commit
+        if: always()
+        shell: bash
+        run: |
+          test -s desktop/build/jacoco/test.exec
+          printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > desktop/build/jacoco/coverage-origin.txt
       - name: Upload Windows JaCoCo execution data
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         timeout-minutes: 10
         with:
           name: desktop-jacoco-windows-${{ matrix.shard }}
-          path: desktop/build/jacoco/test.exec
-          if-no-files-found: ignore
+          path: |
+            desktop/build/jacoco/test.exec
+            desktop/build/jacoco/completed.txt
+            desktop/build/jacoco/coverage-origin.txt
+          if-no-files-found: error
           retention-days: 7
       - name: Upload Windows JUnit results
         if: always()
@@ -2102,8 +2266,10 @@ jobs:
         timeout-minutes: 10
         with:
           name: desktop-junit-windows-${{ matrix.shard }}
-          path: desktop/build/test-results/test/TEST-*.xml
-          if-no-files-found: ignore
+          path: |
+            desktop/build/test-results/test/TEST-*.xml
+            desktop/build/windows-diagnostics/**
+          if-no-files-found: error
           retention-days: 7
 
   windows-service-package-contract:
@@ -2526,6 +2692,9 @@ jobs:
         (github.event_name == 'workflow_call' && inputs.desktop-ref != '')
       )
     needs:
+      - android-ci
+      - repository-native-coverage
+      - whole-repository-coverage
       - desktop-linux-helper-tests
       - desktop-coverage-scope
       - desktop-kotlin-tests
@@ -2579,6 +2748,10 @@ jobs:
       - name: Require all Desktop validations and verified coverage
         if: always()
         env:
+          ANDROID_RESULT: ${{ needs.android-ci.result }}
+          REPOSITORY_NATIVE_RESULT: ${{ needs.repository-native-coverage.result }}
+          WHOLE_REPOSITORY_RESULT: ${{ needs.whole-repository-coverage.result }}
+          REPOSITORY_COVERAGE_REQUIRED: ${{ github.event_name == 'push' && inputs.desktop-ref == '' && (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot') }}
           HELPER_RESULT: ${{ needs.desktop-linux-helper-tests.result }}
           COVERAGE_SCOPE_RESULT: ${{ needs.desktop-coverage-scope.result }}
           KOTLIN_COVERAGE_RESULT: ${{ needs.desktop-kotlin-coverage.result }}
@@ -2608,6 +2781,17 @@ jobs:
         run: |
           set -euo pipefail
           failed=0
+          for result in \
+            "Android CI:$ANDROID_RESULT" \
+            "Repository native coverage:$REPOSITORY_NATIVE_RESULT" \
+            "Whole-repository coverage:$WHOLE_REPOSITORY_RESULT"; do
+            name="${result%%:*}"
+            status="${result#*:}"
+            echo "$name: $status"
+            if [[ "$status" != success && ( "$REPOSITORY_COVERAGE_REQUIRED" == true || "$status" != skipped ) ]]; then
+              failed=1
+            fi
+          done
           for result in \
             "Desktop Linux helper tests:$HELPER_RESULT" \
             "Desktop coverage scope:$COVERAGE_SCOPE_RESULT" \
@@ -2657,3 +2841,31 @@ jobs:
             failed=1
           fi
           exit "$failed"
+
+  whole-repository-coverage:
+    name: Whole-repository line and branch coverage summary
+    if: >-
+      always() && !cancelled() && github.event_name == 'push' && inputs.desktop-ref == '' &&
+      (github.ref == 'refs/heads/PC' || github.ref == 'refs/heads/PC-grok-bot')
+    needs: [android-ci, repository-native-coverage, desktop-kotlin-coverage, desktop-linux-helper-tests]
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          pattern: coverage-*
+          path: coverage-artifacts
+          merge-multiple: false
+      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Download JaCoCo CLI for execution-data merge
+        run: curl --fail --silent --show-error --location https://repo.maven.apache.org/maven2/org/jacoco/org.jacoco.cli/0.8.14/org.jacoco.cli-0.8.14-nodeps.jar --output /tmp/jacococli.jar || echo 'JaCoCo CLI download failed; aggregate will be marked incomplete'
+      - name: Test coverage collector
+        run: python3 -m unittest -b scripts.coverage.test_aggregate_coverage scripts.coverage.test_android_shards
+      - name: Print whole-repository coverage or an explicit incomplete status
+        run: python3 scripts/coverage/aggregate_coverage.py coverage-artifacts --android-shards --jacoco-cli /tmp/jacococli.jar
