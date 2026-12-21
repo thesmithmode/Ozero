@@ -58,7 +58,10 @@ class DesktopPolicyRuntimeUnexpectedExitTest {
 
             val failed = it.snapshot()
             assertEquals(DesktopVpnController.State.FAILED, failed.state)
-            assertTrue(failed.errorMessage.orEmpty().contains("exited unexpectedly"))
+            assertEquals(
+                "sing-box неожиданно завершил работу. Защищённые маршруты сохраняются до отключения.",
+                failed.errorMessage,
+            )
             assertTrue(failed.liveEngineIds.isEmpty())
             assertFalse(it.markVerified(session))
             assertFalse(events.contains("routes:close"))

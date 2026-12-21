@@ -42,6 +42,8 @@ object DesktopConnectionDiagnostics {
             "masque" in text -> "Не удалось запустить MASQUE. Подробности и причина ошибки доступны в журнале."
             "byedpi" in text || "hev" in text ->
                 "Не удалось запустить ByeDPI. Проверьте журнал и убедитесь, что системные зависимости доступны."
+            text == "sing-box exited unexpectedly; protected routes remain leased." ->
+                "sing-box неожиданно завершил работу. Защищённые маршруты сохраняются до отключения."
             "sing-box" in text || "singbox" in text ->
                 "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале."
             "masterdns" in text -> "Не удалось запустить MasterDNS. Подробности доступны в журнале."

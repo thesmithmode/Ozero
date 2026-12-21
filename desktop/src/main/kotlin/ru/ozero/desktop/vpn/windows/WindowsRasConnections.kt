@@ -9,13 +9,7 @@ internal object WindowsRasConnections {
     private const val ERROR_BUFFER_TOO_SMALL = 603
 
     fun hasConnections(): Boolean {
-        val library = try {
-            JnaWindowsLibrary(WindowsSystemLibraries.rasapi32)
-        } catch (failure: LinkageError) {
-            throw RouteConfigurationException("Cannot load Windows RAS", failure)
-        } catch (failure: Exception) {
-            throw RouteConfigurationException("Cannot load Windows RAS", failure)
-        }
+        val library = loadLibrary()
         return try {
             hasConnections { size, count -> library.int("RasEnumConnectionsW", null, size, count) }
         } catch (failure: LinkageError) {
@@ -25,6 +19,14 @@ internal object WindowsRasConnections {
         } catch (failure: Exception) {
             throw RouteConfigurationException("Cannot query Windows RAS", failure)
         }
+    }
+
+    private fun loadLibrary(): JnaWindowsLibrary = try {
+        JnaWindowsLibrary(WindowsSystemLibraries.rasapi32)
+    } catch (failure: LinkageError) {
+        throw RouteConfigurationException("Cannot load Windows RAS", failure)
+    } catch (failure: Exception) {
+        throw RouteConfigurationException("Cannot load Windows RAS", failure)
     }
 
     internal fun hasConnections(query: (IntByReference, IntByReference) -> Int): Boolean {
