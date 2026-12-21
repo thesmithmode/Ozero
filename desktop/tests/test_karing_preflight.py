@@ -49,7 +49,9 @@ class KaringPreflightTest(unittest.TestCase):
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1001, "karingService", 42)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [owner, (124, 0, "other", 43)]))
         self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "other", 42)]))
-        self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "karing", 42)]))
+        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1),
+                         self.observe(routes, selected, [(123, 1000, "karing", 42)]))
+        self.assertEqual(({}, 1), self.observe(routes, selected, [(123, 1000, "karingServiceFake", 42)]))
 
     def test_no_tunnel_never_scans_processes(self):
         self.assertEqual(({}, 0), self.observe(
@@ -70,7 +72,7 @@ class KaringPreflightTest(unittest.TestCase):
 
     def test_broker_preflight_is_read_only_and_validates_payload(self):
         output = io.StringIO()
-        broker = helper.SessionBroker(1000, 1000, -1, output, persistent_recovery=False)
+        broker = helper.SessionBroker(1000, 1000, -1, output, error_output=io.StringIO(), persistent_recovery=False)
         request_id, lease_id = str(uuid.uuid4()), str(uuid.uuid4())
         request = {"requestId": request_id, "leaseId": lease_id, "operation": "karing-preflight", "payload": None}
         with (
@@ -86,6 +88,33 @@ class KaringPreflightTest(unittest.TestCase):
         output.truncate()
         self.assertTrue(broker._handle_request(dict(request, payload={})))
         self.assertFalse(json.loads(output.getvalue())["ok"])
+
+        output.seek(0)
+        output.truncate()
+        self.assertFalse(broker._handle_request(dict(request, requestId="invalid")))
+        self.assertEqual("", output.getvalue())
+
+        with (
+            mock.patch.object(helper, "karing_preflight_route", return_value={}),
+            mock.patch.object(broker, "_track_worker", side_effect=lambda target, name: target()),
+            mock.patch.object(broker, "_handle_start") as start,
+            mock.patch.object(broker, "_handle_stop") as stop,
+        ):
+            self.assertTrue(broker._handle_request(request))
+            response = json.loads(output.getvalue())
+            self.assertTrue(response["ok"])
+            self.assertEqual({}, response["result"])
+            start.assert_not_called()
+            stop.assert_not_called()
+
+        output.seek(0)
+        output.truncate()
+        with (
+            mock.patch.object(helper, "karing_preflight_route", side_effect=helper.HelperError("inspection failed")),
+            mock.patch.object(broker, "_track_worker", side_effect=lambda target, name: target()),
+        ):
+            self.assertTrue(broker._handle_request(request))
+            self.assertFalse(json.loads(output.getvalue())["ok"])
 
 
 if __name__ == "__main__":
