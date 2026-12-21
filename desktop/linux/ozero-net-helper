@@ -8464,6 +8464,8 @@ def main(arguments):
         if operation in {"shutdown", "resume"}:
             if os.geteuid() != 0:
                 raise HelperError("Package maintenance requires root privileges")
+            if "PKEXEC_UID" in os.environ:
+                raise HelperError("Package maintenance cannot run through pkexec")
             validate_installation()
             if operation == "shutdown":
                 shutdown_package_sessions()

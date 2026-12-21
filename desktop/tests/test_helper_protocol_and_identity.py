@@ -169,6 +169,34 @@ class HelperProtocolTest(unittest.TestCase):
 
 
 class HelperIdentityAndFilesystemValidationTest(unittest.TestCase):
+    def test_package_maintenance_rejects_pkexec_even_without_argv1_support(self):
+        for operation in ("shutdown", "resume"):
+            for uid in ("1001", ""):
+                with self.subTest(operation=operation, uid=uid), \
+                        mock.patch.object(helper.os, "geteuid", return_value=0), \
+                        mock.patch.dict(helper.os.environ, {"PKEXEC_UID": uid}), \
+                        mock.patch.object(helper.sys, "stderr", io.StringIO()), \
+                        mock.patch.object(helper, "validate_installation") as validate, \
+                        mock.patch.object(helper, "shutdown_package_sessions") as shutdown, \
+                        mock.patch.object(helper, "resume_package_sessions") as resume:
+                    self.assertEqual(1, helper.main(["ozero-net-helper", operation]))
+                    validate.assert_not_called()
+                    shutdown.assert_not_called()
+                    resume.assert_not_called()
+
+    def test_package_maintenance_runs_for_root_without_pkexec(self):
+        for operation in ("shutdown", "resume"):
+            with self.subTest(operation=operation), \
+                    mock.patch.object(helper.os, "geteuid", return_value=0), \
+                    mock.patch.dict(helper.os.environ, {}, clear=True), \
+                    mock.patch.object(helper, "validate_installation") as validate, \
+                    mock.patch.object(helper, "shutdown_package_sessions") as shutdown, \
+                    mock.patch.object(helper, "resume_package_sessions") as resume:
+                self.assertEqual(0, helper.main(["ozero-net-helper", operation]))
+                validate.assert_called_once_with()
+                (shutdown if operation == "shutdown" else resume).assert_called_once_with()
+                (resume if operation == "shutdown" else shutdown).assert_not_called()
+
     def test_caller_identity_requires_root_valid_pkexec_user_and_group(self):
         with mock.patch.object(helper.os, "geteuid", return_value=1000):
             with self.assertRaisesRegex(helper.HelperError, "must run through pkexec"):
