@@ -37,9 +37,19 @@ internal object WindowsNativeVpnHandover {
             ${'$'}profile = ${'$'}unique[0]
             if (@(${'$'}profiles | Where-Object Name -eq ${'$'}profile.Name).Count -ne 1) { throw 'Ambiguous VPN profile' }
             ${'$'}encoded = [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes(${'$'}profile.Name))
-            Write-Output ('VPN|' + ${'$'}encoded + '|' + [string]${'$'}profile.RememberCredential)
+            Write-Output ('VPN|' + ${'$'}encoded + '|' + [string]${'$'}profile.RememberCredential + '|' + [string]${'$'}profile.Guid)
         }
     """.trimIndent()
+
+    internal val disconnectScript = discover + "\n" + """
+
+            if (${'$'}unique.Count -ne 1 -or ${'$'}unique[0].Name -ne ${'$'}env:OZERO_VPN_NAME -or
+                [guid]${'$'}unique[0].Guid -ne [guid]${'$'}env:OZERO_VPN_GUID) { throw 'Native VPN changed' }
+            ${'$'}folder = if (${'$'}unique[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }
+            ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
+            & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" /disconnect *> ${'$'}null
+            if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
+        """.trimIndent()
 
     fun <T> withHandover(consent: Boolean, start: () -> T): T {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
@@ -56,20 +66,13 @@ internal object WindowsNativeVpnHandover {
         val snapshot = runner.run(discover, emptyMap()).lineSequence().firstOrNull { it.startsWith("VPN|") }
             ?: return Rollback {}
         val fields = snapshot.split('|')
-        require(fields.size == 3) { "Invalid native VPN snapshot" }
+        require(fields.size == 4) { "Invalid native VPN snapshot" }
         val name = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
         require(name.isNotBlank() && !name.startsWith("/") && '\u0000' !in name) { "Invalid native VPN profile name" }
         if (!consent) throw RouteConfigurationException("A native Windows VPN owns the default route. Connect manually to hand over.")
         val remembered = fields[2].equals("True", ignoreCase = true)
-        val environment = mapOf("VPN_NAME" to name)
-        val disconnect = discover + """
-
-            if (${'$'}unique.Count -ne 1 -or ${'$'}unique[0].Name -ne ${'$'}env:OZERO_VPN_NAME) { throw 'Native VPN changed' }
-            ${'$'}folder = if (${'$'}unique[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }
-            ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
-            & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" /disconnect *> ${'$'}null
-            if (${'$'}LASTEXITCODE -ne 0) { throw 'Native VPN disconnect failed' }
-        """.trimIndent()
+        val guid = java.util.UUID.fromString(fields[3].trim('{', '}')).toString()
+        val environment = mapOf("VPN_NAME" to name, "VPN_GUID" to guid)
         val rollback = Rollback {
             if (!remembered) throw RouteConfigurationException("Previous Windows VPN was disconnected and requires manual reconnection")
             runner.run(
@@ -77,8 +80,17 @@ internal object WindowsNativeVpnHandover {
                     ${'$'}ErrorActionPreference = 'Stop'
                     ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
                     ${'$'}matches = @(${'$'}profiles | Where-Object Name -eq ${'$'}env:OZERO_VPN_NAME)
-                    if (${'$'}matches.Count -ne 1 -or -not ${'$'}matches[0].RememberCredential) { throw 'VPN profile unavailable' }
+                    if (${'$'}matches.Count -ne 1 -or -not ${'$'}matches[0].RememberCredential -or
+                        [guid]${'$'}matches[0].Guid -ne [guid]${'$'}env:OZERO_VPN_GUID) { throw 'VPN profile unavailable' }
                     if (${'$'}matches[0].ConnectionStatus -ne 'Disconnected') { return }
+                    ${'$'}other = @(${'$'}profiles | Where-Object ConnectionStatus -eq 'Connected')
+                    if (${'$'}other.Count -ne 0) { throw 'Another VPN is connected' }
+                    ${'$'}physical = @(Get-NetAdapter -Physical -ErrorAction Stop | Select-Object -ExpandProperty ifIndex)
+                    ${'$'}routes = @(Get-NetRoute -PolicyStore ActiveStore -ErrorAction Stop | Where-Object {
+                        ${'$'}_.DestinationPrefix -in @('0.0.0.0/0', '::/0', '0.0.0.0/1', '128.0.0.0/1', '::/1', '8000::/1') -and
+                            ${'$'}_.InterfaceIndex -notin ${'$'}physical
+                    })
+                    if (${'$'}routes.Count -ne 0) { throw 'Another tunnel may be active' }
                     ${'$'}folder = if (${'$'}matches[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }
                     ${'$'}book = Join-Path ([Environment]::GetFolderPath(${'$'}folder)) 'Microsoft\Network\Connections\Pbk\rasphone.pbk'
                     & (Join-Path ${'$'}env:SystemRoot 'System32\rasdial.exe') ${'$'}env:OZERO_VPN_NAME "/phonebook:${'$'}book" *> ${'$'}null
@@ -88,7 +100,7 @@ internal object WindowsNativeVpnHandover {
             )
         }
         try {
-            runner.run(disconnect, environment)
+            runner.run(disconnectScript, environment)
         } catch (failure: Throwable) {
             throw rollback.onFailure(failure)
         }
