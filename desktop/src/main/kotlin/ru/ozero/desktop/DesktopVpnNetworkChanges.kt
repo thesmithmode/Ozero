@@ -20,6 +20,8 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 
 internal object DesktopVpnNetworkChanges {
+    internal val linuxMonitorCommand = listOf("ip", "monitor", "link", "address", "route", "rule")
+
     fun events(): Flow<Unit> {
         val changes = when {
             System.getProperty("os.name").startsWith("Linux", ignoreCase = true) -> linux()
@@ -39,7 +41,7 @@ internal object DesktopVpnNetworkChanges {
     }
 
     private fun linux(): Flow<Unit> = callbackFlow {
-        val process = ProcessBuilder("ip", "monitor", "link", "route")
+        val process = ProcessBuilder(linuxMonitorCommand)
             .redirectError(ProcessBuilder.Redirect.DISCARD).start()
         val reader = Thread({
             try {

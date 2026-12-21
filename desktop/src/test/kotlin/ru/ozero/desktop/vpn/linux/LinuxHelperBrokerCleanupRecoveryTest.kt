@@ -81,7 +81,8 @@ class LinuxHelperBrokerCleanupRecoveryTest {
             assertEquals(listOf(id to 3_210L), recovered)
             assertEquals(listOf(id), notifications)
             assertTrue(lease.exitSignal.isCompletedExceptionally)
-            assertTrue(process.destroyed.await(2, TimeUnit.SECONDS))
+            assertTrue(process.waitFor(2, TimeUnit.SECONDS))
+            assertEquals(0, process.destroyCalls.get())
             assertEquals(1, process.requestCount.get())
         }
     }

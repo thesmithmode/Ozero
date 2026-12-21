@@ -8,6 +8,14 @@ import org.junit.jupiter.api.Test
 
 class DesktopVpnNetworkChangesTest {
     @Test
+    fun `linux monitor observes policy rules and address changes`() {
+        assertEquals(
+            listOf("ip", "monitor", "link", "address", "route", "rule"),
+            DesktopVpnNetworkChanges.linuxMonitorCommand,
+        )
+    }
+
+    @Test
     fun `unsupported platforms emit an initial polling event without starting a native monitor`() {
         val original = System.getProperty("os.name")
         try {

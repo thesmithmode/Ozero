@@ -686,7 +686,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val ready = CompletableFuture<Unit>()
     private val closed = AtomicBoolean(false)
     private val unreadyTerminationStarted = AtomicBoolean(false)
-    private val failedBrokerTerminationStarted = AtomicBoolean(false)
+    private val shutdownSignalStarted = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>()
     private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
 
@@ -1014,7 +1014,7 @@ internal class LinuxHelperSessionBrokerClient(
             }
             if (!closed.get()) {
                 failBroker(brokerFailure)
-                terminateFailedBroker()
+                signalBrokerShutdown()
             }
             // A response can fail validation before flush returns. Closing the failed
             // helper's stdin must not replace the first protocol error with a write error.
@@ -1155,23 +1155,26 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
-    private fun terminateFailedBroker() {
+    private fun signalBrokerShutdown() {
         val launched = process ?: return
-        if (!failedBrokerTerminationStarted.compareAndSet(false, true)) return
+        if (!shutdownSignalStarted.compareAndSet(false, true)) return
         Thread(
             {
                 try {
-                    launched.destroy()
+                    // Closing stdin delivers EOF to the privileged helper, which owns cleanup.
+                    // Destroying the authorization agent can orphan its child before EOF arrives.
+                    // Keep close off the caller thread because a blocked writer may hold the stream lock.
+                    launched.outputStream.close()
                     if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
                         recordFailure(
-                            "Linux helper cleanup did not finish after a broker transport failure",
+                            "Linux helper cleanup did not finish after closing broker input",
                             LinuxHelperBrokerException("Linux helper cleanup is still running"),
                         )
                     }
                 } catch (interrupted: InterruptedException) {
                     Thread.currentThread().interrupt()
                     recordFailure(
-                        "Linux helper cleanup was interrupted after a broker transport failure",
+                        "Linux helper cleanup was interrupted after closing broker input",
                         LinuxHelperBrokerException("Linux helper cleanup was interrupted", interrupted),
                     )
                 } catch (terminationFailure: Throwable) {
@@ -1217,7 +1220,7 @@ internal class LinuxHelperSessionBrokerClient(
                 failBroker(brokerFailure)
                 // The failed client is discarded. A helper still reading stdin would otherwise
                 // keep its leases alive indefinitely, blocking the next connection.
-                if (readyReceived && launched.isAlive) terminateFailedBroker()
+                if (readyReceived && launched.isAlive) signalBrokerShutdown()
             }
         }
     }
@@ -1426,7 +1429,7 @@ internal class LinuxHelperSessionBrokerClient(
         }
         if (launching) awaitLaunchForShutdown()
         process?.let { launched ->
-            initiateShutdown(launched)
+            initiateShutdown()
             awaitProcessShutdown(launched)
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
@@ -1444,14 +1447,10 @@ internal class LinuxHelperSessionBrokerClient(
         }
     }
 
-    private fun initiateShutdown(launched: Process) {
+    private fun initiateShutdown() {
         if (shutdownInitiated) return
         shutdownInitiated = true
-        if (failure.get() == null) {
-            runCatching { launched.outputStream.close() }
-        } else {
-            terminateFailedBroker()
-        }
+        signalBrokerShutdown()
     }
 
     private fun awaitProcessShutdown(launched: Process) {

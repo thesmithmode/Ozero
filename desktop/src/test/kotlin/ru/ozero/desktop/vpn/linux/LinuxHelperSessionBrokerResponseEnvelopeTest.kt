@@ -105,7 +105,7 @@ class LinuxHelperSessionBrokerResponseEnvelopeTest {
             } finally {
                 client.close()
             }
-            assertEquals(1, process.destroyCalls.get())
+            assertEquals(0, process.destroyCalls.get())
             assertFalse(process.isAlive)
         }
     }

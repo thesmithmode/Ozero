@@ -65,7 +65,7 @@ class LinuxHelperBrokerReadFailureRecoveryTest {
         } finally {
             broken.close()
         }
-        assertEquals(1, process.destroyCalls.get())
+        assertEquals(0, process.destroyCalls.get())
     }
 
     @Test
@@ -81,7 +81,7 @@ class LinuxHelperBrokerReadFailureRecoveryTest {
             assertTrue(process.waitFor(2, TimeUnit.SECONDS))
             assertEquals(1, process.requestCount.get())
         }
-        assertEquals(1, process.destroyCalls.get())
+        assertEquals(0, process.destroyCalls.get())
     }
 
     @Test
@@ -100,6 +100,6 @@ class LinuxHelperBrokerReadFailureRecoveryTest {
         } finally {
             broken.close()
         }
-        assertEquals(1, process.destroyCalls.get())
+        assertEquals(0, process.destroyCalls.get())
     }
 }

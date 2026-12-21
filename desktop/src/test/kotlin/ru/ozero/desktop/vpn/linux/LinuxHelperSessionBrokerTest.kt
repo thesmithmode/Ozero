@@ -1003,8 +1003,8 @@ class LinuxHelperSessionBrokerTest {
             assertTrue(failure.get() is LinuxHelperBrokerException)
             val startFailure = failure.get() as LinuxHelperBrokerException
             assertTrue(startFailure.message.orEmpty().contains("request write timed out"))
-            assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
-            assertTrue(process.destroyCalls.get() > 0)
+            assertTrue(process.waitFor(1, TimeUnit.SECONDS))
+            assertEquals(0, process.destroyCalls.get())
         } finally {
             process.destroy()
             start.join(1_000)
@@ -1032,8 +1032,8 @@ class LinuxHelperSessionBrokerTest {
             }
             assertTrue(failure.message.orEmpty().contains("Could not write"))
             assertTrue(failed.await(1, TimeUnit.SECONDS))
-            assertTrue(process.destroyed.await(1, TimeUnit.SECONDS))
-            assertTrue(process.destroyCalls.get() > 0)
+            assertTrue(process.waitFor(1, TimeUnit.SECONDS))
+            assertEquals(0, process.destroyCalls.get())
         } finally {
             process.destroy()
             runCatching { client.close() }
