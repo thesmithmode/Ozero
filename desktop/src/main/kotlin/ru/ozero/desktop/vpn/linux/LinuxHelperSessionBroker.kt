@@ -261,7 +261,7 @@ private val LINUX_VPN_PRODUCTS = listOf(
         LinuxConflictingVpnProduct("NordVPN", "Выполните nordvpn disconnect"),
     ),
     LinuxVpnProductPattern(
-        setOf("karing"),
+        setOf("karing", "karingservice"),
         emptyList(),
         LinuxConflictingVpnProduct("Karing", "Отключите VPN в Karing"),
     ),

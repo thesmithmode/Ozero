@@ -17,6 +17,11 @@ VPN_RULE = {"priority": 1000, "table": 52, "iif": "wg0"}
 
 
 class HelperRouteConflictTest(unittest.TestCase):
+    def test_karing_service_owner_is_sanitized_for_route_conflict(self):
+        self.assertEqual("karingService", helper.safe_tunnel_owner_name("karingService uid=1000"))
+        self.assertIsNone(helper.safe_tunnel_owner_name("karingService uid=1000\nextra"))
+        self.assertIsNone(helper.safe_tunnel_owner_name("karingService /private/path"))
+
     def test_handover_manager_requires_a_confirmed_supported_owner(self):
         with mock.patch.object(helper, "active_network_manager_vpns", return_value=[]), \
                 mock.patch.object(helper, "openvpn_unit_for_device", return_value=None), \
