@@ -13,6 +13,15 @@ SPEC.loader.exec_module(ASSEMBLER)
 
 
 class HelperAssemblyTest(unittest.TestCase):
+    def test_route_removal_is_defined_once_before_route_start(self):
+        sources = DESKTOP / "linux" / "helper-src"
+        route = (sources / "core-route-plan.template").read_bytes()
+        tunnel = (sources / "core-tun-routes-and-dns.template").read_bytes()
+        definition = b"def remove_route_operation("
+        self.assertEqual(0, route.count(definition))
+        self.assertEqual(1, tunnel.count(definition))
+        self.assertLess(tunnel.index(definition), tunnel.index(b"def start_routes("))
+
     def test_build_time_sources_reproduce_the_single_installed_helper_exactly(self):
         assembled = ASSEMBLER.assemble()
         installed_payload = HELPER_PATH.read_bytes()
