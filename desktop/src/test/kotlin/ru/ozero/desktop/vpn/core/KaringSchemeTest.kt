@@ -77,16 +77,22 @@ class KaringSchemeTest {
                 choice = { "Karing.Url" },
                 command = { assertEquals("Karing.Url", it); "\"$path\" \"%1\"" },
                 fileExists = { assertEquals(path, it); true },
-                launch = { calls += it; 33 },
+                running = { assertEquals(path, it); true },
+                launch = { executable, uri -> assertEquals(path, executable); calls += uri; 33 },
             ))
         }
         assertEquals(listOf("karing://connect?background=true", "karing://disconnect?background=true"), calls)
         assertTrue(KaringScheme.windows(
             true,
             choice = { null },
-            command = { assertEquals("karing", it); """C:\Karing\karing.exe "%1"""" },
+            command = {
+                if (it == "karing") error("missing association")
+                assertEquals("clash", it)
+                """C:\Karing\karing.exe "%1""""
+            },
             fileExists = { true },
-            launch = { 33 },
+            running = { true },
+            launch = { _, _ -> 33 },
         ))
     }
 
@@ -94,15 +100,29 @@ class KaringSchemeTest {
     fun `windows refuses invalid registrations missing files and shell errors`() {
         fun attempt(choice: String?, command: String, exists: Boolean = true, result: Long = 33): Boolean =
             KaringScheme.windows(
-                true, { choice }, { command }, { exists }, { result },
+                true, { choice }, { command }, { exists }, { true }, { _, _ -> result },
             )
         assertFalse(attempt("../bad", """C:\Karing\karing.exe "%1""""))
         assertFalse(attempt("karing", """C:\Windows\other.exe karing.exe"""))
         assertFalse(attempt("karing", """karing.exe "%1""""))
         assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", exists = false))
         assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", result = 32))
-        assertFalse(KaringScheme.windows(true, { error("registry denied") }, { error("unexpected") }, { false }, { 33 }))
-        assertFalse(KaringScheme.windows(true, { null }, { error("missing key") }, { false }, { 33 }))
+        assertFalse(KaringScheme.windows(true, { error("registry denied") }, { error("unexpected") }, { false }, { false }, { _, _ -> 33 }))
+        assertFalse(KaringScheme.windows(true, { null }, { error("missing key") }, { false }, { false }, { _, _ -> 33 }))
+    }
+
+    @Test
+    fun `windows never launches a different handler or a stopped instance`() {
+        val commands = mutableListOf<String>()
+        assertFalse(KaringScheme.windows(
+            true,
+            choice = { null },
+            command = { if (it == "karing") """C:\Windows\other.exe "%1"""" else """C:\Karing\karing.exe "%1"""" },
+            fileExists = { true },
+            running = { false },
+            launch = { _, uri -> commands += uri; 33 },
+        ))
+        assertEquals(emptyList<String>(), commands)
     }
 
     private class FakeProcess(
