@@ -125,6 +125,26 @@ class KaringSchemeTest {
         assertEquals(emptyList<String>(), commands)
     }
 
+    @Test
+    fun `windows rejects network paths before checking files or processes`() {
+        val checked = mutableListOf<String>()
+        for (command in listOf(
+            """ "\\server\share\karing.exe" "%1" """,
+            """ "//server/share/karing.exe" "%1" """,
+            """ "\\?\C:\Karing\karing.exe" "%1" """,
+        )) {
+            assertFalse(KaringScheme.windows(
+                true,
+                choice = { null },
+                command = { command },
+                fileExists = { checked += it; true },
+                running = { checked += it; true },
+                launch = { _, _ -> error("unexpected launch") },
+            ))
+        }
+        assertEquals(emptyList<String>(), checked)
+    }
+
     private class FakeProcess(
         private val completed: Boolean,
         private val code: Int,

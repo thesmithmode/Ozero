@@ -134,11 +134,15 @@ internal object KaringScheme {
         } else null
     }
 
+    private fun isLocalWindowsPath(path: String): Boolean =
+        Regex("""^[A-Za-z]:[\\/].+""").matches(path)
+
     private fun windowsRunning(executable: String): Boolean = ProcessHandle.allProcesses().use { processes ->
+        val expected = Path.of(executable).toAbsolutePath().normalize()
         processes.anyMatch { process ->
             runCatching {
                 val command = process.info().command().orElse(null) ?: return@runCatching false
-                Files.isSameFile(Path.of(executable), Path.of(command))
+                isLocalWindowsPath(command) && Path.of(command).toAbsolutePath().normalize() == expected
             }.getOrDefault(false)
         }
     }
@@ -169,9 +173,8 @@ internal object KaringScheme {
             if (!Regex("[A-Za-z0-9._-]+").matches(progId)) return@candidate null
             val path = Regex("""^\s*(?:"([^"]+)"|([^\s"]+))(?:\s|$)""").find(command(progId))
                 ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return@candidate null
-            val absolute = Regex("""^[A-Za-z]:[\\/].+|^\\\\[^\\/]+[\\/][^\\/]+[\\/].+""").matches(path)
             path.takeIf {
-                absolute && it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
+                isLocalWindowsPath(it) && it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
                     fileExists(it) && running(it)
             }
         }.getOrNull()
@@ -405,9 +408,10 @@ internal class KaringHandover(
     private fun isKaringAdapter(name: String): Boolean =
         Regex("""\bkaring\b""", RegexOption.IGNORE_CASE).containsMatchIn(name)
 
-    private fun isVerifiedKaring(route: DesktopVpnRouteOwner): Boolean =
+    private suspend fun isVerifiedKaring(route: DesktopVpnRouteOwner): Boolean =
         if (windows()) {
-            isKaringAdapter(route.interfaceName) && isKaringAdapter(route.displayName) && windowsOwnerVerified()
+            isKaringAdapter(route.interfaceName) && isKaringAdapter(route.displayName) &&
+                withContext(Dispatchers.IO) { windowsOwnerVerified() }
         } else isKaringOwner(route.displayName)
 }
 
