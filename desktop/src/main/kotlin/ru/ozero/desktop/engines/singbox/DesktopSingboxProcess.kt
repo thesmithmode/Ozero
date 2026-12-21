@@ -42,7 +42,9 @@ class DesktopSingboxProcess(
     private var stopping = false
     private val pendingProcessCleanup = LinkedHashMap<Process, Path?>()
 
-    fun state(): State = currentState
+    fun state(): State = synchronized(lock) {
+        if (stopping) State.Failed("sing-box shutdown is in progress.") else currentState
+    }
 
     fun exitSignal(): CompletionStage<Int>? = synchronized(lock) {
         activeExitSignal?.minimalCompletionStage()
@@ -86,7 +88,7 @@ class DesktopSingboxProcess(
     private val startupCoordinator = StartupCoordinator()
 
     private inner class StartupCoordinator {
-        private fun currentStateSnapshot(): State = synchronized(lock) { currentState }
+        private fun currentStateSnapshot(): State = state()
 
         fun start(
             configJson: String,
@@ -163,6 +165,10 @@ class DesktopSingboxProcess(
         private fun validateConfig(operation: StartupOperation, config: Path): Boolean {
             val check = try {
                 runCheck(config, operation)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failStartup(operation, "Sing-box validation was interrupted.", config)
+                return false
             } catch (error: Exception) {
                 failStartup(operation, "Could not validate config (${error.javaClass.simpleName}).", config)
                 return false
@@ -190,6 +196,10 @@ class DesktopSingboxProcess(
                         config.toString(),
                     ),
                 )
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                failStartup(operation, "Sing-box startup was interrupted.", config)
+                return null
             } catch (error: Exception) {
                 failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
                 return null
@@ -221,6 +231,10 @@ class DesktopSingboxProcess(
                 }
                 pid = process.pid()
                 observer = process.onExit().thenApply(Process::exitValue)
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+                terminateProcess(process, config)
+                return failStartup(operation, "Sing-box startup was interrupted.", config)
             } catch (error: Exception) {
                 terminateProcess(process, config)
                 return failStartup(operation, "Could not start sing-box (${error.javaClass.simpleName}).", config)
@@ -277,7 +291,7 @@ class DesktopSingboxProcess(
 
     fun stop(): State {
         val snapshot = synchronized(lock) {
-            if (stopping) return currentState
+            if (stopping) return State.Failed("sing-box shutdown is in progress.")
             stopping = true
             generation += 1
             val operation = startupOperation
@@ -439,13 +453,26 @@ class DesktopSingboxProcess(
             synchronized(lock) { pendingProcessCleanup.remove(process) }
             return true
         }
-        runCatching { process.destroy() }
-        runCatching { process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS) }
-        var stopped = !process.isAlive
-        if (!stopped) {
-            runCatching { process.destroyForcibly() }
-            runCatching { process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS) }
-            stopped = !process.isAlive
+        var interrupted = Thread.interrupted()
+        fun awaitExit() {
+            try {
+                process.waitFor(shutdownTimeoutSeconds, TimeUnit.SECONDS)
+            } catch (_: InterruptedException) {
+                interrupted = true
+            } catch (_: Exception) {
+                // Continue with forced termination and retain the child if it survives.
+            }
+        }
+        val stopped = try {
+            runCatching { process.destroy() }
+            awaitExit()
+            if (process.isAlive) {
+                runCatching { process.destroyForcibly() }
+                awaitExit()
+            }
+            !process.isAlive
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
         }
         synchronized(lock) {
             if (stopped) {

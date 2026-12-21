@@ -69,6 +69,112 @@ class DesktopSingboxProcessFailedTerminationRetryTest {
     }
 
     @Test
+    fun `interrupted shutdown still attempts forced cleanup and preserves interruption`() {
+        val child = object : ResistantThenStoppableProcess() {
+            var interruptWait = false
+
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                if (interruptWait) {
+                    interruptWait = false
+                    throw InterruptedException()
+                }
+                return super.waitFor(timeout, unit)
+            }
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private-interrupted-stop")
+        assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+        child.interruptWait = true
+        var interrupted = false
+        val result = try {
+            runtime.stop()
+        } finally {
+            interrupted = Thread.interrupted()
+        }
+        assertTrue(interrupted)
+        assertTrue(result is DesktopSingboxProcess.State.Failed)
+        assertEquals(1, child.forceDestroyCalls)
+        assertTrue(Files.list(directory).use { it.findAny().isPresent })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `concurrent stop cannot report success while child cleanup is pending`() {
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val child = object : ResistantThenStoppableProcess() {
+            override fun destroy() {
+                entered.countDown()
+                check(release.await(5, TimeUnit.SECONDS))
+                super.destroy()
+                super.destroy()
+            }
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private-concurrent-stop")
+        assertTrue(runtime.start("{}", directory) is DesktopSingboxProcess.State.ProcessRunning)
+        val stopping = CompletableFuture.supplyAsync { runtime.stop() }
+        try {
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            assertTrue(runtime.state() is DesktopSingboxProcess.State.Failed)
+            assertTrue(runtime.stop() is DesktopSingboxProcess.State.Failed)
+            assertTrue(runtime.start("replacement", directory) is DesktopSingboxProcess.State.Failed)
+            assertTrue(Files.list(directory).use { it.findAny().isPresent })
+        } finally {
+            release.countDown()
+        }
+        assertEquals(DesktopSingboxProcess.State.Stopped, stopping.get(5, TimeUnit.SECONDS))
+        assertFalse(child.isAlive)
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `interrupted readiness preserves interruption and keeps a resistant child for retry`() {
+        val child = object : ResistantThenStoppableProcess() {
+            override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+                if (isAlive) throw InterruptedException()
+                return true
+            }
+        }
+        val runtime = runtime { builder -> if ("check" in builder.command()) ExitedProcess(0) else child }
+        val directory = temp.resolve("private-interrupted-start")
+        var interrupted = false
+        val result = try {
+            runtime.start("{}", directory)
+        } finally {
+            interrupted = Thread.interrupted()
+        }
+        assertTrue(interrupted)
+        assertTrue(result is DesktopSingboxProcess.State.Failed)
+        assertEquals(1, child.forceDestroyCalls)
+        assertTrue(Files.list(directory).use { it.findAny().isPresent })
+        assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `interrupted process creation releases config and preserves interruption`() {
+        for (interruptChecker in listOf(true, false)) {
+            val runtime = runtime { builder ->
+                if (interruptChecker || "check" !in builder.command()) throw InterruptedException()
+                ExitedProcess(0)
+            }
+            val directory = temp.resolve("private-launch-$interruptChecker")
+            var interrupted = false
+            val result = try {
+                runtime.start("{}", directory)
+            } finally {
+                interrupted = Thread.interrupted()
+            }
+            assertTrue(interrupted)
+            assertTrue(result is DesktopSingboxProcess.State.Failed)
+            assertTrue(Files.list(directory).use { it.findAny().isEmpty })
+            assertEquals(DesktopSingboxProcess.State.Stopped, runtime.stop())
+        }
+    }
+
+    @Test
     fun `late process after stop failure is retained for cleanup retry`() {
         val executable = Files.writeString(temp.resolve("sing-box-race"), "fake executable")
         executable.toFile().setExecutable(true)
