@@ -36,7 +36,7 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     override fun createUrnetworkConnection() =
         UrnetworkDesktopConnection(UrnetworkDesktopHostAdapter(home.resolve("urnetwork"), "desktop-test")) {
             urEntered.countDown()
-            CountDownLatch(1).await()
+            check(CountDownLatch(1).await(15, TimeUnit.SECONDS)) { "URnetwork cancellation timed out" }
             error("Unexpected continuation")
         }
 
@@ -65,10 +65,14 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     @Test
     fun `cancel reaches the URnetwork owner when no policy is starting`() {
         val attempt = CompletableFuture.supplyAsync { desktop.urNetworkConnection.connect(termsAccepted = true) }
-        assertTrue(urEntered.await(5, TimeUnit.SECONDS))
-        assertTrue(desktop.cancelEngineStart("URNETWORK"))
-        assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
-        assertFalse(desktop.cancelEngineStart("URNETWORK"))
+        try {
+            assertTrue(urEntered.await(5, TimeUnit.SECONDS))
+            assertTrue(desktop.cancelEngineStart("URNETWORK"))
+            assertEquals(UrnetworkDesktopConnection.ConnectResult.CANCELLED, attempt.get(5, TimeUnit.SECONDS))
+            assertFalse(desktop.cancelEngineStart("URNETWORK"))
+        } finally {
+            desktop.cancelEngineStart("URNETWORK")
+        }
     }
 
     @ParameterizedTest
