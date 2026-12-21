@@ -185,6 +185,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
             process_directory = Path(temporary_directory) / "123"
             fdinfo_directory = process_directory / "fdinfo"
             fdinfo_directory.mkdir(parents=True)
+            (process_directory / "fd").mkdir()
+            (process_directory / "fd" / "7").touch()
             (process_directory / "stat").write_text(
                 "123 (karing) " + " ".join(["S"] + ["0"] * 18 + ["42"]),
                 encoding="ascii",
@@ -193,7 +195,8 @@ class SplitTunnelRouteTest(unittest.TestCase):
             (process_directory / "status").write_text("Uid:\t1000\t1000\t1000\t1000\n", encoding="ascii")
             (fdinfo_directory / "7").write_text("pos:\t0\niff:\tkaring0\n", encoding="ascii")
 
-            owner = helper.find_tunnel_fd_owner("karing0", temporary_directory)
+            with mock.patch.object(helper, "tunnel_fd_is_device", return_value=True):
+                owner = helper.find_tunnel_fd_owner("karing0", temporary_directory)
 
         self.assertEqual((1000, "karing"), owner)
 

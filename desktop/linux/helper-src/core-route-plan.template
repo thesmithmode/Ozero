@@ -226,55 +226,82 @@ def karing_preflight_route(uid):
 
 
 def find_tunnel_fd_owner(interface_name, proc_root="/proc"):
-    owner = next(tunnel_fd_owners(interface_name, proc_root), None)
-    return None if owner is None else (owner[1], owner[2])
+    owners = list(itertools.islice(tunnel_fd_owners(interface_name, proc_root), 2))
+    return (owners[0][1], owners[0][2]) if len(owners) == 1 else None
+
+
+def tunnel_fd_is_device(path):
+    identity = os.stat(path)
+    return stat.S_ISCHR(identity.st_mode) and identity.st_rdev == os.makedev(10, 200)
 
 
 def tunnel_fd_owners(interface_name, proc_root="/proc"):
     if not re.fullmatch(r"[A-Za-z0-9_.-]{1,15}", interface_name):
-        return None
+        return
+    deadline = time.monotonic() + 5
+
+    def check_budget():
+        if time.monotonic() >= deadline:
+            raise HelperError("The tunnel owner inspection timed out")
+
     try:
         process_ids = sorted(
             (entry for entry in os.listdir(proc_root) if entry.isascii() and entry.isdecimal()),
             key=int,
         )
     except OSError:
-        return None
+        raise HelperError("The tunnel owner inspection is unavailable") from None
     if len(process_ids) > 4096:
-        return
+        raise HelperError("The tunnel owner inspection exceeded its process limit")
+    descriptor_count = 0
     for process_id in process_ids:
+        check_budget()
         process_directory = os.path.join(proc_root, process_id)
-        descriptor_directory = os.path.join(process_directory, "fdinfo")
-        start_ticks = proc_start_ticks(int(process_id), proc_root)
-        if start_ticks is None:
-            continue
         try:
-            descriptor_ids = os.listdir(descriptor_directory)
-        except OSError:
+            descriptors = os.scandir(os.path.join(process_directory, "fd"))
+        except FileNotFoundError:
             continue
-        for descriptor_id in descriptor_ids[:128]:
+        except OSError:
+            raise HelperError("The tunnel owner inspection is incomplete") from None
+        with descriptors:
             try:
-                with open(os.path.join(descriptor_directory, descriptor_id), "r", encoding="ascii") as info_file:
-                    if not any(
-                        line.rstrip("\n") in ("iff:" + interface_name, "iff:\t" + interface_name)
-                        for line in info_file.read(2048).splitlines()[:16]
-                    ):
+                for descriptor in descriptors:
+                    check_budget()
+                    descriptor_count += 1
+                    if descriptor_count > 131072:
+                        raise HelperError("The tunnel owner inspection exceeded its descriptor limit")
+                    try:
+                        if not tunnel_fd_is_device(descriptor.path):
+                            continue
+                    except FileNotFoundError:
                         continue
-                with open(os.path.join(process_directory, "comm"), "r", encoding="utf-8") as comm_file:
-                    process_name = comm_file.read(129).strip()
-                with open(os.path.join(process_directory, "status"), "r", encoding="ascii") as status_file:
-                    uid_line = next((line for line in status_file if line.startswith("Uid:")), "")
-                uid_match = re.match(r"Uid:\s+([0-9]+)", uid_line)
-            except (OSError, UnicodeError, StopIteration):
-                continue
-            if (
-                not uid_match
-                or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", process_name)
-                or proc_start_ticks(int(process_id), proc_root) != start_ticks
-            ):
-                continue
-            yield int(process_id), int(uid_match.group(1)), process_name, start_ticks
-            break
+                    start_ticks = proc_start_ticks(int(process_id), proc_root)
+                    if start_ticks is None:
+                        raise HelperError("The tunnel owner identity is unavailable")
+                    with open(os.path.join(process_directory, "fdinfo", descriptor.name), "r", encoding="ascii") as info_file:
+                        info = info_file.read(4097)
+                    if len(info) > 4096:
+                        raise HelperError("The tunnel descriptor information is incomplete")
+                    interfaces = [
+                        line.split(":", 1)[1].strip()
+                        for line in info.splitlines() if line.startswith("iff:")
+                    ]
+                    if len(interfaces) != 1:
+                        raise HelperError("The tunnel descriptor identity is unavailable")
+                    if interfaces[0] != interface_name:
+                        continue
+                    with open(os.path.join(process_directory, "comm"), "r", encoding="utf-8") as comm_file:
+                        process_name = comm_file.read(129).strip()
+                    with open(os.path.join(process_directory, "status"), "r", encoding="ascii") as status_file:
+                        uid_line = next((line for line in status_file if line.startswith("Uid:")), "")
+                    uid_match = re.match(r"Uid:\s+([0-9]+)", uid_line)
+                    if (not uid_match or not re.fullmatch(r"[A-Za-z0-9_.-]{1,128}", process_name)
+                            or proc_start_ticks(int(process_id), proc_root) != start_ticks):
+                        raise HelperError("The tunnel owner identity changed or is incomplete")
+                    yield int(process_id), int(uid_match.group(1)), process_name, start_ticks
+                    break
+            except (OSError, UnicodeError):
+                raise HelperError("The tunnel owner inspection is incomplete") from None
 
 
 def describe_conflicting_tunnel(rule, family):
