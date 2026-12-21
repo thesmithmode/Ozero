@@ -689,6 +689,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val failedBrokerTerminationStarted = AtomicBoolean(false)
     private val failure = AtomicReference<Throwable?>()
     private val loggedFailures = ConcurrentHashMap.newKeySet<Throwable>()
+
     @Volatile
     private var process: Process? = null
     private var launchAttempted = false
@@ -1039,35 +1040,7 @@ internal class LinuxHelperSessionBrokerClient(
                     checkAvailable()
                     launchAttempted = true
                 }
-                val launched = try {
-                    launchBroker()
-                } catch (launchFailure: Throwable) {
-                    val brokerFailure = launchFailure as? LinuxHelperBrokerException ?: LinuxHelperBrokerException(
-                        "Could not launch the Linux privilege session broker",
-                        launchFailure,
-                        helperDidNotRun = true,
-                    )
-                    try {
-                        failBroker(brokerFailure)
-                    } finally {
-                        launchFinished.complete(Unit)
-                    }
-                    throw brokerFailure
-                }
-                process = launched
-                launchFinished.complete(Unit)
-                if (closed.get()) {
-                    runCatching { launched.outputStream.close() }
-                    // No request can be written before ensureReady returns.
-                    throw LinuxHelperBrokerException(
-                        "Linux helper session broker is closed",
-                        helperDidNotRun = true,
-                    )
-                }
-                if (failure.get() != null) {
-                    terminateUnreadyBroker()
-                    checkAvailable()
-                }
+                val launched = launchProcess()
                 Thread(::readResponses, "ozero-linux-helper-broker-output").apply {
                     isDaemon = true
                     start()
@@ -1089,6 +1062,39 @@ internal class LinuxHelperSessionBrokerClient(
             readyReceived
         }
         checkAvailable()
+    }
+
+    private fun launchProcess(): Process {
+        val launched = try {
+            launchBroker()
+        } catch (launchFailure: Throwable) {
+            val brokerFailure = launchFailure as? LinuxHelperBrokerException ?: LinuxHelperBrokerException(
+                "Could not launch the Linux privilege session broker",
+                launchFailure,
+                helperDidNotRun = true,
+            )
+            try {
+                failBroker(brokerFailure)
+            } finally {
+                launchFinished.complete(Unit)
+            }
+            throw brokerFailure
+        }
+        process = launched
+        launchFinished.complete(Unit)
+        if (closed.get()) {
+            runCatching { launched.outputStream.close() }
+            // No request can be written before ensureReady returns.
+            throw LinuxHelperBrokerException(
+                "Linux helper session broker is closed",
+                helperDidNotRun = true,
+            )
+        }
+        if (failure.get() != null) {
+            terminateUnreadyBroker()
+            checkAvailable()
+        }
+        return launched
     }
 
     private fun awaitStartupStage(
@@ -1411,54 +1417,63 @@ internal class LinuxHelperSessionBrokerClient(
             closed.set(true)
             launchAttempted
         }
-        if (launching) {
-            try {
-                launchFinished.get(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
-            } catch (_: TimeoutException) {
-                throw LinuxHelperBrokerException("Linux helper launch is still in progress during shutdown")
-            } catch (_: InterruptedException) {
-                Thread.currentThread().interrupt()
-                throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
-            }
-        }
-        val launched = process
-        if (launched != null) {
-            if (!shutdownInitiated) {
-                shutdownInitiated = true
-                if (failure.get() == null) {
-                    runCatching { launched.outputStream.close() }
-                } else {
-                    terminateFailedBroker()
-                }
-            }
-            try {
-                if (!launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)) {
-                    val cleanupFailure = LinuxHelperBrokerException(
-                        "Linux helper did not finish lease cleanup before shutdown",
-                    )
-                    failBroker(cleanupFailure)
-                    throw cleanupFailure
-                }
-                val helperNeverRan = (failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true &&
-                    !readyReceived
-                if (launched.exitValue() != 0 && !helperNeverRan) {
-                    val cleanupFailure = LinuxHelperBrokerException(
-                        "Linux helper reported failed lease cleanup during shutdown",
-                    )
-                    failBroker(cleanupFailure)
-                    throw cleanupFailure
-                }
-                cleanupCompleted = launched.exitValue() == 0 && !helperNeverRan
-            } catch (_: InterruptedException) {
-                failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
-                Thread.currentThread().interrupt()
-                throw LinuxHelperBrokerException(
-                    "Linux helper cleanup was interrupted; helper remains alive to finish cleanup",
-                )
-            }
+        if (launching) awaitLaunchForShutdown()
+        process?.let { launched ->
+            initiateShutdown(launched)
+            awaitProcessShutdown(launched)
         }
         failBroker(LinuxHelperBrokerException("Linux helper session broker closed"), recordDiagnostic = false)
         closeCompleted = true
+    }
+
+    private fun awaitLaunchForShutdown() {
+        try {
+            launchFinished.get(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: TimeoutException) {
+            throw LinuxHelperBrokerException("Linux helper launch is still in progress during shutdown")
+        } catch (_: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException("Linux helper shutdown was interrupted during launch")
+        }
+    }
+
+    private fun initiateShutdown(launched: Process) {
+        if (shutdownInitiated) return
+        shutdownInitiated = true
+        if (failure.get() == null) {
+            runCatching { launched.outputStream.close() }
+        } else {
+            terminateFailedBroker()
+        }
+    }
+
+    private fun awaitProcessShutdown(launched: Process) {
+        val exited = try {
+            launched.waitFor(shutdownTimeoutMillis, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
+            failBroker(LinuxHelperBrokerException("Linux helper cleanup was interrupted during shutdown"))
+            Thread.currentThread().interrupt()
+            throw LinuxHelperBrokerException(
+                "Linux helper cleanup was interrupted; helper remains alive to finish cleanup",
+            )
+        }
+        if (!exited) {
+            val cleanupFailure = LinuxHelperBrokerException("Linux helper did not finish lease cleanup before shutdown")
+            failBroker(cleanupFailure)
+            throw cleanupFailure
+        }
+        checkProcessShutdown(launched)
+    }
+
+    private fun checkProcessShutdown(launched: Process) {
+        val helperNeverRan = (failure.get() as? LinuxHelperBrokerException)?.helperDidNotRun == true &&
+            !readyReceived
+        if (launched.exitValue() != 0 && !helperNeverRan) {
+            val cleanupFailure = LinuxHelperBrokerException("Linux helper reported failed lease cleanup during shutdown")
+            failBroker(cleanupFailure)
+            throw cleanupFailure
+        }
+        cleanupCompleted = launched.exitValue() == 0 && !helperNeverRan
     }
 
     private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
