@@ -7,6 +7,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertHasClickAction
 import androidx.compose.ui.test.assertHasNoClickAction
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
@@ -53,7 +54,8 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         metadata = info(null)
         waitForIdle()
         onNodeWithText("203.0.113.7").assertExists()
-        onNodeWithText("Выходной узел").assertHasNoClickAction()
+        onNodeWithText("Выходной узел").assertHasClickAction().performClick()
+        assertEquals(2, refreshes)
         onNodeWithText("Austin, United States").assertDoesNotExist()
         // Android IpCardExitNodeValue: a known IP without country still shows «Страна неизвестна».
         onNodeWithText("Страна неизвестна").assertExists()
@@ -61,20 +63,25 @@ class DesktopHomeIpInfoPresentationMatrixTest {
         metadata = info("US", city = "Austin", country = "United States")
         waitForIdle()
         onNodeWithText("Austin, United States").assertExists()
+        onNodeWithText("🇺🇸").assertExists()
 
         metadata = info("us", city = "Austin")
         waitForIdle()
-        onNodeWithText("us").assertExists()
+        onNodeWithText("🇺🇸").assertExists()
         onNodeWithText("Austin, Страна неизвестна").assertExists()
+
+        metadata = info("U1")
+        waitForIdle()
+        onNodeWithText("🏳").assertExists()
 
         metadata = info("U", country = "Onlyland")
         waitForIdle()
-        onNodeWithText("U").assertExists()
+        onNodeWithText("U").assertDoesNotExist()
         onNodeWithText("Onlyland").assertExists()
 
         metadata = info("1!", country = null)
         waitForIdle()
-        onNodeWithText("1!").assertExists()
+        onNodeWithText("🏳").assertExists()
         onNodeWithText("Onlyland").assertDoesNotExist()
         onNodeWithText("Страна неизвестна").assertExists()
     }
@@ -92,6 +99,7 @@ class DesktopHomeIpInfoPresentationMatrixTest {
     ) = DesktopConnectionIpMetadata(
         "WARP",
         DesktopIpInfo("203.0.113.7", country, countryCode, city),
+        session = policySession,
     )
 
     private fun model(metadata: DesktopConnectionIpMetadata?) = DesktopHomePageModel(

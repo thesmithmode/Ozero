@@ -103,6 +103,7 @@ sourceSets.named("main") {
 tasks.named<org.jetbrains.kotlin.gradle.tasks.KotlinCompile>("compileKotlin") {
     source(
         files(
+            "../common-net/src/main/java/ru/ozero/commonnet/CountryFlag.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineConfig.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt",
             "../engines-core/src/main/java/ru/ozero/enginescore/WireGuardOutboundConfig.kt",

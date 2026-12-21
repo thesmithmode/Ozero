@@ -24,7 +24,7 @@ import ru.ozero.commonnet.IpInfo
 import kotlin.test.assertEquals
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp")
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h640dp-mdpi")
 @GraphicsMode(GraphicsMode.Mode.NATIVE)
 class MainScreenIpInfoCardMatrixTest {
     @get:Rule
@@ -141,6 +141,25 @@ class MainScreenIpInfoCardMatrixTest {
 
         composeRule.onNodeWithTag(MainScreenTestTags.IP_CARD).performClick()
         composeRule.runOnIdle { assertEquals(1, calls.get()) }
+    }
+
+    @Test
+    fun `country flags follow the shared country code rules`() {
+        val state = mutableStateOf<IpInfoState>(
+            IpInfoState.Loaded(IpInfo("203.0.113.7", null, "us", null, 1L)),
+        )
+        composeRule.setContent {
+            OzeroTheme { IpInfoCard(state = state.value, onRefresh = {}) }
+        }
+        composeRule.onNodeWithText("🇺🇸").assertIsDisplayed()
+        composeRule.runOnIdle {
+            state.value = IpInfoState.Loaded(IpInfo("203.0.113.7", null, "U1", null, 2L))
+        }
+        composeRule.onNodeWithText("🏳").assertIsDisplayed()
+        composeRule.runOnIdle {
+            state.value = IpInfoState.Loaded(IpInfo("203.0.113.7", null, "USA", null, 3L))
+        }
+        composeRule.onAllNodesWithText("🏳").assertCountEquals(0)
     }
 
     private data class Case(

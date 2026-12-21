@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -10,6 +11,29 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 
 class DesktopHomeConnectionStateTest {
+    @Test
+    fun `manual connections keep verified exit cards for every policy engine`() {
+        val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(
+            ru.ozero.desktop.vpn.routing.DesktopRoutingAction.ENGINE,
+            emptyList(),
+        )
+        val info = DesktopIpInfo("192.0.2.1", null, null, null)
+        val evidence = LinuxPolicyProbeResult.Verified(info)
+        val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "OPERA", "MASTERDNS", "MASQUE", "GFVPN")
+        for (engine in engines) {
+            val policyId = checkNotNull(DesktopEngineSessionVerifier.policyEngineIdForAttempt(engine))
+            val session = DesktopPolicyRuntime.PolicySession(policy, policyId, "1.1.1.1")
+            val snapshot = proxy(DesktopVpnController.State.VERIFIED).copy(engineId = policyId)
+            val access = desktopHomeAccess(snapshot, DesktopVpnController.State.STOPPED, true, evidence)
+            assertEquals(DesktopHomeAccess.Confirmed, access, engine)
+            assertEquals(
+                DesktopConnectionIpMetadata(engine, info, session = session),
+                desktopHomeIpMetadata(access, engine, evidence, null, session),
+                engine,
+            )
+        }
+    }
+
     @Test
     fun `IP refresh belongs to the exact verified session even on same engine reconnect`() {
         val policy = ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy(

@@ -46,6 +46,7 @@ import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.components.ProxyEndpointContent
 import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.app.ui.resolveHomeStatusEngine
+import ru.ozero.commonnet.CountryFlag
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -320,7 +321,7 @@ private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: M
                 info.ip,
                 info.country,
                 info.city,
-                info.countryCode?.let(::desktopCountryFlag),
+                info.countryCode?.takeIf { it.length == 2 }?.let(CountryFlag::emoji),
             )
         }
         ExitNodeStatusValue(
@@ -330,11 +331,6 @@ private fun DesktopIpInfoCard(metadata: DesktopConnectionIpMetadata, modifier: M
             unknownText = desktopString("ip_card_country_unknown"),
         )
     }
-}
-
-private fun desktopCountryFlag(countryCode: String): String {
-    if (countryCode.length != 2 || !countryCode.all { it in 'A'..'Z' }) return countryCode
-    return countryCode.map { code -> String(Character.toChars(0x1F1E6 + code.code - 'A'.code)) }.joinToString("")
 }
 
 @Composable
