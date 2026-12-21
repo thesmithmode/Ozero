@@ -26,6 +26,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.ui.settings.NavRow
+import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.enginewarp.DnsPresets
 import java.util.Locale
@@ -72,7 +73,7 @@ internal data class DesktopNetworkSettings(
 internal fun DesktopDnsSettingsEntry(selectedPresetId: String, onOpen: () -> Unit) {
     val selected = DnsPresets.ALL.first { it.id == selectedPresetId }
     NavRow(
-        "DNS для TUN",
+        desktopString("desktop_dns_tun"),
         "${selected.name} · ${selected.servers.first { '.' in it }}",
         onClick = onOpen,
     )

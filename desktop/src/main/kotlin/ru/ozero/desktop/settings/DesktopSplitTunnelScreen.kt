@@ -102,12 +102,12 @@ internal fun DesktopSplitTunnelScreen(
         ) {
             routingPolicyError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
             Text(
-                "Группы идут по приоритету: первое совпадение выполняет отдельное действие группы. Итоговое действие применяется последним.",
+                desktopString("desktop_route_groups_hint"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
             Text(
-                "Условия внутри AND-группы должны выполниться все; OR-группа срабатывает по любому указанному типу условия. Значения одного типа объединяются через OR.",
+                desktopString("desktop_route_logic"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -145,7 +145,7 @@ internal fun DesktopSplitTunnelScreen(
                 }
             }
             Text(
-                "Linux: маршрутизация выполняется sing-box policy router. Если движок не предоставляет поддерживаемый SOCKS/Bridge target или правило нельзя собрать, подключение завершится ошибкой; прямой fallback не используется.",
+                desktopString("desktop_route_linux"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -180,7 +180,7 @@ internal fun DesktopSplitTunnelScreen(
                 onExport = onExportRoutingPolicy,
             )
             Text(
-                "Сохранённые изменения правил применятся при следующем подключении.",
+                desktopString("desktop_route_apply"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
@@ -197,7 +197,22 @@ internal fun DesktopSplitTunnelModeSelector(
     val selected = DesktopSplitTunnelSupport.optionFor(selectedMode)
     SplitTunnelContent(
         modifier = Modifier.fillMaxWidth(),
-        options = DesktopSplitTunnelSupport.options,
+        options = DesktopSplitTunnelSupport.options.map { option ->
+            when (option.id) {
+                "all" -> option.copy(
+                    label = desktopString("settings_split_mode_all"),
+                    description = desktopString("desktop_route_all_hint"),
+                )
+                else -> option.copy(
+                    label = if (LocalDesktopLanguageTag.current == "ru") {
+                        "Обход локальной сети"
+                    } else {
+                        desktopString("settings_split_mode_bypass_lan")
+                    },
+                    description = desktopString("desktop_route_lan_hint"),
+                )
+            }
+        },
         selectedModeId = selected.id,
         query = "",
         apps = emptyList(),
@@ -222,7 +237,7 @@ internal fun DesktopSplitTunnelModeSelector(
         showSelectedModeDescription = false,
     )
     Text(
-        text = selected.description,
+        text = desktopString(if (selected.id == "all") "desktop_route_all_hint" else "desktop_route_lan_hint"),
         modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 32.dp)
             .testTag(SplitTunnelContentTags.MODE_DESCRIPTION),
         style = MaterialTheme.typography.bodyLarge,

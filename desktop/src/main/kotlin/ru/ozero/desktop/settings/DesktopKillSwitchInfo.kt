@@ -49,7 +49,11 @@ internal fun DesktopKillSwitchRow(osName: String = System.getProperty("os.name")
             )
             if (platformDetail != null) {
                 Text(
-                    text = platformDetail,
+                    text = if (LocalDesktopLanguageTag.current == "ru") {
+                        platformDetail
+                    } else {
+                        desktopString(if (osName.startsWith("Linux", ignoreCase = true)) "desktop_kill_linux" else "desktop_kill_windows")
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 )

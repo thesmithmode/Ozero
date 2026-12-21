@@ -78,11 +78,14 @@ internal fun interface DesktopRoutingChecker {
     fun check(config: RoutingConfig, value: String): RoutingCheckResult
 }
 
-internal fun routingActionLabel(action: RoutingGroupAction): String = when (action.kind) {
-    RoutingGroupActionKind.AUTO -> "Текущий движок"
-    RoutingGroupActionKind.ENGINE -> "Движок ${desktopEngineLabel(action.engineId.orEmpty())}"
-    RoutingGroupActionKind.DIRECT -> "Напрямую"
-    RoutingGroupActionKind.BLOCK -> "Блокировать"
+internal fun routingActionLabel(action: RoutingGroupAction, languageTag: String = "ru"): String {
+    fun label(key: String) = DesktopStrings.get("desktop_route_$key", languageTag)
+    return when (action.kind) {
+        RoutingGroupActionKind.AUTO -> label("auto")
+        RoutingGroupActionKind.ENGINE -> "${label("engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
+        RoutingGroupActionKind.DIRECT -> label("direct")
+        RoutingGroupActionKind.BLOCK -> label("block")
+    }
 }
 
 internal fun desktopEngineLabel(id: String): String = when (id) {
@@ -109,32 +112,33 @@ internal fun routingCheckMessage(result: RoutingCheckResult, config: RoutingConf
     return head + detail + missing.orEmpty()
 }
 
-internal fun routingGroupSummary(group: RoutingGroup): String {
+internal fun routingGroupSummary(group: RoutingGroup, languageTag: String = "ru"): String {
+    fun label(key: String) = DesktopStrings.get("desktop_route_$key", languageTag)
     val s = group.sources
     val parts = buildList {
         if (s.ruleSets.isNotEmpty() ||
             s.remoteRuleSets.isNotEmpty()
         ) {
-            add("списков: ${s.ruleSets.size + s.remoteRuleSets.size}")
+            add("${label("sets")}: ${s.ruleSets.size + s.remoteRuleSets.size}")
         }
         val domains = s.domains.size + s.domainSuffixes.size + s.domainKeywords.size + s.domainRegexes.size
-        if (domains > 0) add("доменов: $domains")
-        if (s.ipCidrs.isNotEmpty()) add("подсетей: ${s.ipCidrs.size}")
-        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) add("портов: ${s.ports.size + s.portRanges.size}")
+        if (domains > 0) add("${label("domains")}: $domains")
+        if (s.ipCidrs.isNotEmpty()) add("${label("subnets")}: ${s.ipCidrs.size}")
+        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) add("${label("ports")}: ${s.ports.size + s.portRanges.size}")
         if (s.processNames.isNotEmpty() ||
             s.processPaths.isNotEmpty()
         ) {
-            add("процессов: ${s.processNames.size + s.processPaths.size}")
+            add("${label("processes")}: ${s.processNames.size + s.processPaths.size}")
         }
         if (s.userIds.isNotEmpty()) add("UID: ${s.userIds.size}")
         if (s.networks.isNotEmpty() ||
             s.protocols.isNotEmpty()
         ) {
-            add("протоколов: ${s.networks.size + s.protocols.size}")
+            add("${label("protocols")}: ${s.networks.size + s.protocols.size}")
         }
     }
-    val sources = parts.joinToString(", ").ifEmpty { "пусто" }
-    return "${routingActionLabel(group.action)} · $sources"
+    val sources = parts.joinToString(", ").ifEmpty { label("empty_source") }
+    return "${routingActionLabel(group.action, languageTag)} · $sources"
 }
 
 private val ruleSetDateFormat = DateTimeFormatter.ofPattern("dd.MM.yyyy HH:mm")
@@ -173,23 +177,23 @@ internal fun DesktopRoutingScreen(
         error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
         Text(
-            "Маршрутизация",
+            desktopString("desktop_route_title"),
             style = MaterialTheme.typography.headlineSmall,
             modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
         )
         state.error?.takeUnless { it == editingError || it == importError }
             ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DefaultRouteCard(state, availableEngineIds)
-        SectionCard("Группы") {
+        SectionCard(desktopString("desktop_route_groups")) {
             Text(
-                "Группы проверяются сверху вниз, срабатывает первая совпавшая.",
+                desktopString("desktop_route_groups_hint"),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
             )
             val groups = state.config.groups
             if (groups.isEmpty()) {
                 Text(
-                    "Групп пока нет: весь трафик идёт по маршруту по умолчанию.",
+                    desktopString("desktop_route_empty"),
                     color = OzeroDesktopPalette.Text2,
                 )
             }
@@ -225,7 +229,7 @@ internal fun DesktopRoutingScreen(
                     editorOpenRequest++
                 },
                 modifier = Modifier.testTag(DesktopRoutingScreenTags.ADD_GROUP),
-            ) { Text("Добавить группу") }
+            ) { Text(desktopString("desktop_route_add")) }
         }
         editing?.let { draft ->
             GroupEditor(
@@ -252,7 +256,7 @@ internal fun DesktopRoutingScreen(
         RoutingCheckAndRuleSets(state.config, checker, ruleSets, zone)
         ImportExportCard(state, onExport, importError) { importError = it }
         Text(
-            "Сохранённые изменения правил применятся при следующем подключении.",
+            desktopString("desktop_route_apply"),
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
@@ -270,9 +274,9 @@ private suspend fun BringIntoViewRequester.revealAfterLayout() {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineIds: List<String>) {
-    SectionCard("Маршрут по умолчанию") {
+    SectionCard(desktopString("desktop_route_default")) {
         Text(
-            "Трафик, который не попал ни в одну группу.",
+            desktopString("desktop_route_default_hint"),
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
@@ -285,7 +289,7 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             state.setFinal(it)
         }
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Приватные сети напрямую", modifier = Modifier.weight(1f))
+            Text(desktopString("desktop_route_private"), modifier = Modifier.weight(1f))
             Switch(
                 checked = state.config.privateDirect,
                 enabled = state.directAllowed,
@@ -294,8 +298,8 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             )
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text("Пресет «Россия»") }
-            TextButton(onClick = { state.applyFullTunnelPreset() }) { Text("Всё через VPN") }
+            if (state.directAllowed) TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
+            TextButton(onClick = { state.applyFullTunnelPreset() }) { Text(desktopString("desktop_route_full")) }
         }
     }
 }
@@ -387,7 +391,15 @@ private fun ActionChips(
             FilterChip(
                 selected = action == selected,
                 onClick = { onSelect(action) },
-                label = { Text(routingActionLabel(action)) },
+                label = {
+                    val label = when (action.kind) {
+                        RoutingGroupActionKind.AUTO -> desktopString("desktop_route_auto")
+                        RoutingGroupActionKind.ENGINE -> "${desktopString("desktop_route_engine")} ${desktopEngineLabel(action.engineId.orEmpty())}"
+                        RoutingGroupActionKind.DIRECT -> desktopString("desktop_route_direct")
+                        RoutingGroupActionKind.BLOCK -> desktopString("desktop_route_block")
+                    }
+                    Text(label)
+                },
                 modifier =
                 tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier,
             )
@@ -415,10 +427,10 @@ private fun GroupRow(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                Text("Приоритет $priority", style = MaterialTheme.typography.labelSmall)
+                Text(desktopString("desktop_route_priority", priority), style = MaterialTheme.typography.labelSmall)
                 Text(group.name, fontWeight = FontWeight.Medium)
                 Text(
-                    routingGroupSummary(group),
+                    routingGroupSummary(group, LocalDesktopLanguageTag.current),
                     style = MaterialTheme.typography.bodySmall,
                     color = OzeroDesktopPalette.Text2,
                 )
@@ -432,8 +444,8 @@ private fun GroupRow(
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             TextButton(onClick = { onMove(-1) }, enabled = priority > 1) { Text("↑") }
             TextButton(onClick = { onMove(1) }, enabled = !last) { Text("↓") }
-            TextButton(onClick = onEdit) { Text("Изменить") }
-            TextButton(onClick = onRemove) { Text("Удалить") }
+            TextButton(onClick = onEdit) { Text(desktopString("desktop_route_edit")) }
+            TextButton(onClick = onRemove) { Text(desktopString("domain_list_delete")) }
         }
     }
 }
@@ -454,15 +466,15 @@ private fun GroupEditor(
     var catalogQuery by remember { mutableStateOf("") }
     Card(modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.EDITOR)) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Группа", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+            Text(desktopString("desktop_route_group"), style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             OutlinedTextField(
                 value = draft.name,
                 onValueChange = { onDraftChange(draft.copy(name = it)) },
-                label = { Text("Название") },
+                label = { Text(desktopString("desktop_route_name")) },
                 singleLine = true,
                 modifier = nameFieldModifier.fillMaxWidth(),
             )
-            Text("Действие")
+            Text(desktopString("desktop_route_action"))
             ActionChips(
                 RoutingGroupAction(draft.actionKind, draft.engineId),
                 availableEngineIds,
