@@ -304,9 +304,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-buildsrc
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-buildsrc "$RUNNER_TEMP/coverage-ci-android-test-buildsrc"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-buildsrc
@@ -588,9 +591,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-app
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-app "$RUNNER_TEMP/coverage-ci-android-test-app"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-app
@@ -651,9 +657,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-common-vpn
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-common-vpn "$RUNNER_TEMP/coverage-ci-android-test-common-vpn"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-common-vpn
@@ -714,9 +723,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-warp
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-warp "$RUNNER_TEMP/coverage-ci-android-test-engine-warp"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-warp
@@ -780,9 +792,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-urnetwork
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-urnetwork "$RUNNER_TEMP/coverage-ci-android-test-engine-urnetwork"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-urnetwork
@@ -852,9 +867,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-byedpi
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-byedpi "$RUNNER_TEMP/coverage-ci-android-test-engine-byedpi"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-byedpi
@@ -910,6 +928,7 @@ jobs:
           path: |
             engine-fptn/build/reports/tests/**
             engine-opera/build/reports/tests/**
+            engine-gfvpn/build/reports/tests/**
           retention-days: 14
 
       - name: Summarize coverage
@@ -917,9 +936,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-fptn
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-fptn "$RUNNER_TEMP/coverage-ci-android-test-engine-fptn"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-fptn
@@ -932,9 +954,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary gfvpn
 
       - name: Stage fresh coverage data
+        id: stage-gfvpn-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage gfvpn "$RUNNER_TEMP/coverage-gfvpn"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-gfvpn-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-gfvpn
@@ -1034,9 +1059,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-core-modules
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-core-modules "$RUNNER_TEMP/coverage-ci-android-test-core-modules"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-core-modules
@@ -1097,9 +1125,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-masterdns
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-masterdns "$RUNNER_TEMP/coverage-ci-android-test-engine-masterdns"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-masterdns
@@ -1198,9 +1229,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-singbox
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-singbox "$RUNNER_TEMP/coverage-ci-android-test-engine-singbox"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-singbox
@@ -1299,9 +1333,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-process
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-process "$RUNNER_TEMP/coverage-ci-android-test-singbox-process"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-process
@@ -1400,9 +1437,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-core
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-core "$RUNNER_TEMP/coverage-ci-android-test-singbox-core"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-core
@@ -1498,9 +1538,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-fmt
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-fmt "$RUNNER_TEMP/coverage-ci-android-test-singbox-fmt"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-fmt
@@ -1596,9 +1639,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-config
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-config "$RUNNER_TEMP/coverage-ci-android-test-singbox-config"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-config
@@ -1697,9 +1743,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-room
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-room "$RUNNER_TEMP/coverage-ci-android-test-singbox-room"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-room
@@ -1795,9 +1844,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-singbox-subscription
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-singbox-subscription "$RUNNER_TEMP/coverage-ci-android-test-singbox-subscription"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-singbox-subscription
@@ -1852,9 +1904,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-shared-warp-settings
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-shared-warp-settings "$RUNNER_TEMP/coverage-ci-android-test-shared-warp-settings"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-shared-warp-settings
@@ -1901,9 +1956,12 @@ jobs:
         run: python3 -m scripts.coverage.android_shards summary test-engine-masque
 
       - name: Stage fresh coverage data
+        id: stage-coverage
+        if: ${{ !cancelled() }}
         run: python3 -m scripts.coverage.android_shards stage test-engine-masque "$RUNNER_TEMP/coverage-ci-android-test-engine-masque"
 
       - name: Upload fresh coverage data
+        if: ${{ !cancelled() && steps.stage-coverage.outcome == 'success' }}
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: coverage-ci-android-test-engine-masque
