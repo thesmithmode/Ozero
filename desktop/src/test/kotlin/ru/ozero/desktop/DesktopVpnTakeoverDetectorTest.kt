@@ -1,14 +1,77 @@
 package ru.ozero.desktop
 
+import java.io.IOException
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopVpnTakeoverDetectorTest {
     private val existing = DesktopVpnRouteOwner("tun0", "tun0")
     private val incoming = DesktopVpnRouteOwner("tun1", "tun1")
+
+    private fun linuxSnapshot(
+        ipv4: String,
+        ipv6: String,
+        lookup: (String) -> String,
+    ): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.linux { arguments ->
+        when (arguments) {
+            listOf("ip", "-j", "-d", "link", "show") ->
+                """[{"ifname":"tun0","flags":["UP"],"linkinfo":{"info_kind":"tun"}},
+                    {"ifname":"tun1","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
+            listOf("ip", "-j", "-4", "route", "show", "table", "all") -> ipv4
+            listOf("ip", "-j", "-6", "route", "show", "table", "all") -> ipv6
+            else -> {
+                require(arguments.take(2) == listOf("ip", "-j") && arguments[3] == "route" && arguments[4] == "get")
+                lookup(arguments.last())
+            }
+        }
+    }
+
+    @Test
+    fun `Karing policy table is selected with IPv4 only`() {
+        val lookedUp = mutableListOf<String>()
+        val owners = linuxSnapshot(
+            """[{"dst":"default","dev":"tun0","gateway":"10.20.0.2","table":2022}]""",
+            "[]",
+        ) { address ->
+            lookedUp += address
+            """[{"dev":"tun0","table":2022}]"""
+        }
+        assertEquals(setOf(existing), owners)
+        assertEquals(listOf("1.1.1.1", "9.9.9.9"), lookedUp)
+    }
+
+    @Test
+    fun `failed route lookup is unavailable rather than an empty snapshot`() {
+        assertThrows(IOException::class.java) {
+            linuxSnapshot("""[{"dst":"default","dev":"tun0"}]""", "[]") {
+                throw IOException("Route lookup failed")
+            }
+        }
+    }
+
+    @Test
+    fun `selection in one address family cannot qualify a default in another`() {
+        val owners = linuxSnapshot(
+            """[{"dst":"default","dev":"tun0"},{"dst":"default","dev":"tun1"}]""",
+            """[{"dst":"2001:db8::/32","dev":"tun0"},{"dst":"::/0","dev":"tun1"}]""",
+        ) { address ->
+            if (address.contains(':')) """[{"dev":"tun0"}]""" else """[{"dev":"eth0"}]"""
+        }
+        assertTrue(owners.isEmpty())
+    }
+
+    @Test
+    fun `split tunnel routes alone do not trigger route lookups`() {
+        val owners = linuxSnapshot(
+            """[{"dst":"10.0.0.0/8","dev":"tun0"}]""",
+            """[{"dst":"2001:db8::/32","dev":"tun0"}]""",
+        ) { error("Unexpected lookup") }
+        assertTrue(owners.isEmpty())
+    }
 
     @Test
     fun `existing VPN and transient changes do not disconnect`() {

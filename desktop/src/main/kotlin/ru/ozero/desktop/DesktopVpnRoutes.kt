@@ -21,10 +21,10 @@ internal object DesktopVpnRoutes {
         2_000_000,
     )
 
-    private fun linux(): Set<DesktopVpnRouteOwner> {
-        val links = JSONArray(command(listOf("ip", "-j", "-d", "link", "show")))
-        val routes = JSONArray(command(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
-        val routes6 = JSONArray(command(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
+    internal fun linux(runCommand: (List<String>) -> String = ::command): Set<DesktopVpnRouteOwner> {
+        val links = JSONArray(runCommand(listOf("ip", "-j", "-d", "link", "show")))
+        val routes = JSONArray(runCommand(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
+        val routes6 = JSONArray(runCommand(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
         val tunnels = buildMap {
             for (index in 0 until links.length()) {
                 val link = links.getJSONObject(index)
@@ -54,7 +54,7 @@ internal object DesktopVpnRoutes {
             if (candidates.isEmpty()) continue
             val selected = destinations.flatMap { address ->
                 // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
-                val lookup = JSONArray(command(listOf("ip", "-j", family, "route", "get", address)))
+                val lookup = JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address)))
                 val devices = (0 until lookup.length())
                     .map { lookup.getJSONObject(it).getString("dev").also { name -> require(name.isNotBlank()) } }
                 require(devices.isNotEmpty())
