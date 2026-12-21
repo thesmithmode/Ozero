@@ -7,6 +7,43 @@ static void fake_session_initiate(void *session);
 static void fake_session_response(void *session, const char *answer);
 #include "../linux/ozero-auth-agent.c"
 
+/* Exercise the same spawn flags with a harmless child and real protocol pipes. */
+static int spawn_probe(const char *executable) {
+    gchar *args[] = { (gchar *)executable, "--stream-echo", NULL };
+    GPid child;
+    GError *error = NULL;
+    if (!g_spawn_async(NULL, args, NULL, OZERO_AUTH_SPAWN_FLAGS,
+                       NULL, NULL, &child, &error)) {
+        g_clear_error(&error);
+        return 1;
+    }
+    int status;
+    if (waitpid(child, &status, 0) != child) return 1;
+    g_spawn_close_pid(child);
+    return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+
+static void check_protocol_streams(const char *executable) {
+    gchar *args[] = { (gchar *)executable, "--spawn-probe", NULL };
+    GPid child;
+    gint input, output;
+    GError *error = NULL;
+    g_assert_true(g_spawn_async_with_pipes(NULL, args, NULL, G_SPAWN_DO_NOT_REAP_CHILD,
+        NULL, NULL, &child, &input, &output, NULL, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(write(input, "x", 1), ==, 1);
+    close(input);
+    char value = 0;
+    g_assert_cmpint(read(output, &value, 1), ==, 1);
+    g_assert_cmpint(value, ==, 'x');
+    close(output);
+    int status;
+    g_assert_cmpint(waitpid(child, &status, 0), ==, child);
+    g_assert_true(WIFEXITED(status));
+    g_assert_cmpint(WEXITSTATUS(status), ==, 0);
+    g_spawn_close_pid(child);
+}
+
 static unsigned starts;
 static unsigned responses;
 static void fake_session_initiate(void *session) {
@@ -113,6 +150,14 @@ static void check_gtk_form(void) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 2 && strcmp(argv[1], "--stream-echo") == 0) {
+        char value;
+        return read(STDIN_FILENO, &value, 1) == 1 && write(STDOUT_FILENO, &value, 1) == 1 ? 0 : 1;
+    }
+    if (argc == 2 && strcmp(argv[1], "--spawn-probe") == 0) return spawn_probe(argv[0]);
+    gchar *executable = g_canonicalize_filename(argv[0], NULL);
+    check_protocol_streams(executable);
+    g_free(executable);
     check_identity_matching();
     if (argc == 2 && strcmp(argv[1], "--gtk") == 0) {
         g_assert_true(gtk_init_check(NULL, NULL));

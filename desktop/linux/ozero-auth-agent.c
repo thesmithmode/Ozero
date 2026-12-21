@@ -21,6 +21,8 @@
 
 #define PKEXEC "/usr/bin/pkexec"
 #define HELPER OZERO_AUTH_HELPER
+/* Preserve the broker protocol streams for pkexec and the helper. */
+#define OZERO_AUTH_SPAWN_FLAGS (G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_CHILD_INHERITS_STDIN)
 #ifndef OZERO_SESSION_INITIATE
 #define OZERO_SESSION_INITIATE(session) polkit_agent_session_initiate(session)
 #endif
@@ -404,8 +406,7 @@ int main(int argc, char **argv) {
     }
     gchar *args[] = { PKEXEC, "--disable-internal-agent", HELPER, "session", NULL };
     GPid child;
-    if (!g_spawn_async(NULL, args, NULL,
-        G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_CHILD_INHERITS_STDIN,
+    if (!g_spawn_async(NULL, args, NULL, OZERO_AUTH_SPAWN_FLAGS,
         NULL, NULL, &child, &error)) {
         g_clear_error(&error);
         close(null_fd);
