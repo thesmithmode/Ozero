@@ -478,9 +478,12 @@ def cleanup_bridge_route_table(table_index):
         raise HelperError("Ozero Bridge cleanup remains incomplete: " + "; ".join(failures))
 
 
-def add_route_operation(operation, plan, dns_backend=None):
+def add_route_operation(operation, plan, dns_backend=None, link_index=None):
     if operation["kind"] == "dns":
-        apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
+        if link_index is None:
+            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend)
+        else:
+            apply_warp_dns(plan["interfaceName"], operation["servers"], dns_backend, link_index)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:
@@ -585,13 +588,13 @@ def add_route_operation(operation, plan, dns_backend=None):
     run_ip(arguments)
 
 
-def remove_route_operation(operation, plan, dns_backend=None):
+def remove_route_operation(operation, plan, dns_backend=None, link_index=None):
     if operation["kind"] == "dns":
         interface_name = plan["interfaceName"]
-        if os.path.exists("/sys/class/net/" + interface_name):
+        if link_index is None:
             revert_warp_dns(interface_name, dns_backend)
         else:
-            remove_nft_dns_redirect()
+            revert_warp_dns(interface_name, dns_backend, link_index)
         return
     if operation["kind"] == "bridge_route_table":
         if operation["value"] not in plan["bridgeRouteTables"]:

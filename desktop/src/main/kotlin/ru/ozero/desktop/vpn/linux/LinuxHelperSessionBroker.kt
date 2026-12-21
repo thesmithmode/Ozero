@@ -641,6 +641,14 @@ internal class LinuxHelperSessionBrokerClient(
     private val processLock = Any()
     private val pending = ConcurrentHashMap<String, CompletableFuture<Response>>()
     private val leases = ConcurrentHashMap<String, LeaseState>()
+    private val yieldingLeases = ConcurrentHashMap.newKeySet<String>()
+
+    fun markYieldForActiveLeases() {
+        leases.forEach { (id, state) ->
+            if (!state.startPending && !state.stopped) yieldingLeases.add(id)
+        }
+    }
+
     private val authorizationReady = CompletableFuture<Unit>()
     private val ready = CompletableFuture<Unit>()
     private val closed = AtomicBoolean(false)
@@ -759,7 +767,9 @@ internal class LinuxHelperSessionBrokerClient(
         }
 
         try {
-            request("stop", leaseId, null, timeoutMillis)
+            val yieldPayload = if (leaseId in yieldingLeases) JSONObject().put("yieldToOtherVpn", true) else null
+            request("stop", leaseId, yieldPayload, timeoutMillis)
+            yieldingLeases.remove(leaseId)
             synchronized(stateLock) {
                 leaseState.stopped = true
                 leaseState.exitSignal.complete(0)
@@ -1548,6 +1558,10 @@ internal object LinuxHelperSessionBroker {
             }
             throw failure
         }
+    }
+
+    fun markYieldForActiveLeases() {
+        client?.markYieldForActiveLeases()
     }
 
     fun stop(leaseId: String, timeoutMillis: Long = 120_000) {

@@ -55,9 +55,23 @@ def validate_session_start_payload(value, uid):
 
 
 def validate_stop_request(value):
-    if value is not None:
-        raise HelperError("Stop payload must be null")
-    return None
+    if value is None:
+        return False
+    if not isinstance(value, dict) or set(value) != {"yieldToOtherVpn"} or value["yieldToOtherVpn"] is not True:
+        raise HelperError("Stop payload is invalid")
+    return True
+
+
+def relinquish_handoff(lease_id, uid):
+    with lease_lock():
+        state = read_state(lease_id)
+        if state is None:
+            return
+        if state["uid"] != uid:
+            raise HelperError("The route lease belongs to another user")
+        if state["mode"] in {"routes", "warp"} and state["phase"] == "active" and state.get("handoffConnections"):
+            state["handoffConnections"] = []
+            write_state(state)
 
 
 class SessionBrokerLease:
@@ -565,9 +579,11 @@ class SessionBroker:
                             self._respond_success(stop_request_id, {})
         self._worker_finished(current_thread)
 
-    def _stop_worker(self, request_id, lease_id, lease):
+    def _stop_worker(self, request_id, lease_id, lease, yield_to_other_vpn=False):
         current_thread = threading.current_thread()
         try:
+            if yield_to_other_vpn and lease is not None:
+                relinquish_handoff(lease_id, self.uid)
             self.stop_handler(lease_id, self.uid, lease)
             self._manifest_stopped(lease_id)
             with self._lock:
@@ -605,8 +621,11 @@ class SessionBroker:
                 raise HelperError("Request operation is unsupported")
             lease_id = validate_uuid(value["leaseId"])
             if operation == "stop":
-                validate_stop_request(value["payload"])
-                self._handle_stop(request_id, lease_id)
+                yield_to_other_vpn = validate_stop_request(value["payload"])
+                if yield_to_other_vpn:
+                    self._handle_stop(request_id, lease_id, True)
+                else:
+                    self._handle_stop(request_id, lease_id)
                 return True
             if not isinstance(value["payload"], dict):
                 raise HelperError("Start payload must be an object")
@@ -649,7 +668,7 @@ class SessionBroker:
                 return
             pending.thread = thread
 
-    def _handle_stop(self, request_id, lease_id):
+    def _handle_stop(self, request_id, lease_id, yield_to_other_vpn=False):
         with self._lock:
             pending = self._pending.get(lease_id)
             if pending is not None:
@@ -671,7 +690,7 @@ class SessionBroker:
             lease = self._leases.get(lease_id)
             try:
                 self._track_worker(
-                    lambda: self._stop_worker(request_id, lease_id, lease),
+                    lambda: self._stop_worker(request_id, lease_id, lease, yield_to_other_vpn),
                     "ozero-helper-session-stop",
                 )
             except SessionCapacityError:

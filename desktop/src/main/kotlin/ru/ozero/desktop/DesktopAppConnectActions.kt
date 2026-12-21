@@ -26,6 +26,8 @@ import ru.ozero.desktop.vpn.core.DesktopAutoConnectCoordinator
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
+import ru.ozero.desktop.vpn.core.finishKaringHandover
+import ru.ozero.desktop.vpn.core.startWithKaringHandover
 
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = attempt@{
         engineId,
@@ -115,112 +117,125 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
                         shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
                 )
-                val started = startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
-                if (started != DesktopEngineStartOutcome.Started) return@connect started
+                var handoverSucceeded = false
+                var handoverCleanupComplete = false
+                try {
+                    val started = startWithKaringHandover(consentHandover, systemVpn = expectedPolicyEngineId != null) {
+                        startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
+                    }
+                    if (started != DesktopEngineStartOutcome.Started) {
+                        handoverCleanupComplete = (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+                        return@connect started
+                    }
 
-                val finalized = finalizeDesktopPolicyStart(
-                    runtime = policyRuntime,
-                    expectedPolicyEngineId = expectedPolicyEngineId,
-                    probe = policyProbe,
-                    advance = { session, result ->
-                        DesktopEngineSessionVerifier.markVerified(
-                            attemptedEngineId = engineId,
-                            activePolicyEngineId = policyRuntime.snapshot().engineId,
-                            expectedPolicyEngineId = expectedPolicyEngineId,
-                            markPolicyRuntime = { policyRuntime.markVerified(session, result) },
-                            markWarp = warpConnection::markVerified,
-                            markFptn = fptnConnection::markVerified,
-                            markByeDpi = byeDpiRuntime::markVerified,
-                            markUrNetwork = urNetworkConnection::markVerified,
-                        )
-                    },
-                    disconnect = { session ->
-                        disconnectDesktopStartupOwner(
-                            policyRuntime,
-                            session,
-                            engineId,
-                            expectedPolicyEngineId,
-                            engineSwitch,
-                            switchSessionsByOwner,
-                        )
-                    },
-                    onActive = active@{ result ->
-                        if (result != null || expectedPolicyEngineId == null) {
-                            recordDesktopEvent(
-                                if (result is LinuxPolicyProbeResult.Unavailable) {
-                                    DesktopLogStore.Level.WARN
-                                } else {
-                                    DesktopLogStore.Level.INFO
-                                },
-                                engineId,
-                                when (result) {
-                                    is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
-                                    is LinuxPolicyProbeResult.Unavailable -> result.message
-                                    else -> "Локальный режим ByeDPI без внешнего VPN."
-                                },
+                    val finalized = finalizeDesktopPolicyStart(
+                        runtime = policyRuntime,
+                        expectedPolicyEngineId = expectedPolicyEngineId,
+                        probe = policyProbe,
+                        advance = { session, result ->
+                            DesktopEngineSessionVerifier.markVerified(
+                                attemptedEngineId = engineId,
+                                activePolicyEngineId = policyRuntime.snapshot().engineId,
+                                expectedPolicyEngineId = expectedPolicyEngineId,
+                                markPolicyRuntime = { policyRuntime.markVerified(session, result) },
+                                markWarp = warpConnection::markVerified,
+                                markFptn = fptnConnection::markVerified,
+                                markByeDpi = byeDpiRuntime::markVerified,
+                                markUrNetwork = urNetworkConnection::markVerified,
                             )
-                            return@active
-                        }
-                        lateinit var lookupJob: Job
-                        lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
-                            try {
-                                val metadata = desktopIpInfoProvider.fetch().getOrNull()
-                                withContext(Dispatchers.IO) {
-                                    runCatching {
-                                        desktopLogStore.append(
-                                            if (metadata == null) {
-                                                DesktopLogStore.Level.WARN
-                                            } else {
-                                                DesktopLogStore.Level.INFO
-                                            },
-                                            "Connection",
-                                            if (metadata == null) {
-                                                "Connection IP metadata unavailable"
-                                            } else {
-                                                "Connection IP metadata retrieved"
-                                            },
-                                        )
+                        },
+                        disconnect = { session ->
+                            disconnectDesktopStartupOwner(
+                                policyRuntime,
+                                session,
+                                engineId,
+                                expectedPolicyEngineId,
+                                engineSwitch,
+                                switchSessionsByOwner,
+                            )
+                        },
+                        onActive = active@{ result ->
+                            if (result != null || expectedPolicyEngineId == null) {
+                                recordDesktopEvent(
+                                    if (result is LinuxPolicyProbeResult.Unavailable) {
+                                        DesktopLogStore.Level.WARN
+                                    } else {
+                                        DesktopLogStore.Level.INFO
+                                    },
+                                    engineId,
+                                    when (result) {
+                                        is LinuxPolicyProbeResult.Verified -> "Доступ в интернет проверен."
+                                        is LinuxPolicyProbeResult.Unavailable -> result.message
+                                        else -> "Локальный режим ByeDPI без внешнего VPN."
+                                    },
+                                )
+                                return@active
+                            }
+                            lateinit var lookupJob: Job
+                            lookupJob = coroutineScope.launch(start = CoroutineStart.LAZY) {
+                                try {
+                                    val metadata = desktopIpInfoProvider.fetch().getOrNull()
+                                    withContext(Dispatchers.IO) {
+                                        runCatching {
+                                            desktopLogStore.append(
+                                                if (metadata == null) {
+                                                    DesktopLogStore.Level.WARN
+                                                } else {
+                                                    DesktopLogStore.Level.INFO
+                                                },
+                                                "Connection",
+                                                if (metadata == null) {
+                                                    "Connection IP metadata unavailable"
+                                                } else {
+                                                    "Connection IP metadata retrieved"
+                                                },
+                                            )
+                                        }
                                     }
-                                }
-                                withContext(Dispatchers.Main) {
-                                    if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
-                                        desktopConnectionIpMetadata =
-                                            DesktopConnectionIpMetadata(engineId, metadata)
+                                    withContext(Dispatchers.Main) {
+                                        if (desktopIpMetadataRequestGeneration.get() == metadataRequestGeneration) {
+                                            desktopConnectionIpMetadata =
+                                                DesktopConnectionIpMetadata(engineId, metadata)
+                                        }
                                     }
-                                }
-                            } finally {
-                                // A reconnect may already have a new lookup for the same engine.
-                                if (desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)) {
-                                    desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                } finally {
+                                    // A reconnect may already have a new lookup for the same engine.
+                                    if (desktopIpMetadataLookupJob.compareAndSet(lookupJob, null)) {
+                                        desktopIpMetadataLookupEngineId.compareAndSet(engineId, null)
+                                    }
                                 }
                             }
-                        }
-                        desktopIpMetadataLookupEngineId.set(engineId)
-                        desktopIpMetadataLookupJob.set(lookupJob)
-                        lookupJob.start()
-                    },
-                )
-                if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
-                if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
-                    recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
-                    return@connect finalized
-                }
-                if (finalized !is DesktopEngineStartOutcome.Started) {
-                    val failure =
-                        IllegalStateException("The active VPN session changed before startup was finalized")
-                    withContext(Dispatchers.IO) {
-                        runCatching {
-                            desktopLogStore.appendFailure(
-                                "Connection",
-                                "Active VPN session verification failed",
-                                failure,
-                            )
-                        }
+                            desktopIpMetadataLookupEngineId.set(engineId)
+                            desktopIpMetadataLookupJob.set(lookupJob)
+                            lookupJob.start()
+                        },
+                    )
+                    handoverCleanupComplete = (finalized as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+                    if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
+                    if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
+                        recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
+                        return@connect finalized
                     }
-                    withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
-                    return@connect finalized
+                    if (finalized !is DesktopEngineStartOutcome.Started) {
+                        val failure =
+                            IllegalStateException("The active VPN session changed before startup was finalized")
+                        withContext(Dispatchers.IO) {
+                            runCatching {
+                                desktopLogStore.appendFailure(
+                                    "Connection",
+                                    "Active VPN session verification failed",
+                                    failure,
+                                )
+                            }
+                        }
+                        withContext(Dispatchers.Main) { desktopConnectionIpMetadata = null }
+                        return@connect finalized
+                    }
+                    handoverSucceeded = true
+                    finalized
+                } finally {
+                    finishKaringHandover(handoverSucceeded, handoverCleanupComplete)
                 }
-                finalized
             }
         }
     }.whenComplete { _, _ ->
@@ -242,7 +257,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
 }
 
 internal val DesktopAppState.startDesktopEngine: (String) -> CompletableFuture<DesktopEngineStartOutcome> get() = {
-    startDesktopEngineAttempt(it, false)
+    startDesktopEngineAttempt(it, true)
 }
 
 private tailrec fun isStartCancellation(failure: Throwable?): Boolean = when (failure) {
@@ -389,7 +404,7 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
                 warpCanConnect = warpRuntimeSupport.canConnect,
                 warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
             ),
-            start = startDesktopEngine,
+            start = { engineId -> startDesktopEngineAttempt(engineId, manualEngineId != null) },
             cancelEngine = { engineId ->
                 val cleanupCancelled = engineSwitch.cancelDuringCleanup()
                 val engineCancelled = cancelEngineStart(engineId)

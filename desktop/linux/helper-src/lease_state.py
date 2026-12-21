@@ -437,6 +437,13 @@ def validate_tgwss_underlay_state(value, lease_id):
 def validate_state(value, lease_id):
     if not isinstance(value, dict):
         raise HelperError("The route lease state is invalid")
+    if "linkIndex" in value and value.get("mode") in {"routes", "warp"}:
+        index = value["linkIndex"]
+        if type(index) is not int or not 0 < index <= 2147483647:
+            raise HelperError("The route lease link identity is invalid")
+        state = validate_state({key: item for key, item in value.items() if key != "linkIndex"}, lease_id)
+        state["linkIndex"] = index
+        return state
     if value.get("mode") == "routes":
         return validate_route_state(value, lease_id)
     if value.get("mode") == "fptn-tun":
