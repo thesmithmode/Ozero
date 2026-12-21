@@ -149,7 +149,7 @@ class NetworkManagerStateTest(unittest.TestCase):
 
     def test_valid_idle_and_split_dns_links_allow_connection(self):
         status = {"Interfaces": [
-            {"Name": "lo"}, {"Name": "eth0", "Domains": []},
+            {"Name": "lo", "Domains": []}, {"Name": "eth0", "Domains": []},
             {"Name": "eth1", "Domains": ["example.org", {"Name": "corp.test", "RouteOnly": True}]},
             {"Name": "ozero0", "Domains": [{"Name": ".", "RouteOnly": True}]},
         ]}
@@ -173,8 +173,9 @@ class NetworkManagerStateTest(unittest.TestCase):
             self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
 
         text_status = completed(
-            b"Link 1 (physical):\n  DNS Domain: example.org\n"
-            b"Link 2 (foreign):\n  DNS Domains: ~. corp.example\n",
+            b"Global\n  Protocols: -LLMNR\n"
+            b"Link 1 (physical)\n  Current Scopes: DNS\n  Protocols: +DefaultRoute\n  DNS Domain: example.org\n"
+            b"Link 2 (foreign)\n  Current Scopes: DNS\n  Protocols: -DefaultRoute\n  DNS Domains: ~. corp.example\n",
         )
         with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), text_status]), \
                 mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
@@ -200,6 +201,57 @@ class NetworkManagerStateTest(unittest.TestCase):
         with mock.patch.object(helper.subprocess, "run", side_effect=[completed(code=1), completed(code=1)]), \
                 self.assertRaisesRegex(helper.ResolverInspectionError, "resolvectl status exited with status 1"):
             helper.conflicting_resolved_dns_tunnel("ozero0")
+
+    def test_json_option_accepts_systemd_255_status_text(self):
+        output = b"""Global
+           Protocols: -LLMNR -mDNS
+    resolv.conf mode: stub
+         DNS Servers: 192.0.2.1
+
+Link 2 (enp1s0)
+    Current Scopes: DNS
+         Protocols: +DefaultRoute -LLMNR
+
+Link 7 (tun9)
+    Current Scopes: DNS
+         Protocols: -DefaultRoute -LLMNR
+        DNS Domain: corp.example
+                    ~.
+"""
+        conflict = ("DNS", "tun9", None)
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(output)) as run, \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=conflict) as describe:
+            self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
+        self.assertEqual([helper.RESOLVECTL_PATH, "--json=short", "status"], run.call_args.args[0])
+        describe.assert_called_once_with("DNS", "tun9")
+
+    def test_resolver_status_text_and_json_reject_incomplete_or_unknown_data(self):
+        for output in (
+            b"Global\n", b"Global\n  Protocols: -LLMNR\nLink 2 (tun9)\n",
+            b"Global\n  Protocols: -LLMNR\nLink 2 (tun9)\n  Current Scopes: DNS\n  Protocols: +DefaultRoute\n  DNS Domain: ???\n",
+            b"Global\n  Protocols: -LLMNR\nunknown\n",
+            b'{"Interfaces":', b"null", b'{"Interfaces":[{"Name":"tun9"}]}',
+            b'{"Interfaces":[{"Name":"tun9","Domains":null}]}', b"\xff",
+        ):
+            with self.subTest(output=output), mock.patch.object(helper.subprocess, "run", return_value=completed(output)), \
+                    self.assertRaises(helper.ResolverInspectionError):
+                helper.conflicting_resolved_dns_tunnel("ozero0")
+
+    def test_resolver_status_text_without_domains_and_own_root_route(self):
+        output = b"""Global
+  Protocols: -LLMNR
+Link 2 (eth0)
+  Current Scopes: DNS
+  Protocols: +DefaultRoute
+Link 3 (ozero0)
+  Current Scopes: DNS
+  Protocols: -DefaultRoute
+  DNS Domain: ~.
+"""
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(output)), \
+                mock.patch.object(helper, "describe_tunnel_device") as describe:
+            self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
+        describe.assert_not_called()
 
     def test_legacy_resolver_status_rejects_success_without_a_recognized_status(self):
         for output in (b"", b"unknown", b"\xff"):
