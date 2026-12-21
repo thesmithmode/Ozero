@@ -128,8 +128,16 @@ class WindowsNetworkBrokerClient internal constructor(
         return withNativeHandover(plan.consentHandover, plan.egressOnly) { activateRoutes(plan) }
     }
 
-    private fun <T> withNativeHandover(consent: Boolean, egressOnly: Boolean, start: () -> T): T =
-        if (nativeHandoverEnabled && !egressOnly) WindowsNativeVpnHandover.withHandover(consent, start) else start()
+    private fun <T> withNativeHandover(
+        consent: Boolean,
+        egressOnly: Boolean,
+        onStage: (String) -> Unit = {},
+        start: () -> T,
+    ): T = if (nativeHandoverEnabled && !egressOnly) {
+        WindowsNativeVpnHandover.withHandover(consent, onStage, start)
+    } else {
+        start()
+    }
 
     private fun activateRoutes(plan: RoutePlan): AutoCloseable {
         require(plan.fwmark == null) { "Windows network broker rejects Linux route plans" }
@@ -180,7 +188,7 @@ class WindowsNetworkBrokerClient internal constructor(
         var brokerStarted = false
         try {
             runCatching { onStage("native-handover-started") }
-            return withNativeHandover(consentHandover, egressOnly) {
+            return withNativeHandover(consentHandover, egressOnly, onStage) {
                 brokerStarted = true
                 runCatching { onStage("native-handover-completed") }
                 startWarpSessionInternal(configIni, bypassLan, egressOnly, onStage)
