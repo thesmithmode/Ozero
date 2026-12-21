@@ -9,7 +9,7 @@ import subprocess
 import types
 import unittest
 from unittest import mock
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -33,6 +33,7 @@ def file_info(mode, uid=0, gid=0, size=0):
 class HelperRuntimePreflightTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
 
     def test_file_sha256_checks_root_owned_regular_file_and_reads_to_eof(self):
         contents = b"runtime binary"
@@ -202,11 +203,11 @@ class HelperRuntimePreflightTest(unittest.TestCase):
         success = types.SimpleNamespace(stdout=b"", stderr=b"", returncode=0)
         with mock.patch.object(helper, "read_resolver_config", return_value=["nameserver 127.0.0.53"]), \
                 mock.patch.object(helper.subprocess, "run", return_value=success) as run:
-            helper.apply_warp_dns("awg0", ["1.1.1.1"])
+            helper.apply_warp_dns("awg0", ["1.1.1.1"], "resolved", 42)
         self.assertEqual(3, run.call_count)
         with mock.patch.object(helper.subprocess, "run", return_value=success) as run:
-            helper.revert_warp_dns("awg0")
-        self.assertEqual([helper.RESOLVECTL_PATH, "revert", "awg0"], run.call_args.args[0])
+            helper.revert_warp_dns("awg0", "resolved", 42)
+        self.assertEqual([helper.RESOLVECTL_PATH, "revert", "42"], run.call_args.args[0])
 
         cases = (
             (FileNotFoundError(), "MissingHelperDependency"),

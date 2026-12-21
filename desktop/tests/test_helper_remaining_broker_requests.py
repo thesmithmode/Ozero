@@ -69,6 +69,16 @@ class HelperBrokerRequestValidationTest(unittest.TestCase):
             helper.revert_warp_dns("tun0", "resolved", 42)
             resolved.assert_called_once_with(["revert", "42"])
 
+    def test_dns_apply_rejects_replaced_link_before_any_mutation(self):
+        with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
+                mock.patch.object(helper, "run_resolvectl") as resolved, \
+                mock.patch.object(helper, "apply_nft_dns_redirect") as nft:
+            for backend in ("resolved", "nftables"):
+                with self.subTest(backend=backend), self.assertRaisesRegex(helper.HelperError, "identity changed"):
+                    helper.apply_warp_dns("tun0", ["1.1.1.1"], backend, 41)
+            resolved.assert_not_called()
+            nft.assert_not_called()
+
     def test_start_validation_and_stop_dispatch_use_the_broker_handlers(self):
         broker = self.broker()
         with mock.patch.object(broker, "start_validator", side_effect=helper.HelperError("invalid payload")), \

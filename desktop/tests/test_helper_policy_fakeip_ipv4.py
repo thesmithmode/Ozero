@@ -3,12 +3,13 @@ import unittest
 from unittest import mock
 
 from desktop.tests.test_helper_policy_fakeip_ipv6 import LEASE, helper, journal, policy_request
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 class PolicyFakeIpV4Test(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
 
     def test_explicit_synthetic_host_cannot_precede_policy_tunnel_even_when_lan_bypass_is_off(self):
         for dual in (False, True):
@@ -34,6 +35,11 @@ class PolicyFakeIpV4Test(unittest.TestCase):
             legacy = journal(plan, helper.planned_route_operations(plan))
             restored = helper.validate_state(copy.deepcopy(legacy), LEASE)
             self.assertEqual(legacy, restored)
+            indexed = dict(legacy, linkIndex=42)
+            self.assertEqual(indexed, helper.validate_state(indexed, LEASE))
+            for invalid in (False, 0, -1, "42", 2147483648):
+                with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                    helper.validate_state(dict(legacy, linkIndex=invalid), LEASE)
             altered = copy.deepcopy(legacy)
             altered["plan"]["bypassRoutes"] = ["198.18.0.43/32"]
             with self.assertRaises(helper.HelperError):
@@ -42,8 +48,9 @@ class PolicyFakeIpV4Test(unittest.TestCase):
                     mock.patch.object(helper, "remove_state") as remove, \
                     mock.patch.object(helper.os.path, "exists", return_value=True), \
                     mock.patch.object(helper, "run_resolvectl") as resolver:
+                restored["linkIndex"] = 42
                 helper.rollback_routes(restored)
-                resolver.assert_called_once_with(["revert", "ozero-sbox"])
+                resolver.assert_called_once_with(["revert", "42"])
                 remove.assert_called_once_with(LEASE)
                 targets = [call.args[0] for call in ip.call_args_list if route in call.args[0]]
                 self.assertEqual([["-4", "rule", "del", "to", route, "lookup", "main",

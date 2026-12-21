@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest import mock
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -19,6 +19,7 @@ loader.exec_module(helper)
 class SystemDnsTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.nss = Path(directory.name) / "nsswitch.conf"
@@ -102,8 +103,8 @@ class SystemDnsTest(unittest.TestCase):
             self.assertEqual([], writes[-1]["applied"])
             self.assertFalse(any(state["phase"] == "active" for state in writes))
             remove.assert_called_once_with(lease)
-            self.assertEqual([mock.call(["dns", "ozero-sbox", "9.9.9.9"]), mock.call(["domain", "ozero-sbox", "~."]),
-                              mock.call(["default-route", "ozero-sbox", "yes"]), mock.call(["revert", "ozero-sbox"])],
+            self.assertEqual([mock.call(["dns", "42", "9.9.9.9"]), mock.call(["domain", "42", "~."]),
+                              mock.call(["default-route", "42", "yes"]), mock.call(["revert", "42"])],
                              resolver.call_args_list)
             actions = [call.args[0][2] for call in ip.call_args_list]
             self.assertGreater(actions.count("add"), 0)
@@ -112,7 +113,7 @@ class SystemDnsTest(unittest.TestCase):
             helper.start_routes(lease, 1000, plan)
             self.assertEqual("active", writes[-1]["phase"])
             helper.rollback_routes(copy.deepcopy(writes[-1]))
-            resolver.assert_called_with(["revert", "ozero-sbox"])
+            resolver.assert_called_with(["revert", "42"])
             resolver.reset_mock()
             self.resolv.unlink()
             helper.start_routes(lease, 1000, dict(plan, dnsServers=[]))

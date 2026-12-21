@@ -64,7 +64,7 @@ class HelperRouteOperationTest(unittest.TestCase):
         with mock.patch.object(helper.os.path, "exists", return_value=False), \
                 mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, PLAN)
-        revert.assert_not_called()
+        revert.assert_called_once_with("ozero123456789", None)
 
         with mock.patch.object(helper, "cleanup_bridge_route_table") as cleanup:
             helper.remove_route_operation(

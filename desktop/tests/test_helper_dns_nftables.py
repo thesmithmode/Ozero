@@ -216,38 +216,19 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
         ])
         verify.assert_called_once_with(["1.1.1.1"])
 
-    def test_cleanup_after_crash_removes_the_redirect_even_without_the_interface(self):
+    def test_cleanup_after_crash_delegates_to_journaled_backend(self):
         plan = {"interfaceName": "ozero-gone0", "bridgeRouteTables": []}
-        with (
-            mock.patch.object(helper.os.path, "exists", return_value=False),
-            mock.patch.object(helper, "remove_nft_dns_redirect") as remove,
-            mock.patch.object(helper, "revert_warp_dns") as revert,
-        ):
-            helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan)
-        remove.assert_called_once_with()
+        with mock.patch.object(helper, "revert_warp_dns") as revert:
+            helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan, "nftables")
+        revert.assert_called_once_with("ozero-gone0", "nftables")
 
-    def test_route_dns_recovery_uses_backend_and_interface_from_persisted_journal(self):
-        dns_operation = {"kind": "dns", "servers": ["1.1.1.1"]}
-        plan = {"interfaceName": "ozero0"}
-        cases = (
-            (True, "resolved", True, False),
-            (False, "resolved", False, True),
-            (False, "nftables", False, True),
-        )
-        for interface_exists, backend, should_revert, should_remove_redirect in cases:
-            with self.subTest(interface_exists=interface_exists, backend=backend), \
-                    mock.patch.object(helper.os.path, "exists", return_value=interface_exists), \
-                    mock.patch.object(helper, "revert_warp_dns") as revert, \
-                    mock.patch.object(helper, "remove_nft_dns_redirect") as remove_redirect:
-                helper.remove_route_operation(dns_operation, plan, backend)
-            if should_revert:
-                revert.assert_called_once_with("ozero0", backend)
-            else:
-                revert.assert_not_called()
-            if should_remove_redirect:
-                remove_redirect.assert_called_once_with()
-            else:
-                remove_redirect.assert_not_called()
+    def test_route_dns_recovery_passes_backend_and_link_identity(self):
+        operation = {"kind": "dns", "servers": ["1.1.1.1"]}
+        with mock.patch.object(helper, "revert_warp_dns") as revert:
+            for backend in ("resolved", "nftables"):
+                helper.remove_route_operation(operation, {"interfaceName": "ozero0"}, backend, 42)
+        self.assertEqual([mock.call("ozero0", "resolved", 42), mock.call("ozero0", "nftables", 42)],
+                         revert.call_args_list)
 
 
 def _root_netns_available():

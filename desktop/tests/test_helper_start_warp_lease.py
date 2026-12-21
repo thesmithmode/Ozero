@@ -9,7 +9,7 @@ import tempfile
 import threading
 import unittest
 from unittest import mock
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -22,6 +22,7 @@ loader.exec_module(helper)
 class HelperStartWarpLeaseTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
 
     lease_id = "12345678-1234-1234-1234-123456789abc"
 
@@ -48,7 +49,7 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
         self.assertTrue(writes[-1]["dnsApplied"])
         self.assertEqual("tun0", writes[-1]["handoffConnections"][0]["device"])
         apply_routes.assert_called_once()
-        apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"], "resolved")
+        apply_dns.assert_called_once_with("ozero123456789", ["1.1.1.1"], "resolved", 42)
         self.assertTrue(listeners[0].closed)
 
     def test_manual_lan_dns_rolls_back_after_successful_resolvectl_and_reconnects_with_stub(self):
@@ -80,8 +81,8 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 self.assertNotIn("active", [state["phase"] for state in writes])
                 self.assertFalse(writes[-1]["dnsApplied"])
                 remove.assert_called_once_with(self.lease_id)
-                self.assertEqual([mock.call(["dns", name, "1.1.1.1"]), mock.call(["domain", name, "~."]),
-                                  mock.call(["default-route", name, "yes"]), mock.call(["revert", name])],
+                self.assertEqual([mock.call(["dns", "42", "1.1.1.1"]), mock.call(["domain", "42", "~."]),
+                                  mock.call(["default-route", "42", "yes"]), mock.call(["revert", "42"])],
                                  resolver.call_args_list)
                 self.assertEqual("nameserver 192.168.1.1\n", resolv.read_text())
                 resolv.write_text("nameserver 127.0.0.53\n")
@@ -245,27 +246,31 @@ class HelperStartWarpLeaseTest(unittest.TestCase):
                 helper.start_warp_lease(self.lease_id, 1000, 1000, request)
             remove.assert_not_called()
             self.assertFalse(routes)
-            self.assertEqual([["dns", name, *request["dnsServers"]], ["domain", name, "~."],
-                              ["revert", name]], resolver)
+            self.assertEqual([["dns", "42", *request["dnsServers"]], ["domain", "42", "~."],
+                              ["revert", "42"]], resolver)
             retained = helper.validate_warp_state(copy.deepcopy(writes[-1]), self.lease_id)
             self.assertEqual("stopping", retained["phase"])
             self.assertTrue(retained["dnsApplied"])
             self.assertEqual([], retained["applied"])
             helper.cleanup_warp_state(retained)
-            self.assertEqual(["revert", name], resolver[-1])
+            self.assertEqual(["revert", "42"], resolver[-1])
             remove.assert_called_once_with(self.lease_id)
 
             helper.start_warp_lease(self.lease_id, 1000, 1000, request)
             active = helper.validate_warp_state(copy.deepcopy(writes[-1]), self.lease_id)
             self.assertEqual("active", active["phase"])
-            self.assertEqual(["default-route", name, "yes"], resolver[-1])
+            self.assertEqual(42, active["linkIndex"])
+            for invalid in (False, 0, -1, "42", 2147483648):
+                with self.subTest(invalid=invalid), self.assertRaises(helper.HelperError):
+                    helper.validate_warp_state(dict(active, linkIndex=invalid), self.lease_id)
+            self.assertEqual(["default-route", "42", "yes"], resolver[-1])
             for family, default in (("-4", "0.0.0.0/0"), ("-6", "::/0")):
                 self.assertIn((family, "route", "table", str(helper.ROUTE_TABLE), default, "dev", name), routes)
                 self.assertIn((family, "route", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
                                "metric", str(helper.ROUTE_GUARD_METRIC)), routes)
             helper.cleanup_warp_state(active)
             self.assertFalse(routes)
-            self.assertEqual(["revert", name], resolver[-1])
+            self.assertEqual(["revert", "42"], resolver[-1])
             self.assertEqual(2, remove.call_count)
 
     def prepared_start(self, request, process, cleanup=None):

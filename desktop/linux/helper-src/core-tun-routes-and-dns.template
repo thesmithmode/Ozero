@@ -552,6 +552,8 @@ def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
 
 
 def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None):
+    if link_index is not None and tunnel_link_index(interface_name) != link_index:
+        raise HelperError("The tunnel link identity changed")
     if (backend or warp_dns_backend()) != "resolved":
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
         return
