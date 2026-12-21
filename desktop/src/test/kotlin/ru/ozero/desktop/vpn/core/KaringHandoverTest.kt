@@ -52,7 +52,7 @@ class KaringHandoverTest {
             if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
         }
         assertEquals(listOf("starting", "start", "waiting", "starting", "start"), events)
-        handover.finish(true, false)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
     }
 
     @Test
@@ -80,7 +80,7 @@ class KaringHandoverTest {
         }
         assertEquals(DesktopEngineStartOutcome.Started, result)
         assertEquals(listOf("verify", "verify", "disconnect", "start"), events)
-        handover.finish(true, false)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
     }
 
     @Test
@@ -129,7 +129,7 @@ class KaringHandoverTest {
         assertEquals(DesktopEngineStartOutcome.Started, result)
         assertEquals(true, pauses > 2)
         assertEquals(listOf(false), commands)
-        handover.finish(true, false)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(true, false))
     }
 
     @Test
