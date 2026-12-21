@@ -1,0 +1,63 @@
+import contextlib
+import importlib.machinery
+import importlib.util
+from pathlib import Path
+import unittest
+from unittest import mock
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_singbox_cleanup_helper", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+
+class HelperSingboxCleanupFailuresTest(unittest.TestCase):
+    def make_lease(self, stack, process):
+        stack.enter_context(mock.patch.object(helper, "validate_installation"))
+        stack.enter_context(mock.patch.object(helper, "lease_lock", side_effect=contextlib.nullcontext))
+        stack.enter_context(mock.patch.object(helper, "validate_singbox_run_leases", return_value={"uuid": "tun"}))
+        stack.enter_context(mock.patch.object(helper, "start_singbox_process", return_value=(process, 123)))
+        stack.enter_context(mock.patch.object(helper, "wait_for_singbox_process_privileges", return_value=True))
+        stack.enter_context(mock.patch.object(helper, "monitor_managed_process"))
+        return helper.start_singbox_run_lease("run", 1000, 1000, {"bridgeInterface": None, "config": "{}"}, None)
+
+    def test_policy_cleanup_failure_is_reported_after_process_exit(self):
+        process = mock.Mock(pid=42)
+        process.poll.return_value = 0
+        with contextlib.ExitStack() as stack:
+            lease = self.make_lease(stack, process)
+            stack.enter_context(mock.patch.object(helper, "terminate_started_process"))
+            cleanup = stack.enter_context(mock.patch.object(
+                helper, "cleanup_singbox_policy_tun", side_effect=helper.HelperError("policy failure")))
+            with self.assertRaisesRegex(helper.HelperError, "policy failure"):
+                lease.stop()
+            cleanup.assert_called_once_with("tun", 1000)
+
+    def test_process_failure_keeps_policy_failure_as_context(self):
+        process = mock.Mock(pid=42)
+        process.poll.return_value = 0
+        failure = helper.HelperError("process failure")
+        with contextlib.ExitStack() as stack:
+            lease = self.make_lease(stack, process)
+            stack.enter_context(mock.patch.object(helper, "terminate_started_process", side_effect=failure))
+            stack.enter_context(mock.patch.object(
+                helper, "cleanup_singbox_policy_tun", side_effect=helper.HelperError("policy failure")))
+            with self.assertRaisesRegex(helper.HelperError, "process failure") as raised:
+                lease.stop()
+        self.assertIn("Policy TUN cleanup also failed", raised.exception.__notes__)
+        self.assertEqual("policy failure", str(raised.exception.__context__))
+
+    def test_live_process_does_not_remove_policy_tun(self):
+        process = mock.Mock(pid=42)
+        process.poll.return_value = None
+        with contextlib.ExitStack() as stack:
+            lease = self.make_lease(stack, process)
+            stack.enter_context(mock.patch.object(helper, "terminate_started_process"))
+            cleanup = stack.enter_context(mock.patch.object(helper, "cleanup_singbox_policy_tun"))
+            lease.stop()
+            cleanup.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()
