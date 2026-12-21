@@ -47,9 +47,10 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
     DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
     DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.message
-        ?: byeDpiChainUnavailable().takeIf { userPreferences.desktopProxyChainEnabled }
     DesktopEngineOption.BYEDPI.name -> {
-        if (!byeDpiCapabilities.availableForFullTunnel) {
+        val chained = System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
+            shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled)
+        if (!chained && !byeDpiCapabilities.availableForFullTunnel) {
             byeDpiCapabilities.reason
         } else {
             runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
@@ -57,9 +58,6 @@ internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String
     }
     else -> null
 }
-
-private fun DesktopAppState.byeDpiChainUnavailable(): String? =
-    byeDpiCapabilities.reason.takeUnless { byeDpiCapabilities.availableForFullTunnel }
 
 internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
     configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
