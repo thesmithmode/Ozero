@@ -25,78 +25,111 @@ internal object DesktopVpnRoutes {
         val links = JSONArray(runCommand(listOf("ip", "-j", "-d", "link", "show")))
         val routes = JSONArray(runCommand(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
         val routes6 = JSONArray(runCommand(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
-        val tunnels = buildMap {
-            for (index in 0 until links.length()) {
-                val link = links.getJSONObject(index)
-                val kind = link.optJSONObject("linkinfo")?.optString("info_kind").orEmpty()
-                val flags = link.optJSONArray("flags")
-                val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
-                val name = link.optString("ifname")
-                if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "vti", "vti6", "xfrm", "ovpn")) {
-                    put(name, name)
-                }
-            }
-        }
+        val tunnels = linuxTunnels(links)
         val owners = mutableSetOf<DesktopVpnRouteOwner>()
         for ((family, array, destinations) in listOf(
             Triple("-4", routes, listOf("1.1.1.1", "149.112.112.112")),
             Triple("-6", routes6, listOf("2606:4700:4700::1111", "2620:fe::fe")),
         )) {
-            val prefixes = mutableMapOf<Pair<String, String>, MutableSet<String>>()
-            for (index in 0 until array.length()) {
-                val route = array.getJSONObject(index)
-                val name = route.optString("dev")
-                if (name in tunnels) {
-                    val table = route.optString("table", "main")
-                    prefixes.getOrPut(name to table) { mutableSetOf() }.add(route.optString("dst"))
-                }
-            }
+            val prefixes = tunnelPrefixes(array, tunnels)
             val candidates = prefixes.filter { (key, routesForFamily) ->
                 !key.first.startsWith("ozero", ignoreCase = true) && coversDefault(routesForFamily, family)
             }.keys.map { it.first }.toSet()
             if (candidates.isEmpty()) continue
-            val selected = destinations.flatMap { address ->
-                // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
-                val lookup = JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address)))
-                val devices = (0 until lookup.length())
-                    .map { lookup.getJSONObject(it).getString("dev").also { name -> require(name.isNotBlank()) } }
-                require(devices.isNotEmpty())
-                devices
-            }.toSet()
-            // Divergent lookups leave the effective route owner unknown.
-            require(selected.size == 1) { "VPN route selection is ambiguous" }
+            val selected = selectedLinuxDevices(family, destinations, runCommand)
             owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
 
-            // sing-tun may redirect local packets through a marked policy table.
-            // This is a hint only. The privileged helper also verifies nftables and the TUN owner.
-            val rules = JSONArray(runCommand(listOf("ip", "-j", family, "rule", "show")))
-            val tables = redirectMarkTables(rules)
-            val marked = prefixes.filter { (key, routesForFamily) ->
-                !key.first.startsWith("ozero", ignoreCase = true) &&
-                    routingNumber(key.second) in tables && coversDefault(routesForFamily, family)
-            }.keys
-            if (marked.isEmpty()) continue
-            val markedOwners = mutableSetOf<String>()
-            for (address in destinations) {
-                val lookup = JSONArray(
-                    runCommand(listOf("ip", "-j", family, "route", "get", address, "mark", "0x2023")),
-                )
-                require(lookup.length() > 0) { "Marked VPN route is unavailable" }
-                for (index in 0 until lookup.length()) {
-                    val row = lookup.getJSONObject(index)
-                    val device = row.getString("dev")
-                    val table = routingNumber(row.opt("table"))
-                    require(marked.any { it.first == device && routingNumber(it.second) == table }) {
-                        "Marked VPN route is ambiguous"
-                    }
-                    markedOwners += device
-                }
-            }
-            require(markedOwners.size == 1) { "Marked VPN route is ambiguous" }
-            owners += markedOwners.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
+            owners += markedTunnelOwners(family, destinations, prefixes, tunnels, runCommand)
         }
         require(owners.size <= 1) { "VPN route owner is ambiguous" }
         return owners
+    }
+
+    private fun linuxTunnels(links: JSONArray): Map<String, String> = buildMap {
+        for (index in 0 until links.length()) {
+            val link = links.getJSONObject(index)
+            val kind = link.optJSONObject("linkinfo")?.optString("info_kind").orEmpty()
+            val flags = link.optJSONArray("flags")
+            val up = flags != null && (0 until flags.length()).any { flags.optString(it) == "UP" }
+            val name = link.optString("ifname")
+            if (up && name.isNotBlank() && kind in setOf("tun", "wireguard", "vti", "vti6", "xfrm", "ovpn")) {
+                put(name, name)
+            }
+        }
+    }
+
+    private fun tunnelPrefixes(array: JSONArray, tunnels: Map<String, String>): Map<Pair<String, String>, Set<String>> {
+        val prefixes = mutableMapOf<Pair<String, String>, MutableSet<String>>()
+        for (index in 0 until array.length()) {
+            val route = array.getJSONObject(index)
+            val name = route.optString("dev")
+            if (name in tunnels) {
+                val table = route.optString("table", "main")
+                prefixes.getOrPut(name to table) { mutableSetOf() }.add(route.optString("dst"))
+            }
+        }
+        return prefixes
+    }
+
+    private fun selectedLinuxDevices(
+        family: String,
+        destinations: List<String>,
+        runCommand: (List<String>) -> String,
+    ): Set<String> {
+        val selected = destinations.flatMap { address ->
+            // A failed lookup leaves ownership unknown. Never interpret it as a missing route.
+            val lookup = JSONArray(runCommand(listOf("ip", "-j", family, "route", "get", address)))
+            val devices = (0 until lookup.length())
+                .map { lookup.getJSONObject(it).getString("dev").also { name -> require(name.isNotBlank()) } }
+            require(devices.isNotEmpty())
+            devices
+        }.toSet()
+        // Divergent lookups leave the effective route owner unknown.
+        require(selected.size == 1) { "VPN route selection is ambiguous" }
+        return selected
+    }
+
+    // A marked sing-tun route is a hint. The privileged helper verifies nftables and the TUN owner.
+    private fun markedTunnelOwners(
+        family: String,
+        destinations: List<String>,
+        prefixes: Map<Pair<String, String>, Set<String>>,
+        tunnels: Map<String, String>,
+        runCommand: (List<String>) -> String,
+    ): Set<DesktopVpnRouteOwner> {
+        val rules = JSONArray(runCommand(listOf("ip", "-j", family, "rule", "show")))
+        val tables = redirectMarkTables(rules)
+        val marked = prefixes.filter { (key, routesForFamily) ->
+            !key.first.startsWith("ozero", ignoreCase = true) &&
+                routingNumber(key.second) in tables && coversDefault(routesForFamily, family)
+        }.keys
+        if (marked.isEmpty()) return emptySet()
+        val devices = destinations.flatMap { address ->
+            markedLinuxDevices(family, address, marked, runCommand)
+        }.toSet()
+        require(devices.size == 1) { "Marked VPN route is ambiguous" }
+        return devices.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }.toSet()
+    }
+
+    private fun markedLinuxDevices(
+        family: String,
+        address: String,
+        marked: Set<Pair<String, String>>,
+        runCommand: (List<String>) -> String,
+    ): List<String> {
+        val lookup = JSONArray(
+            runCommand(listOf("ip", "-j", family, "route", "get", address, "mark", "0x2023")),
+        )
+        require(lookup.length() > 0) { "Marked VPN route is unavailable" }
+        return (0 until lookup.length()).map { index ->
+            val row = lookup.getJSONObject(index)
+            val device = row.getString("dev")
+            val table = routingNumber(row.opt("table"))
+            require(marked.any { it.first == device && routingNumber(it.second) == table }) {
+                "Marked VPN route is ambiguous"
+            }
+            device
+        }
     }
 
     private fun routingNumber(value: Any?): Long? = when (value) {

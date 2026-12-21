@@ -19,20 +19,18 @@ class DesktopVpnMarkedRouteTest {
                     {"dst":"default","dev":"tun1","table":2024}]"""
             listOf("ip", "-j", "-6", "route", "show", "table", "all") -> "[]"
             listOf("ip", "-j", "-4", "rule", "show") -> "[$rule]"
-            else -> {
-                require(command.take(5) == listOf("ip", "-j", "-4", "route", "get"))
-                if ("mark" !in command) {
-                    """[{"dev":"eth0"}]"""
-                } else {
-                    require(command.takeLast(2) == listOf("mark", "0x2023"))
-                    if (command[5] == "1.1.1.1") {
-                        """[{"dev":"tun0","table":2022}]"""
-                    } else {
-                        """[{"dev":"$secondDevice","table":$secondTable}]"""
-                    }
-                }
-            }
+            else -> markedLookup(command, secondDevice, secondTable)
         }
+    }
+
+    private fun markedLookup(command: List<String>, secondDevice: String, secondTable: Int): String {
+        require(command.take(5) == listOf("ip", "-j", "-4", "route", "get"))
+        if ("mark" !in command) return """[{"dev":"eth0"}]"""
+        require(command.takeLast(2) == listOf("mark", "0x2023"))
+        val first = command[5] == "1.1.1.1"
+        val device = if (first) "tun0" else secondDevice
+        val table = if (first) 2022 else secondTable
+        return """[{"dev":"$device","table":$table}]"""
     }
 
     @Test
