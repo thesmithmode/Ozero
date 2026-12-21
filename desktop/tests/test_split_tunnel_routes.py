@@ -5,6 +5,7 @@ import tempfile
 import subprocess
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -15,6 +16,9 @@ loader.exec_module(helper)
 
 
 class SplitTunnelRouteTest(unittest.TestCase):
+    def setUp(self):
+        pin_tunnel_link_index(self, helper)
+
     def test_route_plan_handover_consent_defaults_to_false_and_accepts_only_booleans(self):
         self.assertFalse(helper.validate_routes_request(self.bridge_route_plan())["consentHandover"])
         consented = helper.validate_routes_request(self.bridge_route_plan(consentHandover=True))
@@ -1117,7 +1121,8 @@ Link 7 (vpn0)
         removed = []
         saved_state = []
 
-        def add_operation(operation, _plan, _backend=None):
+        def add_operation(operation, _plan, _backend, link_index, owner):
+            self.assertEqual((42, lease_id), (link_index, owner))
             attempted.append(operation)
             if operation["kind"] == "tunnel_rule":
                 raise helper.HelperError("simulated tunnel rule setup failure")
@@ -1141,7 +1146,7 @@ Link 7 (vpn0)
             mock.patch.object(
                 helper,
                 "remove_route_operation",
-                side_effect=lambda operation, _plan, _backend=None: removed.append(operation),
+                side_effect=lambda operation, _plan, _backend, _index, _owner: removed.append(operation),
             ),
         ):
             with self.assertRaisesRegex(helper.HelperError, "simulated tunnel rule setup failure"):
@@ -1169,11 +1174,13 @@ Link 7 (vpn0)
             if not saved_state:
                 saved_state.append(state)
 
-        def add_operation(operation, _plan, _backend=None):
+        def add_operation(operation, _plan, _backend, link_index, owner):
+            self.assertEqual((42, lease_id), (link_index, owner))
             if operation["kind"] == "tunnel_rule":
                 raise helper.HelperError("simulated tunnel rule setup failure")
 
-        def failed_cleanup(operation, _plan, _backend=None):
+        def failed_cleanup(operation, _plan, _backend, link_index, owner):
+            self.assertEqual((42, lease_id), (link_index, owner))
             cleanup_calls.append(operation)
             raise helper.HelperError("simulated route rollback failure")
 

@@ -107,11 +107,17 @@ class HelperStateRemovalTest(unittest.TestCase):
 class HelperWarpRouteRollbackTest(unittest.TestCase):
     def test_route_rollback_removes_operations_in_reverse_order_and_persists_each_step(self):
         operations = [{"kind": "route", "dst": "192.0.2.0/24"}, {"kind": "rule", "priority": 12}]
-        state = {"phase": "active", "applied": list(operations), "plan": {"interfaceName": "ozero0"}}
+        state = {"uuid": LEASE_ID, "linkIndex": 42, "phase": "active",
+                 "applied": list(operations), "plan": {"interfaceName": "ozero0"}}
         removed = []
         with mock.patch.object(helper, "write_state") as write, \
-                mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, _plan, _backend: removed.append(operation)):
+                mock.patch.object(helper, "remove_route_operation") as remove:
+            remove.side_effect = lambda operation, _plan, _backend, _index, _owner: removed.append(operation)
             helper.rollback_warp_routes(state)
+        self.assertEqual(remove.call_args_list, [
+            mock.call(operation, {"interfaceName": "ozero0"}, None, 42, LEASE_ID)
+            for operation in reversed(operations)
+        ])
         self.assertEqual(list(reversed(operations)), removed)
         self.assertEqual([], state["applied"])
         self.assertEqual(3, write.call_count)

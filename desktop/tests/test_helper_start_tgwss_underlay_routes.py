@@ -4,6 +4,7 @@ import importlib.util
 from pathlib import Path
 import unittest
 from unittest import mock
+from desktop.tests.helper_source_module import pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -17,6 +18,9 @@ class HelperStartTgwssUnderlayRoutesTest(unittest.TestCase):
     lease_id = "12345678-1234-1234-8234-123456789abc"
     parent_id = "87654321-4321-4321-8234-cba987654321"
     interface_name = "ozero-warp123"
+
+    def setUp(self):
+        pin_tunnel_link_index(self, helper)
 
     def test_rejects_duplicate_lease_mismatched_parent_and_existing_route_lease(self):
         with mock.patch.object(helper.os.path, "lexists", return_value=True):
@@ -60,6 +64,11 @@ class HelperStartTgwssUnderlayRoutesTest(unittest.TestCase):
         self.assertEqual([{"id": 1}, {"id": 2}], state["applied"])
         self.assertEqual(4, patches.write_state.call_count)
         self.assertEqual(2, patches.add_route.call_count)
+        self.assertEqual(42, state["linkIndex"])
+        self.assertEqual([
+            mock.call({"id": index}, {"interfaceName": self.interface_name}, link_index=42)
+            for index in (1, 2)
+        ], patches.add_route.call_args_list)
         self.assertTrue(patches.write_state.call_args_list[0].kwargs["create"])
 
     def test_route_failure_rolls_back_and_incomplete_rollback_is_reported(self):

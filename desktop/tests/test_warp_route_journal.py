@@ -20,13 +20,13 @@ class WarpRouteJournalTest(unittest.TestCase):
 
     def test_each_operation_is_persisted_before_it_is_applied(self):
         operations = [{"kind": "first"}, {"kind": "second"}]
-        state = {"applied": []}
+        state = {"applied": [], "uuid": "lease"}
         events = []
 
         def persist(current):
             events.append(("persist", list(current["applied"])))
 
-        def apply(operation, plan, backend):
+        def apply(operation, plan, backend, link_index, owner):
             events.append(("apply", operation))
 
         with mock.patch.object(helper, "STOP_REQUESTED", False), \
@@ -44,7 +44,7 @@ class WarpRouteJournalTest(unittest.TestCase):
 
     def test_failed_operation_remains_in_the_journal_for_cleanup(self):
         operation = {"kind": "route"}
-        state = {"applied": []}
+        state = {"applied": [], "uuid": "lease"}
         persisted = []
 
         def persist(current):
@@ -68,7 +68,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, plan)
 
-        revert.assert_called_once_with("ozero123456789", None)
+        revert.assert_called_once_with("ozero123456789", None, None, None)
 
     def test_dns_cleanup_reverts_settings_while_the_tunnel_interface_exists(self):
         operation = {"kind": "dns", "servers": ["1.1.1.1"]}
@@ -78,7 +78,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, plan)
 
-        revert.assert_called_once_with("ozero123456789", None)
+        revert.assert_called_once_with("ozero123456789", None, None, None)
 
     def test_cleanup_replays_journaled_backend_then_removes_state(self):
         state = {
@@ -96,8 +96,8 @@ class WarpRouteJournalTest(unittest.TestCase):
         with mock.patch.object(helper, "write_state", side_effect=lambda current: events.append(("write", current["phase"]))), \
              mock.patch.object(helper, "terminate_owned_process", side_effect=lambda _state: events.append(("stop",))), \
              mock.patch.object(helper.os.path, "exists", return_value=True), \
-             mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, plan, backend: events.append(("route-remove", backend))), \
-             mock.patch.object(helper, "revert_warp_dns", side_effect=lambda interface, backend: events.append(("dns-restore", interface, backend))), \
+             mock.patch.object(helper, "remove_route_operation", side_effect=lambda operation, plan, backend, index, owner: events.append(("route-remove", backend))), \
+             mock.patch.object(helper, "revert_warp_dns", side_effect=lambda interface, backend, index, owner: events.append(("dns-restore", interface, backend))), \
              mock.patch.object(helper, "remove_awg_socket"), \
              mock.patch.object(helper, "restore_managed_vpns"), \
              mock.patch.object(helper, "remove_state", side_effect=lambda lease_id: events.append(("state-remove", lease_id))):
@@ -126,7 +126,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "restore_managed_vpns"), \
              mock.patch.object(helper, "remove_state"):
             helper.cleanup_warp_state(state)
-        revert.assert_called_once_with("ozero123456789", None)
+        revert.assert_called_once_with("ozero123456789", None, None, "b" * 32)
 
     def test_failed_dns_restore_keeps_journal_for_retry(self):
         state = {
@@ -146,7 +146,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "remove_state") as remove:
             with self.assertRaises(helper.HelperError):
                 helper.cleanup_warp_state(state)
-        revert.assert_called_once_with("ozero123456789", "resolved")
+        revert.assert_called_once_with("ozero123456789", "resolved", None, "c" * 32)
         remove.assert_not_called()
         self.assertTrue(state["dnsApplied"])
 

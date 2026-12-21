@@ -298,22 +298,23 @@ class TgwssUnderlayTest(unittest.TestCase):
             {address + "/32" for address in helper.TGWSS_SOCKS_IPS},
         )
         calls = []
-        with mock.patch.object(helper, "run_ip", side_effect=lambda arguments: calls.append(arguments)):
+        with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
+                mock.patch.object(helper, "run_ip", side_effect=lambda arguments: calls.append(arguments)):
             for operation in operations:
-                helper.add_route_operation(operation, {"interfaceName": "ozero-warp0"})
+                helper.add_route_operation(operation, {"interfaceName": "ozero-warp0"}, link_index=42)
         self.assertEqual(calls[0][2:5], ["add", "unreachable", "default"])
         self.assertIn(str(helper.TGWSS_ROUTE_TABLE), calls[0])
         self.assertEqual(calls[-1][2:4], ["add", "fwmark"])
         self.assertIn("439/0xffffffff", calls[-1])
         self.assertIn(str(helper.TGWSS_ROUTE_TABLE), calls[-1])
         calls.clear()
-        with mock.patch.object(
+        with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), mock.patch.object(
             helper,
             "run_ip",
             side_effect=lambda arguments, allow_missing=False: calls.append(arguments),
         ):
             for operation in reversed(operations):
-                helper.remove_route_operation(operation, {"interfaceName": "ozero-warp0"})
+                helper.remove_route_operation(operation, {"interfaceName": "ozero-warp0"}, link_index=42)
         self.assertEqual(calls[0][2:4], ["del", "fwmark"])
         self.assertEqual(calls[-1][2:5], ["del", "unreachable", "default"])
 

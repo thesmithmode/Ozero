@@ -54,6 +54,7 @@ class DnsBackendSelectionTest(unittest.TestCase):
         validate.assert_called_once_with(helper.RESOLVECTL_PATH)
         with (
             mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper.socket, "if_nametoindex", return_value=42),
             mock.patch.object(helper, "validate_installed_executable") as validate,
         ):
             helper.validate_dns_backend_installation()
@@ -136,36 +137,70 @@ class NftDnsRulesetTest(unittest.TestCase):
 
 
 class NftDnsRedirectLifecycleTest(unittest.TestCase):
-    def test_apply_replaces_the_table_atomically_and_verifies_it(self):
-        with mock.patch.object(helper, "run_nft", side_effect=[completed(), completed()]) as run, mock.patch.object(helper.os.path, "lexists", return_value=True):
-            helper.apply_nft_dns_redirect(["1.1.1.1"])
+    owner = "12345678-1234-1234-1234-123456789abc"
+
+    def table(self, marker=None):
+        entries = [{"table": {"family": "inet", "name": "ozero_dns", "handle": 17}}]
+        if marker is not None:
+            entries.append({"chain": {"family": "inet", "table": "ozero_dns", "name": marker}})
+        return completed(stdout=json.dumps({"nftables": entries}).encode())
+
+    def test_apply_creates_exclusively_and_verifies_ownership(self):
+        marker = "ozero_" + self.owner.replace("-", "")
+        with mock.patch.object(helper, "run_nft", side_effect=[completed(), self.table(marker)]) as run, mock.patch.object(helper.os.path, "lexists", return_value=True):
+            helper.apply_nft_dns_redirect(["1.1.1.1"], owner=self.owner)
         script = run.call_args_list[0].kwargs["input_text"]
-        self.assertTrue(script.startswith("table inet ozero_dns\ndelete table inet ozero_dns\ntable inet ozero_dns {"))
-        self.assertEqual(["list", "table", "inet", "ozero_dns"], run.call_args_list[1].args[0])
+        self.assertTrue(script.startswith("create table inet ozero_dns\ntable inet ozero_dns {"))
+        self.assertNotIn("delete table", script)
+        self.assertIn("add chain inet ozero_dns " + marker, script)
+        self.assertEqual(["-j", "list", "table", "inet", "ozero_dns"], run.call_args_list[1].args[0])
 
     def test_apply_failure_reports_status_and_nft_diagnostic(self):
         with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Error: Could not process rule: No such file or directory\n  nat chain\n")):
             with self.assertRaises(helper.DnsRedirectError) as raised:
-                helper.apply_nft_dns_redirect(["1.1.1.1"])
+                helper.apply_nft_dns_redirect(["1.1.1.1"], owner=self.owner)
         self.assertIn("status 1", str(raised.exception))
         self.assertIn("Could not process rule", str(raised.exception))
 
     def test_apply_refuses_when_the_table_is_missing_afterwards(self):
         with mock.patch.object(helper, "run_nft", side_effect=[completed(), completed(1)]), mock.patch.object(helper.os.path, "lexists", return_value=True):
             with self.assertRaises(helper.DnsRedirectError):
-                helper.apply_nft_dns_redirect(["1.1.1.1"])
+                helper.apply_nft_dns_redirect(["1.1.1.1"], owner=self.owner)
 
     def test_remove_is_idempotent_and_reports_real_failures(self):
         with mock.patch.object(helper.os.path, "lexists", return_value=False), mock.patch.object(helper, "run_nft") as run:
             helper.remove_nft_dns_redirect()
         run.assert_not_called()
         with mock.patch.object(helper.os.path, "lexists", return_value=True):
-            for stderr in (b"", b"Error: No such file or directory; did you mean table", b"Error: table does not exist"):
-                with mock.patch.object(helper, "run_nft", return_value=completed(0 if not stderr else 1, stderr=stderr)):
-                    helper.remove_nft_dns_redirect()
+            for stderr in (b"Error: No such file or directory; did you mean table", b"Error: table does not exist"):
+                with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=stderr)) as run:
+                    helper.remove_nft_dns_redirect(self.owner)
+                self.assertEqual(1, run.call_count)
+            with mock.patch.object(helper, "run_nft", return_value=self.table("foreign")) as run:
+                helper.remove_nft_dns_redirect(self.owner)
+            self.assertEqual(1, run.call_count)
+            with mock.patch.object(helper, "run_nft", side_effect=[
+                self.table("ozero_" + self.owner.replace("-", "")), completed()
+            ]) as run:
+                helper.remove_nft_dns_redirect(self.owner)
+            self.assertEqual(["delete", "table", "inet", "handle", "17"], run.call_args.args[0])
             with mock.patch.object(helper, "run_nft", return_value=completed(1, stderr=b"Operation not permitted")):
                 with self.assertRaises(helper.DnsRedirectError):
-                    helper.remove_nft_dns_redirect()
+                    helper.remove_nft_dns_redirect(self.owner)
+
+    def test_legacy_or_replaced_link_never_reverts_foreign_dns(self):
+        with (
+            mock.patch.object(helper.socket, "if_nametoindex", return_value=99),
+            mock.patch.object(helper, "run_resolvectl") as resolved,
+            mock.patch.object(helper, "remove_nft_dns_redirect") as nft,
+        ):
+            helper.revert_warp_dns("ozero0", None, 42, self.owner)
+            helper.revert_warp_dns("ozero0", "resolved", 42, self.owner)
+            helper.revert_warp_dns("ozero0", "nftables", None, self.owner)
+            resolved.assert_not_called()
+            nft.assert_not_called()
+            helper.revert_warp_dns("ozero0", "nftables", 42, self.owner)
+            nft.assert_called_once_with(self.owner)
 
     def test_run_nft_maps_process_failures(self):
         with mock.patch.object(helper.subprocess, "run", side_effect=FileNotFoundError()):
@@ -195,10 +230,10 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
             mock.patch.object(helper, "remove_nft_dns_redirect") as remove,
             mock.patch.object(helper, "run_resolvectl") as resolvectl,
         ):
-            helper.apply_warp_dns("ozero0", ["1.1.1.1"])
-            helper.revert_warp_dns("ozero0")
-        apply.assert_called_once_with(["1.1.1.1"], tunnel_ipv6=True)
-        remove.assert_called_once_with()
+            helper.apply_warp_dns("ozero0", ["1.1.1.1"], "nftables", 42, self.owner)
+            helper.revert_warp_dns("ozero0", "nftables", 42, self.owner)
+        apply.assert_called_once_with(["1.1.1.1"], tunnel_ipv6=True, owner=self.owner)
+        remove.assert_called_once_with(self.owner)
         resolvectl.assert_not_called()
 
     def test_journaled_backend_controls_apply_after_host_backend_changes(self):
@@ -220,14 +255,14 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
         plan = {"interfaceName": "ozero-gone0", "bridgeRouteTables": []}
         with mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation({"kind": "dns", "servers": ["1.1.1.1"]}, plan, "nftables")
-        revert.assert_called_once_with("ozero-gone0", "nftables")
+        revert.assert_called_once_with("ozero-gone0", "nftables", None, None)
 
     def test_route_dns_recovery_passes_backend_and_link_identity(self):
         operation = {"kind": "dns", "servers": ["1.1.1.1"]}
         with mock.patch.object(helper, "revert_warp_dns") as revert:
             for backend in ("resolved", "nftables"):
                 helper.remove_route_operation(operation, {"interfaceName": "ozero0"}, backend, 42)
-        self.assertEqual([mock.call("ozero0", "resolved", 42), mock.call("ozero0", "nftables", 42)],
+        self.assertEqual([mock.call("ozero0", "resolved", 42, None), mock.call("ozero0", "nftables", 42, None)],
                          revert.call_args_list)
 
 
@@ -305,11 +340,12 @@ class NftDnsRedirectNetnsE2ETest(unittest.TestCase):
                 finally:
                     client.close()
 
-            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False)
+            owner = NftDnsRedirectLifecycleTest.owner
+            helper.apply_nft_dns_redirect(["10.77.0.53"], tunnel_ipv6=False, owner=owner)
             redirected = query(b"one")
             present = helper.nft_dns_redirect_present()
-            helper.remove_nft_dns_redirect()
-            helper.remove_nft_dns_redirect()
+            helper.remove_nft_dns_redirect(owner)
+            helper.remove_nft_dns_redirect(owner)
             removed = not helper.nft_dns_redirect_present()
             after = query(b"two")
             server.close()

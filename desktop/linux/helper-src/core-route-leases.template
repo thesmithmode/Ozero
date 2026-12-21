@@ -215,6 +215,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         "phase": "starting",
         "interfaceName": parent["interfaceName"],
         "parentUuid": parent["uuid"],
+        "linkIndex": tunnel_link_index(parent["interfaceName"]),
         "pid": process_id,
         "startTicks": start_ticks,
         "applied": [],
@@ -224,7 +225,7 @@ def start_tgwss_underlay_routes(lease_id, uid, parent_lease_id, interface_name):
         for operation in planned_tgwss_route_operations(parent["interfaceName"]):
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, {"interfaceName": parent["interfaceName"]})
+            add_route_operation(operation, {"interfaceName": parent["interfaceName"]}, link_index=state["linkIndex"])
         state["phase"] = "active"
         write_state(state)
         return state
@@ -242,7 +243,7 @@ def rollback_tgwss_underlay_routes(state):
     plan = {"interfaceName": state["interfaceName"]}
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, plan)
+        remove_route_operation(operation, plan, link_index=state.get("linkIndex"))
         state["applied"].pop()
         write_state(state)
     remove_state(state["uuid"])
