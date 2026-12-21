@@ -203,7 +203,7 @@ private fun HomeAutoConnect(
     actions: DesktopHomePageActions,
 ) {
     val latestEngineAvailability by rememberUpdatedState(selectedEngineAvailable)
-    val latestOnConnect by rememberUpdatedState(actions.onConnect)
+    val latestOnConnect by rememberUpdatedState(actions.onAutoConnect)
     LaunchedEffect(autoConnectAtLaunch) {
         if (!autoConnectAtLaunch) return@LaunchedEffect
         repeat(40) {
@@ -362,6 +362,7 @@ internal class DesktopHomePageActions(
     val onDisconnect: () -> Unit,
     val onDisconnectOther: () -> Unit,
     val onOpenManualEngineSettings: (String) -> Unit,
+    val onAutoConnect: () -> Unit = {},
 )
 
 @Composable

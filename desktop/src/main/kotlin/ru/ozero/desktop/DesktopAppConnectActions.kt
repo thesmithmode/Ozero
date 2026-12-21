@@ -374,7 +374,11 @@ internal fun DesktopAppState.confirmManualEngineTerms(
     return false
 }
 
-internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDesktopEngine@{
+internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(true)
+
+internal val DesktopAppState.autoConnectDesktopEngine: () -> Unit get() = connectDesktopEngineWithConsent(false)
+
+private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boolean): () -> Unit = connectDesktopEngine@{
     if (!autoConnectPending) {
         val manualEngineId = userPreferences.manualEngineId
         val setupMessage = manualEngineId?.let(manualEngineSetupMessage)
@@ -404,7 +408,7 @@ internal val DesktopAppState.connectDesktopEngine: () -> Unit get() = connectDes
                 warpCanConnect = warpRuntimeSupport.canConnect,
                 warpUnavailableReason = warpRuntimeSupport.connectionUnavailableReason,
             ),
-            start = { engineId -> startDesktopEngineAttempt(engineId, manualEngineId != null) },
+            start = { engineId -> startDesktopEngineAttempt(engineId, consentHandover) },
             cancelEngine = { engineId ->
                 val cleanupCancelled = engineSwitch.cancelDuringCleanup()
                 val engineCancelled = cancelEngineStart(engineId)

@@ -769,7 +769,8 @@ class DesktopHomeScreenTest {
                 autoConnectAtLaunch = current.requested,
                 onAutoConnectHandled = { events += "handled" },
                 onAutoConnectUnavailable = { events += "unavailable" },
-                onConnect = { events += "connect-${current.generation}" },
+                onConnect = { error("Launch must not use manual connect") },
+                onAutoConnect = { events += "connect-${current.generation}" },
             )
             SideEffect { rendered = current }
         }
@@ -938,7 +939,8 @@ class DesktopHomeScreenTest {
                 autoConnectAtLaunch = true,
                 onAutoConnectHandled = { handledCount++ },
                 onAutoConnectUnavailable = { unavailableCount++ },
-                onConnect = { connectCount++ },
+                onConnect = { error("Launch must not use manual connect") },
+                onAutoConnect = { connectCount++ },
             )
         }
         waitForIdle()
@@ -960,7 +962,8 @@ class DesktopHomeScreenTest {
                 autoConnectAtLaunch = true,
                 onAutoConnectHandled = { handledCount++ },
                 onAutoConnectUnavailable = { unavailableCount++ },
-                onConnect = { connectCount++ },
+                onConnect = { error("Launch must not use manual connect") },
+                onAutoConnect = { connectCount++ },
             )
         }
 
@@ -1067,6 +1070,7 @@ class DesktopHomeScreenTest {
         sentBytes: Long? = null,
         onAutoConnectHandled: () -> Unit = {},
         onAutoConnectUnavailable: () -> Unit = {},
+        onAutoConnect: () -> Unit = {},
         onManualEngineSelect: (String?) -> Unit = {},
         onConnect: () -> Unit = {},
         onDisconnect: () -> Unit = {},
@@ -1122,6 +1126,7 @@ class DesktopHomeScreenTest {
                     actions = DesktopHomePageActions(
                         onAutoConnectHandled = onAutoConnectHandled,
                         onAutoConnectUnavailable = onAutoConnectUnavailable,
+                        onAutoConnect = onAutoConnect,
                         onManualEngineSelect = {
                             onManualEngineSelect(it)
                             unconfiguredEngineFixture.selectionAccepted
