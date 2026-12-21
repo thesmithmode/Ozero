@@ -54,12 +54,4 @@ class UrnetworkDesktopEndpointIpv6Test {
             }
         }
     }
-
-    @Test
-    fun `policy requires IPv6 support from every requested engine`() {
-        assertTrue(urnetworkPolicySupportsIpv6(setOf("urnetwork", "singbox", "masque", "byedpi-singbox")))
-        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "opera")))
-        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "masterdns")))
-        assertFalse(urnetworkPolicySupportsIpv6(setOf("urnetwork", "unknown")))
-    }
 }

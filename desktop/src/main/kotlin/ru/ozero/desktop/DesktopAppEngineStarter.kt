@@ -11,7 +11,6 @@ import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
-import ru.ozero.desktop.engines.urnetwork.urnetworkPolicySupportsIpv6
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
 import ru.ozero.desktop.settings.DesktopEngineOption
@@ -88,11 +87,10 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                     } else {
                         var prepared = false
                         try {
-                            val endpointIpv6Enabled = userPreferences.ipv6Enabled &&
-                                urnetworkPolicySupportsIpv6(requiredPolicyEngineIds("urnetwork"))
+                            val ipv6Enabled = userPreferences.ipv6Enabled
                             val target = urNetworkConnection.prepareEgressTarget(
                                 termsAccepted = true,
-                                ipv6Enabled = endpointIpv6Enabled,
+                                ipv6Enabled = ipv6Enabled,
                             )
                             prepared = true
                             urNetworkSnapshot = urNetworkConnection.snapshot()
@@ -115,7 +113,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                 listOf(policyTarget),
                                 userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
                                 consentHandover,
-                                endpointIpv6Enabled,
+                                ipv6Enabled,
                             )
                         } catch (failure: Throwable) {
                             val cleaned = if (prepared) {
