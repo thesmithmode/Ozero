@@ -41,7 +41,12 @@ class KaringHandoverTest {
     fun `handover releases cancellation registration before retry`() = runBlocking {
         val events = mutableListOf<String>()
         val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet()))
-        val handover = KaringHandover(snapshot = { routes.removeFirst() }, send = { true }, windows = { false }, pause = {})
+        val handover = KaringHandover(
+            snapshot = { routes.removeFirst() },
+            send = { true },
+            windows = { false },
+            pause = {},
+        )
         var attempts = 0
         handover.start(
             true, true,
@@ -60,7 +65,11 @@ class KaringHandoverTest {
 
     @Test
     fun `automatic and proxy attempts never send commands`() = runBlocking {
-        val handover = KaringHandover(snapshot = { setOf(karing) }, send = { error("unexpected command") }, windows = { true })
+        val handover = KaringHandover(
+            snapshot = { setOf(karing) },
+            send = { error("unexpected command") },
+            windows = { true },
+        )
         assertEquals(conflict, handover.start(false, true) { conflict })
         assertEquals(conflict, handover.start(true, false) { conflict })
     }

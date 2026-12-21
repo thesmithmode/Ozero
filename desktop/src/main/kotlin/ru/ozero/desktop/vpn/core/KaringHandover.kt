@@ -293,11 +293,9 @@ internal class KaringHandover(
             return initial
         }
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        val rejected = validateConflict(failure)
-        if (rejected != null) return rejected
-        val setupFailure = validateBeforeHandover()
-        if (setupFailure != null) return DesktopEngineStartOutcome.Failed(true, setupFailure)
-        return performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
+        return validateConflict(failure)
+            ?: validateBeforeHandover()?.let { DesktopEngineStartOutcome.Failed(true, it) }
+            ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
     }
 
     private suspend fun preparePreflight(

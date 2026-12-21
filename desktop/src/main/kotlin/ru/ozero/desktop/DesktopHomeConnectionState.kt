@@ -125,3 +125,24 @@ internal fun desktopHomeIpMetadata(
     access == DesktopHomeAccess.Standard -> legacy?.takeIf { it.engineId.equals(engineId, ignoreCase = true) }
     else -> null
 }
+
+internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
+    return autoConnectPending ||
+        access == DesktopHomeAccess.Checking ||
+        warpRegistrationInProgress ||
+        (
+            proxyConnectionSnapshot.operationPending &&
+                !proxyConnectionSnapshot.disconnecting
+            ) ||
+        (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
+        (
+            warpConnectionSnapshot.operationPending &&
+                warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
+            ) ||
+        (
+            fptnSnapshot.operationPending &&
+                fptnSnapshot.state == DesktopVpnController.State.STARTING
+            ) ||
+        (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
+        urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING
+}

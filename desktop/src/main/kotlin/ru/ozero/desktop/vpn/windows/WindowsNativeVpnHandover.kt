@@ -7,10 +7,13 @@ import java.util.Base64
 internal object WindowsNativeVpnHandover {
     private val discover = """
         ${'$'}ErrorActionPreference = 'Stop'
+        ${'$'}unique = @()
         if (-not (Get-Command Get-VpnConnection -Module VpnClient -ErrorAction SilentlyContinue)) { return }
         ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
+        ${'$'}connected = @(${'$'}profiles | Where-Object { ${'$'}_.ConnectionStatus -eq 'Connected' -and -not ${'$'}_.SplitTunneling })
         ${'$'}candidates = @()
-        foreach (${'$'}family in @('IPv4', 'IPv6')) {
+        ${'$'}families = if (${'$'}connected.Count -gt 0) { @('IPv4', 'IPv6') } else { @() }
+        foreach (${'$'}family in ${'$'}families) {
             ${'$'}prefix = if (${'$'}family -eq 'IPv4') { '0.0.0.0/0' } else { '::/0' }
             ${'$'}interfaces = @(Get-NetIPInterface -AddressFamily ${'$'}family -PolicyStore ActiveStore)
             ${'$'}routes = @(Get-NetRoute -AddressFamily ${'$'}family -DestinationPrefix ${'$'}prefix -PolicyStore ActiveStore -ErrorAction SilentlyContinue)
@@ -42,7 +45,7 @@ internal object WindowsNativeVpnHandover {
         }
     """.trimIndent()
 
-    internal val disconnectScript = discover + "\n" + """
+    internal val disconnectScript = ". {\n" + discover + "\n}\n" + """
             if (${'$'}unique.Count -ne 1 -or ${'$'}unique[0].Name -ne ${'$'}env:OZERO_VPN_NAME -or
                 [guid]${'$'}unique[0].Guid -ne [guid]${'$'}env:OZERO_VPN_GUID) { throw 'Native VPN changed' }
             ${'$'}folder = if (${'$'}unique[0].AllUserConnection) { 'CommonApplicationData' } else { 'ApplicationData' }

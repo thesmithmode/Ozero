@@ -23,6 +23,19 @@ import ru.ozero.enginescore.EngineId
 @OptIn(ExperimentalCoroutinesApi::class)
 class MainSpeedHistorySessionTest {
     @Test
+    fun sessionTotalsRejectMissingOrNonPositiveElapsedTime() {
+        val stats = TunnelStats(1, 200L, 2, 400L, 2_000L, sessionStartMs = 1_000L)
+        val noSession = stats.copy(sessionStartMs = 0)
+        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(noSession, 2_000L).isEmpty())
+        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 999L).isEmpty())
+        assertTrue(MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 1_000L).isEmpty())
+        val samples = MainViewModel.buildSpeedHistoryFromSessionTotals(stats, 2_000L)
+        assertTrue(samples.isNotEmpty())
+        assertEquals(400f, samples.last().rxBps, 0f)
+        assertEquals(200f, samples.last().txBps, 0f)
+    }
+
+    @Test
     fun recreatedModelKeepsLiveRatesUntilTheControllerResets() = runTest {
         Dispatchers.setMain(StandardTestDispatcher(testScheduler))
         val controller = TunnelController()

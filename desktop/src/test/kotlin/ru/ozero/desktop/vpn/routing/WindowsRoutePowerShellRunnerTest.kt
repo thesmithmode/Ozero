@@ -52,7 +52,9 @@ class WindowsRoutePowerShellRunnerTest {
         assertFalse(launch.environment().containsKey("HOME"))
         val encodedScript = launch.command().last()
         val decodedScript = String(Base64.getDecoder().decode(encodedScript), StandardCharsets.UTF_16LE)
-        assertTrue(decodedScript.startsWith("\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH"))
+        val scriptPrefix = "\u0024ProgressPreference = 'SilentlyContinue'\r\n" +
+            "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH"
+        assertTrue(decodedScript.startsWith(scriptPrefix))
         assertTrue(decodedScript.contains("Find-NetRoute"))
     }
 
@@ -162,8 +164,12 @@ class WindowsRoutePowerShellRunnerTest {
 
         assertThrows(UnsupportedOperationException::class.java) { runner.set(8, emptyList(), emptyList()) }
         assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(index = 0))) }
-        assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(name = "Ethernet"))) }
-        assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(guid = "invalid"))) }
+        assertThrows(IllegalArgumentException::class.java) {
+            runner.apply(record.copy(owner = owner.copy(name = "Ethernet")))
+        }
+        assertThrows(IllegalArgumentException::class.java) {
+            runner.apply(record.copy(owner = owner.copy(guid = "invalid")))
+        }
 
         val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 7)
         runner.addRoute(route)
@@ -193,7 +199,9 @@ class WindowsRoutePowerShellRunnerTest {
             fixture.runner.restore(record.copy(desired = WindowsDnsSnapshot(listOf("::1"), emptyList())))
         }
         val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 7)
-        assertThrows(IllegalArgumentException::class.java) { fixture.runner.removeRoute(route.copy(interfaceIndex = 0)) }
+        assertThrows(IllegalArgumentException::class.java) {
+            fixture.runner.removeRoute(route.copy(interfaceIndex = 0))
+        }
         assertThrows(IllegalArgumentException::class.java) { fixture.runner.addRoute(route.copy(nextHop = "::1")) }
         assertEquals(1, fixture.launches.size)
         fixture.runner.removeRoute(route)

@@ -1,19 +1,12 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.unit.dp
 import javax.swing.SwingUtilities
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -55,10 +48,7 @@ import ru.ozero.desktop.settings.WarpProfileSettingsScreen
 import ru.ozero.desktop.settings.resolveDesktopWarpProfile
 import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
 import ru.ozero.desktop.vpn.core.cancelCurrentKaringHandover
-import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController
-import ru.ozero.desktop.vpn.core.desktopRouteConflictInstructions
-import ru.ozero.desktop.vpn.core.desktopRouteConflictTitle
 
 private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     clearHomeSwitch()
@@ -206,9 +196,8 @@ private fun DesktopAppState.homeSelectionSwitchTarget(
     val target = homeSwitchTarget(
         previous, engineId, activeEngineId, running, userPreferences.engineAutoPriority,
     ) { candidate ->
-        desktopEngineAvailable(candidate) &&
-            (engineId != null || candidate != DesktopEngineOption.URNETWORK.name ||
-                userPreferences.urNetworkTermsAccepted)
+        val requiresTerms = engineId == null && candidate == DesktopEngineOption.URNETWORK.name
+        desktopEngineAvailable(candidate) && (!requiresTerms || userPreferences.urNetworkTermsAccepted)
     }
     return target?.takeUnless {
         it == DesktopEngineOption.WARP.name && resolveDesktopWarpProfile(warpProfiles, preferredWarpProfileId) == null
@@ -293,7 +282,8 @@ internal fun DesktopAppState.homeModel(
     val other = rawOther.let {
         val dismissed = dismissedFailure && it.state == DesktopVpnController.State.FAILED
         val warpStopped = warp.state == DesktopWarpConnection.State.STOPPED &&
-            !warp.operationPending && !warp.sessionPresent
+            !warp.operationPending &&
+            !warp.sessionPresent
         val stoppedWarp = it.label == "WARP" && warpStopped
         if (dismissed || stoppedWarp) {
             DesktopHomeOtherSession(false, null, DesktopVpnController.State.STOPPED, false)
@@ -352,27 +342,6 @@ internal fun DesktopAppState.homeModel(
         autoConnectAtLaunch = autoConnectAtLaunch && !autoConnectStartupHandled && !awaitingWarp,
         showCancelConnect = homeShowsCancel(access),
     )
-}
-
-internal fun DesktopAppState.homeShowsCancel(access: DesktopHomeAccess): Boolean {
-    return autoConnectPending ||
-        access == DesktopHomeAccess.Checking ||
-        warpRegistrationInProgress ||
-        (
-            proxyConnectionSnapshot.operationPending &&
-                !proxyConnectionSnapshot.disconnecting
-            ) ||
-        (connectionSnapshot.operationPending && !connectionSnapshot.disconnecting) ||
-        (
-            warpConnectionSnapshot.operationPending &&
-                warpConnectionSnapshot.state == DesktopWarpConnection.State.STARTING
-            ) ||
-        (
-            fptnSnapshot.operationPending &&
-                fptnSnapshot.state == DesktopVpnController.State.STARTING
-            ) ||
-        (byeDpiOperationPending && byeDpiState == DesktopVpnController.State.STARTING) ||
-        urNetworkSnapshot.state == UrnetworkDesktopConnection.State.STARTING
 }
 
 @Composable
@@ -1046,61 +1015,4 @@ private fun DesktopAppState.AppSplitTunnel(modifier: Modifier) {
                 }
         },
     )
-}
-
-@Composable
-private fun DesktopAppState.HandoverPromptDialog() {
-    handoverPrompt?.let { prompt ->
-        // A second click can be queued before Compose disables the buttons.
-        fun canRespond() = handoverPrompt == prompt && !handoverRetryInProgress
-        fun dismiss() {
-            if (canRespond()) handoverPrompt = null
-        }
-        AlertDialog(
-            onDismissRequest = ::dismiss,
-            title = {
-                Text(desktopRouteConflictTitle(prompt))
-            },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Text(desktopRouteConflictInstructions(prompt))
-                    handoverRetryError?.let {
-                        Text(it, color = MaterialTheme.colorScheme.error)
-                    }
-                }
-            },
-            confirmButton = {
-                Button(
-                    enabled = !handoverRetryInProgress,
-                    onClick = {
-                        if (!canRespond()) return@Button
-                        handoverRetryInProgress = true
-                        handoverRetryError = null
-                        startDesktopEngineAttempt(prompt.engineId, true).whenComplete { result, failure ->
-                            SwingUtilities.invokeLater {
-                                if (handoverPrompt != prompt) return@invokeLater
-                                handoverRetryInProgress = false
-                                if (result == DesktopEngineStartOutcome.Started) handoverPrompt = null
-                                handoverRetryError = engineStartError(
-                                    result,
-                                    failure,
-                                    fallback = "Не удалось запустить выбранный движок.",
-                                    exceptionFallback = "Не удалось повторить подключение.",
-                                    cancelled = "Подключение отменено.",
-                                )
-                            }
-                        }
-                    },
-                ) {
-                    Text(if (handoverRetryInProgress) "Подключение…" else "Отключить и продолжить")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    enabled = !handoverRetryInProgress,
-                    onClick = ::dismiss,
-                ) { Text("Оставить как есть") }
-            },
-        )
-    }
 }

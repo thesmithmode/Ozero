@@ -522,6 +522,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         for line in (
             "package:generated-warp-runtime-stop-started",
             "package:warp-installed-result-ACTIVE",
+            "package:warp-rollback-failure-ROUTE_CONFIGURATION",
             "package:warp-installed-cleanup-attempt-1-failed",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-5",
             "package:warp-rollback-route-query-launch-failed-createpipe-error-4294967295",
@@ -552,6 +553,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
             "https://private.example/profile?token=secret",
             "package:../../secret.txt",
             "package:warp-installed-failure-SECRET_PATH",
+            "package:warp-rollback-failure-ROUTE_CONFIGURATION_PRIVATE",
             "package:warp-installed-unrecognized-event",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-4294967296",
             "package:warp-rollback-route-query-launch-failed-createprocess-error-12345678901",
@@ -752,6 +754,11 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         self.assertIn("InstalledWarpRollbackPhase.FINAL_CLEANUP_FAILED", smoke)
         self.assertNotIn("InstalledWarpRollbackPhase.FINAL_CLEANUP,", smoke)
         self.assertIn("runCatching { reportStage(", smoke)
+        self.assertIn(
+            "^warp-rollback-failure-(NONE|ROUTE_CONFIGURATION|SECURITY|ILLEGAL_ARGUMENT|ILLEGAL_STATE|"
+            "IO|UNSUPPORTED|NATIVE_LINKAGE|OTHER)$",
+            sanitizer,
+        )
         for stage in ("production-start-failed", "service-verification-failed", "failure-injected"):
             self.assertIn(f'"package:warp-rollback-{stage}"', smoke)
             self.assertIn(f"'warp-rollback-{stage}'", sanitizer)

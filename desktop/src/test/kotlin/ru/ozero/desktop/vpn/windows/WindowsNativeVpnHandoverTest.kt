@@ -122,6 +122,9 @@ class WindowsNativeVpnHandoverTest {
     @Test
     fun `disconnect script separates discovery from identity validation`() {
         val script = WindowsNativeVpnHandover.disconnectScript
+        assertTrue(script.startsWith(". {\n"))
+        assertTrue(script.contains("\n}\nif ("))
+        assertTrue(script.indexOf("Native VPN changed") > script.indexOf("\n}\nif ("))
         assertTrue(script.contains("}\nif ("))
         assertTrue(script.contains("OZERO_VPN_GUID"))
         assertTrue(script.indexOf("OZERO_VPN_GUID") < script.indexOf("rasdial.exe"))

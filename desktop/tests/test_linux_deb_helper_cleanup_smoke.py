@@ -204,6 +204,26 @@ class LinuxDebHelperCleanupSmokeTest(unittest.TestCase):
             self.assertIn(["revert", index], raw)
             self.assertIn(["revert", "lo"], smoke.read_dns_calls(calls))
 
+    def test_resolvectl_can_expire_removed_links_without_losing_live_dns(self):
+        import socket
+
+        with tempfile.TemporaryDirectory() as temporary:
+            _, _, _, _, _, state, shim = smoke.write_resolvectl_shim(Path(temporary), expire_removed_links=True)
+            index = socket.if_nametoindex("lo")
+
+            def invoke(*arguments):
+                return subprocess.run([str(shim), *arguments], check=True, capture_output=True, text=True)
+
+            invoke("dns", str(index), "192.0.2.53")
+            self.assertEqual("lo", json.loads(invoke("--json=short", "status").stdout)["Interfaces"][0]["Name"])
+            metadata = state.with_suffix(".metadata")
+            metadata.write_text(json.dumps({"index": 2147483647}))
+            self.assertEqual({"Interfaces": []}, json.loads(invoke("--json=short", "status").stdout))
+            self.assertFalse(state.exists())
+            self.assertFalse(metadata.exists())
+            invoke("dns", str(index), "192.0.2.54")
+            self.assertEqual(["lo", "192.0.2.54"], json.loads(state.read_text()))
+
     @mock.patch.object(smoke.subprocess, "run")
     def test_route_table_query_accepts_only_exact_missing_fib_table_response(self, run):
         for family, diagnostic in smoke.MISSING_ROUTE_TABLE_STDERR.items():

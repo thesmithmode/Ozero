@@ -673,7 +673,8 @@ class WindowsRouteConfigurator internal constructor(
             environment: Map<String, String>,
             timeout: Duration = COMMAND_TIMEOUT,
         ): String {
-            val hardenedScript = "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
+            val hardenedScript = "\u0024ProgressPreference = 'SilentlyContinue'\r\n" +
+                "\u0024env:PSModulePath = \u0024env:OZERO_TRUSTED_PS_MODULE_PATH\r\n" + script
             val encoded = Base64.getEncoder().encodeToString(hardenedScript.toByteArray(StandardCharsets.UTF_16LE))
             val builder = ProcessBuilder(
                 executable.toString(),

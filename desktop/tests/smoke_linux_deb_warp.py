@@ -10,6 +10,7 @@ from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
+import re
 import runpy
 import select
 import socket
@@ -191,12 +192,21 @@ def verify_traffic(client, peer, directory, dns_server):
         server.stdout.close()
 
 
-def assert_clean(client, lease, helper, baseline):
+def require_ready(response):
+    code = response.get("error_code")
+    safe_code = code if isinstance(code, str) and re.fullmatch(r"[A-Z0-9_]{1,64}", code) else "INVALID_RESPONSE"
+    require(response.get("ok") is True and response.get("result") == {"ready": "READY"},
+            f"WARP broker did not confirm the local peer ({safe_code})")
+
+
+def assert_clean(client, lease, helper, baseline, shim, dns_state):
     deb.assert_interface_absent(client, CLIENT)
     deb.assert_network_state(client, clean=True)
     deb.assert_state_absent(lease)
     require(deb.network_policy_state(client) == baseline, "Routing policy changed after WARP cleanup")
     require(not Path(helper.AWG_SOCKET_DIRECTORY, CLIENT + ".sock").exists(), "Client UAPI socket survived cleanup")
+    status = json.loads(command(*netns(client), str(shim), "--json=short", "status"))
+    require(status == {"Interfaces": []} and not dns_state.exists(), "Resolved link DNS survived cleanup")
 
 
 def exercise(uid, helper):
@@ -207,7 +217,7 @@ def exercise(uid, helper):
     _, wrong_public = keypair(helper.AWG_PATH)
     directory = Path("/run/warp-lab")
     directory.mkdir()
-    calls, _, _, release, _, dns_state, shim = deb.write_resolvectl_shim(directory)
+    calls, _, _, release, _, dns_state, shim = deb.write_resolvectl_shim(directory, expire_removed_links=True)
     with ExitStack() as stack:
         start_peer(stack, peer, helper, peer_private, public)
         with ExitStack() as session:
@@ -227,14 +237,13 @@ def exercise(uid, helper):
             require_handshake_timeout(failed, time.monotonic() - started, helper.AWG_HANDSHAKE_TIMEOUT_SECONDS)
             require(["default-route", CLIENT, "yes"] in deb.read_dns_calls(calls), "Timeout preceded DNS setup")
             require(handshake(peer, helper.AWG_PATH, PEER, public) == 0, "Wrong peer key established a session")
-            assert_clean(client, lease, helper, baseline)
+            assert_clean(client, lease, helper, baseline, shim, dns_state)
             print("WARP wrong-key timeout and rollback passed", flush=True)
             for attempt in range(2):
                 lease = str(uuid.uuid4())
                 offset = len(deb.read_dns_calls(calls))
                 active = broker.request("start", lease, request(helper, private, peer_public), timeout=100)
-                require(active.get("ok") is True and active.get("result") == {"ready": "READY"},
-                        "WARP broker did not confirm the local peer")
+                require_ready(active)
                 deb.assert_network_state(client, clean=False)
                 require(handshake(client, helper.AWG_PATH, CLIENT, peer_public) > 0, "No client handshake")
                 dns = active_dns(deb.read_dns_calls(calls)[offset:], json.loads(dns_state.read_text()))
@@ -242,9 +251,9 @@ def exercise(uid, helper):
                 require(handshake(peer, helper.AWG_PATH, PEER, public) > 0, "No peer handshake")
                 if attempt == 0:
                     deb.stop_lease_twice(broker, lease)
-                    assert_clean(client, lease, helper, baseline)
+                    assert_clean(client, lease, helper, baseline, shim, dns_state)
                     print("WARP tunnel DNS, TCP and repeated Stop passed", flush=True)
-        assert_clean(client, lease, helper, baseline)
+        assert_clean(client, lease, helper, baseline, shim, dns_state)
         print("WARP reconnect, tunnel DNS, TCP and broker EOF cleanup passed", flush=True)
 
 

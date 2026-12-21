@@ -199,7 +199,7 @@ class DesktopMasqueAdapter internal constructor(
         var keepWorkspace = false
         try {
             writePrivateFile(config, profile.json)
-            val port = allocateLoopbackPort()
+            val port = runtime.allocateLoopbackPort()
             output = try {
                 launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
             } catch (e: IOException) {
@@ -303,9 +303,6 @@ class DesktopMasqueAdapter internal constructor(
             const val OUTPUT_DRAIN_MS = 500L
         }
     }
-
-    private fun allocateLoopbackPort(): Int =
-        runtime.allocateLoopbackPort()
 
     private fun newWorkspace(): Path {
         val root = privateDirectory.toAbsolutePath().normalize()

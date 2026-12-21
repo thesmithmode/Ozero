@@ -1,5 +1,7 @@
 package ru.ozero.desktop
 
+import com.sun.jna.FunctionMapper
+import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
 import com.sun.jna.ptr.PointerByReference
@@ -61,7 +63,7 @@ internal object DesktopVpnNetworkChanges {
     }.buffer(Channel.CONFLATED)
 
     interface IpHelper : StdCallLibrary {
-        fun `NotifyRouteChange2`(
+        fun notifyRouteChange2(
             family: Short,
             callback: ChangeCallback,
             context: Pointer?,
@@ -69,7 +71,7 @@ internal object DesktopVpnNetworkChanges {
             handle: PointerByReference,
         ): Int
 
-        fun `NotifyIpInterfaceChange`(
+        fun notifyIpInterfaceChange(
             family: Short,
             callback: ChangeCallback,
             context: Pointer?,
@@ -77,7 +79,7 @@ internal object DesktopVpnNetworkChanges {
             handle: PointerByReference,
         ): Int
 
-        fun `CancelMibChangeNotify2`(handle: Pointer): Int
+        fun cancelMibChangeNotify2(handle: Pointer): Int
     }
 
     interface ChangeCallback : StdCallLibrary.StdCallCallback {
@@ -85,7 +87,14 @@ internal object DesktopVpnNetworkChanges {
     }
 
     private fun windows(): Flow<Unit> = callbackFlow {
-        val api = Native.load("iphlpapi", IpHelper::class.java)
+        val functionMapper = FunctionMapper { _, method ->
+            method.name.replaceFirstChar { it.uppercaseChar() }
+        }
+        val api = Native.load(
+            "iphlpapi",
+            IpHelper::class.java,
+            mapOf(Library.OPTION_FUNCTION_MAPPER to functionMapper),
+        )
         val routeHandle = PointerByReference()
         val interfaceHandle = PointerByReference()
         val callback = object : ChangeCallback {
@@ -93,17 +102,17 @@ internal object DesktopVpnNetworkChanges {
                 trySend(Unit)
             }
         }
-        check(api.NotifyRouteChange2(0, callback, null, 0, routeHandle) == 0)
+        check(api.notifyRouteChange2(0, callback, null, 0, routeHandle) == 0)
         try {
-            check(api.NotifyIpInterfaceChange(0, callback, null, 0, interfaceHandle) == 0)
+            check(api.notifyIpInterfaceChange(0, callback, null, 0, interfaceHandle) == 0)
             try {
                 trySend(Unit)
                 awaitClose { }
             } finally {
-                api.CancelMibChangeNotify2(interfaceHandle.value)
+                api.cancelMibChangeNotify2(interfaceHandle.value)
             }
         } finally {
-            api.CancelMibChangeNotify2(routeHandle.value)
+            api.cancelMibChangeNotify2(routeHandle.value)
             Reference.reachabilityFence(callback)
         }
     }.buffer(Channel.CONFLATED)

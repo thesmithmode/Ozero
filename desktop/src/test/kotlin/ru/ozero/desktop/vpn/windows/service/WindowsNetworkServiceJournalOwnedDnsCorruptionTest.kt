@@ -145,7 +145,8 @@ class WindowsNetworkServiceJournalOwnedDnsCorruptionTest {
                 assertEquals(this@WindowsNetworkServiceJournalOwnedDnsCorruptionTest.owner, owner)
                 return true
             }
-            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("Index may belong to another adapter")
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot =
+                error("Index may belong to another adapter")
             override fun restore(record: WindowsDnsRecord): Unit = error("Index may belong to another adapter")
         }
 

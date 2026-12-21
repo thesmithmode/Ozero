@@ -318,7 +318,7 @@ def resolver_layer(directory, target):
     return layer
 
 
-def write_resolvectl_shim(directory):
+def write_resolvectl_shim(directory, *, expire_removed_links=False):
     resolver_layer(directory, Path("/run/systemd/resolve/stub-resolv.conf"))
     calls = directory / "resolvectl-calls.jsonl"
     block = directory / "block-dns"
@@ -340,9 +340,22 @@ def write_resolvectl_shim(directory):
         f"fail_domain = Path({str(fail_domain)!r})\n"
         f"dns_state = Path({str(dns_state)!r})\n"
         "metadata = dns_state.with_suffix('.metadata')\n"
+        f"expire_removed_links = {expire_removed_links!r}\n"
         "operation = sys.argv[1:]\n"
         "with calls.with_suffix('.raw.jsonl').open('a', encoding='utf-8') as stream:\n"
         "    stream.write(json.dumps(operation) + '\\n')\n"
+        "# resolved drops per-link DNS when the kernel removes the link.\n"
+        "if expire_removed_links and dns_state.exists() and metadata.exists():\n"
+        "    saved = json.loads(dns_state.read_text())\n"
+        "    saved_index = json.loads(metadata.read_text()).get('index')\n"
+        "    if saved and isinstance(saved_index, int):\n"
+        "        try:\n"
+        "            saved_name = socket.if_indextoname(saved_index)\n"
+        "        except OSError:\n"
+        "            saved_name = None\n"
+        "        if saved_name != saved[0]:\n"
+        "            dns_state.unlink(missing_ok=True)\n"
+        "            metadata.unlink(missing_ok=True)\n"
         "# Keep the human-readable journal stable while resolving the actual link identity.\n"
         "if operation and operation[0] in ('dns', 'domain', 'default-route', 'revert'):\n"
         "    if len(operation) < 2:\n"
