@@ -17,7 +17,6 @@ import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.runComposeUiTest
 import java.nio.file.Path
@@ -132,17 +131,19 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
     protected fun ComposeUiTest.assertEngineChipNavigationBehavior() {
         val singboxChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}SINGBOX")
         val warpChip = onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}WARP")
-        singboxChip.performScrollTo().assertIsEnabled().performClick()
+        // A paused test clock cannot drive performScrollTo's suspending scroll animation.
+        // Select through semantics, then verify the row's own selected-chip scrolling.
+        singboxChip.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        singboxChip.assertIsSelected()
-        warpChip.performScrollTo().assertIsEnabled().performClick()
+        singboxChip.assertIsSelected().assertIsDisplayed()
+        warpChip.assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         settle()
-        warpChip.assertIsSelected()
+        warpChip.assertIsSelected().assertIsDisplayed()
         assertEquals("WARP", DesktopPreferencesStore().load().manualEngineId)
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled()
 
         onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}TGWSS")
-            .performScrollTo().assertIsDisplayed().performClick()
+            .assertIsEnabled().performSemanticsAction(SemanticsActions.OnClick)
         settle()
         onNodeWithText(DESKTOP_TGWSS_BLOCKER_UI).assertIsDisplayed()
         back()
