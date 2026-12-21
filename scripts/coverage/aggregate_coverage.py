@@ -426,7 +426,8 @@ def class_roots(root: Path) -> list[Path]:
     for pattern in patterns:
         found.update(
             path for path in root.glob(pattern)
-            if not path.relative_to(root).parts[0].startswith("coverage-android-") and path.is_dir()
+            if not path.relative_to(root).parts[0].startswith(("coverage-android-", "coverage-ci-android-"))
+            and path.is_dir()
         )
     return sorted(found, key=lambda path: ("coverage-desktop" in path.parts, str(path)))
 
@@ -515,7 +516,7 @@ def stage_shared_ui(root: Path, names: set[str], hits: dict[str, set[str]],
                     platform: str, destination: Path, missing: list[str]) -> None:
     roots = [
         path for path in class_roots(root)
-        if (path.relative_to(root).parts[0].startswith("coverage-android")
+        if (path.relative_to(root).parts[0] == "coverage-android"
             if platform == "android" else path.relative_to(root).parts[0] == "coverage-desktop")
     ]
     destination.mkdir(parents=True, exist_ok=True)

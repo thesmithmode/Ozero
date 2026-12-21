@@ -3,8 +3,6 @@ name: CI
 on:
   push:
     branches:
-      - PC
-      - PC-grok-bot
       - dev
   pull_request:
     branches:
@@ -16,12 +14,13 @@ on:
       - synchronize
       - reopened
   workflow_dispatch:
+  workflow_call:
 
 env:
   GH_TOKEN: ${{ github.token }}
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  group: android-ci-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: true
 
 jobs:
@@ -30,8 +29,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
-      proof: ${{ steps.android-inputs.outputs.proof }}
-      reuse_android: ${{ steps.android-inputs.outcome == 'success' && steps.android-inputs.outputs.reuse == 'true' }}
       skip_push: ${{ steps.detect-open-pr.outputs.skip_push }}
       run_ci: ${{ steps.detect-open-pr.outputs.run_ci }}
     permissions:
@@ -104,18 +101,6 @@ jobs:
             core.setOutput('skip_push', skipPush ? 'true' : 'false');
             core.setOutput('run_ci', runCi ? 'true' : 'false');
 
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        id: android-checkout
-        if: github.event_name == 'push' && github.ref == 'refs/heads/PC'
-        continue-on-error: true
-        with:
-          persist-credentials: false
-          sparse-checkout: .github/scripts
-      - name: Find a successful full PC run for unchanged Android inputs
-        id: android-inputs
-        if: steps.android-checkout.outcome == 'success'
-        continue-on-error: true
-        run: python3 .github/scripts/android-ci-reuse.py >> "$GITHUB_OUTPUT"
 
   kotlin-style:
     name: ktlint + detekt
@@ -165,7 +150,7 @@ jobs:
 
     steps:
       - &check-results
-        name: Require successful checks or verified duplicates
+        name: Require successful checks
         env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
@@ -176,18 +161,10 @@ jobs:
           needs = json.loads(os.environ["NEEDS"])
           if not needs:
               raise SystemExit("Missing CI results")
-          reuse = needs["detect-open-pr-for-same-sha"].get("outputs", {}).get("reuse_android") == "true"
-          duplicates = {
-              "test-buildsrc", "test-common-vpn", "test-engine-warp",
-              "test-engine-urnetwork", "test-core-modules", "test-engine-masterdns",
-              "test-engine-singbox", "test-singbox-process", "test-singbox-core",
-              "test-singbox-fmt", "test-singbox-config", "test-singbox-room",
-              "test-singbox-subscription", "test-shared-warp-settings",
-          }
           failed = False
           for job, dependency in needs.items():
               result = dependency.get("result", "missing")
-              expected = "skipped" if reuse and job in duplicates else "success"
+              expected = "success"
               if result != expected:
                   print(f"::error::{job} returned {result}")
                   failed = True
@@ -279,27 +256,13 @@ jobs:
 
     steps:
       - *check-results
-      - name: Record full Android CI pass
-        if: &record-proof >-
-          github.event_name == 'push' && github.ref == 'refs/heads/PC' &&
-          needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' &&
-          needs.detect-open-pr-for-same-sha.outputs.proof != ''
-        run: echo "$GITHUB_SHA" > android-ci-pass.txt
-      - name: Publish full Android CI pass
-        if: *record-proof
-        continue-on-error: true
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: ${{ needs.detect-open-pr-for-same-sha.outputs.proof }}
-          path: android-ci-pass.txt
-          retention-days: 1
 
   test-buildsrc:
     name: Tests — buildSrc (supply-chain SHA256)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -319,9 +282,10 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: buildSrc unit tests + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :buildSrc:test :buildSrc:jacocoTestReport :buildSrc:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py buildSrc
@@ -335,14 +299,20 @@ jobs:
           path: buildSrc/build/reports/tests/**
           retention-days: 14
 
-      - name: Upload buildSrc coverage report
+      - name: Summarize coverage
         if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
+        run: python3 -m scripts.coverage.android_shards summary test-buildsrc
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-buildsrc "$RUNNER_TEMP/coverage-ci-android-test-buildsrc"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
-          name: jacoco-buildsrc
-          path: buildSrc/build/reports/jacoco/**
-          retention-days: 14
+          name: coverage-ci-android-test-buildsrc
+          path: ${{ runner.temp }}/coverage-ci-android-test-buildsrc/
+          if-no-files-found: error
+          retention-days: 7
 
   assemble-debug:
     name: assembleDebug
@@ -596,21 +566,13 @@ jobs:
           fi
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle -Pozero.gfvpn.unitTestsOnly=true :app:testDebugUnitTest :app:jacocoTestReport :app:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py app
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-app
-          path: app/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -621,12 +583,27 @@ jobs:
           path: app/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-app
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-app "$RUNNER_TEMP/coverage-ci-android-test-app"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-app
+          path: ${{ runner.temp }}/coverage-ci-android-test-app/
+          if-no-files-found: error
+          retention-days: 7
+
   test-common-vpn:
     name: Tests — common-vpn
     runs-on: ubuntu-latest
     timeout-minutes: 15
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -652,21 +629,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :common-vpn:testDebugUnitTest :common-vpn:jacocoTestReport :common-vpn:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py common-vpn
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-common-vpn
-          path: common-vpn/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -677,12 +646,27 @@ jobs:
           path: common-vpn/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-common-vpn
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-common-vpn "$RUNNER_TEMP/coverage-ci-android-test-common-vpn"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-common-vpn
+          path: ${{ runner.temp }}/coverage-ci-android-test-common-vpn/
+          if-no-files-found: error
+          retention-days: 7
+
   test-engine-warp:
     name: Tests — engine-warp
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -708,21 +692,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-warp:testDebugUnitTest :engine-warp:jacocoTestReport :engine-warp:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-warp
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-warp
-          path: engine-warp/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -733,12 +709,27 @@ jobs:
           path: engine-warp/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-warp
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-warp "$RUNNER_TEMP/coverage-ci-android-test-engine-warp"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-warp
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-warp/
+          if-no-files-found: error
+          retention-days: 7
+
   test-engine-urnetwork:
     name: Tests — engine-urnetwork
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -767,21 +758,13 @@ jobs:
         uses: ./.github/actions/prepare-urnetwork
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-urnetwork:testDebugUnitTest :engine-urnetwork:jacocoTestReport :engine-urnetwork:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-urnetwork
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-urnetwork
-          path: engine-urnetwork/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -791,6 +774,21 @@ jobs:
           name: test-reports-engine-urnetwork
           path: engine-urnetwork/build/reports/tests/**
           retention-days: 14
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-urnetwork
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-urnetwork "$RUNNER_TEMP/coverage-ci-android-test-engine-urnetwork"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-urnetwork
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-urnetwork/
+          if-no-files-found: error
+          retention-days: 7
 
   test-engine-byedpi:
     name: Tests — engine-byedpi
@@ -832,21 +830,13 @@ jobs:
           "$RUNNER_TEMP/byedpi-listener-test"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-byedpi:testDebugUnitTest :engine-byedpi:jacocoTestReport :engine-byedpi:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-byedpi
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-byedpi
-          path: engine-byedpi/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -856,6 +846,21 @@ jobs:
           name: test-reports-engine-byedpi
           path: engine-byedpi/build/reports/tests/**
           retention-days: 14
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-byedpi
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-byedpi "$RUNNER_TEMP/coverage-ci-android-test-engine-byedpi"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-byedpi
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-byedpi/
+          if-no-files-found: error
+          retention-days: 7
 
   test-engine-fptn:
     name: Tests — engine-fptn
@@ -888,24 +893,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew -Pozero.gfvpn.unitTestsOnly=true :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle -Pozero.gfvpn.unitTestsOnly=true :engine-fptn:testDebugUnitTest :engine-fptn:jacocoTestReport :engine-fptn:jacocoTestCoverageVerification :engine-opera:testDebugUnitTest :engine-opera:jacocoTestReport :engine-opera:jacocoTestCoverageVerification :engine-gfvpn:testDebugUnitTest :engine-gfvpn:jacocoTestReport :engine-gfvpn:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-fptn engine-opera engine-gfvpn
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-fptn
-          path: |
-            engine-fptn/build/reports/jacoco/**
-            engine-opera/build/reports/jacoco/**
-            engine-gfvpn/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -917,6 +911,36 @@ jobs:
             engine-fptn/build/reports/tests/**
             engine-opera/build/reports/tests/**
           retention-days: 14
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-fptn
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-fptn "$RUNNER_TEMP/coverage-ci-android-test-engine-fptn"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-fptn
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-fptn/
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary gfvpn
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage gfvpn "$RUNNER_TEMP/coverage-gfvpn"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-gfvpn
+          path: ${{ runner.temp }}/coverage-gfvpn/
+          if-no-files-found: error
+          retention-days: 7
 
   test-engines-urnetwork-byedpi:
     name: Tests — engine-urnetwork + engine-byedpi
@@ -939,7 +963,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -972,7 +996,7 @@ jobs:
 
       - name: testDebugUnitTest + coverage
         run: >
-          bash .github/scripts/gradle-retry.sh ./gradlew
+          bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle
           :core-storage:testDebugUnitTest :core-storage:jacocoTestReport :core-storage:jacocoTestCoverageVerification
           :core-backup:testDebugUnitTest :core-backup:jacocoTestReport :core-backup:jacocoTestCoverageVerification
           :engines-core:testDebugUnitTest :engines-core:jacocoTestReport :engines-core:jacocoTestCoverageVerification
@@ -983,26 +1007,11 @@ jobs:
           --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py \
           core-storage core-backup engines-core common-dns common-crypto common-net engine-tgwss
-
-      - name: Upload coverage reports
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-core-modules
-          path: |
-            core-storage/build/reports/jacoco/**
-            core-backup/build/reports/jacoco/**
-            engines-core/build/reports/jacoco/**
-            common-dns/build/reports/jacoco/**
-            common-crypto/build/reports/jacoco/**
-            common-net/build/reports/jacoco/**
-            engine-tgwss/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1020,12 +1029,27 @@ jobs:
             engine-tgwss/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-core-modules
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-core-modules "$RUNNER_TEMP/coverage-ci-android-test-core-modules"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-core-modules
+          path: ${{ runner.temp }}/coverage-ci-android-test-core-modules/
+          if-no-files-found: error
+          retention-days: 7
+
   test-engine-masterdns:
     name: Tests — engine-masterdns
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1051,21 +1075,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-masterdns:testDebugUnitTest :engine-masterdns:jacocoTestReport :engine-masterdns:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-masterdns
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-masterdns
-          path: engine-masterdns/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1076,12 +1092,27 @@ jobs:
           path: engine-masterdns/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-masterdns
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-masterdns "$RUNNER_TEMP/coverage-ci-android-test-engine-masterdns"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-masterdns
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-masterdns/
+          if-no-files-found: error
+          retention-days: 7
+
   test-engine-singbox:
     name: Tests — engine-singbox
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1145,21 +1176,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-singbox:testDebugUnitTest :engine-singbox:jacocoTestReport :engine-singbox:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-singbox:testDebugUnitTest :engine-singbox:jacocoTestReport :engine-singbox:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-singbox
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-engine-singbox
-          path: engine-singbox/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1170,12 +1193,27 @@ jobs:
           path: engine-singbox/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-singbox
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-singbox "$RUNNER_TEMP/coverage-ci-android-test-engine-singbox"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-singbox
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-singbox/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-process:
     name: Tests — singbox-process
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1239,21 +1277,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-process:testDebugUnitTest :singbox-process:jacocoTestReport :singbox-process:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-process:testDebugUnitTest :singbox-process:jacocoTestReport :singbox-process:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-process
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-process
-          path: singbox-process/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1264,12 +1294,27 @@ jobs:
           path: singbox-process/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-process
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-process "$RUNNER_TEMP/coverage-ci-android-test-singbox-process"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-process
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-process/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-core:
     name: Tests — singbox-core
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1333,21 +1378,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-core:testDebugUnitTest :singbox-core:jacocoTestReport :singbox-core:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-core:testDebugUnitTest :singbox-core:jacocoTestReport :singbox-core:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-core
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-core
-          path: singbox-core/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1358,12 +1395,27 @@ jobs:
           path: singbox-core/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-core
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-core "$RUNNER_TEMP/coverage-ci-android-test-singbox-core"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-core
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-core/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-fmt:
     name: Tests — singbox-fmt
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1424,21 +1476,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-fmt:testDebugUnitTest :singbox-fmt:jacocoTestReport :singbox-fmt:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-fmt:testDebugUnitTest :singbox-fmt:jacocoTestReport :singbox-fmt:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-fmt
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-fmt
-          path: singbox-fmt/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1449,12 +1493,27 @@ jobs:
           path: singbox-fmt/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-fmt
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-fmt "$RUNNER_TEMP/coverage-ci-android-test-singbox-fmt"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-fmt
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-fmt/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-config:
     name: Tests — singbox-config
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1515,21 +1574,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-config:testDebugUnitTest :singbox-config:jacocoTestReport :singbox-config:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-config:testDebugUnitTest :singbox-config:jacocoTestReport :singbox-config:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-config
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-config
-          path: singbox-config/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1540,12 +1591,27 @@ jobs:
           path: singbox-config/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-config
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-config "$RUNNER_TEMP/coverage-ci-android-test-singbox-config"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-config
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-config/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-room:
     name: Tests — singbox-room
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1609,21 +1675,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-room:testDebugUnitTest :singbox-room:jacocoTestReport :singbox-room:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-room
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-room
-          path: singbox-room/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1634,12 +1692,27 @@ jobs:
           path: singbox-room/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-room
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-room "$RUNNER_TEMP/coverage-ci-android-test-singbox-room"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-room
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-room/
+          if-no-files-found: error
+          retention-days: 7
+
   test-singbox-subscription:
     name: Tests — singbox-subscription
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1700,21 +1773,13 @@ jobs:
           find singbox-core/src/main/jniLibs -type f 2>/dev/null || echo "no jniLibs"
 
       - name: testDebugUnitTest + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :singbox-subscription:testDebugUnitTest :singbox-subscription:jacocoTestReport :singbox-subscription:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py singbox-subscription
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-singbox-subscription
-          path: singbox-subscription/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1725,12 +1790,27 @@ jobs:
           path: singbox-subscription/build/reports/tests/**
           retention-days: 14
 
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-singbox-subscription
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-singbox-subscription "$RUNNER_TEMP/coverage-ci-android-test-singbox-subscription"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-singbox-subscription
+          path: ${{ runner.temp }}/coverage-ci-android-test-singbox-subscription/
+          if-no-files-found: error
+          retention-days: 7
+
   test-shared-warp-settings:
     name: Tests — shared-warp-settings
     runs-on: ubuntu-latest
     timeout-minutes: 10
     needs: detect-open-pr-for-same-sha
-    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' && needs.detect-open-pr-for-same-sha.outputs.reuse_android != 'true' }}
+    if: ${{ always() && !cancelled() && needs.detect-open-pr-for-same-sha.outputs.run_ci == 'true' }}
     permissions:
       contents: read
 
@@ -1750,21 +1830,13 @@ jobs:
           cache-read-only: ${{ github.event_name == 'pull_request' }}
 
       - name: test + coverage
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification --stacktrace --continue
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :shared-warp-settings:test :shared-warp-settings:jacocoTestReport :shared-warp-settings:jacocoTestCoverageVerification --stacktrace --continue
 
       - name: Verify tests were discovered
+        if: always()
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py shared-warp-settings
-
-      - name: Upload coverage report
-        if: always()
-        uses: actions/upload-artifact@v6
-        continue-on-error: true
-        with:
-          name: jacoco-shared-warp-settings
-          path: shared-warp-settings/build/reports/jacoco/**
-          retention-days: 14
 
       - name: Upload test reports
         if: always()
@@ -1774,6 +1846,21 @@ jobs:
           name: test-reports-shared-warp-settings
           path: shared-warp-settings/build/reports/tests/**
           retention-days: 14
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-shared-warp-settings
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-shared-warp-settings "$RUNNER_TEMP/coverage-ci-android-test-shared-warp-settings"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-shared-warp-settings
+          path: ${{ runner.temp }}/coverage-ci-android-test-shared-warp-settings/
+          if-no-files-found: error
+          retention-days: 7
 
   test-engine-masque:
     name: Tests — engine-masque
@@ -1795,21 +1882,34 @@ jobs:
           packages: 'platform-tools'
       - uses: gradle/actions/setup-gradle@v4
       - name: Unit tests and coverage report
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport --stacktrace
+        run: bash .github/scripts/gradle-retry.sh ./gradlew --no-configuration-cache --max-workers=3 --console=plain --build-cache --init-script .github/scripts/android-coverage.init.gradle :engine-masque:testDebugUnitTest :engine-masque:jacocoTestReport :engine-masque:jacocoTestCoverageVerification --stacktrace --continue
       - name: Verify tests and production class coverage were discovered
         run: |
           python3 -m pip install --quiet defusedxml
           python3 scripts/verify-junit-nonzero.py engine-masque
           python3 scripts/verify-masque-coverage.py
-      - name: Enforce module coverage gate
-        run: bash .github/scripts/gradle-retry.sh ./gradlew :engine-masque:jacocoTestCoverageVerification --stacktrace
       - name: Upload MASQUE test reports
         if: always()
         uses: actions/upload-artifact@v6
         with:
           name: test-reports-engine-masque
-          path: engine-masque/build/reports/**
+          path: engine-masque/build/reports/tests/**
           retention-days: 14
+
+      - name: Summarize coverage
+        if: always()
+        run: python3 -m scripts.coverage.android_shards summary test-engine-masque
+
+      - name: Stage fresh coverage data
+        run: python3 -m scripts.coverage.android_shards stage test-engine-masque "$RUNNER_TEMP/coverage-ci-android-test-engine-masque"
+
+      - name: Upload fresh coverage data
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: coverage-ci-android-test-engine-masque
+          path: ${{ runner.temp }}/coverage-ci-android-test-engine-masque/
+          if-no-files-found: error
+          retention-days: 7
 
   test-singbox-and-extra-modules:
     name: Tests — singbox + extra modules
