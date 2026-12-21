@@ -44,7 +44,6 @@ class DesktopHomeScreenTest {
 
     private data class UnconfiguredEngineFixture(
         val supported: Boolean = false,
-        val engineIdsNeedingConfiguration: Set<String> = emptySet(),
         val selectionAccepted: Boolean = true,
         val onOpenSettings: (String) -> Unit = {},
     )
@@ -264,14 +263,13 @@ class DesktopHomeScreenTest {
     }
 
     @Test
-    fun `supported unconfigured engine keeps power clickable and exposes its settings action`() = runComposeUiTest {
+    fun `supported unconfigured engine keeps power clickable without an extra settings action`() = runComposeUiTest {
         var connectCount = 0
         var settingsCount = 0
         val singboxSetupMessage = "Импортируйте или выберите профиль " + "Sing-box в его настройках."
         val setupMessage = mutableStateOf<String?>(null)
         unconfiguredEngineFixture = UnconfiguredEngineFixture(
             supported = true,
-            engineIdsNeedingConfiguration = setOf(DesktopEngineOption.SINGBOX.name),
             onOpenSettings = { settingsCount++ },
         )
         setContent {
@@ -529,7 +527,6 @@ class DesktopHomeScreenTest {
         runComposeUiTest {
             val events = mutableListOf<String>()
             unconfiguredEngineFixture = UnconfiguredEngineFixture(
-                engineIdsNeedingConfiguration = setOf("OPERA", "MASQUE", "MASTERDNS", "FPTN"),
                 onOpenSettings = { events += "settings:$it" },
             )
             setContent {
@@ -561,11 +558,10 @@ class DesktopHomeScreenTest {
         }
 
     @Test
-    fun `opening setup from a chip does not switch or disconnect the active session`() = runComposeUiTest {
+    fun `selecting a chip does not switch or disconnect the active session`() = runComposeUiTest {
         val selected = mutableStateOf<String?>("SINGBOX")
         val actions = mutableListOf<String>()
         unconfiguredEngineFixture = UnconfiguredEngineFixture(
-            engineIdsNeedingConfiguration = setOf("OPERA"),
             onOpenSettings = { actions += "settings:$it" },
         )
         setContent {
@@ -588,8 +584,6 @@ class DesktopHomeScreenTest {
         assertEquals(emptyList<String>(), actions)
         onNodeWithText("Открыть настройки движка").assertDoesNotExist()
         onNodeWithText("Параметры движка").assertDoesNotExist()
-        assertEquals("OPERA", selected.value)
-        assertEquals(emptyList<String>(), actions)
     }
 
     @Test
@@ -597,7 +591,6 @@ class DesktopHomeScreenTest {
         val requestedSelections = mutableListOf<String?>()
         val openedSettings = mutableListOf<String>()
         unconfiguredEngineFixture = UnconfiguredEngineFixture(
-            engineIdsNeedingConfiguration = setOf("OPERA"),
             selectionAccepted = false,
             onOpenSettings = { openedSettings += it },
         )
@@ -913,7 +906,6 @@ class DesktopHomeScreenTest {
                             supportedEngineIds = emptySet(),
                             selectedEngineAvailable = true,
                             selectedEngineSupported = false,
-                            engineIdsNeedingConfiguration = emptySet(),
                             showSwitchEngine = false,
                         ),
                         autoConnectAtLaunch = false,
@@ -1009,7 +1001,6 @@ class DesktopHomeScreenTest {
                             supportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
-                            engineIdsNeedingConfiguration = unconfiguredEngineFixture.engineIdsNeedingConfiguration,
                             showSwitchEngine = showSwitchEngine,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,

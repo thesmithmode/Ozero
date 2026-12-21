@@ -108,7 +108,6 @@ class DesktopHomeIpInfoPresentationMatrixTest {
             supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
-            engineIdsNeedingConfiguration = emptySet(),
             showSwitchEngine = false,
         ),
         autoConnectAtLaunch = false,

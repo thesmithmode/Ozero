@@ -50,7 +50,6 @@ private data class HomeErrorPageFixture(
     val manualEngineId: String? = null,
     val engineAutoPriority: List<String> = listOf("WARP", "SINGBOX"),
     val supportedEngineIds: Set<String> = emptySet(),
-    val unavailableReason: String? = null,
     val width: Dp = 460.dp,
     val height: Dp = 800.dp,
 )
@@ -101,9 +100,7 @@ private fun HomeErrorPage(
                         supportedEngineIds = fixture.supportedEngineIds,
                         selectedEngineAvailable = true,
                         selectedEngineSupported = false,
-                        engineIdsNeedingConfiguration = emptySet(),
                         showSwitchEngine = false,
-                        unavailableReason = fixture.unavailableReason,
                     ),
                     autoConnectAtLaunch = false,
                     showCancelConnect = false,

@@ -13,6 +13,7 @@ internal fun desktopHomeSelectedEngine(
     fun engine(id: String?) = EngineId.entries.firstOrNull { it.name == id }
     val manual = engine(manualEngineId)
     val runtime = engine(runtimeEngineId)
+    if (runtime == null) return manual?.name
     val phase = when (state) {
         State.STOPPED -> HomeEnginePhase.Idle
         State.STARTING -> HomeEnginePhase.Connecting

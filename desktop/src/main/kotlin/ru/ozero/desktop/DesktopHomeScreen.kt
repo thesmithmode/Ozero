@@ -291,9 +291,7 @@ internal class DesktopHomePageControls(
     val supportedEngineIds: Set<String>,
     val selectedEngineAvailable: Boolean,
     val selectedEngineSupported: Boolean,
-    val engineIdsNeedingConfiguration: Set<String>,
     val showSwitchEngine: Boolean,
-    val unavailableReason: String? = null,
     val uiSelectedEngineId: String? = manualEngineId,
 )
 
