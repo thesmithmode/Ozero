@@ -1396,7 +1396,8 @@ jobs:
           cc -std=c11 -Wall -Wextra desktop/tests/ozero-auth-listener-test.c -o "$RUNNER_TEMP/ozero-auth-listener-test" \
             $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11)
           G_DEBUG=fatal-warnings timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test"
-          xvfb-run -a env G_DEBUG=fatal-warnings timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test" --gtk
+          xvfb-run -a env NO_AT_BRIDGE=1 GSETTINGS_BACKEND=memory G_DEBUG=fatal-warnings \
+            timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test" --gtk
           cc -std=c11 -Wall -Wextra desktop/linux/ozero-auth-agent.c -o "$RUNNER_TEMP/ozero-auth-agent" \
             $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11)
           status=0
