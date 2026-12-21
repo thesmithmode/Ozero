@@ -22,6 +22,18 @@ import org.json.JSONTokener
 import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.settings.DesktopLogStore
 
+// Keep helper response reading independent of callbacks that may stop another lease.
+internal fun observeLinuxHelperExit(
+    exitSignal: CompletableFuture<Int>,
+    action: (Int?, Throwable?) -> Unit,
+) {
+    if (exitSignal.isDone) {
+        exitSignal.whenComplete { code, failure -> action(code, failure) }
+    } else {
+        exitSignal.whenCompleteAsync { code, failure -> action(code, failure) }
+    }
+}
+
 internal data class LinuxHelperReady(
     val ready: String? = null,
     val pid: Long? = null,

@@ -73,6 +73,9 @@ data class HevPrivilegedStartRequest internal constructor(
 
 interface HevProcessHandle : AutoCloseable {
     val onExit: CompletionStage<Int>
+    fun observeExit(action: () -> Unit) {
+        onExit.whenComplete { _, _ -> action() }
+    }
     fun isAlive(): Boolean
     fun awaitExit(timeoutMillis: Long): Boolean
     fun exitCodeOrNull(): Int?
@@ -102,8 +105,7 @@ class HevSocksTunnel private constructor(
     val engineExit: CompletionStage<Int>? get() = proxySession.onExit
 
     init {
-        // Closing the proxy may wait for another helper response.
-        process.onExit.whenCompleteAsync { _, _ -> releaseProxySession() }
+        process.observeExit { releaseProxySession() }
     }
 
     fun isProcessAlive(): Boolean = process.isAlive()
