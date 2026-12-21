@@ -34,7 +34,9 @@ class DesktopCiProcessTest(unittest.TestCase):
 
         self.assertIn("PC", self.branches_for(self.desktop_workflow, "push"))
         self.assertIn("PC", self.branches_for(self.wrapper_workflow, "push"))
-        self.assertIn("PC", self.branches_for(self.ci_workflow, "push"))
+        self.assertNotIn("PC", self.branches_for(self.ci_workflow, "push"))
+        self.assertRegex(self.ci_workflow, r"(?m)^  workflow_call:")
+        self.assertIn("uses: ./.github/workflows/ci.yml", self.job_block("android-ci"))
         self.assertIn("dev", self.branches_for(self.ci_workflow, "push"))
 
     def test_desktop_manual_and_reusable_entry_points_remain_available(self):
@@ -71,6 +73,8 @@ class DesktopCiProcessTest(unittest.TestCase):
             "windows-routing-smokes",
             "windows-functional-smokes",
             "windows-tests",
+            "android-ci",
+            "repository-native-coverage",
             "windows-service-package-contract",
             "windows-package",
             "windows-exe",
@@ -94,6 +98,7 @@ class DesktopCiProcessTest(unittest.TestCase):
             "windows-routing-smokes",
             "windows-functional-smokes",
             "windows-tests",
+            "windows-test-compile",
             "windows-service-package-contract",
             "windows-package",
             "windows-exe",

@@ -1330,13 +1330,16 @@ jobs:
 
   linux-engine-contract-ci:
     name: Linux engine contract tests
+    needs: [desktop-kotlin-tests]
     runs-on: ubuntu-22.04
     if: >-
+      always() && !cancelled() && (
       (github.event_name == 'push' && github.ref == 'refs/heads/PC') ||
       (github.event_name == 'push' && github.ref == 'refs/heads/PC-grok-bot') ||
-      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC')
-    timeout-minutes: 35
+      (github.event_name == 'pull_request' && github.event.pull_request.base.ref == 'PC'))
+    timeout-minutes: 10
     permissions:
+      actions: read
       contents: read
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -1348,18 +1351,16 @@ jobs:
         with:
           block_sha: ${{ github.event.pull_request.head.sha || github.sha }}
           checkout_sha: ${{ github.sha }}
-      - uses: actions/setup-java@c5195efecf7bdfc987ee8bae7a71cb8b11521c00 # v4.7.1
+      - name: Download Linux test results
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
-          distribution: temurin
-          java-version: '17'
-      - uses: gradle/actions/setup-gradle@v4
-        with:
-          cache-read-only: ${{ github.event_name == 'pull_request' }}
+          name: desktop-jacoco-linux
+          path: ${{ runner.temp }}/desktop-jacoco-linux
       - name: Run deterministic offline Kotlin engine contracts
-        timeout-minutes: 30
+        timeout-minutes: 5
         env:
           REPORT_DIR: ${{ runner.temp }}/linux-engine-contract-ci
-        run: python3 desktop/scripts/run_engine_contract_ci.py --output-dir "$REPORT_DIR"
+        run: python3 desktop/scripts/run_engine_contract_ci.py --archive "$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar" --output-dir "$REPORT_DIR"
       - name: Summarize Linux engine contract results
         if: always()
         env:
@@ -1376,9 +1377,7 @@ jobs:
         timeout-minutes: 5
         with:
           name: linux-engine-contract-ci-${{ github.run_id }}
-          path: |
-            ${{ runner.temp }}/linux-engine-contract-ci
-            desktop/build/test-results/test/**/*.xml
+          path: ${{ runner.temp }}/linux-engine-contract-ci
           if-no-files-found: warn
           retention-days: 7
 
