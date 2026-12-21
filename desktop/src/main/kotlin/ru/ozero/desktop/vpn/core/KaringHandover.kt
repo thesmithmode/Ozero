@@ -16,10 +16,13 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnRoutes
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
+import ru.ozero.desktop.vpn.linux.linuxLocalAuthorizationErrorCodes
 import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 
 internal fun isKaringOwner(owner: String?): Boolean =
@@ -457,10 +460,11 @@ internal class KaringHandover(
     }
 
     private fun preflightFailure(failure: Exception): DesktopEngineStartOutcome.Failed {
-        val message = when ((failure as? LinuxHelperBrokerException)?.errorCode) {
-            "POLKIT_CANCELLED" -> "Запрос системного разрешения отменён. Повторите подключение и подтвердите запрос."
-            "POLKIT_FAILED" -> "Не удалось получить системное разрешение для проверки VPN."
-            else -> "Не удалось проверить маршруты VPN."
+        val code = (failure as? LinuxHelperBrokerException)?.errorCode
+        val message = if (code != null && code in linuxLocalAuthorizationErrorCodes) {
+            linuxHelperFailureText(code, JSONObject())
+        } else {
+            "Не удалось проверить маршруты VPN."
         }
         return DesktopEngineStartOutcome.Failed(true, message, errorCode = "ROUTING_POLICY_UNVERIFIED")
     }

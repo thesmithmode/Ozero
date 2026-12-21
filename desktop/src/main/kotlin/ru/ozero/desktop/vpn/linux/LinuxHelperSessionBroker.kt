@@ -181,6 +181,12 @@ private const val AUTH_AGENT_REGISTRATION_FAILED = "AUTH_AGENT_REGISTRATION_FAIL
 private const val AUTH_AGENT_SECURITY_FAILED = "AUTH_AGENT_SECURITY_FAILED"
 private const val AUTH_AGENT_LAUNCH_FAILED = "AUTH_AGENT_LAUNCH_FAILED"
 
+// Local launcher results only. These must never be accepted in helper response frames.
+internal val linuxLocalAuthorizationErrorCodes = setOf(
+    POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
+    AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED,
+)
+
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
     AUTH_AGENT_DISPLAY_UNAVAILABLE ->
         "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
