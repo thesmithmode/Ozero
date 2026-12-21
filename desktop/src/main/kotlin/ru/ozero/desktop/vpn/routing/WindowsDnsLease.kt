@@ -6,13 +6,41 @@ internal data class WindowsDnsSnapshot(
     val ipv6: List<String>,
 )
 
+internal data class WindowsDnsOwner(val index: Int, val guid: String, val name: String)
+
+internal data class WindowsDnsRecord(
+    val owner: WindowsDnsOwner,
+    val previous: WindowsDnsSnapshot,
+    val desired: WindowsDnsSnapshot,
+)
+
 internal interface WindowsDnsBackend {
+    fun owner(interfaceIndex: Int, expectedName: String): WindowsDnsOwner =
+        throw UnsupportedOperationException("DNS adapter identity is unavailable")
+
+    fun apply(record: WindowsDnsRecord) {
+        check(owner(record.owner.index, record.owner.name) == record.owner) { "DNS adapter identity changed" }
+        set(record.owner.index, record.desired.ipv4, record.desired.ipv6)
+    }
+
+    /** Production implementations must revalidate identity and expected state at mutation time. */
+    fun restore(record: WindowsDnsRecord) {
+        check(owner(record.owner.index, record.owner.name) == record.owner) { "DNS adapter identity changed" }
+        val current = snapshot(record.owner.index)
+        fun owned(current: List<String>, previous: List<String>, desired: List<String>) =
+            current == previous || current == desired
+        check(owned(current.ipv4, record.previous.ipv4, record.desired.ipv4) &&
+            owned(current.ipv6, record.previous.ipv6, record.desired.ipv6)) { "DNS settings changed externally" }
+        if (current != record.previous) set(record.owner.index, record.previous.ipv4, record.previous.ipv6)
+    }
+
     fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot
     fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>)
 }
 
 /** Durable before-change record used by the installed network service to recover after a crash. */
 internal interface WindowsDnsRecoveryJournal {
+    fun recordOwned(record: WindowsDnsRecord) = recordBeforeMutation(record.owner.index, record.previous)
     fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot)
     fun clearAfterRestore(interfaceIndex: Int)
     fun recover(backend: WindowsDnsBackend)
@@ -20,8 +48,7 @@ internal interface WindowsDnsRecoveryJournal {
 
 /** Applies tunnel DNS only after taking an exact snapshot and retains restoration for retry on failure. */
 internal class WindowsDnsLease private constructor(
-    private val interfaceIndex: Int,
-    private val previous: WindowsDnsSnapshot,
+    private val record: WindowsDnsRecord,
     private val backend: WindowsDnsBackend,
     private val recoveryJournal: WindowsDnsRecoveryJournal?,
 ) : AutoCloseable {
@@ -30,11 +57,11 @@ internal class WindowsDnsLease private constructor(
     @Synchronized
     override fun close() {
         if (closed) return
-        backend.set(interfaceIndex, previous.ipv4, previous.ipv6)
-        check(backend.snapshot(interfaceIndex) == previous) {
+        backend.restore(record)
+        check(backend.snapshot(record.owner.index) == record.previous) {
             "Windows DNS settings could not be restored exactly"
         }
-        recoveryJournal?.clearAfterRestore(interfaceIndex)
+        recoveryJournal?.clearAfterRestore(record.owner.index)
         closed = true
     }
 
@@ -44,6 +71,7 @@ internal class WindowsDnsLease private constructor(
             servers: List<String>,
             backend: WindowsDnsBackend,
             recoveryJournal: WindowsDnsRecoveryJournal? = null,
+            tunnelName: String = "",
         ): WindowsDnsLease {
             require(interfaceIndex > 0) { "Windows tunnel interface index must be positive" }
             val validated = servers.map { RouteInputs.ip(it).literal }.distinct()
@@ -54,11 +82,13 @@ internal class WindowsDnsLease private constructor(
                 ipv4 = validated.filter { RouteInputs.ip(it).family == 4 },
                 ipv6 = validated.filter { RouteInputs.ip(it).family == 6 },
             )
+            val owner = backend.owner(interfaceIndex, tunnelName)
             val previous = backend.snapshot(interfaceIndex)
-            recoveryJournal?.recordBeforeMutation(interfaceIndex, previous)
-            val lease = WindowsDnsLease(interfaceIndex, previous, backend, recoveryJournal)
+            val record = WindowsDnsRecord(owner, previous, desired)
+            recoveryJournal?.recordOwned(record)
+            val lease = WindowsDnsLease(record, backend, recoveryJournal)
             try {
-                backend.set(interfaceIndex, desired.ipv4, desired.ipv6)
+                backend.apply(record)
                 check(backend.snapshot(interfaceIndex) == desired) {
                     "Windows tunnel DNS settings did not match negotiated FPTN DNS"
                 }

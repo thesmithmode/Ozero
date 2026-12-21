@@ -342,7 +342,7 @@ class WindowsRouteConfigurator internal constructor(
 
             if (plan.dnsServers.isNotEmpty()) {
                 dnsLease = try {
-                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal)
+                    WindowsDnsLease.install(tunnelIfIndex, plan.dnsServers, runner, dnsRecoveryJournal, plan.interfaceName)
                 } catch (failure: RouteConfigurationException) {
                     dnsLease = failure.pendingCleanup
                     throw failure
@@ -582,6 +582,39 @@ class WindowsRouteConfigurator internal constructor(
             )
         }
 
+        override fun owner(interfaceIndex: Int, expectedName: String): WindowsDnsOwner {
+            require(interfaceIndex > 0 && expectedName.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")))
+            val output = run(GET_DNS_OWNER, mapOf("INTERFACE_INDEX" to interfaceIndex.toString(), "TUNNEL_ALIAS" to expectedName))
+            val guid = runCatching { java.util.UUID.fromString(output.trim()).toString() }.getOrElse {
+                throw RouteConfigurationException("Invalid Windows tunnel adapter GUID", it)
+            }
+            return WindowsDnsOwner(interfaceIndex, guid, expectedName)
+        }
+
+        override fun apply(record: WindowsDnsRecord) = changeOwnedDns(record, false)
+
+        override fun restore(record: WindowsDnsRecord) = changeOwnedDns(record, true)
+
+        private fun changeOwnedDns(record: WindowsDnsRecord, restoring: Boolean) {
+            val owner = record.owner
+            require(owner.guid == java.util.UUID.fromString(owner.guid).toString())
+            require(owner.name.matches(Regex("(?i)ozero[A-Za-z0-9_.-]{0,9}")) && owner.index > 0)
+            fun addresses(snapshot: WindowsDnsSnapshot) = (snapshot.ipv4 + snapshot.ipv6).joinToString(",") {
+                RouteInputs.ip(it).literal
+            }
+            run(
+                CHANGE_OWNED_DNS,
+                mapOf(
+                    "INTERFACE_INDEX" to owner.index.toString(),
+                    "TUNNEL_ALIAS" to owner.name,
+                    "TUNNEL_GUID" to owner.guid,
+                    "DNS_PREVIOUS" to addresses(record.previous),
+                    "DNS_DESIRED" to addresses(record.desired),
+                    "DNS_RESTORE" to restoring.toString(),
+                ),
+            )
+        }
+
         override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
             require(interfaceIndex > 0) { "Windows tunnel interface index must be positive" }
             val output = run(GET_DNS, mapOf("INTERFACE_INDEX" to interfaceIndex.toString()))
@@ -784,6 +817,42 @@ class WindowsRouteConfigurator internal constructor(
                     Remove-NetRoute -InputObject __OZERO_DOLLAR__matches[0] -Confirm:__OZERO_DOLLAR__false -ErrorAction Stop
                 }
                 Write-Output 'REMOVED'
+                """,
+            )
+
+            private val GET_DNS_OWNER = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX })
+                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS) { throw 'Tunnel adapter identity mismatch' }
+                Write-Output (([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString())
+                """,
+            )
+
+            private val CHANGE_OWNED_DNS = powershell(
+                """
+                __OZERO_DOLLAR__ErrorActionPreference = 'Stop'
+                __OZERO_DOLLAR__index = [int]__OZERO_DOLLAR__env:OZERO_INTERFACE_INDEX
+                __OZERO_DOLLAR__adapter = @(Get-NetAdapter -IncludeHidden | Where-Object { __OZERO_DOLLAR___.ifIndex -eq __OZERO_DOLLAR__index })
+                if (__OZERO_DOLLAR__adapter.Count -ne 1 -or __OZERO_DOLLAR__adapter[0].HardwareInterface -ne __OZERO_DOLLAR__false -or __OZERO_DOLLAR__adapter[0].Name -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_ALIAS -or ([guid]__OZERO_DOLLAR__adapter[0].InterfaceGuid).ToString() -ne __OZERO_DOLLAR__env:OZERO_TUNNEL_GUID) { throw 'Tunnel adapter identity changed' }
+                __OZERO_DOLLAR__previous = @(__OZERO_DOLLAR__env:OZERO_DNS_PREVIOUS.Split(',') | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                __OZERO_DOLLAR__desired = @(__OZERO_DOLLAR__env:OZERO_DNS_DESIRED.Split(',') | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                __OZERO_DOLLAR__current = @(Get-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index | ForEach-Object { __OZERO_DOLLAR___.ServerAddresses } | Where-Object { __OZERO_DOLLAR___ } | ForEach-Object { ([System.Net.IPAddress]::Parse(__OZERO_DOLLAR___)).ToString() })
+                __OZERO_DOLLAR__restore = __OZERO_DOLLAR__env:OZERO_DNS_RESTORE -eq 'true'
+                foreach (__OZERO_DOLLAR__family in @(4,6)) {
+                    __OZERO_DOLLAR__filter = { if (__OZERO_DOLLAR__family -eq 6) { __OZERO_DOLLAR___ -like '*:*' } else { __OZERO_DOLLAR___ -notlike '*:*' } }
+                    __OZERO_DOLLAR__actual = (@(__OZERO_DOLLAR__current | Where-Object __OZERO_DOLLAR__filter) -join ',')
+                    __OZERO_DOLLAR__before = (@(__OZERO_DOLLAR__previous | Where-Object __OZERO_DOLLAR__filter) -join ',')
+                    __OZERO_DOLLAR__after = (@(__OZERO_DOLLAR__desired | Where-Object __OZERO_DOLLAR__filter) -join ',')
+                    if (__OZERO_DOLLAR__actual -ne __OZERO_DOLLAR__before -and (-not __OZERO_DOLLAR__restore -or __OZERO_DOLLAR__actual -ne __OZERO_DOLLAR__after)) { throw 'Tunnel DNS changed externally' }
+                }
+                __OZERO_DOLLAR__target = if (__OZERO_DOLLAR__restore) { __OZERO_DOLLAR__previous } else { __OZERO_DOLLAR__desired }
+                if (@(__OZERO_DOLLAR__target).Count -eq 0) {
+                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ResetServerAddresses -ErrorAction Stop
+                } else {
+                    Set-DnsClientServerAddress -InterfaceIndex __OZERO_DOLLAR__index -ServerAddresses __OZERO_DOLLAR__target -ErrorAction Stop
+                }
+                Write-Output 'DNS_UPDATED'
                 """,
             )
 

@@ -74,6 +74,9 @@ class WindowsRouteConfiguratorDnsRecoveryTest {
     }
 
     private class DnsRecoveryBackend(private val events: MutableList<String>) : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val initialDns = WindowsDnsSnapshot(listOf("8.8.8.8"), emptyList())
         var currentDns = initialDns
         var failedRestoresRemaining = 2

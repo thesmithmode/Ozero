@@ -478,6 +478,9 @@ class WindowsRouteConfiguratorLifecycleTest {
         private val failAddPrefix: String? = null,
         private val failRemoveOnceFor: String? = null,
     ) : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val added = mutableListOf<RouteEntry>()
         val removed = mutableListOf<RouteEntry>()
         private var removeFailureAvailable = failRemoveOnceFor != null

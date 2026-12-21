@@ -82,6 +82,9 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
     fun `DNS journal rejects invalid list bounds UTF8 and truncation without calling backend`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             override fun snapshot(interfaceIndex: Int) = error("malformed records must not query DNS")
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) =
                 error("malformed records must not change DNS")
@@ -119,7 +122,7 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         if (runCatching { Files.createSymbolicLink(link, target.fileName) }.isFailure) return
 
         assertThrows(IllegalArgumentException::class.java) {
-            journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()))
+            journal.recordTestDns(7, WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()))
         }
 
         assertTrue(Files.isSymbolicLink(link))
@@ -134,11 +137,11 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
     fun `failed journal serialization preserves previous record and deletes temporary file`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val file = temp.resolve("dns-recovery.bin")
-        journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700::1111")))
+        journal.recordTestDns(7, WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700::1111")))
         val previousRecord = Files.readAllBytes(file)
 
         assertThrows(IllegalArgumentException::class.java) {
-            journal.recordBeforeMutation(7, WindowsDnsSnapshot(listOf("x".repeat(65)), emptyList()))
+            journal.recordTestDns(7, WindowsDnsSnapshot(listOf("x".repeat(65)), emptyList()))
         }
 
         assertTrue(Files.readAllBytes(file).contentEquals(previousRecord))

@@ -182,6 +182,9 @@ class WindowsRouteSnapshotBoundaryTest {
     }
 
     private class SnapshotBackend : WindowsRouteBackend {
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
         val events = mutableListOf<String>()
         var upstream = UpstreamRoute(7, 3, "192.0.2.1", "0.0.0.0/0", true)
         var existing = emptyList<RouteEntry>()

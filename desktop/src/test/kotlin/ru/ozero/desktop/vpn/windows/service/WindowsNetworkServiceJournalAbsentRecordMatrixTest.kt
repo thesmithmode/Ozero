@@ -19,6 +19,9 @@ class WindowsNetworkServiceJournalAbsentRecordMatrixTest {
     fun `cleanup and recovery are noops when all durable records are absent`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val backend = object : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("No DNS recovery is pending")
 
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) =

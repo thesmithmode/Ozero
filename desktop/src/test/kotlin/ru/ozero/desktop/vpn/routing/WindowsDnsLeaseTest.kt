@@ -111,10 +111,33 @@ class WindowsDnsLeaseTest {
         lease.close()
 
         assertEquals(initial, backend.current)
-        assertEquals(3, backend.setCalls.size)
+        assertEquals(2, backend.setCalls.size)
+    }
+
+    @Test
+    fun `close preserves DNS changed by a successor`() {
+        val backend = FakeWindowsDnsBackend(WindowsDnsSnapshot(emptyList(), emptyList()))
+        val lease = WindowsDnsLease.install(17, listOf("1.1.1.1"), backend)
+        val successor = WindowsDnsSnapshot(listOf("9.9.9.9"), emptyList())
+        backend.current = successor
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        assertEquals(successor, backend.current)
+    }
+
+    @Test
+    fun `close refuses a reused interface index`() {
+        val backend = FakeWindowsDnsBackend(WindowsDnsSnapshot(emptyList(), emptyList()))
+        val lease = WindowsDnsLease.install(17, listOf("1.1.1.1"), backend)
+        backend.changedOwner = true
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        assertEquals(WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()), backend.current)
     }
 
     private class FakeWindowsDnsBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
+            override fun owner(interfaceIndex: Int, expectedName: String) =
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, if (changedOwner) "replacement" else "original", expectedName)
+        var changedOwner = false
+
         private val initial = initial
         var current = initial
         var failAfterNextSet = false
