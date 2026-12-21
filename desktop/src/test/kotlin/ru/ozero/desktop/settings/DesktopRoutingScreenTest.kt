@@ -100,8 +100,9 @@ class DesktopRoutingScreenTest {
 
     @Test
     fun `check summary reports priority only for a group still in the current policy`() {
-        val first = RoutingGroup("first", "First", true, RoutingGroupAction.Auto)
-        val second = RoutingGroup("second", "Second", true, RoutingGroupAction.Block)
+        val sources = RoutingGroupSources(domains = listOf("example.org"))
+        val first = RoutingGroup("first", "First", true, RoutingGroupAction.Auto, sources)
+        val second = RoutingGroup("second", "Second", true, RoutingGroupAction.Block, sources)
         val config = RoutingConfig(groups = listOf(first, second))
         val result = RoutingCheckResult(second, RoutingGroupAction.Block, listOf("geosite:missing"))
         assertEquals(

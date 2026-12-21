@@ -50,7 +50,11 @@ fun DesktopEngineChipsRow(
     var viewport by remember { mutableStateOf<LayoutCoordinates?>(null) }
     val chipCoordinates = remember { mutableStateMapOf<String?, LayoutCoordinates>() }
     LaunchedEffect(selectedEngineId, engines, scroll) {
-        if (selectedEngineId != null && engines.none { it.name == selectedEngineId }) return@LaunchedEffect
+        if (selectedEngineId == null) {
+            scroll.scrollTo(0)
+            return@LaunchedEffect
+        }
+        if (engines.none { it.name == selectedEngineId }) return@LaunchedEffect
         val (visible, chip) = snapshotFlow { viewport to chipCoordinates[selectedEngineId] }
             .first { (visible, chip) -> visible?.isAttached == true && chip?.isAttached == true }
         if (visible == null || chip == null) return@LaunchedEffect
