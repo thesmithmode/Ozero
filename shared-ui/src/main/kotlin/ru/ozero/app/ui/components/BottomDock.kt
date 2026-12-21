@@ -11,9 +11,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -35,6 +37,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.rememberTextMeasurer
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -86,7 +89,7 @@ fun BottomDock(
         val gap = DOCK_GAP_DP.dp
         val widths = tabs.map { tab ->
             val textWidth = measurer.measure(tab.label, labelStyle, softWrap = false).size.width
-            maxOf(48.dp, with(LocalDensity.current) { textWidth.toDp() } + 5.dp)
+            maxOf(48.dp, with(LocalDensity.current) { textWidth.toDp() } + 4.dp)
         }
         val gaps = gap * (tabs.size - 1).coerceAtLeast(0)
         val required = widths.fold(gaps) { total, width -> total + width }
@@ -102,8 +105,8 @@ fun BottomDock(
         Row(
             modifier = Modifier.padding(horizontal = sideInset)
                 .horizontalScroll(rememberScrollState())
-                .width(maxOf(available, required)),
-            horizontalArrangement = Arrangement.spacedBy(gap),
+                .widthIn(min = maxOf(available, required)),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically,
         ) {
             tabs.forEachIndexed { index, tab ->
@@ -115,7 +118,7 @@ fun BottomDock(
                     scale = scale,
                     labelStyle = labelStyle,
                     modifier = Modifier
-                        .weight(if (equal) 1f else widths[index].value)
+                        .width(if (equal) equalWidth else widths[index])
                         .testTag("$BOTTOM_DOCK_TAB_TEST_TAG_PREFIX${tab.id}"),
                 )
             }
@@ -146,7 +149,7 @@ private fun DockButton(
                 role = Role.Tab
                 selected = isActive
             }
-            .padding(vertical = verticalPadding, horizontal = 2.dp),
+            .padding(vertical = verticalPadding, horizontal = 1.dp),
         contentAlignment = Alignment.Center,
     ) {
         Column(
@@ -161,10 +164,13 @@ private fun DockButton(
             )
             Text(
                 text = tab.label,
+                modifier = Modifier.fillMaxWidth(),
+                textAlign = TextAlign.Center,
                 style = labelStyle,
                 color = tint,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
+                softWrap = false,
+                overflow = TextOverflow.Clip,
             )
         }
     }

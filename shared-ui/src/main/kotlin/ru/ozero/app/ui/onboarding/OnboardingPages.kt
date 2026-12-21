@@ -76,11 +76,11 @@ internal fun OnboardingNavigation(
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                skipButton(Modifier)
-                actionButton(Modifier)
+                skipButton(Modifier.weight(1f))
+                actionButton(Modifier.weight(1f))
             }
         }
     }

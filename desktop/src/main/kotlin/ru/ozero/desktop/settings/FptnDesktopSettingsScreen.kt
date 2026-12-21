@@ -49,6 +49,7 @@ internal const val FPTN_DESKTOP_TUN_NOTE =
     "В ПК-версии FPTN работает через системный TUN. Отключите его перед переключением движка."
 
 class FptnTokenActions(
+    val importError: String? = null,
     val save: (String) -> Boolean = { false },
     val clearError: () -> Unit = {},
     val connectionError: String? = null,
@@ -64,7 +65,6 @@ fun FptnDesktopSettingsScreen(
     state: DesktopVpnController.State,
     operationPending: Boolean,
     failure: String?,
-    importError: String?,
     onImport: () -> Unit,
     onSelectServer: (FptnDesktopServer) -> Unit,
     onConnect: () -> Unit,
@@ -88,9 +88,12 @@ fun FptnDesktopSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         FptnAboutCard(desktopString("fptn_about_description"))
+        OutlinedButton(onClick = onImport, enabled = canSelectServer) {
+            Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
+        }
         FptnTokenCard(
             tokenDraft = tokenDraft,
-            error = importError,
+            error = tokenActions.importError,
             labels = FptnTokenLabels(
                 title = desktopString("fptn_section_token"),
                 description = desktopString("fptn_section_token_description"),
@@ -150,9 +153,6 @@ fun FptnDesktopSettingsScreen(
             "Токен хранится локально, чтобы его не приходилось импортировать при каждом запуске.",
             style = MaterialTheme.typography.bodySmall,
         )
-        OutlinedButton(onClick = onImport, enabled = canSelectServer) {
-            Text(if (servers.isEmpty()) "Импортировать токен" else "Заменить токен")
-        }
     }
 }
 

@@ -18,9 +18,10 @@ internal fun <T> TrafficPeriods(
     label: @Composable (T) -> String,
     onSelect: (T) -> Unit,
     modifier: Modifier = Modifier,
+    scroll: @Composable (Modifier) -> Modifier = { it.horizontalScroll(rememberScrollState()) },
 ) {
     Row(
-        modifier = modifier.horizontalScroll(rememberScrollState()),
+        modifier = scroll(modifier),
         horizontalArrangement = Arrangement.spacedBy(4.dp),
     ) {
         options.forEach { option ->

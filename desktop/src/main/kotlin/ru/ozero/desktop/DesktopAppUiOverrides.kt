@@ -11,6 +11,7 @@ import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeSupport
 /** Missing screen states are remembered by the app, independently of tab visibility. */
 internal data class DesktopAppUiOverrides(
     val settingsScrollState: ScrollState? = null,
+    val homeScrollState: ScrollState? = null,
     val singboxSettingsScrollState: ScrollState? = null,
     val fptnSettingsScrollState: ScrollState? = null,
     val masterDnsSettingsScrollState: ScrollState? = null,

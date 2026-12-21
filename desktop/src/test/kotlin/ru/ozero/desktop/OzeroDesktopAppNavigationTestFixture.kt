@@ -81,6 +81,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
 
     protected fun withApp(
         splitTunnelScrollState: ScrollState? = null,
+        homeScrollState: ScrollState? = null,
         singboxSettingsScrollState: ScrollState? = null,
         warpRuntimeSupport: DesktopWarpRuntimeSupport = windowsWarpSupport(serviceAvailable = false),
         content: ComposeUiTest.() -> Unit,
@@ -89,6 +90,7 @@ internal abstract class OzeroDesktopAppNavigationTestFixture {
             runComposeUiTest {
                 mainClock.autoAdvance = false
                 val splitTunnelScroll = splitTunnelScrollState ?: ScrollState(0)
+                fixture.homeScrollState = homeScrollState
                 val singboxScroll = singboxSettingsScrollState ?: ScrollState(0)
                 setContent {
                     fixture.Content(

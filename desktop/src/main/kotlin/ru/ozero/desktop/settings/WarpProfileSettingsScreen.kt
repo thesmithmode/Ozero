@@ -176,8 +176,11 @@ internal fun WarpProfileSettingsScreen(
                 dialogs = dialogs,
                 error = error,
             )
-            if (profiles.isNotEmpty() || !noSession || connectionSnapshot.errorMessage != null) {
+            val showControls = profiles.isNotEmpty() || !noSession || connectionSnapshot.errorMessage != null
+            if (showControls || !runtimeSupport.canConnect) {
                 WarpRuntimeCard(runtimeSupport, connectionSnapshot)
+            }
+            if (showControls) {
                 WarpConnectionButtons(connectionSnapshot, canConnect, canDisconnect, actions)
             }
 

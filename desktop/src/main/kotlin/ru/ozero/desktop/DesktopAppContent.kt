@@ -526,9 +526,9 @@ private fun DesktopAppState.AppSettingsFptn(modifier: Modifier) {
         state = fptnSnapshot.state,
         operationPending = fptnSnapshot.operationPending,
         failure = fptnServerPreferenceError ?: fptnSnapshot.errorMessage,
-        importError = fptnImportError,
         onImport = importFptnToken,
         tokenActions = FptnTokenActions(
+            importError = fptnImportError,
             save = { saveFptnTokenText(it) },
             clearError = { fptnImportError = null },
             connectionError = fptnConnectionError,

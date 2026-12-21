@@ -85,7 +85,7 @@ internal fun HomePage(
     modifier: Modifier = Modifier,
     model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
-    homeScrollState: ScrollState = rememberScrollState(),
+    homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
     errorDetailsListState: LazyListState = rememberLazyListState(),
 ) {
     val errorVisibility = remember { HomeErrorVisibility() }

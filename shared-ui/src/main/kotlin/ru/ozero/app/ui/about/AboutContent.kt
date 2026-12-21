@@ -49,7 +49,9 @@ internal fun AboutContent(
     ) {
         Text(
             text = version,
-            modifier = if (onVersionClick == null) Modifier else {
+            modifier = if (onVersionClick == null) {
+                Modifier
+            } else {
                 Modifier.testTag("about_version").clickable(onClick = onVersionClick)
             },
             style = MaterialTheme.typography.titleMedium,

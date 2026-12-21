@@ -163,12 +163,7 @@ fun FptnEngineSettingsScreen(
                 onAutoSelect = { viewModel.onAutoSelect() },
                 onServerSelect = { viewModel.onServerSelect(it) },
             )
-            OutlinedButton(
-                onClick = { experimentalVisible = true },
-                modifier = Modifier.fillMaxWidth().testTag("fptn_experimental_button"),
-            ) {
-                Text(stringResource(R.string.fptn_experimental_button))
-            }
+            ExperimentalSettingsButton { experimentalVisible = true }
             Spacer(modifier = Modifier.height(16.dp))
         }
     }
@@ -185,6 +180,16 @@ fun FptnEngineSettingsScreen(
             },
             onDismiss = { experimentalVisible = false },
         )
+    }
+}
+
+@Composable
+private fun ExperimentalSettingsButton(onClick: () -> Unit) {
+    OutlinedButton(
+        onClick = onClick,
+        modifier = Modifier.fillMaxWidth().testTag("fptn_experimental_button"),
+    ) {
+        Text(stringResource(R.string.fptn_experimental_button))
     }
 }
 

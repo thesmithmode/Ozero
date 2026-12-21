@@ -131,24 +131,6 @@ internal fun isCompactMainLayout(
 ): Boolean =
     width < 360.dp || height < 720.dp || fontScale > 1f
 
-@Composable
-private fun UrnetworkPeerBadge(count: Int, searchSeconds: Int) {
-    when {
-        count > 0 -> Text(
-            text = stringResource(R.string.urnetwork_peer_count_label, count),
-            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-            color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.testTag(MainScreenTestTags.URNETWORK_PEER_COUNT),
-        )
-        searchSeconds >= URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S -> Text(
-            text = stringResource(R.string.urnetwork_peer_searching, searchSeconds),
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.tertiary,
-            modifier = Modifier.testTag(MainScreenTestTags.URNETWORK_PEER_SEARCHING),
-        )
-    }
-}
-
 private const val URNETWORK_PEER_SEARCH_VISIBLE_THRESHOLD_S: Int = 20
 
 data class ExpertMainState(

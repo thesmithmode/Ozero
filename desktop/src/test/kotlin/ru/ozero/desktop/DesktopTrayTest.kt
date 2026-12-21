@@ -23,17 +23,18 @@ internal class DesktopTrayTest {
                 assertEquals(!pending, normal.enabled)
                 normal.perform(actions)
                 if (!pending) {
-                    val expected = when {
-                        !idle -> "stop"
-                        other -> "other"
-                        else -> "connect"
-                    }
-                    assertEquals(expected, calls.removeLast())
+                    assertEquals(expectedAction(idle, other), calls.removeLast())
                 }
                 assertTrue(calls.isEmpty())
             }
         }
         assertFalse(desktopPowerAction(true, false, false, false, false).enabled)
+    }
+
+    private fun expectedAction(idle: Boolean, other: Boolean) = when {
+        !idle -> "stop"
+        other -> "other"
+        else -> "connect"
     }
 
     @Test

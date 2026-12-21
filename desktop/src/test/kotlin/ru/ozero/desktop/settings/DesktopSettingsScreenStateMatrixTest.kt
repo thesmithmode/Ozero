@@ -41,7 +41,6 @@ class DesktopSettingsScreenStateMatrixTest {
                         state = state,
                         operationPending = pending,
                         failure = null,
-                        importError = null,
                         onImport = { actions += "import" },
                         onSelectServer = { actions += "select" },
                         onConnect = { actions += "connect" },

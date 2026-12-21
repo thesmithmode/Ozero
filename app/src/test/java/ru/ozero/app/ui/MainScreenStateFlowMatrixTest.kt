@@ -164,7 +164,7 @@ class MainScreenStateFlowMatrixTest {
         composeRule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").performClick()
         assertEquals(listOf<EngineId?>(EngineId.OPERA, EngineId.URNETWORK), openedEngineParams)
         composeRule.onNodeWithTag(MainScreenTestTags.ENGINE_CHIPS_ROW).assertExists()
-        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT)
-            .assertTextEquals(context.getString(R.string.urnetwork_peer_count_label, 4))
+        composeRule.onNodeWithTag(MainScreenTestTags.URNETWORK_PEER_COUNT, useUnmergedTree = true)
+            .assertTextEquals("4")
     }
 }

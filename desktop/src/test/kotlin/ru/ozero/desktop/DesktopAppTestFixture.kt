@@ -116,6 +116,8 @@ internal class DesktopAppTestFixture(
         trafficStatsListState = LazyListState()
     }
 
+    var homeScrollState: ScrollState? = null
+
     @Composable
     fun Content(
         settingsScrollState: ScrollState? = null,
@@ -135,6 +137,7 @@ internal class DesktopAppTestFixture(
     ) {
         val ui = DesktopAppUiOverrides(
             settingsScrollState = settingsScrollState,
+            homeScrollState = homeScrollState,
             singboxSettingsScrollState = singboxSettingsScrollState,
             fptnSettingsScrollState = fptnSettingsScrollState,
             masterDnsSettingsScrollState = masterDnsSettingsScrollState,

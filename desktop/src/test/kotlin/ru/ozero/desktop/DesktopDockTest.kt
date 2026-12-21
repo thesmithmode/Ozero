@@ -60,7 +60,9 @@ class DesktopDockTest {
                 width.value = size
                 scale.value = font
                 val bounds = buttons.map { it.getUnclippedBoundsInRoot() }
-                if (font == 1f) assertTrue(bounds.all { it.left >= 16.dp && it.right <= size - 16.dp })
+                if (font == 1f) {
+                    assertTrue(bounds.all { it.left >= 16.dp && it.right <= size - 16.dp }, "$size: $bounds")
+                }
                 bounds.zipWithNext().forEach { (a, b) ->
                     assertEquals(a.top, b.top)
                     assertTrue(a.right < b.left)
@@ -95,7 +97,10 @@ class DesktopDockTest {
                     .performSemanticsAction(SemanticsActions.GetTextLayoutResult) { it(layouts) }
                 val layout = layouts.single()
                 assertEquals(1, layout.lineCount, title)
-                assertTrue(!layout.hasVisualOverflow && !layout.isLineEllipsized(0), title)
+                assertTrue(
+                    !layout.hasVisualOverflow && !layout.isLineEllipsized(0),
+                    "$title: ${width.value} × ${scale.value}, ${layout.size}, ${layout.multiParagraph.maxIntrinsicWidth}",
+                )
             }
         }
 

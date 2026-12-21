@@ -115,7 +115,7 @@ class DesktopAppWarpProfileLifecycleTest {
                 clickDeleteButton(0, warpScroll)
                 confirmDelete()
                 settle()
-                val emptyMessage = onNodeWithText("Конфиг ещё не добавлен")
+                val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
                 scrollToWarpTarget(warpScroll, emptyMessage)
                 emptyMessage.assertIsDisplayed()
                 assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
@@ -136,7 +136,7 @@ class DesktopAppWarpProfileLifecycleTest {
                 }
                 settle()
                 openWarpSettings(settingsScroll)
-                val emptyMessage = onNodeWithText("Конфиг ещё не добавлен")
+                val emptyMessage = onNodeWithText("Конфиг не сгенерирован")
                 scrollToWarpTarget(warpScroll, emptyMessage)
                 emptyMessage.assertIsDisplayed()
                 assertEquals(emptyList<DesktopWarpProfileSlot>(), profileStore.load())
