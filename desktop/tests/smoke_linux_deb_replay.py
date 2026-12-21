@@ -291,17 +291,17 @@ def start_managed_broker(namespace, uid, resolvectl_shim, overlay_root, stderr_p
             "env", "PKEXEC_UID=" + str(uid), IP, "netns", "exec", namespace,
             "/usr/bin/unshare", "--mount", "--propagation", "private", "--",
             "/bin/sh", "-eu", "-c",
-            'root="$1"; resolver="$2"; helper="$3"; '
+            'root="$4"; '
             'mkdir -p "$root/lower" "$root/merged" "$root/upper" "$root/work"; '
             'mount --bind /usr/bin "$root/lower"; '
             'mount -t overlay overlay -o "lowerdir=$root/lower,upperdir=$root/upper,workdir=$root/work" "$root/merged"; '
             'mount --bind "$root/merged" /usr/bin; '
-            'mount --bind "$resolver" /usr/bin/resolvectl; '
-            'exec "$helper" session',
+            + helper_smoke.RESOLVER_MOUNT_SCRIPT + 'exec "$2" session',
             "ozero-managed-handover",
-            str(overlay_root),
             str(resolvectl_shim),
             helper_smoke.HELPER,
+            str(resolvectl_shim.with_name("stub-resolv.conf")),
+            str(overlay_root),
         ),
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,

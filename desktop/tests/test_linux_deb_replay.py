@@ -29,6 +29,33 @@ class LinuxDebReplayTest(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, "did not return RESOLVER_UNAVAILABLE"):
             replay.assert_dns_handover_failure({"ok": False, "error_code": "HELPER_FAILED"})
 
+    def test_managed_broker_uses_private_resolver_fixture(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            shim = root / "resolvectl"
+            with (
+                mock.patch.object(replay.subprocess, "Popen") as popen,
+                mock.patch.object(replay.helper_smoke, "BrokerProcess") as broker_type,
+            ):
+                broker_type.return_value.read_frame.side_effect = [
+                    {"event": "authorized", "version": 1, "uid": 1000},
+                    {"event": "ready", "version": 1, "uid": 1000},
+                ]
+                replay.start_managed_broker("test-ns", 1000, shim, root / "overlay", root / "stderr")
+            command = popen.call_args.args[0]
+
+        self.assertIn("--mount", command)
+        self.assertIn("--propagation", command)
+        self.assertEqual(command[command.index("--propagation") + 1], "private")
+        script_index = command.index("-c") + 1
+        script = command[script_index]
+        self.assertIn(replay.helper_smoke.RESOLVER_MOUNT_SCRIPT, script)
+        self.assertIn('mount -n --bind "$3" /etc/resolv.conf', script)
+        self.assertIn('mount -n --bind "$1" /usr/bin/resolvectl', script)
+        self.assertEqual(command[script_index + 2:script_index + 6], [
+            str(shim), replay.helper_smoke.HELPER, str(root / "stub-resolv.conf"), str(root / "overlay"),
+        ])
+
     def test_dns_handover_failure_checks_resolver_log_not_nmcli_log(self):
         resolver_calls = [
             ["dns", "ozero-fptn", "192.0.2.53"],
