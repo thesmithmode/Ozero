@@ -60,7 +60,7 @@ class WarpRouteJournalTest(unittest.TestCase):
         self.assertEqual(persisted, [[operation]])
         self.assertEqual(state["applied"], [operation])
 
-    def test_dns_cleanup_skips_a_tunnel_interface_that_disappeared(self):
+    def test_dns_cleanup_delegates_identity_check_for_disappeared_interface(self):
         operation = {"kind": "dns", "servers": ["1.1.1.1"]}
         plan = {"interfaceName": "ozero123456789"}
 
@@ -68,7 +68,7 @@ class WarpRouteJournalTest(unittest.TestCase):
              mock.patch.object(helper, "revert_warp_dns") as revert:
             helper.remove_route_operation(operation, plan)
 
-        revert.assert_not_called()
+        revert.assert_called_once_with("ozero123456789", None)
 
     def test_dns_cleanup_reverts_settings_while_the_tunnel_interface_exists(self):
         operation = {"kind": "dns", "servers": ["1.1.1.1"]}

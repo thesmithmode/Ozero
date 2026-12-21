@@ -33,3 +33,11 @@ def pin_systemd_resolved_dns_backend(test_case, *helpers):
             patcher = mock.patch.object(helper, name, return_value=value)
             patcher.start()
             test_case.addCleanup(patcher.stop)
+
+
+def pin_tunnel_link_index(test_case, *helpers):
+    """Provide a synthetic tunnel identity without consulting host interfaces."""
+    for helper in helpers:
+        patcher = mock.patch.object(helper.socket, "if_nametoindex", return_value=42)
+        patcher.start()
+        test_case.addCleanup(patcher.stop)

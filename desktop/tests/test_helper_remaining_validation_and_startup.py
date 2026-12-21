@@ -239,7 +239,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
             helper.start_warp_process(1000, 1000, "ozero0", 7, listener)
         terminate.assert_called_once_with(process)
 
-    def test_cleanup_warp_reverts_dns_only_when_the_link_is_present(self):
+    def test_cleanup_warp_delegates_dns_identity_check_for_legacy_journals(self):
         for link_exists in (True, False):
             state = {"uuid": LEASE_ID, "interfaceName": "ozero0", "dnsApplied": True, "applied": []}
             with self.subTest(link_exists=link_exists), \
@@ -256,7 +256,7 @@ class HelperRemainingStartupTest(unittest.TestCase):
             self.assertFalse(state["dnsApplied"])
             terminate.assert_called_once_with(state)
             rollback.assert_called_once_with(state)
-            self.assertEqual(link_exists, revert.called)
+            revert.assert_called_once_with("ozero0", None)
             remove_socket.assert_called_once_with("ozero0")
             restore.assert_called_once_with(state)
             remove.assert_called_once_with(LEASE_ID)

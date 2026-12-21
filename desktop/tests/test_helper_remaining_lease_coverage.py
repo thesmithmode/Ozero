@@ -187,6 +187,7 @@ class HelperWarpLeaseCoverageTest(unittest.TestCase):
             write = stack.enter_context(mock.patch.object(helper, "write_state"))
             create_tun = stack.enter_context(mock.patch.object(helper, "create_warp_tun", return_value=7))
             stack.enter_context(mock.patch.object(helper.socket, "socket", return_value=listener))
+            stack.enter_context(mock.patch.object(helper.socket, "if_nametoindex", return_value=42))
             stack.enter_context(mock.patch.object(helper.os, "chmod"))
             stack.enter_context(mock.patch.object(helper.os, "set_inheritable"))
             stack.enter_context(mock.patch.object(helper.os, "close"))

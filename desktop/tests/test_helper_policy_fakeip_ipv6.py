@@ -5,7 +5,7 @@ import ipaddress
 from pathlib import Path
 import unittest
 from unittest import mock
-from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend
+from desktop.tests.helper_source_module import pin_systemd_resolved_dns_backend, pin_tunnel_link_index
 
 
 HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
@@ -38,6 +38,7 @@ def journal(plan, operations):
 class PolicyFakeIpTest(unittest.TestCase):
     def setUp(self):
         pin_systemd_resolved_dns_backend(self, helper)
+        pin_tunnel_link_index(self, helper)
 
     def test_exact_fakeip_range_is_tunneled_or_blocked_without_claiming_other_ula(self):
         for dual in (False, True):
@@ -105,8 +106,8 @@ class PolicyFakeIpTest(unittest.TestCase):
             with mock.patch.object(helper, "run_ip") as ip, mock.patch.object(helper, "write_state"), \
                     mock.patch.object(helper, "remove_state"), mock.patch.object(helper.os.path, "exists", return_value=True), \
                     mock.patch.object(helper, "run_resolvectl") as resolver:
-                helper.rollback_routes(helper.validate_state(old, LEASE))
-                resolver.assert_called_once_with(["revert", "ozero-sbox"])
+                helper.rollback_routes(helper.validate_state(dict(old, linkIndex=42), LEASE))
+                resolver.assert_called_once_with(["revert", "42"])
                 self.assertIn(["-6", "rule", "del", "to", old_prefix, "lookup", "main", "priority",
                                str(helper.BYPASS_PRIORITY)], [call.args[0] for call in ip.call_args_list])
 
@@ -114,7 +115,7 @@ class PolicyFakeIpTest(unittest.TestCase):
         for dual in (False, True):
             plan = helper.validate_routes_request(policy_request(dual))
             operations = helper.planned_route_operations(plan)
-            state = journal(plan, copy.deepcopy(operations))
+            state = dict(journal(plan, copy.deepcopy(operations)), linkIndex=42)
             writes = []
             with mock.patch.object(helper, "run_ip") as ip, \
                     mock.patch.object(helper, "write_state", side_effect=lambda current: writes.append(copy.deepcopy(current))), \
@@ -125,7 +126,7 @@ class PolicyFakeIpTest(unittest.TestCase):
                         None, None, None, helper.ResolverInspectionError("revert failed"), None,
                     ]) as resolver:
                 for operation in operations:
-                    helper.add_route_operation(operation, plan)
+                    helper.add_route_operation(operation, plan, "resolved", 42)
                 commands = [call.args[0] for call in ip.call_args_list]
                 self.assertIn(["-6", "route", "add", "unreachable", "default", "table", str(helper.ROUTE_TABLE),
                                "metric", str(helper.ROUTE_GUARD_METRIC)], commands)
@@ -142,7 +143,7 @@ class PolicyFakeIpTest(unittest.TestCase):
                 helper.rollback_routes(retained)
                 self.assertEqual([cmd[:2] + ["del"] + cmd[3:] for cmd in reversed(commands)],
                                  [call.args[0] for call in ip.call_args_list])
-                self.assertEqual([mock.call(["revert", "ozero-sbox"])] * 2, resolver.call_args_list[-2:])
+                self.assertEqual([mock.call(["revert", "42"])] * 2, resolver.call_args_list[-2:])
                 remove.assert_called_once_with(LEASE)
 
     def test_maximum_endpoint_plan_fits_the_existing_journal_limit(self):
