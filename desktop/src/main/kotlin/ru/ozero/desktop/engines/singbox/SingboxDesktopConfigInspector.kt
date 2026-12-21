@@ -184,9 +184,10 @@ object SingboxDesktopConfigInspector {
         if (':' !in value || value.any { it !in "0123456789abcdefABCDEF:." } || ":::" in value) {
             return null
         }
+        if (value.startsWith(':') && !value.startsWith("::")) return null
+        if (value.endsWith(':') && !value.endsWith("::")) return null
         val compressionIndex = value.indexOf("::")
         if (compressionIndex >= 0 && value.indexOf("::", compressionIndex + 2) >= 0) return null
-        if (compressionIndex < 0 && (value.startsWith(':') || value.endsWith(':'))) return null
 
         val leftText = if (compressionIndex >= 0) value.substring(0, compressionIndex) else value
         val rightText = if (compressionIndex >= 0) value.substring(compressionIndex + 2) else ""

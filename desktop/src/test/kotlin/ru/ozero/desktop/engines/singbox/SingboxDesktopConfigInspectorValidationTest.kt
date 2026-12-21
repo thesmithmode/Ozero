@@ -14,6 +14,8 @@ class SingboxDesktopConfigInspectorValidationTest {
             "127.0.0.42" to "127.0.0.42",
             "::1" to "::1",
             "0:0:0:0:0:0:0:1" to "::1",
+            "0000:0000:0000:0000:0000:0000:0000:0001" to "::1",
+            "::0.0.0.1" to "::1",
         )
 
         cases.forEach { (listen, expectedHost) ->
@@ -21,6 +23,15 @@ class SingboxDesktopConfigInspectorValidationTest {
 
             assertEquals(expectedHost, inspection.socksHost)
             assertEquals(1080, inspection.socksPort)
+        }
+    }
+
+    @Test
+    fun `SOCKS listener rejects IPv6 addresses adjacent to loopback`() {
+        listOf("::", "::2", "::ffff:127.0.0.1").forEach { listen ->
+            assertThrows(IllegalArgumentException::class.java) {
+                SingboxDesktopConfigInspector.inspect(config(listen = listen))
+            }
         }
     }
 

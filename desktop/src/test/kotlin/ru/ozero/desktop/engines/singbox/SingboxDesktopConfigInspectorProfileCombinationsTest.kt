@@ -86,6 +86,7 @@ class SingboxDesktopConfigInspectorProfileCombinationsTest {
             listOf(
                 " ", " localhost", "localhost ", "256.0.0.1", "127.01.0.1", "127.0.0", "127..0.1",
                 ":::1", "1::2::3", "1:2:3:4:5:6:7:", ":1:2:3:4:5:6:7", "1:2:3:4:5:6:7",
+                "1::2:", ":1::2", "1:2:3:4:5:6:7:::",
                 "1:2:3:4:5:6:7:8::", "12345::1", "::ffff:300.0.0.1", "1.2.3.4::1", "::1.2.3.4:5",
                 "::1%lo", "a".repeat(254), "a".repeat(64) + ".example", "example..org", "-host.example",
             ).map { host -> Arguments.of(field, host) }
