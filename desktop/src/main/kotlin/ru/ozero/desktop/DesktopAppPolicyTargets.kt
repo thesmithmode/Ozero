@@ -2,6 +2,7 @@ package ru.ozero.desktop
 
 import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
+import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.masterdns.createMasterDnsPolicyTargetFactory
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
@@ -14,10 +15,21 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
 
-internal fun masqueUpstreamHosts(fields: org.json.JSONObject): List<String> =
-    listOf("endpoint_v4", "endpoint_h2_v4", "endpoint_v6", "endpoint_h2_v6")
-        .mapNotNull { field -> fields.optString(field).takeIf(String::isNotBlank) }
-        .distinctBy { ru.ozero.desktop.vpn.routing.RouteInputs.ip(it).literal }
+internal fun masqueUpstreamHosts(
+    fields: org.json.JSONObject,
+    transport: MasqueTransport,
+    ipv6Enabled: Boolean,
+): List<String> = buildList {
+    if (transport != MasqueTransport.H2) {
+        fields.optString("endpoint_v4").takeIf(String::isNotBlank)?.let(::add)
+        if (ipv6Enabled) fields.optString("endpoint_v6").takeIf(String::isNotBlank)?.let(::add)
+    }
+    if (transport != MasqueTransport.H3) {
+        // usque uses this address when endpoint_h2_v4 is absent.
+        add(fields.optString("endpoint_h2_v4").takeIf(String::isNotBlank) ?: "162.159.198.2")
+        if (ipv6Enabled) fields.optString("endpoint_h2_v6").takeIf(String::isNotBlank)?.let(::add)
+    }
+}.distinctBy { ru.ozero.desktop.vpn.routing.RouteInputs.ip(it).literal }
 
 internal fun DesktopAppState.configuredProxyTargetFactories(
     requiredEngineIds: Set<String>,
@@ -106,7 +118,7 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
         if (masqueProfile != null && "masque" in needed) {
             val profileJson = masqueProfile.exportJson()
             val fields = org.json.JSONObject(profileJson)
-            val upstreamHosts = masqueUpstreamHosts(fields)
+            val upstreamHosts = masqueUpstreamHosts(fields, masqueSettings.transport, ipv6Enabled)
             val config = org.json.JSONObject()
                 .put("profileJson", profileJson)
                 .put("transport", masqueSettings.transport.name)

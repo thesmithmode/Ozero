@@ -4,6 +4,7 @@ import org.json.JSONException
 import org.json.JSONObject
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
 import ru.ozero.desktop.settings.DesktopEngineOutputLogger
+import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.parentBoundCommand
 import ru.ozero.desktop.settings.startParentBoundProcess
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
@@ -100,7 +101,7 @@ class DesktopMasqueAdapter internal constructor(
 
     /**
      * Starts usque and waits for both its readiness marker and a TLS request through SOCKS5.
-     * This blocks for at most six seconds and should be called off the UI thread.
+     * Each transport has a bounded startup deadline. Call off the UI thread.
      */
     /**
      * Serialized engine config shape: {"profileJson":"...","transport":"AUTO|H3|H2","ipv6Enabled":false}.
@@ -202,9 +203,12 @@ class DesktopMasqueAdapter internal constructor(
             output = launch(buildCommand(config, port, transport, ipv6Enabled, endpointIpv6), workspace)
             child = output.process
             val marker = workspace.resolve(READY_NAME)
-            val deadline = runtime.nanoTime() + STARTUP_TIMEOUT_MS * 1_000_000
+            val timeoutMs = if (transport == MasqueTransport.H2) H2_STARTUP_TIMEOUT_MS else H3_STARTUP_TIMEOUT_MS
+            val deadline = runtime.nanoTime() + timeoutMs * 1_000_000
             while (runtime.nanoTime() < deadline && child.isAlive) {
+                if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 if (Files.isRegularFile(marker) && runtime.readinessProbe(port) && child.isAlive) {
+                    if (Thread.currentThread().isInterrupted) throw InterruptedException()
                     keepWorkspace = true
                     return ActiveProcess(child, workspace, marker, port)
                 }
@@ -263,19 +267,23 @@ class DesktopMasqueAdapter internal constructor(
         return tail
     }
 
-    /** Keeps only the last usque log line so startup failures can name their cause. */
+    /** Retains the latest failure and the last line for startup diagnostics. */
     private class OutputTail(val process: Process) {
         private val last = AtomicReference<String?>(null)
+        private val failure = AtomicReference<String?>(null)
         val reader = DesktopEngineOutputLogger("MASQUE").drain(process.inputStream) { line ->
-            last.set(line.take(MAX_LINE))
+            val safe = DesktopLogStore.sanitizeForDisplay(line).take(MAX_LINE)
+            last.set(safe)
+            if (FAILURE_LINE.containsMatchIn(line)) failure.set(safe)
         }
 
         fun lastLine(): String? {
             reader.join(OUTPUT_DRAIN_MS)
-            return last.get()
+            return failure.get() ?: last.get()
         }
 
         private companion object {
+            val FAILURE_LINE = Regex("(?i)\\b(failed|failure|error|timeout|refused|closed)\\b")
             const val MAX_LINE = 300
             const val OUTPUT_DRAIN_MS = 500L
         }
@@ -381,7 +389,8 @@ class DesktopMasqueAdapter internal constructor(
         private const val CONFIG_NAME = "config.json"
         private const val READY_NAME = "ready"
         private const val REGISTRATION_TIMEOUT_SECONDS = 80L
-        private const val STARTUP_TIMEOUT_MS = 6_000L
+        private const val H3_STARTUP_TIMEOUT_MS = 6_000L
+        private const val H2_STARTUP_TIMEOUT_MS = 20_000L
         private const val STOP_GRACE_SECONDS = 1L
         private const val POLL_INTERVAL_MS = 100L
         private fun readyHookName(): String = if (

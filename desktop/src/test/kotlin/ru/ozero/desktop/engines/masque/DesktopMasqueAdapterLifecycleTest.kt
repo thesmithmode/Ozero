@@ -200,7 +200,8 @@ class DesktopMasqueAdapterLifecycleTest {
     fun `startup failure names the last usque log line for each attempt`() {
         val process = FakeProcess(
             output = "Establishing MASQUE connection to 192.0.2.1:443\n" +
-                "Failed to connect tunnel: failed to dial connect-ip: timeout: no recent network activity\n\n",
+                "Failed to connect tunnel: failed to dial connect-ip: timeout: no recent network activity\n" +
+                "SOCKS proxy listening on 127.0.0.1:1234\n\n",
         )
         var now = 0L
         val runtime = runtime(process, ready = false, nanoTime = { now }, sleep = { now += it * 1_000_000 })
@@ -273,6 +274,44 @@ class DesktopMasqueAdapterLifecycleTest {
         adapter.stop()
 
         assertFalse(h2Process.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `AUTO permits H2 readiness after the H3 deadline and cleans up H3 first`() {
+        val h3 = FakeProcess()
+        val h2 = FakeProcess(forceAfter = 1)
+        var now = 0L
+        var h2Started = 0L
+        var marker: Path? = null
+        var launches = 0
+        val runtime = DesktopMasqueRuntime(
+            launch = { _, _, ready ->
+                if (launches++ == 0) {
+                    h3
+                } else {
+                    assertFalse(h3.isAlive)
+                    h2Started = now
+                    marker = ready
+                    h2
+                }
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { now },
+            sleep = { millis ->
+                now += millis * 1_000_000L
+                if (now - h2Started >= 7_000_000_000L) marker?.let { Files.writeString(it, "ready") }
+            },
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+        val session = adapter.start(PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+
+        assertEquals(MasqueTransport.H2, session.transport)
+        assertTrue(now - h2Started >= 7_000_000_000L)
+        assertTrue(h2.isAlive)
+        adapter.stop()
+        assertFalse(h2.isAlive)
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
     }
 
