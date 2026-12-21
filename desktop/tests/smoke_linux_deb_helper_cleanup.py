@@ -419,6 +419,18 @@ def write_resolvectl_shim(directory, *, expire_removed_links=False):
     return calls, block, entered, release, fail_domain, dns_state, shim
 
 
+# Used only inside a private mount namespace. The fixture never writes through
+# the host's resolv.conf or changes its resolver service.
+RESOLVER_MOUNT_SCRIPT = (
+    'case "$(readlink -f /etc/resolv.conf)" in '
+    '/run/systemd/resolve/stub-resolv.conf|/run/systemd/resolve/resolv.conf) ;; '
+    '*) mount -n -t overlay -o "ro,lowerdir=${3%/*}/resolver-etc:/etc" overlay /etc ;; esac; '
+    'test -f /etc/resolv.conf; '
+    'mount -n --bind "$3" /etc/resolv.conf; '
+    'mount -n --bind "$1" /usr/bin/resolvectl; '
+)
+
+
 def start_broker(namespace, uid, shim):
     command = [
         IP,
@@ -433,14 +445,7 @@ def start_broker(namespace, uid, shim):
         "/bin/sh",
         "-eu",
         "-c",
-        # Only bind over an existing target in the private mount namespace.
-        # Never create or write through /etc/resolv.conf, including dangling links.
-        'case "$(readlink -f /etc/resolv.conf)" in '
-        '/run/systemd/resolve/stub-resolv.conf|/run/systemd/resolve/resolv.conf) ;; '
-        '*) mount -n -t overlay -o "ro,lowerdir=${3%/*}/resolver-etc:/etc" overlay /etc ;; esac; '
-        'test -f /etc/resolv.conf; '
-        'mount -n --bind "$3" /etc/resolv.conf; '
-        'mount -n --bind "$1" /usr/bin/resolvectl; exec "$2" session',
+        RESOLVER_MOUNT_SCRIPT + 'exec "$2" session',
         "ozero-helper-session",
         str(shim),
         HELPER,
