@@ -1,4 +1,7 @@
 /* A one-use Polkit agent for the direct child pkexec process. */
+#ifndef _GNU_SOURCE
+#define _GNU_SOURCE
+#endif
 #include <gtk/gtk.h>
 #include <gdk/gdkx.h>
 #include <X11/Xatom.h>
@@ -6,15 +9,23 @@
 #define POLKIT_AGENT_I_KNOW_API_IS_SUBJECT_TO_CHANGE
 #include <polkitagent/polkitagent.h>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <signal.h>
 #include <string.h>
 #include <fcntl.h>
+#include <stdlib.h>
 #include "ozero-auth-policy.h"
 
 #define PKEXEC "/usr/bin/pkexec"
 #define HELPER OZERO_AUTH_HELPER
+#ifndef OZERO_SESSION_INITIATE
+#define OZERO_SESSION_INITIATE(session) polkit_agent_session_initiate(session)
+#endif
+#ifndef OZERO_SESSION_CANCEL
+#define OZERO_SESSION_CANCEL(session) polkit_agent_session_cancel(session)
+#endif
 
 typedef struct {
     PolkitAgentListener parent;
@@ -25,6 +36,11 @@ typedef struct {
     GCancellable *cancel;
     gulong cancel_handler;
     gboolean used;
+    gboolean submitted;
+    gboolean echo;
+    guint attempts;
+    PolkitIdentity *identity;
+    gchar *cookie;
     gchar *notice;
 } OzeroListener;
 
@@ -36,42 +52,97 @@ static const char *tr(const char *en, const char *ru) {
     return langs[0] && g_str_has_prefix(langs[0], "ru") ? ru : en;
 }
 
-static void finish_request(OzeroListener *self, gboolean success) {
+typedef enum { AUTH_OK, AUTH_CANCELLED, AUTH_FAILED } AuthResult;
+
+static void clear_secret(gchar *text) {
+    if (!text) return;
+    volatile gchar *p = text;
+    for (gsize n = strlen(text); n; --n) *p++ = 0;
+    g_free(text);
+}
+
+static void clear_entry(OzeroListener *self) {
+    if (self->entry) gtk_entry_set_text(GTK_ENTRY(self->entry), "");
+}
+
+static void finish_request(OzeroListener *self, AuthResult result) {
     if (!self->task) return;
     if (self->cancel_handler) {
-        g_signal_handler_disconnect(self->cancel, self->cancel_handler);
+        g_cancellable_disconnect(self->cancel, self->cancel_handler);
         self->cancel_handler = 0;
     }
     g_clear_object(&self->cancel);
     if (self->dialog) {
         GtkWidget *dialog = self->dialog;
+        clear_entry(self);
         self->dialog = self->entry = NULL;
         gtk_widget_destroy(dialog);
     }
+    if (self->session) g_signal_handlers_disconnect_by_data(self->session, self);
     g_clear_object(&self->session);
+    g_clear_object(&self->identity);
+    clear_secret(self->cookie);
+    self->cookie = NULL;
+    g_clear_pointer(&self->notice, g_free);
     GTask *task = self->task;
     self->task = NULL;
-    g_task_return_boolean(task, success);
+    if (result == AUTH_OK) g_task_return_boolean(task, TRUE);
+    else g_task_return_new_error(task, POLKIT_ERROR,
+        result == AUTH_CANCELLED ? POLKIT_ERROR_CANCELLED : POLKIT_ERROR_FAILED,
+        "%s", result == AUTH_CANCELLED ? "Authentication cancelled" : "Authentication failed");
     g_object_unref(task);
 }
 
+static void start_session(OzeroListener *self);
+static void cancel_request(OzeroListener *self);
+
+static gboolean retry_session(gpointer data) {
+    OzeroListener *self = data;
+    if (self->task) {
+        if (self->cancel && g_cancellable_is_cancelled(self->cancel)) cancel_request(self);
+        else start_session(self);
+    }
+    return G_SOURCE_REMOVE;
+}
+
 static void completed(PolkitAgentSession *session, gboolean gained, gpointer data) {
-    (void)session;
-    finish_request(data, gained);
+    OzeroListener *self = data;
+    if (!self->task || session != self->session) return;
+    if (self->cancel && g_cancellable_is_cancelled(self->cancel)) {
+        finish_request(self, AUTH_CANCELLED);
+    } else if (gained) {
+        finish_request(self, AUTH_OK);
+    } else if (self->submitted && self->attempts < 3) {
+        g_signal_handlers_disconnect_by_data(session, self);
+        g_clear_object(&self->session);
+        g_clear_pointer(&self->notice, g_free);
+        self->notice = g_strdup(tr("Authentication failed. Try again.", "Авторизация не удалась. Повторите ввод."));
+        /* Starting a session inside the completed signal can reenter Polkit. */
+        g_idle_add_full(G_PRIORITY_DEFAULT_IDLE, retry_session, g_object_ref(self), g_object_unref);
+    } else {
+        finish_request(self, AUTH_FAILED);
+    }
 }
 
 static void cancel_request(OzeroListener *self) {
     if (self->session) {
         PolkitAgentSession *session = g_object_ref(self->session);
-        polkit_agent_session_cancel(session);
+        g_signal_handlers_disconnect_by_data(session, self);
+        OZERO_SESSION_CANCEL(session);
         g_object_unref(session);
     }
-    finish_request(self, FALSE);
+    finish_request(self, AUTH_CANCELLED);
+}
+
+static gboolean retry_session_cancelled(gpointer data) {
+    cancel_request(data);
+    return G_SOURCE_REMOVE;
 }
 
 static void cancelled(GCancellable *cancel, gpointer data) {
     (void)cancel;
-    cancel_request(data);
+    /* GCancellable can be cancelled from another thread. */
+    g_idle_add_full(G_PRIORITY_HIGH, retry_session_cancelled, g_object_ref(data), g_object_unref);
 }
 
 static void dialog_response(GtkDialog *dialog, gint response, gpointer data) {
@@ -81,15 +152,17 @@ static void dialog_response(GtkDialog *dialog, gint response, gpointer data) {
         return;
     }
     if (!self->session || !self->entry) return;
-    gchar *answer = g_strdup(gtk_entry_get_text(GTK_ENTRY(self->entry)));
-    gtk_entry_set_text(GTK_ENTRY(self->entry), "");
-    gtk_widget_hide(GTK_WIDGET(dialog));
-    polkit_agent_session_response(self->session, answer);
-    if (answer) {
-        volatile char *p = answer;
-        for (gsize n = strlen(answer); n; --n) *p++ = 0;
-        g_free(answer);
+    if (!self->echo && !*gtk_entry_get_text(GTK_ENTRY(self->entry))) {
+        gtk_widget_error_bell(GTK_WIDGET(self->entry));
+        return;
     }
+    gchar *answer = g_strdup(gtk_entry_get_text(GTK_ENTRY(self->entry)));
+    clear_entry(self);
+    gtk_widget_hide(GTK_WIDGET(dialog));
+    self->submitted = TRUE;
+    self->attempts++;
+    polkit_agent_session_response(self->session, answer);
+    clear_secret(answer);
 }
 
 /* Best effort on X11. Wayland does not allow cross-process window parenting. */
@@ -134,8 +207,10 @@ static void attach_to_broker_window(GtkWidget *dialog) {
 static void request(PolkitAgentSession *session, const gchar *prompt, gboolean echo, gpointer data) {
     OzeroListener *self = data;
     (void)session;
+    self->echo = echo;
     if (self->dialog) {
         GtkWidget *old = self->dialog;
+        clear_entry(self);
         self->dialog = self->entry = NULL;
         gtk_widget_destroy(old);
     }
@@ -178,6 +253,20 @@ static void message(PolkitAgentSession *session, const gchar *text, gpointer dat
     self->notice = g_strdup(text);
 }
 
+static void start_session(OzeroListener *self) {
+    self->submitted = FALSE;
+    self->session = polkit_agent_session_new(self->identity, self->cookie);
+    if (!self->session) {
+        finish_request(self, AUTH_FAILED);
+        return;
+    }
+    g_signal_connect(self->session, "request", G_CALLBACK(request), self);
+    g_signal_connect(self->session, "show-info", G_CALLBACK(message), self);
+    g_signal_connect(self->session, "show-error", G_CALLBACK(message), self);
+    g_signal_connect(self->session, "completed", G_CALLBACK(completed), self);
+    OZERO_SESSION_INITIATE(self->session);
+}
+
 static void initiate(PolkitAgentListener *listener, const gchar *action_id,
     const gchar *message_text, const gchar *icon, PolkitDetails *details,
     const gchar *cookie, GList *identities, GCancellable *cancellable,
@@ -185,10 +274,13 @@ static void initiate(PolkitAgentListener *listener, const gchar *action_id,
     OzeroListener *self = (OzeroListener *)listener;
     (void)message_text; (void)icon;
     GTask *task = g_task_new(G_OBJECT(listener), cancellable, callback, user_data);
+    g_task_set_check_cancellable(task, FALSE);
     const gchar *program = details ? polkit_details_lookup(details, "program") : NULL;
-    if (!ozero_auth_request_allowed(action_id, program, self->used, identities != NULL) ||
+    if (!cookie || !*cookie || !ozero_auth_request_allowed(action_id, program, self->used, identities != NULL) ||
         (cancellable && g_cancellable_is_cancelled(cancellable))) {
-        g_task_return_boolean(task, FALSE);
+        g_task_return_new_error(task, POLKIT_ERROR,
+            cancellable && g_cancellable_is_cancelled(cancellable) ? POLKIT_ERROR_CANCELLED : POLKIT_ERROR_FAILED,
+            "%s", "Authentication request unavailable");
         g_object_unref(task);
         return;
     }
@@ -203,16 +295,17 @@ static void initiate(PolkitAgentListener *listener, const gchar *action_id,
             break;
         }
     }
-    self->session = polkit_agent_session_new(identity, cookie);
+    self->identity = g_object_ref(identity);
+    self->cookie = g_strdup(cookie);
     if (cancellable) {
         self->cancel = g_object_ref(cancellable);
-        self->cancel_handler = g_signal_connect(cancellable, "cancelled", G_CALLBACK(cancelled), self);
+        self->cancel_handler = g_cancellable_connect(cancellable, G_CALLBACK(cancelled), self, NULL);
+        if (g_cancellable_is_cancelled(cancellable)) {
+            cancel_request(self);
+            return;
+        }
     }
-    g_signal_connect(self->session, "request", G_CALLBACK(request), self);
-    g_signal_connect(self->session, "show-info", G_CALLBACK(message), self);
-    g_signal_connect(self->session, "show-error", G_CALLBACK(message), self);
-    g_signal_connect(self->session, "completed", G_CALLBACK(completed), self);
-    polkit_agent_session_initiate(self->session);
+    start_session(self);
 }
 
 static gboolean initiate_finish(PolkitAgentListener *listener, GAsyncResult *result, GError **error) {
@@ -236,18 +329,18 @@ static void child_done(GPid pid, gint status, gpointer data) {
     gtk_main_quit();
 }
 
-static int fallback(void) {
-    execl(PKEXEC, PKEXEC, HELPER, "session", (char *)NULL);
-    return 127;
-}
-
+#ifndef OZERO_AUTH_TEST
 int main(int argc, char **argv) {
     (void)argv;
     if (argc != 1) return 2;
     /* The broker owns this process. Do not outlive it. */
     pid_t parent = getppid();
-    if (parent == 1 || prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent) return 1;
-    if (!gtk_init_check(NULL, NULL)) return fallback();
+    struct rlimit no_core = { 0, 0 };
+    if (parent == 1 || setrlimit(RLIMIT_CORE, &no_core) || prctl(PR_SET_DUMPABLE, 0) ||
+        prctl(PR_SET_PDEATHSIG, SIGTERM) || getppid() != parent) return 82;
+    unsetenv("POLKIT_DEBUG");
+    unsetenv("G_MESSAGES_DEBUG");
+    if (!gtk_init_check(NULL, NULL)) return 80;
     OzeroListener *listener = g_object_new(ozero_listener_get_type(), NULL);
     PolkitSubject *subject = polkit_unix_process_new_for_owner(getpid(), 0, getuid());
     GError *error = NULL;
@@ -257,30 +350,46 @@ int main(int argc, char **argv) {
         g_clear_error(&error);
         g_object_unref(subject);
         g_object_unref(listener);
-        return fallback();
+        return 81;
     }
-    gchar *args[] = { PKEXEC, HELPER, "session", NULL };
+    int null_fd = open("/dev/null", O_RDWR | O_CLOEXEC);
+    if (null_fd < 0) {
+        polkit_agent_listener_unregister(registration);
+        g_object_unref(subject);
+        g_object_unref(listener);
+        return 83;
+    }
+    gchar *args[] = { PKEXEC, "--disable-internal-agent", HELPER, "session", NULL };
     GPid child;
     if (!g_spawn_async(NULL, args, NULL,
         G_SPAWN_DO_NOT_REAP_CHILD | G_SPAWN_CHILD_INHERITS_STDIN,
         NULL, NULL, &child, &error)) {
         g_clear_error(&error);
+        close(null_fd);
         polkit_agent_listener_unregister(registration);
         g_object_unref(subject);
         g_object_unref(listener);
-        return 127;
+        return 83;
     }
     /* Only pkexec/the helper owns the protocol streams after launch. */
-    int null_fd = open("/dev/null", O_RDWR);
-    if (null_fd < 0 || dup2(null_fd, STDIN_FILENO) < 0 ||
-        dup2(null_fd, STDOUT_FILENO) < 0 || dup2(null_fd, STDERR_FILENO) < 0) return 1;
+    if (dup2(null_fd, STDIN_FILENO) < 0 || dup2(null_fd, STDOUT_FILENO) < 0 ||
+        dup2(null_fd, STDERR_FILENO) < 0) {
+        kill(child, SIGTERM);
+        waitpid(child, NULL, 0);
+        g_spawn_close_pid(child);
+        close(null_fd);
+        polkit_agent_listener_unregister(registration);
+        g_object_unref(subject);
+        g_object_unref(listener);
+        return 83;
+    }
     if (null_fd > STDERR_FILENO) close(null_fd);
     int result = 1;
     g_child_watch_add(child, child_done, &result);
     gtk_main();
     polkit_agent_listener_unregister(registration);
     g_object_unref(subject);
-    g_free(listener->notice);
     g_object_unref(listener);
     return result;
 }
+#endif
