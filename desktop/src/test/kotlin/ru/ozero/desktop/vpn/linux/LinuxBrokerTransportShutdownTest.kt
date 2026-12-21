@@ -1,8 +1,10 @@
 package ru.ozero.desktop.vpn.linux
 
+import java.io.FilterOutputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
+import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
@@ -21,17 +23,24 @@ class LinuxBrokerTransportShutdownTest {
     private class ControlledProcess(val outcome: Outcome) : Process() {
         val broker = FakeBrokerProcess(stayAliveOnClose = true)
         val signals = AtomicInteger()
+        val destroys = AtomicInteger()
+        private val input = object : FilterOutputStream(broker.outputStream) {
+            override fun close() {
+                signals.incrementAndGet()
+                if (outcome == Outcome.SIGNAL_ERROR) throw IOException("signal unavailable")
+                broker.outputStream.close()
+            }
+        }
 
         override fun getInputStream() = broker.inputStream
-        override fun getOutputStream() = broker.outputStream
+        override fun getOutputStream() = input
         override fun getErrorStream() = broker.errorStream
         override fun waitFor() = broker.waitFor()
         override fun exitValue() = broker.exitValue()
         override fun onExit(): CompletableFuture<Process> = broker.onExit().thenApply { this }
 
         override fun destroy() {
-            signals.incrementAndGet()
-            if (outcome == Outcome.SIGNAL_ERROR) throw IOException("signal unavailable")
+            destroys.incrementAndGet()
         }
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
@@ -54,13 +63,17 @@ class LinuxBrokerTransportShutdownTest {
         cases.forEach { (outcome, reason) ->
             val process = ControlledProcess(outcome)
             val diagnostic = CompletableFuture<Throwable>()
+            val diagnosticCount = AtomicInteger()
             val recovered = mutableListOf<String>()
             val client = LinuxHelperSessionBrokerClient(
                 launchBroker = { process },
                 expectedUid = { 1000L },
                 shutdownTimeoutMillis = 2000,
                 diagnosticLogger = { message, failure ->
-                    if (reason in message) diagnostic.complete(failure)
+                    if (reason in message) {
+                        diagnosticCount.incrementAndGet()
+                        diagnostic.complete(failure)
+                    }
                 },
                 recoverOrphanedLease = { id, _ -> recovered += id },
             )
@@ -71,6 +84,10 @@ class LinuxBrokerTransportShutdownTest {
                 lease.stop(3000)
                 val failure = diagnostic.get(5, TimeUnit.SECONDS)
                 assertTrue(lease.exitSignal.isCompletedExceptionally)
+                val requestFailure = assertThrows(ExecutionException::class.java) {
+                    lease.exitSignal.get(2, TimeUnit.SECONDS)
+                }
+                assertTrue(requestFailure.cause?.message.orEmpty().contains("Could not write"))
                 when (outcome) {
                     Outcome.SIGNAL_ERROR -> assertEquals("signal unavailable", failure.message)
                     Outcome.INTERRUPTED_WAIT -> assertTrue(failure.cause is InterruptedException)
@@ -81,11 +98,13 @@ class LinuxBrokerTransportShutdownTest {
                 lease.close()
                 assertEquals(listOf(id), recovered)
                 assertEquals(1, process.broker.requestCount.get())
+                assertEquals(1, process.signals.get())
+                assertEquals(1, diagnosticCount.get())
             } finally {
                 process.broker.destroy()
                 client.close()
             }
-            assertEquals(1, process.signals.get())
+            assertEquals(0, process.destroys.get())
         }
     }
 
@@ -104,7 +123,7 @@ class LinuxBrokerTransportShutdownTest {
             assertTrue(failure.message.orEmpty().contains("remains alive"))
             assertTrue(lease.exitSignal.isCompletedExceptionally)
             assertTrue(process.broker.isAlive)
-            assertEquals(0, process.signals.get())
+            assertEquals(0, process.destroys.get())
         } finally {
             Thread.interrupted()
             process.broker.destroy()
