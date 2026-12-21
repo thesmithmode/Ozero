@@ -238,6 +238,55 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `AUTO continues to H2 after an H3 process launch failure`() {
+        val h2 = FakeProcess(forceAfter = 1)
+        val commands = mutableListOf<List<String>>()
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, marker ->
+                commands += command
+                if ("--http2" !in command) throw IOException("test launch failure")
+                assertEquals(1, Files.list(privateRoot()).use { it.count() })
+                Files.writeString(marker, "ready")
+                h2
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = { error("Unexpected readiness delay") },
+            readinessProbe = { true },
+        )
+        val adapter = adapter(runtime)
+
+        val session = adapter.start(PROFILE_JSON, MasqueTransport.AUTO, ipv6Enabled = false)
+
+        assertEquals(MasqueTransport.H2, session.transport)
+        assertEquals(listOf(false, true), commands.map { "--http2" in it })
+        adapter.stop()
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `explicit H3 launch failure retains the reason without trying H2`() {
+        var launches = 0
+        val runtime = DesktopMasqueRuntime(
+            launch = { _, _, _ ->
+                launches++
+                throw IOException("test launch failure")
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = { error("Unexpected readiness delay") },
+            readinessProbe = { false },
+        )
+        val error = assertThrows(MasqueException::class.java) {
+            adapter(runtime).start(PROFILE_JSON, MasqueTransport.H3, ipv6Enabled = false)
+        }
+
+        assertEquals(1, launches)
+        assertTrue(error.message.orEmpty().contains("H3/IPv4: could not launch usque: test launch failure"))
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `AUTO transport falls back from H3 to H2 and removes failed attempt workspace`() {
         val h3Process = FakeProcess()
         val h2Process = FakeProcess(forceAfter = 1)
