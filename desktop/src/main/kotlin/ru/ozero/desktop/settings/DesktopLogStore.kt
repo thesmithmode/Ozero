@@ -82,13 +82,23 @@ class DesktopLogStore(
         synchronized(FILE_LOCK) {
             validateRegularFile(backupFile)
             validateRegularFile(logFile)
-            return (
-                listOf(backupFile, logFile).filter { Files.exists(it, LinkOption.NOFOLLOW_LINKS) }
-                    .flatMap { Files.readAllLines(it, Charsets.UTF_8) }
-                )
-                .map(::sanitizeForDisplay)
-                .takeLast(limit)
+            val latest = tailLines(logFile, limit)
+            val missing = limit - latest.size
+            val older = if (missing == 0) emptyList() else tailLines(backupFile, missing)
+            return (older + latest).map(::sanitizeForDisplay)
         }
+    }
+
+    private fun tailLines(file: Path, limit: Int): List<String> {
+        if (!Files.exists(file, LinkOption.NOFOLLOW_LINKS)) return emptyList()
+        val tail = ArrayDeque<String>(limit)
+        Files.newBufferedReader(file, Charsets.UTF_8).useLines { lines ->
+            lines.forEach { line ->
+                if (tail.size == limit) tail.removeFirst()
+                tail.addLast(line)
+            }
+        }
+        return tail.toList()
     }
 
     @Throws(IOException::class)
