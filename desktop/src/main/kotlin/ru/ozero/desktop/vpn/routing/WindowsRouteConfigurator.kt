@@ -656,7 +656,7 @@ class WindowsRouteConfigurator internal constructor(
             )
         }
 
-        private fun run(
+        internal fun run(
             script: String,
             environment: Map<String, String>,
             timeout: Duration = COMMAND_TIMEOUT,
