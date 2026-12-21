@@ -258,7 +258,6 @@ private fun DesktopAppState.homeModel(
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {
     DesktopVpnTakeoverEffect()
-    val homeErrorVisibility = remember { HomeErrorVisibility() }
     OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -285,6 +284,19 @@ internal fun DesktopAppState.DesktopAppContent() {
             val policyResult = policyRuntime.currentPolicySession?.probeResult
             val access = desktopHomeAccess(proxyConnectionSnapshot, byeDpiState, policyProbe != null, policyResult)
             val home = homeModel(access, policyResult)
+            val homeErrors = listOfNotNull(
+                home.profileError,
+                home.session.connection.snapshot.errorMessage,
+                home.session.warpSnapshot.errorMessage,
+            ).distinct()
+            val recordedHomeErrors = remember { mutableStateOf(emptySet<String>()) }
+            LaunchedEffect(homeErrors) {
+                val current = homeErrors.toSet()
+                (current - recordedHomeErrors.value).forEach {
+                    recordDesktopHomeError(it)
+                }
+                recordedHomeErrors.value = current
+            }
             val actions = homePageActions(access)
             LocalDesktopTray.current?.let { host ->
                 DesktopTray(host, home.powerAction(), actions)
@@ -311,7 +323,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                         )
                     }
                     when (selectedTab) {
-                        DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions, errorVisibility = homeErrorVisibility)
+                        DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
                         DesktopTab.Servers -> DesktopServersScreen(
                             modifier = Modifier.weight(1f),
                             selectedServerId = selectedDesktopServerId,

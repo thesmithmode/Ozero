@@ -1,9 +1,7 @@
 package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -69,8 +67,8 @@ class DesktopAppMissingEngineConfigurationMatrixTest {
 
                     onNodeWithContentDescription("Подключить VPN").performClick()
                     settle()
-                    onNodeWithText("Подробнее").performClick()
-                    onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(expectedMessage)
+                    onNodeWithText("Подробнее").assertDoesNotExist()
+                    waitUntil(5_000) { fixture.logStore.readRecent().any { expectedMessage in it } }
                     assertEquals(engineId, DesktopPreferencesStore().load().manualEngineId)
                 }
 
