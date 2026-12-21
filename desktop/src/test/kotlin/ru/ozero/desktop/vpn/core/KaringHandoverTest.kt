@@ -63,6 +63,51 @@ class KaringHandoverTest {
     }
 
     @Test
+    fun `Linux preflight disconnects before starting the engine`() = runBlocking {
+        val events = mutableListOf<String>()
+        val route = DesktopVpnRouteOwner("tun0", "tun0")
+        val routes = ArrayDeque(listOf(setOf(route), emptySet(), emptySet()))
+        val handover = KaringHandover(
+            { routes.removeFirst() },
+            { events += if (it) "connect" else "disconnect"; true },
+            { false },
+            {},
+            linuxPreflight = { events += "verify"; route.copy(displayName = "karing") },
+        )
+        val result = handover.start(true, true) {
+            events += "start"
+            DesktopEngineStartOutcome.Started
+        }
+        assertEquals(DesktopEngineStartOutcome.Started, result)
+        assertEquals(listOf("verify", "verify", "disconnect", "start"), events)
+        handover.finish(true, false)
+    }
+
+    @Test
+    fun `Linux authorization failure does not start or retry`() = runBlocking {
+        val handover = KaringHandover(
+            { error("unexpected route lookup") },
+            { error("unexpected command") },
+            { false },
+            linuxPreflight = { throw IllegalStateException("authorization denied") },
+        )
+        val result = handover.start(true, true) { error("unexpected start") }
+        assertEquals("ROUTING_POLICY_UNVERIFIED", (result as DesktopEngineStartOutcome.Failed).errorCode)
+    }
+
+    @Test
+    fun `Linux preflight is skipped without explicit tunnel consent`() = runBlocking {
+        val handover = KaringHandover(
+            { error("unexpected route lookup") },
+            { error("unexpected command") },
+            { false },
+            linuxPreflight = { error("unexpected authorization") },
+        )
+        assertEquals(DesktopEngineStartOutcome.Started, handover.start(false, true) { DesktopEngineStartOutcome.Started })
+        assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, false) { DesktopEngineStartOutcome.Started })
+    }
+
+    @Test
     fun `external cancellation prevents disconnect and retry`() = runBlocking {
         val commands = mutableListOf<Boolean>()
         var cancelled = true

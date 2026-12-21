@@ -119,6 +119,11 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
                         shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
                 )
+                if (consentHandover && expectedPolicyEngineId != null) {
+                    manualEngineSetupMessage(engineId)?.let { message ->
+                        return@connect DesktopEngineStartOutcome.Failed(true, message)
+                    }
+                }
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
                 try {

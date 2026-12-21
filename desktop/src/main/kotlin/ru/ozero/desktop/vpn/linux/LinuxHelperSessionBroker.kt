@@ -677,6 +677,9 @@ internal class LinuxHelperSessionBrokerClient(
         )
     }
 
+    fun karingPreflight(): JSONObject =
+        request("karing-preflight", UUID.randomUUID().toString(), null, defaultRequestTimeoutMillis)
+
     fun start(
         leaseId: String,
         payload: JSONObject,
@@ -904,7 +907,7 @@ internal class LinuxHelperSessionBrokerClient(
         timeoutMillis: Long,
         leaseState: LeaseState? = null,
     ): JSONObject {
-        require(operation == "start" || operation == "stop")
+        require(operation in setOf("start", "stop", "karing-preflight"))
         require(timeoutMillis > 0)
         ensureReady(leaseState)
         checkAvailable()
@@ -1535,6 +1538,8 @@ internal object LinuxHelperSessionBroker {
         requireTrustedExecutable(Path.of(HELPER))
         true
     }.getOrDefault(false)
+
+    fun karingPreflight(): JSONObject = getClient().karingPreflight()
 
     fun start(
         leaseId: String,
