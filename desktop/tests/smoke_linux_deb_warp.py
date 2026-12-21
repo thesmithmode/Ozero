@@ -216,7 +216,11 @@ def exercise(uid, helper):
             lease = str(uuid.uuid4())
             started = time.monotonic()
             pending = broker.send_request("start", lease, request(helper, private, wrong_public))
-            deb.wait_for_file(dns_state, timeout=40)
+            try:
+                deb.wait_for_file(dns_state, timeout=40)
+            except RuntimeError as failure:
+                response = broker.response_for(pending, timeout=15)
+                raise RuntimeError(f"WARP failed before DNS setup: {response.get('error_code')}") from failure
             require(handshake(client, helper.AWG_PATH, CLIENT, wrong_public) == 0,
                     "Unexpected handshake with the wrong peer key")
             failed = broker.response_for(pending, timeout=75)
@@ -244,6 +248,21 @@ def exercise(uid, helper):
         print("WARP reconnect, tunnel DNS, TCP and broker EOF cleanup passed", flush=True)
 
 
+def prepare_resolver(runtime, etc):
+    # Only create bind targets in the verified empty runtime tmpfs.
+    resolver_dir = runtime / "systemd/resolve"
+    resolver_dir.mkdir(parents=True)
+    targets = [resolver_dir / name for name in ("stub-resolv.conf", "resolv.conf")]
+    for target in targets:
+        target.touch(exist_ok=False)
+    if (etc / "resolv.conf").resolve() in targets:
+        return
+    # Binding a stub over a static file leaves its realpath unchanged, so the
+    # helper selects nftables instead of the lab's simulated systemd-resolved.
+    layer = deb.resolver_layer(runtime, targets[0])
+    command("/usr/bin/mount", "-n", "-t", "overlay", "-o", f"ro,lowerdir={layer}:{etc}", "overlay", str(etc))
+
+
 def isolated(uid, descriptors, scenario=exercise):
     require(os.getpid() == 1 and len(descriptors) == len(NS_TYPES), "Missing private PID namespace")
     for kind, fd in zip(NS_TYPES, descriptors):
@@ -258,13 +277,9 @@ def isolated(uid, descriptors, scenario=exercise):
     # Namespace handles, resolver shim, UAPI sockets and journals die with PID 1.
     command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     require(not any(Path("/run").iterdir()), "Private runtime directory is not empty")
-    # Ubuntu links /etc/resolv.conf into /run. Create the bind targets only
-    # inside this verified, empty tmpfs, never by following the host's symlink.
-    resolver_dir = Path("/run/systemd/resolve")
-    resolver_dir.mkdir(parents=True)
-    for name in ("stub-resolv.conf", "resolv.conf"):
-        (resolver_dir / name).touch(exist_ok=False)
+    prepare_resolver(Path("/run"), Path("/etc"))
     helper = SimpleNamespace(**runpy.run_path(deb.HELPER))
+    require(helper.warp_dns_backend() == "resolved", "Isolated resolver fixture is not active")
     helper.validate_installation(require_warp=True)
     helper.validate_warp_runtime()
     helper.ensure_awg_uapi_directory()
