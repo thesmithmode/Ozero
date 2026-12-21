@@ -2,9 +2,7 @@ package ru.ozero.desktop
 
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
@@ -95,10 +93,8 @@ class DesktopAppConnectPreflightTest {
                 settle()
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
                 settle()
-                onNodeWithText("Подробнее").performClick()
-                onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextContains(
-                    "Не удалось подключиться: Исправьте ошибки правил маршрутизации перед подключением.",
-                )
+                onNodeWithText("Подробнее").assertDoesNotExist()
+                waitUntil(5_000) { fixture.logStore.readRecent().any { "Исправьте ошибки правил маршрутизации" in it } }
             }
             assertEquals(DesktopVpnController.State.STOPPED, fixture.connection.snapshot().state)
         }

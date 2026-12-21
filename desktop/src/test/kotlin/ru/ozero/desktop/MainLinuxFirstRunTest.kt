@@ -6,12 +6,11 @@ import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.hasClickAction
-import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isEnabled
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
 import java.io.IOException
 import java.util.concurrent.CompletableFuture
@@ -114,14 +113,7 @@ internal class MainLinuxFirstRunTest : MainOrchestrationFixture() {
             click(onNodeWithContentDescription("Подключить VPN"))
             awaitState { fixture.logStore.readRecent().any { "offline helper" in it } }
             settle()
-            click(onNode(hasText("Подробнее", substring = true) and hasClickAction()))
-            onNode(hasTestTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG) and hasText("offline helper", substring = true))
-                .assertExists()
-            onNode(
-                hasTestTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG) and hasText("Настройки → URnetwork", substring = true),
-            )
-                .assertExists()
-            click("Закрыть")
+            onNodeWithText("Подробнее").assertDoesNotExist()
             click("Настройки")
             scrollSettingsPageToTarget(scroll, DesktopSettingsNavTestTags.URNETWORK)
             click(onNodeWithTag(DesktopSettingsNavTestTags.URNETWORK))

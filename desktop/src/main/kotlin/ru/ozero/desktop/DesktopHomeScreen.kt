@@ -6,16 +6,12 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -24,14 +20,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyListState
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
@@ -41,10 +32,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -57,7 +45,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 import ru.ozero.app.ui.components.ConnectionStatus
@@ -75,10 +62,7 @@ import ru.ozero.desktop.settings.desktopString
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 
-internal const val HOME_ERROR_SLOT_TEST_TAG = "desktop-home-error-slot"
 internal const val HOME_STATUS_SUBTITLE_TEST_TAG = "desktop-home-status-subtitle"
-internal const val HOME_ERROR_DETAILS_TEST_TAG = "desktop-home-error-details"
-internal const val HOME_ERROR_DETAILS_MESSAGE_TEST_TAG = "desktop-home-error-details-message"
 
 @Composable
 internal fun HomePage(
@@ -86,13 +70,8 @@ internal fun HomePage(
     model: DesktopHomePageModel,
     actions: DesktopHomePageActions,
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
-    errorDetailsListState: LazyListState = rememberLazyListState(),
-    errorVisibility: HomeErrorVisibility = remember { HomeErrorVisibility() },
 ) {
-    val onConnectAttempt = {
-        errorVisibility.clear()
-        actions.onConnect()
-    }
+    val onConnectAttempt = actions.onConnect
     val profileError = model.profileError
     val connection = model.session.connection
     val connectionSnapshot = connection.snapshot
@@ -100,7 +79,6 @@ internal fun HomePage(
     val manualEngineId = model.controls.manualEngineId
     val engineAutoPriority = model.controls.engineAutoPriority
     val supportedEngineIds = model.controls.supportedEngineIds
-    val engineIdsNeedingConfiguration = model.controls.engineIdsNeedingConfiguration
     val onManualEngineSelect = actions.onManualEngineSelect
     val otherSessionActive = model.session.otherSession.active
     val otherSessionLabel = model.session.otherSession.label
@@ -109,7 +87,6 @@ internal fun HomePage(
     val showSwitchEngine = model.controls.showSwitchEngine
     HomeAutoConnect(model.autoConnectAtLaunch, model.controls.selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
-    val idleUnavailableReason = model.controls.unavailableReason.takeIf { idle && !otherSessionActive }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val fullHeight = maxHeight + desktopDockHeight + OzeroDesktopTokens.MainBottomSpacing
         val largeText = LocalDensity.current.fontScale > 1f
@@ -139,23 +116,17 @@ internal fun HomePage(
                     otherSessionOperationPending,
                     warpSnapshot,
                     model.session.access,
+                    hasError = listOfNotNull(profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage).isNotEmpty(),
                 )
             }
             HomePowerControl(model, actions, compact, idle, onConnectAttempt)
             HomeConnectionControls(
-                errorVisibility = errorVisibility,
-                profileError = profileError ?: idleUnavailableReason,
-                connectionError = connectionSnapshot.errorMessage,
-                warpSnapshot = warpSnapshot,
                 manualEngineId = manualEngineId,
                 engineAutoPriority = engineAutoPriority,
                 supportedEngineIds = supportedEngineIds,
-                engineIdsNeedingConfiguration = engineIdsNeedingConfiguration,
-                errorDetailsListState = errorDetailsListState,
                 onManualEngineSelect = onManualEngineSelect,
                 onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
                 onSwitchEngine = onConnectAttempt.takeIf { showSwitchEngine },
-                reserveErrorSpace = !compact && idle && !otherSessionActive,
             ) {
                 HomeStatusCards(model.session, compact)
             }
@@ -285,39 +256,6 @@ private fun HomeStatusCards(session: DesktopHomePageSession, compact: Boolean) {
         showIdleChart = stopped,
     )
 }
-
-@Composable
-private fun HomeErrorSlot(
-    reserveErrorSpace: Boolean,
-    visibleErrors: List<String>,
-    onShowDetails: () -> Unit,
-    onDismiss: (String) -> Unit,
-) {
-    if (reserveErrorSpace || visibleErrors.isNotEmpty()) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding)
-                .heightIn(min = 104.dp)
-                .testTag(HOME_ERROR_SLOT_TEST_TAG),
-        ) {
-            visibleErrors.firstOrNull()?.let { error ->
-                HomeErrorCard(
-                    message = error,
-                    errorCount = visibleErrors.size,
-                    onShowDetails = onShowDetails,
-                    onDismiss = { onDismiss(error) },
-                )
-            }
-        }
-    }
-}
-
-internal class DesktopHomePageConnection(
-    val snapshot: SingboxDesktopConnection.Snapshot,
-    val activeProxyEndpoint: SocksEndpoint?,
-    val ipMetadata: DesktopConnectionIpMetadata?,
-)
 
 internal class DesktopHomePageModel(
     val profileError: String?,
@@ -449,8 +387,9 @@ private fun HomeDesktopConnectionStatus(
     otherSessionOperationPending: Boolean,
     warpSnapshot: DesktopWarpConnection.Snapshot,
     access: DesktopHomeAccess,
+    hasError: Boolean,
 ) {
-    val status = homeDesktopConnectionStatus(
+    val status = if (hasError && snapshot.state == DesktopVpnController.State.STOPPED && otherSessionLabel == null) "Ошибка" else homeDesktopConnectionStatus(
         snapshot,
         otherSessionLabel,
         otherSessionState,
@@ -621,62 +560,21 @@ private fun rememberDesktopHaloPulse(): androidx.compose.runtime.State<Float> {
     )
 }
 
-internal class HomeErrorVisibility {
-    var suppressedEngineErrors by mutableStateOf<Pair<String?, Set<String>>?>(null)
-    var dismissedErrors by mutableStateOf<Set<String>>(emptySet())
-
-    fun clear() {
-        suppressedEngineErrors = null
-        dismissedErrors = emptySet()
-    }
-}
-
 @Composable
 private fun HomeConnectionControls(
-    errorVisibility: HomeErrorVisibility,
-    profileError: String?,
-    connectionError: String?,
-    warpSnapshot: DesktopWarpConnection.Snapshot,
     manualEngineId: String?,
     engineAutoPriority: List<String>,
     supportedEngineIds: Set<String>,
-    engineIdsNeedingConfiguration: Set<String>,
-    errorDetailsListState: LazyListState,
     onManualEngineSelect: (String?) -> Boolean,
     onOpenManualEngineSettings: (String) -> Unit,
     onSwitchEngine: (() -> Unit)?,
-    reserveErrorSpace: Boolean,
     statusCards: @Composable () -> Unit,
 ) {
-    val currentErrors = listOfNotNull(profileError, connectionError, warpSnapshot.errorMessage).toSet()
-    val suppressedEngineErrors = errorVisibility.suppressedEngineErrors
-    val dismissedErrors = errorVisibility.dismissedErrors
-    LaunchedEffect(currentErrors, suppressedEngineErrors, dismissedErrors) {
-        val suppressed = suppressedEngineErrors?.second.orEmpty()
-        if (suppressed.isNotEmpty() && suppressed.intersect(currentErrors).isEmpty()) {
-            errorVisibility.suppressedEngineErrors = null
-        }
-        val activeDismissedErrors = dismissedErrors.intersect(currentErrors)
-        if (activeDismissedErrors != dismissedErrors) {
-            errorVisibility.dismissedErrors = activeDismissedErrors
-        }
-    }
-    val suppressedForSelection = suppressedEngineErrors
-        ?.takeIf { it.first == manualEngineId }
-        ?.second.orEmpty()
-    val visibleErrors = currentErrors.filterNot { it in suppressedForSelection || it in dismissedErrors }
-    var errorDetails by remember { mutableStateOf<List<String>?>(null) }
     Column(
         modifier = Modifier.fillMaxWidth(),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        HomeErrorSlot(
-            reserveErrorSpace = reserveErrorSpace,
-            visibleErrors = visibleErrors,
-            onShowDetails = { errorDetails = visibleErrors },
-            onDismiss = { errorVisibility.dismissedErrors = dismissedErrors + it },
-        )
         statusCards()
         DesktopEngineChipsRow(
             selectedEngineId = manualEngineId,
@@ -684,14 +582,8 @@ private fun HomeConnectionControls(
             onSelect = { engineId ->
                 if (engineId != null && engineId !in supportedEngineIds) {
                     onOpenManualEngineSettings(engineId)
-                    return@DesktopEngineChipsRow
-                }
-                if (!onManualEngineSelect(engineId)) return@DesktopEngineChipsRow
-                if (engineId != manualEngineId) {
-                    errorVisibility.dismissedErrors = emptySet()
-                    if (currentErrors.isNotEmpty()) {
-                        errorVisibility.suppressedEngineErrors = engineId to currentErrors
-                    }
+                } else {
+                    onManualEngineSelect(engineId)
                 }
             },
             modifier = Modifier.fillMaxWidth(),
@@ -704,101 +596,9 @@ private fun HomeConnectionControls(
                 Text(desktopString("desktop_switch_engine"))
             }
         }
-        if (manualEngineId != null && manualEngineId in supportedEngineIds) {
-            TextButton(onClick = { onOpenManualEngineSettings(manualEngineId) }) {
-                Text(
-                    if (manualEngineId in engineIdsNeedingConfiguration) {
-                        desktopString("desktop_open_engine_settings")
-                    } else {
-                        desktopString("desktop_engine_settings")
-                    },
-                )
-            }
-        }
-    }
-    errorDetails?.let { messages ->
-        AlertDialog(
-            onDismissRequest = { errorDetails = null },
-            title = { Text(desktopString("desktop_error_message")) },
-            text = {
-                val detailLines = messages.flatMap { it.lines() }
-                LazyColumn(
-                    state = errorDetailsListState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(240.dp)
-                        .testTag(HOME_ERROR_DETAILS_TEST_TAG),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    items(detailLines) { messageLine ->
-                        Text(
-                            text = messageLine,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 32.dp)
-                                .testTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = OzeroDesktopPalette.Text2,
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { errorDetails = null }) {
-                    Text(desktopString("strategy_test_error_close"))
-                }
-            },
-        )
     }
 }
 
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun HomeErrorCard(
-    message: String,
-    errorCount: Int,
-    onShowDetails: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    Card(
-        modifier = Modifier.fillMaxWidth().heightIn(min = 104.dp),
-        colors = CardDefaults.cardColors(containerColor = OzeroDesktopShellPalette.ShellPanel),
-        shape = RoundedCornerShape(20.dp),
-        border = BorderStroke(1.dp, OzeroDesktopShellPalette.ShellGlassEdge),
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp),
-        ) {
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-            ) {
-                TextButton(
-                    onClick = onShowDetails,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                ) {
-                    Text(if (errorCount > 1) "${desktopString("desktop_details")} ($errorCount)" else desktopString("desktop_details"))
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    contentPadding = PaddingValues(horizontal = 4.dp, vertical = 0.dp),
-                ) {
-                    Text(desktopString("desktop_hide"))
-                }
-            }
-            Text(
-                text = message,
-                modifier = Modifier.fillMaxWidth(),
-                style = MaterialTheme.typography.bodyMedium,
-                color = OzeroDesktopPalette.Text2,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
-    }
-}
-
-/** Home statuses that Android shows with its own main_status_* resources; others are desktop-only. */
 internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Отключено" -> "main_status_disconnected"
     "Подключение…" -> "main_status_connecting"

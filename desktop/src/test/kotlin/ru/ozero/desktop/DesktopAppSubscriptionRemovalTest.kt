@@ -5,7 +5,6 @@ import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
@@ -123,11 +122,8 @@ class DesktopAppSubscriptionRemovalTest {
                 settle()
                 onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
                 settle()
-                onNodeWithText("Подробнее").performClick()
-                settle()
-                onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(
-                    "Импортируйте или выберите профиль Sing-box в его настройках.",
-                )
+                onNodeWithText("Подробнее").assertDoesNotExist()
+                waitUntil(5_000) { fixture.logStore.readRecent().any { "Импортируйте или выберите профиль Sing-box" in it } }
             }
         }
     }

@@ -133,6 +133,23 @@ private fun DesktopAppState.launchDiagnosticOperation(operation: suspend () -> U
     }
 }
 
+internal fun DesktopAppState.recordDesktopHomeError(message: String) {
+    val safeMessage = DesktopLogStore.sanitizeForDisplay(message).take(2_048)
+    if (safeMessage.isBlank()) return
+    launchDiagnosticOperation {
+        try {
+            if (desktopLogStore.readRecent(20).none { it.endsWith(" $safeMessage") }) {
+                desktopLogStore.append(DesktopLogStore.Level.ERROR, "Home", safeMessage)
+            }
+        } catch (failure: Exception) {
+            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Write home diagnostic event", failure)
+            withContext(Dispatchers.Main) {
+                desktopLogError = "Не удалось сохранить журнал на этом устройстве."
+            }
+        }
+    }
+}
+
 internal val DesktopAppState.recordDesktopEvent: (DesktopLogStore.Level, String, String) -> Unit get() = {
         level,
         component,

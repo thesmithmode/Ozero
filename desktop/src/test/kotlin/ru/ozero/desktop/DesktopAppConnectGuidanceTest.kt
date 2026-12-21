@@ -5,12 +5,10 @@ import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.test.ComposeUiTest
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasClickAction
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
-import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performSemanticsAction
@@ -95,10 +93,8 @@ class DesktopAppConnectGuidanceTest {
 
                 onNodeWithContentDescription("Подключить VPN").performClick()
                 settle()
-                onNodeWithText("Подробнее").performClick()
-                onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(
-                    "Добавьте адрес сервера Opera Proxy в настройках движка.",
-                )
+                onNodeWithText("Подробнее").assertDoesNotExist()
+                waitUntil(5_000) { fixture.logStore.readRecent().any { "Добавьте адрес сервера Opera Proxy" in it } }
                 assertEquals("OPERA", DesktopPreferencesStore().load().manualEngineId)
             }
         }

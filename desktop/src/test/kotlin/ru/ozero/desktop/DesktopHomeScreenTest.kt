@@ -15,7 +15,6 @@ import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.assertTopPositionInRootIsEqualTo
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
-import androidx.compose.ui.test.onAllNodesWithTag
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithTag
@@ -289,13 +288,12 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
-        onNodeWithText("Подробнее").assertIsDisplayed().performClick()
-        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(singboxSetupMessage)
-        onNodeWithText("Закрыть").assertIsDisplayed().performClick()
-        onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+        onNodeWithText("Ошибка").assertIsDisplayed()
+        onNodeWithText("Подробнее").assertDoesNotExist()
+        onNodeWithText("Открыть настройки движка").assertDoesNotExist()
 
         assertEquals(1, connectCount)
-        assertEquals(1, settingsCount)
+        assertEquals(0, settingsCount)
     }
 
     @Test
@@ -351,7 +349,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Ошибка").assertIsDisplayed()
-        onNodeWithText("Connection failed").assertIsDisplayed()
+        onNodeWithText("Подробнее").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").performClick()
 
         assertEquals(1, disconnectCount)
@@ -462,21 +460,8 @@ class DesktopHomeScreenTest {
             }
 
             onNodeWithText("Переключить движок").assertIsDisplayed().performClick()
-            onNodeWithText("Подробнее (3)").assertIsDisplayed().performClick()
-            onNodeWithText("Сообщение об ошибке").assertIsDisplayed()
-            // Detail rows live in a LazyColumn inside AlertDialog; inspect their semantics directly
-            // instead of requiring every row to be laid out in the visible viewport at once. The
-            // first matching text is also present on the card behind the dialog, so select its
-            // second semantics match, which belongs to the dialog row.
-            onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(3)
-            onAllNodesWithText("Profile problem", useUnmergedTree = true)[1].assertExists()
-            onNodeWithText("Connection problem", useUnmergedTree = true).assertExists()
-            onNodeWithText("WARP problem", useUnmergedTree = true).assertExists()
-            onNodeWithText("Закрыть").performClick()
-
-            onNodeWithText("Скрыть").performClick()
-            onNodeWithText("Connection problem").assertIsDisplayed()
-            onNodeWithText("Подробнее (2)").assertIsDisplayed()
+            onNodeWithText("Подробнее (3)").assertDoesNotExist()
+            onNodeWithText("Скрыть").assertDoesNotExist()
             assertEquals(listOf("disconnect-other", "switch"), actions)
         }
 
@@ -506,63 +491,6 @@ class DesktopHomeScreenTest {
 
         onNodeWithText("Подключение…").assertIsDisplayed()
         onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertIsDisplayed().assertTextEquals("WARP")
-    }
-
-    @Test
-    fun `home deduplicates matching errors and clears stale engine error after selection`() = runComposeUiTest {
-        val selectedEngine = mutableStateOf<String?>("WARP")
-        setContent {
-            home(
-                manualEngineId = selectedEngine.value,
-                engineAutoPriority = listOf("WARP", "BYEDPI", "SINGBOX"),
-                platformSupportedEngineIds = setOf("WARP", "BYEDPI", "SINGBOX"),
-                profileError = "WARP handshake failed",
-                warpErrorMessage = "WARP handshake failed",
-                onManualEngineSelect = { selectedEngine.value = it },
-            )
-        }
-
-        onAllNodesWithText("WARP handshake failed").assertCountEquals(1)
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI").performScrollTo()
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI")
-            .assertIsDisplayed()
-            .performClick()
-        onAllNodesWithText("WARP handshake failed").assertCountEquals(0)
-    }
-
-    @Test
-    fun `suppression follows the selection and expires after all original errors resolve`() = runComposeUiTest {
-        val selected = mutableStateOf<String?>("WARP")
-        val profile = mutableStateOf<String?>("Profile error")
-        val connection = mutableStateOf<String?>("Connection error")
-        setContent {
-            home(
-                manualEngineId = selected.value,
-                engineAutoPriority = listOf("WARP", "BYEDPI"),
-                platformSupportedEngineIds = setOf("WARP", "BYEDPI"),
-                profileError = profile.value,
-                errorMessage = connection.value,
-                onManualEngineSelect = { selected.value = it },
-            )
-        }
-
-        onNodeWithText("Подробнее (2)").assertExists()
-        onNodeWithTag("${DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX}BYEDPI").performScrollTo().performClick()
-        onNodeWithText("Скрыть").assertDoesNotExist()
-        runOnIdle { selected.value = "WARP" }
-        onNodeWithText("Подробнее (2)").assertExists()
-        runOnIdle {
-            selected.value = "BYEDPI"
-            profile.value = "New error"
-        }
-        onNodeWithText("Подробнее").assertExists()
-        onNodeWithText("New error").assertExists()
-        runOnIdle { connection.value = null }
-        waitForIdle()
-        runOnIdle { connection.value = "Connection error" }
-        onNodeWithText("Подробнее (2)").assertExists()
-        onNodeWithText("Скрыть").performScrollTo().performClick()
-        onNodeWithText("Connection error").assertExists()
     }
 
     @Test
@@ -658,9 +586,10 @@ class DesktopHomeScreenTest {
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled()
         assertEquals("OPERA", selected.value)
         assertEquals(emptyList<String>(), actions)
-        onNodeWithText("Открыть настройки движка").assertIsEnabled().performClick()
+        onNodeWithText("Открыть настройки движка").assertDoesNotExist()
+        onNodeWithText("Параметры движка").assertDoesNotExist()
         assertEquals("OPERA", selected.value)
-        assertEquals(listOf("settings:OPERA"), actions)
+        assertEquals(emptyList<String>(), actions)
     }
 
     @Test
@@ -890,43 +819,6 @@ class DesktopHomeScreenTest {
             onNodeWithContentDescription("Подключить VPN").assertIsNotEnabled()
             assertEquals(listOf("secondary", "primary", "cancel", "secondary"), events)
         }
-
-    @Test
-    fun `details preserve the opened snapshot while dismissals track distinct current messages`() = runComposeUiTest {
-        val profile = mutableStateOf<String?>("Profile\nSecond line")
-        val connection = mutableStateOf<String?>("Connection")
-        val warp = mutableStateOf<String?>("Peer")
-        setContent {
-            home(profileError = profile.value, errorMessage = connection.value, warpErrorMessage = warp.value)
-        }
-
-        onNodeWithText("Подробнее (3)").performScrollTo().performClick()
-        onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(4)
-        onNodeWithText("Second line").assertIsDisplayed()
-        runOnIdle {
-            profile.value = null
-            warp.value = "Connection"
-        }
-        onNodeWithText("Peer").assertIsDisplayed()
-        onNodeWithText("Закрыть").performClick()
-        onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
-        onNodeWithText("Подробнее").performScrollTo().performClick()
-        onAllNodesWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertCountEquals(1)
-        onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals("Connection")
-        onNodeWithText("Закрыть").performClick()
-        onNodeWithText("Скрыть").performScrollTo().performClick()
-        onNodeWithText("Connection").assertDoesNotExist()
-        runOnIdle { connection.value = "Retry" }
-        onNodeWithText("Retry").assertExists()
-        onNodeWithText("Connection").assertDoesNotExist()
-        runOnIdle { warp.value = null }
-        waitForIdle()
-        runOnIdle { profile.value = "Connection" }
-        onNodeWithText("Подробнее (2)").assertExists()
-        onNodeWithText("Скрыть").performScrollTo().performClick()
-        onNodeWithText("Retry").assertExists()
-        onNodeWithText("Подробнее").assertExists()
-    }
 
     @Test
     fun `auto connect starts when engine is available`() = runComposeUiTest {

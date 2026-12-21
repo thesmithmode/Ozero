@@ -9,7 +9,6 @@ import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
-import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.filterToOne
 import androidx.compose.ui.test.hasAnySibling
 import androidx.compose.ui.test.hasClickAction
@@ -233,14 +232,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
             settle()
-            val setupMessage = "Импортируйте или выберите профиль Sing-box в его настройках."
-            onNodeWithText("Подробнее").assertIsDisplayed().performClick()
-            onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(setupMessage)
-            onNodeWithText("Закрыть").performClick()
-            settle()
-            onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
-            onNodeWithText("Открыть настройки движка").assertIsEnabled()
-                .performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("Подробнее").assertDoesNotExist()
+            clickDock("Параметры")
             settle()
             onNodeWithText("Sing-box").assertIsDisplayed()
         }
@@ -258,15 +251,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             onNodeWithContentDescription("Подключить VPN").assertIsEnabled().performClick()
             settle()
-            onNodeWithText("Подробнее").assertIsDisplayed().performClick()
-            onNodeWithTag(HOME_ERROR_DETAILS_MESSAGE_TEST_TAG).assertTextEquals(
-                "Импортируйте токен FPTN и выберите сервер в настройках движка.",
-            )
-            onNodeWithText("Закрыть").performClick()
-            settle()
-            onNodeWithTag(HOME_ERROR_DETAILS_TEST_TAG).assertDoesNotExist()
-            onNodeWithText("Открыть настройки движка").assertIsEnabled()
-                .performSemanticsAction(SemanticsActions.OnClick)
+            onNodeWithText("Подробнее").assertDoesNotExist()
+            clickDock("Параметры")
             settle()
             onNodeWithText("Импортировать токен").assertIsDisplayed()
         }
@@ -362,9 +348,8 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             singboxChip.assertIsSelected().performClick()
             settle()
             onNodeWithText("Импортировать JSON-профиль").assertDoesNotExist()
-            val settings = onNodeWithText("Открыть настройки движка")
-            scrollTo(homeScroll, settings)
-            settings.assertIsDisplayed().assertIsEnabled().performClick()
+            onNodeWithText("Открыть настройки движка").assertDoesNotExist()
+            clickDock("Параметры")
             settle()
 
             onNodeWithText("Импортировать JSON-профиль").assertIsDisplayed()
