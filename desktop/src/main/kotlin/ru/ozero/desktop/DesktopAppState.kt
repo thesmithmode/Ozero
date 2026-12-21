@@ -211,6 +211,7 @@ internal class DesktopAppState(
     var warpRegistrationJob by run { mutableStateOf<Job?>(null) }
     val warpFirstConnectCancellation = run { AtomicReference<AtomicBoolean?>(null) }
     var profileSaveError by run { mutableStateOf<String?>(null) }
+    var ipv6SaveError by run { mutableStateOf<String?>(null) }
     var operaServerList by run { mutableStateOf(OperaDesktopServerListState()) }
     var operaServerListJob by run { mutableStateOf<Job?>(null) }
     val operaServerListGeneration = run { AtomicLong() }

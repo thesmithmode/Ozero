@@ -23,7 +23,6 @@ import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.Assertions.assertArrayEquals
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.BeforeEach
 import org.junit.jupiter.api.Test
@@ -144,6 +143,7 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithText("1. Sing-box").assertExists()
                     onNodeWithText("2. ByeDPI").assertExists()
                     onNodeWithText("3. WARP").assertExists()
+                    onNodeWithText("Не удалось сохранить порядок Auto-режима.").assertExists()
                     assertArrayEquals(
                         originalBytes,
                         Files.readAllBytes(displacedDirectory.resolve(settingsFile.fileName)),
@@ -152,7 +152,8 @@ class DesktopAppAutoModePriorityTest {
                     onNodeWithContentDescription("Назад").performClick()
                     settle()
                     val error = onNodeWithText("Не удалось сохранить порядок Auto-режима.")
-                    scrollToEnd(scrollState)
+                    runOnIdle { scrollState.dispatchRawDelta(-scrollState.value.toFloat()) }
+                    mainClock.advanceTimeBy(16)
                     error.assertIsDisplayed()
                 } finally {
                     Files.deleteIfExists(settingsDirectory)
@@ -177,12 +178,5 @@ class DesktopAppAutoModePriorityTest {
     private fun ComposeUiTest.settle() {
         mainClock.advanceTimeBy(600)
         waitForIdle()
-    }
-
-    private fun ComposeUiTest.scrollToEnd(scrollState: ScrollState) {
-        runOnIdle {
-            assertTrue(scrollState.maxValue > 0)
-            scrollState.dispatchRawDelta(scrollState.maxValue.toFloat())
-        }
     }
 }

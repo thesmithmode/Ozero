@@ -94,6 +94,8 @@ class DesktopAppIpv6PreferenceTest {
                     toggle.performClick()
                     settle()
                     val saveError = onNodeWithText("Не удалось сохранить настройку IPv6.")
+                    runOnIdle { settingsScroll.dispatchRawDelta(-settingsScroll.value.toFloat()) }
+                    mainClock.advanceTimeBy(16)
                     scrollTo(settingsScroll, saveError)
                     saveError.assertIsDisplayed()
                     toggle.assertIsOn()

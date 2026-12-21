@@ -132,12 +132,8 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
             ipv6 = DesktopIpv6Settings(
                 enabled = userPreferences.ipv6Enabled,
                 available = desktopIpv6Available(userPreferences.manualEngineId),
-                onToggle = { enabled ->
-                    savePreferenceChange(
-                        userPreferences.copy(ipv6Enabled = enabled),
-                        "Не удалось сохранить настройку IPv6.",
-                    )
-                },
+                onToggle = { saveIpv6Preference(it) },
+                saveError = ipv6SaveError,
             ),
         ),
         preferencesError = profileSaveError,

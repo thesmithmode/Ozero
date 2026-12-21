@@ -119,19 +119,30 @@ internal fun DesktopAppState.homeOtherSession(): DesktopHomeOtherSession {
     }
 }
 
-internal fun DesktopAppState.savePreferenceChange(updated: DesktopUserPreferences, error: String): Boolean =
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            profileSaveError = null
-        }
-        .onFailure { profileSaveError = error }
-        .isSuccess
+internal fun DesktopAppState.savePreferenceChange(
+    updated: DesktopUserPreferences,
+    error: String,
+    reportError: (String?) -> Unit = { profileSaveError = it },
+): Boolean = runCatching { preferencesStore.save(updated) }
+    .onSuccess {
+        userPreferences = updated
+        reportError(null)
+    }
+    .onFailure { reportError(error) }
+    .isSuccess
 
 private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreferenceChange(
     userPreferences.copy(manualEngineId = engineId),
     "Не удалось сохранить выбранный движок в настройках ПК.",
 )
+
+internal fun DesktopAppState.saveIpv6Preference(enabled: Boolean) {
+    savePreferenceChange(
+        userPreferences.copy(ipv6Enabled = enabled),
+        "Не удалось сохранить настройку IPv6.",
+        reportError = { ipv6SaveError = it },
+    )
+}
 
 internal fun DesktopAppState.enableUrnetworkAuto(): Boolean {
     val priority = userPreferences.engineAutoPriority

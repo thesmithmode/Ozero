@@ -245,6 +245,13 @@ private fun SettingsNetworkAndSecuritySection(
         onCheckedChange = networkSettings.ipv6.onToggle,
         switchTestTag = "desktop-ipv6-toggle",
     )
+    networkSettings.ipv6.saveError?.let { error ->
+        Text(
+            text = error,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+        )
+    }
     // Desktop-only until the Karing-style routing section takes over policy-TUN DNS (direct and tunnel DNS).
     DesktopDnsSettingsEntry(networkSettings.dnsPresetId) { onNavigate(SettingsDestination.Dns) }
     NavRow(
