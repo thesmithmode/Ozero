@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.core
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
@@ -75,10 +76,14 @@ class KaringHandoverRevalidationMatrixTest {
                 send = { error("Unexpected command") },
                 windows = { false },
             )
-            val result = handover.start(true, true, onWaiting = {
-                waiting = true
-                true
-            }) { failure }
+            val result = handover.start(
+                true,
+                true,
+                onWaiting = {
+                    waiting = true
+                    true
+                },
+            ) { failure }
             assertEquals(failure, result)
             assertFalse(waiting)
         }
@@ -136,7 +141,7 @@ class KaringHandoverRevalidationMatrixTest {
         }
         assertEquals(DesktopEngineStartOutcome.Cancelled, result)
         assertEquals(1, waits)
-        assertEquals(true, restoreRequested)
+        assertTrue(restoreRequested)
         assertEquals(listOf(false, true), commands)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }
@@ -192,12 +197,11 @@ class KaringHandoverRevalidationMatrixTest {
                 if (attempts++ == 0) conflict else throw failure
             }
             null
-        } catch (error: IllegalStateException) {
-            error
+        } catch (exception: IllegalStateException) {
+            exception
         }
         assertEquals(failure, caught)
         assertEquals(listOf(false), commands)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }
-
 }

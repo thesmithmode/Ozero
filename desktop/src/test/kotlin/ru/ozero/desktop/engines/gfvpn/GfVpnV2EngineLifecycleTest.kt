@@ -50,6 +50,81 @@ class GfVpnV2EngineLifecycleTest {
     ) = GfVpnV2Engine(binaries, tempDir.resolve("work"), probe, startupTimeoutMs, shutdownTimeoutMs, maxAttempts)
 
     @Test
+    fun interruptedProcessCreationCleansFilesWithoutRetrying() {
+        val binary = script("runtime", "exit 0")
+        var launches = 0
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            processStarter = {
+                launches++
+                throw InterruptedException("interrupted before launch")
+            },
+        )
+        try {
+            val failure = assertThrows(IllegalStateException::class.java) {
+                engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
+            }
+            assertTrue(failure.message.orEmpty().contains("прерван"))
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(1, launches)
+            assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+        } finally {
+            Thread.interrupted()
+            engine.closeOwnedProcess()
+        }
+    }
+
+    @Test
+    fun stopExceptionRetainsOwnershipForAnotherCleanupAttempt() {
+        val binary = script("runtime", "exit 0")
+        val process = object : Process() {
+            var alive = true
+            var firstStatus = true
+            var firstStop = true
+            override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+            override fun getOutputStream() = ByteArrayOutputStream()
+            override fun isAlive(): Boolean {
+                if (firstStatus) {
+                    firstStatus = false
+                    throw IllegalStateException("status unavailable")
+                }
+                return alive
+            }
+            override fun exitValue(): Int = if (alive) throw IllegalThreadStateException() else 0
+            override fun waitFor(): Int = exitValue()
+            override fun destroy() {
+                if (firstStop) {
+                    firstStop = false
+                    throw IllegalStateException("stop failed")
+                }
+                alive = false
+            }
+        }
+        var launches = 0
+        val engine = GfVpnV2Engine(
+            binaries = { binary },
+            workingRoot = tempDir.resolve("work"),
+            latencyProbe = GfVpnLatencyProbe { 1L },
+            processStarter = {
+                launches++
+                process
+            },
+        )
+        assertThrows(IllegalStateException::class.java) {
+            engine.start(GfVpnV2Engine.configJson(listOf(vless, hy2)))
+        }
+        assertEquals(1, launches)
+        assertTrue(process.alive)
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isPresent })
+        engine.closeOwnedProcess()
+        assertFalse(process.alive)
+        assertTrue(Files.list(tempDir.resolve("work")).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun failedStopRetainsOwnershipAndDoesNotTryAnotherNode() {
         val binary = script("runtime", "exit 0")
         val process = object : Process() {
