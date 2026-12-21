@@ -53,7 +53,16 @@ internal object WindowsNativeVpnHandover {
 
     fun <T> withHandover(consent: Boolean, start: () -> T): T {
         if (!System.getProperty("os.name").startsWith("Windows", ignoreCase = true)) return start()
-        val rollback = acquire(consent)
+        val runner = WindowsRouteConfigurator.PowerShellRunner()
+        return withHandover(consent, { script, environment -> runner.run(script, environment) }, start)
+    }
+
+    internal fun <T> withHandover(
+        consent: Boolean,
+        run: (String, Map<String, String>) -> String,
+        start: () -> T,
+    ): T {
+        val rollback = acquire(consent, run)
         try {
             return start()
         } catch (failure: Throwable) {
@@ -61,21 +70,24 @@ internal object WindowsNativeVpnHandover {
         }
     }
 
-    private fun acquire(consent: Boolean): Rollback {
-        val runner = WindowsRouteConfigurator.PowerShellRunner()
-        val snapshot = runner.run(discover, emptyMap()).lineSequence().firstOrNull { it.startsWith("VPN|") }
-            ?: return Rollback {}
+    private fun acquire(consent: Boolean, run: (String, Map<String, String>) -> String): Rollback {
+        val records = run(discover, emptyMap()).lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.toList()
+        require(records.size <= 1) { "Ambiguous native VPN snapshot" }
+        val snapshot = records.singleOrNull() ?: return Rollback {}
         val fields = snapshot.split('|')
-        require(fields.size == 4) { "Invalid native VPN snapshot" }
+        require(fields.size == 4 && fields[0] == "VPN") { "Invalid native VPN snapshot" }
         val name = String(Base64.getDecoder().decode(fields[1]), Charsets.UTF_8)
         require(name.isNotBlank() && !name.startsWith("/") && '\u0000' !in name) { "Invalid native VPN profile name" }
         if (!consent) throw RouteConfigurationException("A native Windows VPN owns the default route. Connect manually to hand over.")
+        require(fields[2].equals("True", true) || fields[2].equals("False", true)) { "Invalid VPN credential state" }
         val remembered = fields[2].equals("True", ignoreCase = true)
-        val guid = java.util.UUID.fromString(fields[3].trim('{', '}')).toString()
+        val rawGuid = fields[3].removeSurrounding("{", "}")
+        val guid = java.util.UUID.fromString(rawGuid).toString()
+        require(guid.equals(rawGuid, ignoreCase = true)) { "Invalid native VPN profile GUID" }
         val environment = mapOf("VPN_NAME" to name, "VPN_GUID" to guid)
         val rollback = Rollback {
             if (!remembered) throw RouteConfigurationException("Previous Windows VPN was disconnected and requires manual reconnection")
-            runner.run(
+            run(
                 """
                     ${'$'}ErrorActionPreference = 'Stop'
                     ${'$'}profiles = @(Get-VpnConnection) + @(Get-VpnConnection -AllUserConnection)
@@ -100,7 +112,7 @@ internal object WindowsNativeVpnHandover {
             )
         }
         try {
-            runner.run(disconnectScript, environment)
+            run(disconnectScript, environment)
         } catch (failure: Throwable) {
             throw rollback.onFailure(failure)
         }
