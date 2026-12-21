@@ -6,11 +6,11 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import java.util.stream.Stream
 import org.json.JSONObject
-import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.Arguments
 import org.junit.jupiter.params.provider.MethodSource
@@ -34,6 +34,30 @@ class LinuxHelperSessionBrokerStopConcurrencyMatrixTest {
             assertTrue(callback.get(2, TimeUnit.SECONDS))
             assertEquals(0, second.exitSignal.get(2, TimeUnit.SECONDS))
             assertEquals(listOf("start", "start", "stop", "stop"), operations(process))
+        } finally {
+            client.close()
+        }
+    }
+
+    @Test
+    fun `exit event callback can stop another lease without blocking responses`() {
+        val process = FakeBrokerProcess()
+        val client = newClient(process)
+        try {
+            val first = client.start(uuid(), JSONObject().put("mode", "hev"))
+            val second = client.start(uuid(), JSONObject().put("mode", "byedpi"))
+            val callback = first.exitSignal.thenApply {
+                second.stop(2_000)
+                it
+            }
+
+            process.send(
+                JSONObject().put("event", "exit").put("leaseId", first.leaseId).put("exitCode", 7),
+            )
+
+            assertEquals(7, callback.get(3, TimeUnit.SECONDS))
+            assertEquals(0, second.exitSignal.get(2, TimeUnit.SECONDS))
+            assertEquals(listOf("start", "start", "stop"), operations(process))
         } finally {
             client.close()
         }
