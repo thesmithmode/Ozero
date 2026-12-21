@@ -182,6 +182,7 @@ private fun DesktopAppState.homePageActions(access: DesktopHomeAccess) = Desktop
     onManualEngineSelect = { selectManualEngine(it) },
     onCancelConnect = { cancelHomeConnect(access) },
     onConnect = connectDesktopEngine,
+    onAutoConnect = autoConnectDesktopEngine,
     onDisconnect = {
         cancelDesktopIpMetadataLookup()
         policyRuntime.disconnect()
