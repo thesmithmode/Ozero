@@ -777,21 +777,13 @@ internal class LinuxHelperSessionBrokerClient(
         validateLinuxHelperLeaseId(leaseId)
         require(timeoutMillis > 0)
         val stopState = synchronized(stateLock) {
-            val leaseState = leases[leaseId]
-            if (leaseState == null) {
-                null
-            } else if (leaseState.stopped) {
-                return
-            } else {
-                val existing = leaseState.stopFuture
-                if (existing != null) {
-                    Triple(leaseState, existing, false)
-                } else {
-                    val created = CompletableFuture<Unit>()
-                    leaseState.stopFuture = created
-                    Triple(leaseState, created, true)
-                }
-            }
+            val leaseState = leases[leaseId] ?: return@synchronized null
+            if (leaseState.stopped) return
+            val existing = leaseState.stopFuture
+            if (existing != null) return@synchronized Triple(leaseState, existing, false)
+            val created = CompletableFuture<Unit>()
+            leaseState.stopFuture = created
+            Triple(leaseState, created, true)
         }
         if (stopState == null) {
             failure.get()?.let { brokerFailure ->

@@ -27,7 +27,7 @@ class KaringHandoverRecoveryNotificationTest {
                 },
                 snapshot = {
                     when (commands.lastOrNull()) {
-                        null -> setOf(route)
+                        null -> if (starts == 0) emptySet() else setOf(route)
                         false -> emptySet()
                         true -> when (recovery) {
                             Recovery.ROUTES_UNAVAILABLE -> null

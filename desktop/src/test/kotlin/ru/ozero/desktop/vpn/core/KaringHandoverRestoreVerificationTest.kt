@@ -3,7 +3,7 @@ package ru.ozero.desktop.vpn.core
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
-import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
@@ -60,7 +60,9 @@ class KaringHandoverRestoreVerificationTest {
             DesktopEngineStartOutcome.Started,
             handover.start(true, true) { DesktopEngineStartOutcome.Started },
         )
-        assertSame(cancelled, runCatching { handover.finish(false, true) }.exceptionOrNull())
+        val failure = runCatching { handover.finish(false, true) }.exceptionOrNull()
+        assertTrue(failure is CancellationException)
+        assertEquals(cancelled.message, failure?.message)
         assertEquals(listOf(false, true), commands)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }

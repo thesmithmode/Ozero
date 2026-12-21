@@ -101,7 +101,8 @@ internal object DesktopVpnRoutes {
         val tables = redirectMarkTables(rules)
         val marked = prefixes.filter { (key, routesForFamily) ->
             !key.first.startsWith("ozero", ignoreCase = true) &&
-                routingNumber(key.second) in tables && coversDefault(routesForFamily, family)
+                routingNumber(key.second) in tables &&
+                coversDefault(routesForFamily, family)
         }.keys
         if (marked.isEmpty()) return emptySet()
         val devices = destinations.flatMap { address ->
