@@ -86,7 +86,7 @@ private fun DesktopAppState.cancelHomeConnect(access: DesktopHomeAccess) {
     }
 }
 
-private fun DesktopAppState.disconnectHomeOther() {
+internal fun DesktopAppState.disconnectHomeOther() {
     cancelDesktopIpMetadataLookup()
     val owner = policyRuntime.snapshot().engineId ?: proxyConnectionSnapshot.engineId
     if (owner == "fptn") {
@@ -254,6 +254,7 @@ private fun DesktopAppState.homeModel(
 
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {
+    DesktopVpnTakeoverEffect()
     val homeErrorVisibility = remember { HomeErrorVisibility() }
     OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(
