@@ -238,6 +238,59 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `interrupted readiness cleans up the child and restores interruption`() {
+        val process = FakeProcess(forceAfter = 1)
+        val runtime = runtime(
+            process,
+            ready = true,
+            probe = {
+                Thread.currentThread().interrupt()
+                true
+            },
+        )
+        val adapter = adapter(runtime)
+        try {
+            val failure = assertThrows(MasqueException::class.java) {
+                adapter.start(PROFILE_JSON, MasqueTransport.H2, true)
+            }
+            assertEquals("MASQUE startup interrupted", failure.message)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertFalse(process.isAlive)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `interrupted launch does not retry another transport and removes workspace`() {
+        var launches = 0
+        val runtime = DesktopMasqueRuntime(
+            launch = { _, _, _ ->
+                launches++
+                Thread.currentThread().interrupt()
+                throw IOException("launch interrupted")
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = { error("Unexpected readiness delay") },
+            readinessProbe = { error("Unexpected readiness probe") },
+        )
+        val adapter = adapter(runtime)
+        try {
+            val failure = assertThrows(MasqueException::class.java) {
+                adapter.start(PROFILE_JSON, MasqueTransport.AUTO, true)
+            }
+            assertEquals("MASQUE startup interrupted", failure.message)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+        assertEquals(1, launches)
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
     fun `AUTO continues to H2 after an H3 process launch failure`() {
         val h2 = FakeProcess(forceAfter = 1)
         val commands = mutableListOf<List<String>>()
