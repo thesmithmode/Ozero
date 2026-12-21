@@ -7,6 +7,11 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ExecutionException
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
@@ -90,14 +95,32 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     fun `chained ByeDPI failure displays the policy state after a rejected switch`() {
         with(desktop) {
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "byedpi-singbox")
-            kotlinx.coroutines.runBlocking {
-                engineSwitch.connect("held", emptyList()) {
+            runBlocking {
+                val entered = CompletableDeferred<Unit>()
+                val release = CompletableDeferred<Unit>()
+                var previousState = State.VERIFIED
+                val session = DesktopEngineSwitch.Session(
+                    readState = { previousState },
+                    cancelStart = {},
+                    stop = {
+                        entered.complete(Unit)
+                        release.await()
+                        previousState = State.STOPPED
+                    },
+                )
+                val held = async(start = CoroutineStart.UNDISPATCHED) {
+                    engineSwitch.connect("held", listOf(session)) { DesktopEngineStartOutcome.Cancelled }
+                }
+                try {
+                    withTimeout(5_000) { entered.await() }
                     connectByeDpi()
                     awaitUi { !byeDpiOperationPending && byeDpiFailure != null }
                     assertEquals(State.VERIFIED, byeDpiState)
                     assertEquals("Другое переключение уже выполняется.", byeDpiFailure)
-                    DesktopEngineStartOutcome.Cancelled
+                } finally {
+                    release.complete(Unit)
                 }
+                assertEquals(DesktopEngineStartOutcome.Cancelled, held.await())
             }
         }
     }
