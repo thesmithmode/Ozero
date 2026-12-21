@@ -27,7 +27,13 @@ fun EngineChipsRow(
         contentPadding = PaddingValues(horizontal = 16.dp),
     ) {
         item {
-            EngineChip(null, selectedEngine == null, autoLabel, "${MainScreenTestTags.ENGINE_CHIP_PREFIX}AUTO", onSelect)
+            EngineChip(
+                null,
+                selectedEngine == null,
+                autoLabel,
+                "${MainScreenTestTags.ENGINE_CHIP_PREFIX}AUTO",
+                onSelect,
+            )
         }
         items(engineOrder, key = { it.name }) { engine ->
             EngineChip(

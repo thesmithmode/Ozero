@@ -29,7 +29,13 @@ class HomeEngineSelectionTest {
         assertEquals(manual, resolveHomeEngine(HomeEnginePhase.Idle, runtime, null, manual))
         assertEquals(manual, resolveHomeEngine(HomeEnginePhase.Disconnecting, runtime, null, manual))
         assertEquals(manual, resolveHomeEngine(HomeEnginePhase.Probing, null, null, manual))
-        for (phase in listOf(HomeEnginePhase.Probing, HomeEnginePhase.Connecting, HomeEnginePhase.Connected, HomeEnginePhase.Failed)) {
+        val runtimePhases = listOf(
+            HomeEnginePhase.Probing,
+            HomeEnginePhase.Connecting,
+            HomeEnginePhase.Connected,
+            HomeEnginePhase.Failed,
+        )
+        for (phase in runtimePhases) {
             assertEquals(runtime, resolveHomeEngine(phase, runtime, null, manual))
             assertEquals(runtime, resolveHomeEngine(phase, runtime, null, null))
         }

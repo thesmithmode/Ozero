@@ -226,6 +226,8 @@ class NftDnsRedirectLifecycleTest(unittest.TestCase):
     def test_apply_and_revert_use_nftables_without_touching_resolvectl(self):
         with (
             mock.patch.object(helper, "warp_dns_backend", return_value="nftables"),
+            mock.patch.object(helper, "tunnel_link_index", return_value=42),
+            mock.patch.object(helper, "tunnel_link_matches", return_value=True),
             mock.patch.object(helper, "interface_has_ipv6", return_value=True),
             mock.patch.object(helper, "apply_nft_dns_redirect") as apply,
             mock.patch.object(helper, "remove_nft_dns_redirect") as remove,

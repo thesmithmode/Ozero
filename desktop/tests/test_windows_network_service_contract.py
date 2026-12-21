@@ -709,7 +709,7 @@ class WindowsNetworkServiceContractTest(unittest.TestCase):
         connection = (ROOT / "desktop/src/main/kotlin/ru/ozero/desktop/engines/warp/DesktopWarpConnection.kt").read_text(encoding="utf-8")
         normalized_connection = re.sub(r"\s+", "", connection)
         self.assertIn(
-            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan)",
+            "valoutcome=startupOutcomeProvider?.invoke(profile,bypassLan)?:startPlatformSession(profile,bypassLan,ipv6Enabled=ipv6Enabled)",
             normalized_connection,
         )
         self.assertIn("startupOutcomeDecorator?.invoke(profile, bypassLan, outcome) ?: outcome", connection)
