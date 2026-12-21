@@ -14,20 +14,23 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
     @Test
     fun `installed broker accepts only the packaged helper session for either authorization path`() {
         val helper = "/usr/libexec/ozero/ozero-net-helper"
-        val expected = listOf("/usr/bin/pkexec", helper, "session")
-        assertEquals(expected, InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, true, 1000))
+        val expected = listOf("/usr/libexec/ozero/ozero-auth-agent")
+        assertEquals(
+            listOf("/usr/bin/pkexec", "--disable-internal-agent", helper, "session"),
+            InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, true, 1000),
+        )
         assertEquals(
             listOf("/usr/bin/sudo", "-n", "/usr/bin/env", "PKEXEC_UID=1000", helper, "session"),
             InstalledLinuxVpnLifecycleSmoke.brokerCommand(expected, false, 1000),
         )
-        val alternate = listOf("/usr/bin/pkexec", "other", "session")
-        for (command in listOf(expected.dropLast(1), expected + "extra", alternate)) {
+        val alternate = listOf("/usr/bin/pkexec", helper, "session")
+        for (command in listOf(emptyList(), expected + "extra", alternate, listOf("ozero-auth-agent"))) {
             for (authorized in listOf(true, false)) {
                 val failure = assertThrows(IllegalStateException::class.java) {
                     InstalledLinuxVpnLifecycleSmoke.brokerCommand(command, authorized, 1000)
                 }
                 assertEquals(
-                    "Installed helper broker did not request the standard pkexec session command",
+                    "Installed helper broker did not request the standard authentication agent",
                     failure.message,
                 )
             }

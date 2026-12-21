@@ -57,9 +57,10 @@ if [[ "$package_status" -eq 0 ]]; then
   elif [[ "$install_status" -eq 0 ]]; then
     package_name="$(dpkg-deb --field "$deb_path" Package)"
     launcher_path="$(dpkg-query -L "$package_name" | awk '/\/bin\/Ozero$/ {print; exit}')"
-    if [[ -z "$launcher_path" || ! -x "$launcher_path" ]]; then
+    if [[ -z "$launcher_path" || ! -x "$launcher_path" || \
+          ! -x /usr/libexec/ozero/ozero-auth-agent || ! -x /usr/bin/pkexec ]]; then
       overall_install_status=1
-      echo 'Installed package does not provide an executable bin/Ozero launcher.' >> "$apt_log"
+      echo 'Installed package is missing its launcher or authentication executables.' >> "$apt_log"
     else
       printf 'launcher_path=%s\n' "$launcher_path" >> "$GITHUB_OUTPUT"
     fi

@@ -36,6 +36,7 @@ class DesktopWarpRuntimePrerequisitesTest {
     @Test
     fun `Linux distinguishes helper DNS and tunnel dependencies and accepts either resolver backend`() {
         val helper = "/usr/libexec/ozero/ozero-net-helper"
+        val agent = "/usr/libexec/ozero/ozero-auth-agent"
         val pkexec = "/usr/bin/pkexec"
         val resolved = "/usr/bin/resolvectl"
         val nft = "/usr/sbin/nft"
@@ -48,17 +49,17 @@ class DesktopWarpRuntimePrerequisitesTest {
         )
         val tun = "/dev/net/tun"
         for (backend in listOf(resolved, nft)) {
-            val available = inspect(helper, pkexec, backend, tun)
+            val available = inspect(helper, agent, pkexec, backend, tun)
             assertTrue(available.canConnect)
             assertEquals("", available.connectionUnavailableReason)
-            for (executable in listOf(helper, pkexec)) {
-                val missing = inspect(executable, backend, tun)
+            for (executables in listOf(listOf(helper, pkexec), listOf(helper, agent), listOf(agent, pkexec))) {
+                val missing = inspect(*(executables + listOf(backend, tun)).toTypedArray())
                 assertEquals(listOf(DesktopUiText.warpLinuxPackagePrerequisite), missing.missingRequirements)
             }
         }
         assertEquals(
             listOf(DesktopUiText.warpLinuxDnsPrerequisite, DesktopUiText.warpLinuxTunPrerequisite),
-            inspect(helper, pkexec).missingRequirements,
+            inspect(helper, agent, pkexec).missingRequirements,
         )
     }
 

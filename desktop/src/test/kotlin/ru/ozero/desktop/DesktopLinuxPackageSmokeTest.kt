@@ -343,12 +343,12 @@ class DesktopLinuxPackageSmokeTest {
         try {
             DesktopLinuxPackageSmoke.verifyWarpBrokerReadinessTimeoutFinishesConnect(
                 DesktopLogStore(directory.resolve("desktop.log")),
-                brokerClientFactory = { helperPath, processLauncher, diagnosticLogger ->
+                brokerClientFactory = { _, processLauncher, diagnosticLogger ->
                     val uid = (Files.getAttribute(Path.of(System.getProperty("user.home")), "unix:uid") as Number)
                         .toLong()
                     LinuxHelperSessionBrokerClient(
                         launchBroker = {
-                            processLauncher(listOf("/usr/bin/pkexec", helperPath.toString(), "session"))
+                            processLauncher(listOf("/usr/libexec/ozero/ozero-auth-agent"))
                         },
                         expectedUid = { uid },
                         startupTimeoutMillis = 100,

@@ -128,6 +128,8 @@ class LinuxDebRecommendationsTest(unittest.TestCase):
                 ).stdout
                 for name in ("manifest.json", "geosite-ru-blocked.srs", "geoip-telegram.srs"):
                     self.assertIn("./usr/lib/ozero/rulesets/" + name, contents)
+                self.assertIn("./usr/libexec/ozero/ozero-auth-agent", contents)
+                self.assertIn("./usr/libexec/ozero/ozero-net-helper", contents)
                 tampered = staged_rulesets / "geosite-telegram.srs"
                 original = tampered.read_bytes()
                 tampered.write_bytes(original + b"x")

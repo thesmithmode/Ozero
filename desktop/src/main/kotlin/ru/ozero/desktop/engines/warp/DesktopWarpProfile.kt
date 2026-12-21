@@ -192,6 +192,7 @@ object DesktopWarpSupport {
             add(DesktopUiText.warpLinuxRuntimePrerequisite)
         }
         if (!isExecutable(Path.of("/usr/libexec/ozero/ozero-net-helper")) ||
+            !isExecutable(Path.of("/usr/libexec/ozero/ozero-auth-agent")) ||
             !isExecutable(Path.of("/usr/bin/pkexec"))
         ) {
             add(DesktopUiText.warpLinuxPackagePrerequisite)
