@@ -85,6 +85,17 @@ class DesktopRoutePlanFactoryTest {
     }
 
     @Test
+    fun `disabled IPv6 rejects an IPv6 only upstream instead of installing a physical bypass`() {
+        assertThrows(RouteConfigurationException::class.java) {
+            DesktopRoutePlanFactory.create(
+                tunnelConfig = HevSocksTunnelConfig(),
+                upstreamHosts = listOf("2001:db8::13"),
+                ipv6Enabled = false,
+            )
+        }
+    }
+
+    @Test
     fun `standalone Linux ByeDPI routes user traffic through HEV and leaves marked engine sockets on main`() {
         val originalOsName = System.getProperty("os.name")
         try {

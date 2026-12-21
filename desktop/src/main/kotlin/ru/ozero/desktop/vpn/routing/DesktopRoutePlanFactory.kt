@@ -44,7 +44,7 @@ object DesktopRoutePlanFactory {
             bypassRoutes = if (upstreamHosts.isEmpty() && fwmark == RoutePlan.MARKED_PROXY_FWMARK) {
                 emptyList()
             } else {
-                UpstreamBypassResolver().resolve(upstreamHosts)
+                UpstreamBypassResolver().resolve(upstreamHosts, ipv6Enabled)
             },
         )
     }

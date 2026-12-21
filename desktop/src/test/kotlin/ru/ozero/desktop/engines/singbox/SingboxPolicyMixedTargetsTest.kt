@@ -54,7 +54,18 @@ class SingboxPolicyMixedTargetsTest {
             assertEquals(listOf("ozeroWarp1"), parsed.permittedEgressInterfaces)
             assertEquals("parent-lease", parsed.parentHelperLeaseId)
             assertEquals(bridgeIpv6, parsed.ipv6Enabled)
+            assertTrue(parsed.upstreamIpv6Enabled)
             assertEquals(if (bridgeIpv6) 2 else 1, parsed.addresses.size)
+
+            val ipv4Json = SingboxPolicyTunConfig.build(
+                DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, listOf(rule)),
+                proxy,
+                targets,
+                ipv6Enabled = false,
+            )
+            val ipv4Config = SingboxPolicyTunConfig.parse(ipv4Json, proxy, targets, ipv6Enabled = false)
+            assertFalse(ipv4Config.ipv6Enabled)
+            assertFalse(ipv4Config.upstreamIpv6Enabled)
         }
     }
 }

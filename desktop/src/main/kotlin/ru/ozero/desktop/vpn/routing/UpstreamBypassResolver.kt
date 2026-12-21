@@ -37,6 +37,9 @@ class UpstreamBypassResolver private constructor(
 
     fun resolve(hostnames: List<String>): List<String> = resolve(hostnames, emptyList())
 
+    fun resolve(hostnames: List<String>, ipv6Enabled: Boolean): List<String> =
+        resolve(hostnames, emptyList(), totalTimeoutMillis, ipv6Enabled)
+
     /** Resolves required and optional hostnames concurrently under one overall deadline. */
     fun resolve(hostnames: List<String>, optionalHostnames: List<String>): List<String> =
         resolve(hostnames, optionalHostnames, totalTimeoutMillis)
@@ -44,7 +47,12 @@ class UpstreamBypassResolver private constructor(
     internal fun resolveWithTimeout(hostnames: List<String>, timeoutMillis: Long): List<String> =
         resolve(hostnames, emptyList(), timeoutMillis)
 
-    private fun resolve(hostnames: List<String>, optionalHostnames: List<String>, timeoutMillis: Long): List<String> {
+    private fun resolve(
+        hostnames: List<String>,
+        optionalHostnames: List<String>,
+        timeoutMillis: Long,
+        ipv6Enabled: Boolean = true,
+    ): List<String> {
         require(hostnames.isNotEmpty()) { "At least one explicit upstream hostname or IP is required" }
         require(timeoutMillis > 0) { "Upstream DNS deadline must be positive" }
         val requiredHosts = hostnames.map(::normalizeHost).toSortedSet()
@@ -54,7 +62,7 @@ class UpstreamBypassResolver private constructor(
         val batch = ResolutionBatch()
 
         try {
-            scheduleHostnameLookups(requiredHosts, optionalHosts, cancellation, batch)
+            scheduleHostnameLookups(requiredHosts, optionalHosts, cancellation, batch, ipv6Enabled)
             awaitHostnameLookups(batch, deadline)
         } catch (failure: TimeoutException) {
             throw RouteConfigurationException(
@@ -80,9 +88,10 @@ class UpstreamBypassResolver private constructor(
         optionalHosts: Set<String>,
         cancellation: UpstreamDnsCancellation,
         batch: ResolutionBatch,
+        ipv6Enabled: Boolean,
     ) {
-        requiredHosts.forEach { scheduleHost(it, required = true, cancellation, batch) }
-        optionalHosts.forEach { scheduleHost(it, required = false, cancellation, batch) }
+        requiredHosts.forEach { scheduleHost(it, required = true, cancellation, batch, ipv6Enabled) }
+        optionalHosts.forEach { scheduleHost(it, required = false, cancellation, batch, ipv6Enabled) }
     }
 
     private fun scheduleHost(
@@ -90,14 +99,19 @@ class UpstreamBypassResolver private constructor(
         required: Boolean,
         cancellation: UpstreamDnsCancellation,
         batch: ResolutionBatch,
+        ipv6Enabled: Boolean,
     ) {
         if (!RoutingHostname.isNumericCandidate(host)) {
-            return scheduleHostnameLookup(host, required, cancellation, batch)
+            return scheduleHostnameLookup(host, required, cancellation, batch, ipv6Enabled)
         }
         val numericAddress = try {
             RouteInputs.ip(host)
         } catch (failure: Exception) {
             if (required) throw failure else return
+        }
+        if (!ipv6Enabled && numericAddress.family == 6) {
+            if (required) throw RouteConfigurationException("A required upstream endpoint needs IPv6, which is disabled")
+            return
         }
         val route = routeFor(numericAddress)
         if (required) {
@@ -113,23 +127,31 @@ class UpstreamBypassResolver private constructor(
         required: Boolean,
         cancellation: UpstreamDnsCancellation,
         batch: ResolutionBatch,
+        ipv6Enabled: Boolean,
     ) {
         try {
             batch.pending += PendingHost(
                 required = required,
-                future = executor.submit<List<String>> { resolveHostnameRoutes(host, cancellation) },
+                future = executor.submit<List<String>> { resolveHostnameRoutes(host, cancellation, ipv6Enabled) },
             )
         } catch (failure: RejectedExecutionException) {
             if (required) throw RouteConfigurationException("Secure upstream DNS is at capacity", failure)
         }
     }
 
-    private fun resolveHostnameRoutes(hostname: String, cancellation: UpstreamDnsCancellation): List<String> =
-        lookupHostname(hostname, cancellation).map(::routeForAddress).also { routes ->
-            if (routes.isEmpty()) {
-                throw RouteConfigurationException("DNS returned no addresses for an upstream hostname")
-            }
+    private fun resolveHostnameRoutes(
+        hostname: String,
+        cancellation: UpstreamDnsCancellation,
+        ipv6Enabled: Boolean,
+    ): List<String> {
+        val routes = lookupHostname(hostname, cancellation)
+            .map(::routeForAddress)
+            .filter { ipv6Enabled || ':' !in it }
+        if (routes.isEmpty()) {
+            throw RouteConfigurationException("DNS returned no enabled addresses for an upstream hostname")
         }
+        return routes
+    }
 
     private fun routeForAddress(address: InetAddress): String {
         val ip = try {

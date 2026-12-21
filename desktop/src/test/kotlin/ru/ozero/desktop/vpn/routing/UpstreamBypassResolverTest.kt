@@ -12,6 +12,32 @@ import org.junit.jupiter.api.Test
 
 class UpstreamBypassResolverTest {
     @Test
+    fun `disabled IPv6 removes AAAA bypasses while keeping required IPv4 endpoints`() {
+        val ipv4 = InetAddress.getByAddress(byteArrayOf(192.toByte(), 0, 2, 19))
+        val ipv6 = ipv6Address()
+        val resolver = UpstreamBypassResolver(lookup = { arrayOf(ipv4, ipv6) })
+
+        assertEquals(listOf("192.0.2.19/32"), resolver.resolve(listOf("proxy.example"), ipv6Enabled = false))
+        assertEquals(
+            listOf("192.0.2.19/32", "2001:db8::13/128"),
+            resolver.resolve(listOf("proxy.example"), ipv6Enabled = true),
+        )
+    }
+
+    @Test
+    fun `required IPv6 only endpoints fail when IPv6 is disabled`() {
+        val ipv6 = ipv6Address()
+        val resolver = UpstreamBypassResolver(lookup = { arrayOf(ipv6) })
+
+        assertThrows(RouteConfigurationException::class.java) {
+            resolver.resolve(listOf("192.0.2.19", "proxy.example"), ipv6Enabled = false)
+        }
+        assertThrows(RouteConfigurationException::class.java) {
+            resolver.resolve(listOf("2001:db8::13"), ipv6Enabled = false)
+        }
+    }
+
+    @Test
     fun `resolves normalized hostnames into exact ipv4 and ipv6 bypass routes`() {
         val lookedUp = mutableListOf<String>()
         val resolver = UpstreamBypassResolver(lookup = { hostname ->
@@ -208,6 +234,13 @@ class UpstreamBypassResolverTest {
             resolver.resolve(listOf("required.example"))
         }
     }
+
+    private fun ipv6Address(): InetAddress = InetAddress.getByAddress(
+        byteArrayOf(
+            0x20, 0x01, 0x0d, 0xb8.toByte(), 0, 0, 0, 0,
+            0, 0, 0, 0, 0, 0, 0, 19,
+        ),
+    )
 
     private fun testAddress(index: Int): InetAddress = InetAddress.getByAddress(
         byteArrayOf(

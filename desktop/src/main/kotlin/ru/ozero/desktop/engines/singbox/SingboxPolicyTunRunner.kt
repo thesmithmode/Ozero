@@ -151,7 +151,7 @@ internal class SingboxPolicyTunRunner(
                     return failStartup("The helper-owned policy TUN interface did not become ready.")
                 }
                 routeLease = routeFactory.activate(config, consentHandover)
-                val bypassRoutes = UpstreamBypassResolver().resolve(config.upstreamHosts)
+                val bypassRoutes = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
                 deferredTargets.forEach { it.startAfterProtectedRoutes(bypassRoutes) }
                 if (this.targets.any(PolicyTunTarget::isExited)) {
                     return failStartup("An engine target exited before sing-box started.")
@@ -464,7 +464,7 @@ internal class SingboxPolicyTunRunner(
                     }
                 }
                 val routeFactory = PolicyTunRouteLeaseFactory { config, consentHandover ->
-                    val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts)
+                    val hosts = UpstreamBypassResolver().resolve(config.upstreamHosts, config.upstreamIpv6Enabled)
                     val plan = policyRoutePlan(config, hosts, linux, consentHandover)
                     (if (linux) LinuxRouteConfigurator() else WindowsRouteConfigurator()).activate(plan)
                 }

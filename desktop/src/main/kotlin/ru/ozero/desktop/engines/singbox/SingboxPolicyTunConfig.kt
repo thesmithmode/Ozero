@@ -29,6 +29,7 @@ internal class SingboxPolicyTunConfig private constructor(
     val warpTelegramRoutes: List<WarpTelegramRoute>,
     val bypassLan: Boolean,
     val ipv6Enabled: Boolean,
+    val upstreamIpv6Enabled: Boolean,
     val dnsServerAddress: String,
     internal val sourceJson: String,
 ) {
@@ -544,6 +545,7 @@ internal class SingboxPolicyTunConfig private constructor(
                 warpTelegramRoutes = warpTelegramRoutes,
                 bypassLan = bypassLan,
                 ipv6Enabled = effectiveIpv6Enabled,
+                upstreamIpv6Enabled = ipv6Enabled,
                 dnsServerAddress = dnsServerAddress,
                 sourceJson = sourceJson,
             )
