@@ -295,15 +295,8 @@ internal class WindowsNetworkServiceJournal private constructor(
         }
     }
 
-    override fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot) = synchronized(lock) {
-        require(interfaceIndex > 0) { "Invalid DNS interface index" }
-        writeAtomically(dnsFile) { out ->
-            out.writeInt(DNS_MAGIC)
-            out.writeInt(interfaceIndex)
-            writeList(out, snapshot.ipv4)
-            writeList(out, snapshot.ipv6)
-        }
-    }
+    override fun recordBeforeMutation(interfaceIndex: Int, snapshot: WindowsDnsSnapshot): Unit =
+        throw UnsupportedOperationException("DNS journal requires a tunnel owner")
 
     override fun clearAfterRestore(interfaceIndex: Int) = synchronized(lock) {
         val record = readDns() ?: return@synchronized
@@ -312,10 +305,13 @@ internal class WindowsNetworkServiceJournal private constructor(
     }
 
     override fun recover(backend: WindowsDnsBackend) = synchronized(lock) {
+        if (archiveLegacyDns()) return@synchronized
         val record = readDns() ?: return@synchronized
-        backend.restore(record)
-        check(backend.snapshot(record.owner.index) == record.previous) {
-            "Windows DNS recovery did not restore the journaled settings exactly"
+        if (!backend.isGone(record.owner)) {
+            backend.restore(record)
+            check(backend.snapshot(record.owner.index) == record.previous) {
+                "Windows DNS recovery did not restore the journaled settings exactly"
+            }
         }
         Files.delete(dnsFile)
     }
@@ -500,6 +496,25 @@ internal class WindowsNetworkServiceJournal private constructor(
         val request = WindowsNetworkBrokerProtocol.decodeRequest(payload)
         require(request is WindowsNetworkBrokerProtocol.Request.Start) { "Invalid journaled operation" }
         return LeaseRecord(ownerSid, request.leaseId, payload)
+    }
+
+    /** Preserve old records for diagnosis without applying index-only settings to an unknown adapter. */
+    private fun archiveLegacyDns(): Boolean {
+        if (!Files.exists(dnsFile)) return false
+        val input = DataInputStream(ByteArrayInputStream(readBounded(dnsFile)))
+        if (input.readInt() != DNS_MAGIC) return false
+        require(input.readInt() > 0) { "Invalid legacy DNS interface" }
+        readList(input)
+        readList(input)
+        require(input.available() == 0) { "Trailing legacy DNS journal data" }
+        requireProtectedPath(directory)
+        requireProtectedPath(dnsFile)
+        val archive = directory.resolve("dns-recovery-legacy-${UUID.randomUUID()}.bin")
+        Files.move(dnsFile, archive, StandardCopyOption.ATOMIC_MOVE)
+        runCatching {
+            recordFailure("DNS_LEGACY", IllegalStateException("Legacy DNS journal archived without applying settings"))
+        }
+        return true
     }
 
     private fun readDns(): WindowsDnsRecord? {

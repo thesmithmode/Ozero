@@ -133,10 +133,21 @@ class WindowsDnsLeaseTest {
         assertEquals(WindowsDnsSnapshot(listOf("1.1.1.1"), emptyList()), backend.current)
     }
 
+    @Test
+    fun `close releases a disappeared tunnel without writing to reused index`() {
+        val backend = FakeWindowsDnsBackend(WindowsDnsSnapshot(emptyList(), emptyList()))
+        val lease = WindowsDnsLease.install(17, listOf("1.1.1.1"), backend)
+        backend.gone = true
+        lease.close()
+        assertEquals(1, backend.setCalls.size)
+    }
+
     private class FakeWindowsDnsBackend(initial: WindowsDnsSnapshot) : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
                 ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, if (changedOwner) "replacement" else "original", expectedName)
         var changedOwner = false
+        var gone = false
+        override fun isGone(owner: WindowsDnsOwner) = gone
 
         private val initial = initial
         var current = initial
