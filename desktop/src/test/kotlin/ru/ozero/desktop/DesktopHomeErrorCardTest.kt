@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.test.ComposeUiTest
@@ -56,6 +57,24 @@ class DesktopHomeErrorCardTest {
         onNodeWithText(errorMessage).assertExists()
         onNodeWithText("Скрыть").assertIsDisplayed().performClick()
         onNodeWithText(errorMessage).assertDoesNotExist()
+    }
+
+    @Test
+    fun `dismissal survives leaving and returning to Home`() = runComposeUiTest {
+        val home = mutableStateOf(true)
+        setContent {
+            val visibility = remember { HomeErrorVisibility() }
+            if (home.value) {
+                HomeErrorPage(HomeErrorPageFixture(profileError = "Connection error"), errorVisibility = visibility)
+            }
+        }
+
+        onNodeWithText("Скрыть").performClick()
+        runOnIdle { home.value = false }
+        runOnIdle { home.value = true }
+        onNodeWithText("Connection error").assertDoesNotExist()
+        onNodeWithContentDescription("Подключить VPN").performClick()
+        onNodeWithText("Connection error").assertExists()
     }
 
     @Test
@@ -229,12 +248,14 @@ private fun HomeErrorPage(
     homeScrollState: ScrollState = ScrollState(0),
     errorDetailsListState: LazyListState = LazyListState(),
     onConnect: () -> Unit = {},
+    errorVisibility: HomeErrorVisibility = remember { HomeErrorVisibility() },
 ) {
     Box(Modifier.size(fixture.width, fixture.height)) {
         OzeroDesktopTheme {
             HomePage(
                 homeScrollState = homeScrollState,
                 errorDetailsListState = errorDetailsListState,
+                errorVisibility = errorVisibility,
                 model = DesktopHomePageModel(
                     profileError = fixture.profileError,
                     session = DesktopHomePageSession(

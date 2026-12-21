@@ -87,8 +87,8 @@ internal fun HomePage(
     actions: DesktopHomePageActions,
     homeScrollState: ScrollState = LocalDesktopAppUiOverrides.current.homeScrollState ?: rememberScrollState(),
     errorDetailsListState: LazyListState = rememberLazyListState(),
+    errorVisibility: HomeErrorVisibility = remember { HomeErrorVisibility() },
 ) {
-    val errorVisibility = remember { HomeErrorVisibility() }
     val onConnectAttempt = {
         errorVisibility.clear()
         actions.onConnect()
@@ -620,7 +620,7 @@ private fun rememberDesktopHaloPulse(): androidx.compose.runtime.State<Float> {
     )
 }
 
-private class HomeErrorVisibility {
+internal class HomeErrorVisibility {
     var suppressedEngineErrors by mutableStateOf<Pair<String?, Set<String>>?>(null)
     var dismissedErrors by mutableStateOf<Set<String>>(emptySet())
 
