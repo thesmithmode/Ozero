@@ -17,7 +17,10 @@ class DesktopHomeStatusStringsTest {
             assertEquals(values.first, DesktopStrings.get(key, "ru"))
             assertEquals(values.second, DesktopStrings.get(key, "en"))
         }
-        assertEquals("Не удалось получить IP: detail", DesktopStrings.get("ip_card_error", "ru", "detail"))
+        assertEquals(
+            "Не удалось получить IP: detail",
+            DesktopStrings.get("ip_card_error", "ru", "detail"),
+        )
         assertEquals("Failed to fetch IP: detail", DesktopStrings.get("ip_card_error", "en", "detail"))
     }
 

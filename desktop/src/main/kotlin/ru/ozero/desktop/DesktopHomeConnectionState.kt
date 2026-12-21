@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -118,7 +119,7 @@ internal fun desktopHomeIpMetadata(
     engineId: String?,
     result: LinuxPolicyProbeResult?,
     legacy: DesktopConnectionIpMetadata?,
-    session: ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime.PolicySession? = null,
+    session: PolicySession? = null,
 ): DesktopConnectionIpMetadata? = when {
     engineId == null -> null
     access == DesktopHomeAccess.Checking && session != null && homePolicyEngineMatches(session.engineId, engineId) ->
