@@ -1393,6 +1393,9 @@ jobs:
         run: |
           cc -std=c11 -Wall -Wextra -Werror desktop/tests/ozero-auth-policy-test.c -o "$RUNNER_TEMP/ozero-auth-policy-test"
           "$RUNNER_TEMP/ozero-auth-policy-test"
+          cc -std=c11 -Wall -Wextra desktop/tests/ozero-auth-listener-test.c -o "$RUNNER_TEMP/ozero-auth-listener-test" \
+            $(pkg-config --cflags --libs gtk+-3.0 polkit-agent-1 polkit-gobject-1 x11)
+          G_DEBUG=fatal-warnings timeout 30 "$RUNNER_TEMP/ozero-auth-listener-test"
       - name: Build Debian package
         run: bash .github/scripts/gradle-retry.sh ./gradlew -p desktop packageDistributionForCurrentOS
       - name: Repack Linux package with root-owned network helper

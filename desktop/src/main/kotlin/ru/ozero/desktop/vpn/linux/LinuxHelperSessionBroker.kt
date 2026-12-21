@@ -164,8 +164,16 @@ internal enum class LinuxHelperDependency(
 // These codes describe the local pkexec process. They are never accepted from helper frames.
 private const val POLKIT_CANCELLED = "POLKIT_CANCELLED"
 private const val POLKIT_FAILED = "POLKIT_FAILED"
+private const val AUTH_AGENT_DISPLAY_UNAVAILABLE = "AUTH_AGENT_DISPLAY_UNAVAILABLE"
+private const val AUTH_AGENT_REGISTRATION_FAILED = "AUTH_AGENT_REGISTRATION_FAILED"
+private const val AUTH_AGENT_SECURITY_FAILED = "AUTH_AGENT_SECURITY_FAILED"
+private const val AUTH_AGENT_LAUNCH_FAILED = "AUTH_AGENT_LAUNCH_FAILED"
 
 internal fun linuxHelperFailureText(code: String, params: JSONObject): String = when (code) {
+    AUTH_AGENT_DISPLAY_UNAVAILABLE -> "Не удалось открыть окно авторизации Ozero. Проверьте графический сеанс и установку Ozero."
+    AUTH_AGENT_REGISTRATION_FAILED -> "Не удалось зарегистрировать агент авторизации Ozero в Polkit. Проверьте службу Polkit и графический сеанс."
+    AUTH_AGENT_SECURITY_FAILED -> "Не удалось безопасно запустить окно авторизации Ozero. Проверьте установку приложения."
+    AUTH_AGENT_LAUNCH_FAILED -> "Не удалось запустить системный запрос авторизации Ozero. Проверьте установку pkexec."
     POLKIT_CANCELLED -> "Запрос Polkit отменён. Для подключения повторите попытку и подтвердите запрос администратора."
     POLKIT_FAILED ->
         "Не удалось получить разрешение Polkit. Проверьте, установлен ли pkexec и запущен ли агент " +
@@ -355,7 +363,8 @@ internal fun linuxHelperInstallHint(failure: Throwable): String? {
         if (cause is LinuxHelperBrokerException) {
             cause.missingDependency?.let { return it.installHint }
             when (val code = cause.errorCode) {
-                POLKIT_CANCELLED, POLKIT_FAILED, "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
+                POLKIT_CANCELLED, POLKIT_FAILED, AUTH_AGENT_DISPLAY_UNAVAILABLE, AUTH_AGENT_REGISTRATION_FAILED,
+                AUTH_AGENT_SECURITY_FAILED, AUTH_AGENT_LAUNCH_FAILED, "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED" ->
                     return linuxHelperFailureText(code, JSONObject())
             }
         }
@@ -1002,7 +1011,7 @@ internal class LinuxHelperSessionBrokerClient(
                 val launched = try {
                     launchBroker()
                 } catch (launchFailure: Throwable) {
-                    val brokerFailure = LinuxHelperBrokerException(
+                    val brokerFailure = launchFailure as? LinuxHelperBrokerException ?: LinuxHelperBrokerException(
                         "Could not launch the Linux privilege session broker",
                         launchFailure,
                         helperDidNotRun = true,
@@ -1144,7 +1153,7 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 null
             }
-            val brokerFailure = if (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR) {
+            val brokerFailure = if (exitCode != null && (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR)) {
                 brokerExitFailure(exitCode, readFailure)
             } else {
                 readFailure
@@ -1392,6 +1401,10 @@ internal class LinuxHelperSessionBrokerClient(
     private fun brokerExitFailure(exitCode: Int, cause: Throwable? = null): LinuxHelperBrokerException {
         val code = when {
             authorizationReceived -> null
+            exitCode == 80 -> AUTH_AGENT_DISPLAY_UNAVAILABLE
+            exitCode == 81 -> AUTH_AGENT_REGISTRATION_FAILED
+            exitCode == 82 -> AUTH_AGENT_SECURITY_FAILED
+            exitCode == 83 -> AUTH_AGENT_LAUNCH_FAILED
             exitCode == PKEXEC_AUTHORIZATION_DENIED -> POLKIT_CANCELLED
             exitCode == PKEXEC_ERROR -> POLKIT_FAILED
             else -> null
@@ -1400,7 +1413,7 @@ internal class LinuxHelperSessionBrokerClient(
             code?.let { linuxHelperFailureText(it, JSONObject()) }
                 ?: "Linux helper session broker exited with status $exitCode",
             cause,
-            helperDidNotRun = !readyReceived && (exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR),
+            helperDidNotRun = !readyReceived && (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR),
             errorCode = code,
         )
     }
@@ -1435,6 +1448,7 @@ internal class LinuxHelperSessionBrokerClient(
         const val MAX_FRAME_BYTES = 1_048_576
         const val MAX_ERROR_CHARS = 512
         const val MAX_PORT = 65_535
+        val AUTH_AGENT_EXIT_CODES = 80..83
         const val PKEXEC_AUTHORIZATION_DENIED = 126
         const val PKEXEC_ERROR = 127
         const val EXIT_STATUS_WAIT_MILLIS = 250L
@@ -1649,9 +1663,19 @@ internal object LinuxHelperSessionBroker {
                 requireTrustedExecutable(pkexecPath)
                 requireTrustedExecutable(helperPath)
                 val agent = Path.of("/usr/libexec/ozero/ozero-auth-agent")
-                val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER) &&
-                    !Files.notExists(agent, java.nio.file.LinkOption.NOFOLLOW_LINKS)
-                if (installedAgent) requireTrustedExecutable(agent)
+                val installedAgent = pkexecPath == Path.of(PKEXEC) && helperPath == Path.of(HELPER)
+                if (installedAgent) {
+                    try {
+                        requireTrustedExecutable(agent)
+                    } catch (failure: Exception) {
+                        throw LinuxHelperBrokerException(
+                            linuxHelperFailureText(AUTH_AGENT_SECURITY_FAILED, JSONObject()),
+                            failure,
+                            helperDidNotRun = true,
+                            errorCode = AUTH_AGENT_SECURITY_FAILED,
+                        )
+                    }
+                }
                 processLauncher(
                     if (installedAgent) listOf(agent.toString())
                     else listOf(pkexecPath.toString(), helperPath.toString(), "session"),

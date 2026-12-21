@@ -87,6 +87,26 @@ class LinuxHelperAuthorizationAndDnsHintTest {
     }
 
     @Test
+    fun `installed agent failures give safe guidance without launching again`() {
+        val reasons = mapOf(80 to "графический", 81 to "зарегистрировать", 82 to "безопасно", 83 to "pkexec")
+        for ((status, reason) in reasons) {
+            for (eofFirst in listOf(true, false)) {
+                val process = AuthorizationExit(status, eofFirst)
+                client(process).use { broker ->
+                    val id = UUID.randomUUID().toString()
+                    val failure = assertThrows(LinuxHelperBrokerException::class.java) { broker.start(id, payload) }
+                    assertTrue(failure.helperDidNotRun)
+                    val hint = requireNotNull(linuxHelperInstallHint(failure))
+                    assertTrue(reason in hint)
+                    assertFalse("sensitive" in hint)
+                    broker.stop(id)
+                    assertEquals(0, process.commands.size())
+                }
+            }
+        }
+    }
+
+    @Test
     fun `wrapped DNS failures carry safe service advice and do not require a new broker`() {
         for (code in listOf("RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED")) {
             var rejected = false
