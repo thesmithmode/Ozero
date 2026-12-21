@@ -277,6 +277,39 @@ class DesktopMasqueAdapterLifecycleTest {
     }
 
     @Test
+    fun `dual stack attempts honor IPv6 setting for every transport`() {
+        val commands = mutableListOf<List<String>>()
+        val runtime = runtime(FakeProcess().apply { finish() }, ready = false, onLaunch = { commands += it })
+        val adapter = adapter(runtime)
+        val profile = JSONObject(PROFILE_JSON)
+            .put("endpoint_v6", "2001:db8::8")
+            .put("endpoint_h2_v4", "192.0.2.2")
+            .put("endpoint_h2_v6", "2001:db8::9")
+            .toString()
+
+        for (transport in MasqueTransport.entries) {
+            for (enabled in listOf(false, true)) {
+                commands.clear()
+                assertThrows(MasqueException::class.java) { adapter.start(profile, transport, enabled) }
+                val protocols = if (transport == MasqueTransport.AUTO) {
+                    listOf(MasqueTransport.H3, MasqueTransport.H2)
+                } else {
+                    listOf(transport)
+                }
+                val expected = protocols.flatMap { protocol ->
+                    val h2 = protocol == MasqueTransport.H2
+                    if (enabled) listOf(h2 to false, h2 to true) else listOf(h2 to false)
+                }
+                assertEquals(expected, commands.map { ("--http2" in it) to ("--ipv6" in it) })
+                commands.forEach { command ->
+                    assertEquals(!enabled, "--no-tunnel-ipv6" in command)
+                    assertEquals(if (enabled) 0 else 2, command.count { it == "--dns" })
+                }
+            }
+        }
+    }
+
+    @Test
     fun `IPv6 endpoint fallback retries with the IPv6 endpoint flag`() {
         val ipv4Attempt = FakeProcess()
         val ipv6Attempt = FakeProcess(forceAfter = 1)

@@ -11,6 +11,29 @@ import org.junit.jupiter.api.Test
 
 class DesktopEngineOutputLoggerTest {
     @Test
+    fun `MASQUE progress is informational and failures remain warnings`() {
+        val lines = listOf(
+            "2026/12/21 12:00:00 Connected to MASQUE server",
+            "SOCKS proxy listening on 127.0.0.1:1234",
+            "Establishing MASQUE connection to 192.0.2.1:443",
+            "HTTP/2 mode enabled",
+            "Hint: l4-socks is faster for TCP-only SOCKS use cases.",
+            "Failed to connect tunnel: timeout",
+            "Error: Connected to MASQUE server failed",
+        )
+        val logged = mutableListOf<Pair<DesktopLogStore.Level, String>>()
+        val logger = DesktopEngineOutputLogger("MASQUE") { level, _, message -> logged += level to message }
+        val thread = logger.drain(ByteArrayInputStream(lines.joinToString("\n").toByteArray(StandardCharsets.UTF_8)))
+        thread.join(2_000)
+        assertFalse(thread.isAlive)
+        assertEquals(lines, logged.map { it.second })
+        assertEquals(
+            List(5) { DesktopLogStore.Level.INFO } + List(2) { DesktopLogStore.Level.WARN },
+            logged.map { it.first },
+        )
+    }
+
+    @Test
     fun `records bounded lines and forwards every nonempty line`() {
         val logged = mutableListOf<Triple<DesktopLogStore.Level, String, String>>()
         val forwarded = mutableListOf<String>()
