@@ -466,14 +466,7 @@ internal fun resolveUiSelectedEngine(
     switching: SwitchingTransition?,
     manualEngine: EngineId?,
 ): EngineId? {
-    val phase = when (tunnelState) {
-        TunnelState.Idle -> HomeEnginePhase.Idle
-        is TunnelState.Probing -> HomeEnginePhase.Probing
-        is TunnelState.Connecting -> HomeEnginePhase.Connecting
-        is TunnelState.Connected -> HomeEnginePhase.Connected
-        is TunnelState.Failed -> HomeEnginePhase.Failed
-        TunnelState.Disconnecting -> HomeEnginePhase.Disconnecting
-    }
+    val phase = tunnelState.homePhase()
     val runtimeEngine = when (tunnelState) {
         is TunnelState.Probing -> tunnelState.engineId
         is TunnelState.Connecting -> tunnelState.engineId
@@ -482,6 +475,15 @@ internal fun resolveUiSelectedEngine(
         else -> null
     }
     return resolveHomeEngine(phase, runtimeEngine, switching?.to, manualEngine)
+}
+
+private fun TunnelState.homePhase(): HomeEnginePhase = when (this) {
+    TunnelState.Idle -> HomeEnginePhase.Idle
+    is TunnelState.Probing -> HomeEnginePhase.Probing
+    is TunnelState.Connecting -> HomeEnginePhase.Connecting
+    is TunnelState.Connected -> HomeEnginePhase.Connected
+    is TunnelState.Failed -> HomeEnginePhase.Failed
+    TunnelState.Disconnecting -> HomeEnginePhase.Disconnecting
 }
 
 internal fun isUrnetworkVisibleInMain(
@@ -692,13 +694,13 @@ internal fun probingLabelRes(engineId: EngineId?, isReconnecting: Boolean): Int 
 }
 
 private fun pickStatusEngine(state: TunnelState, switching: SwitchingTransition?): String? {
-    if (switching != null) return switching.from?.name
-    return when (state) {
+    val engine = when (state) {
         is TunnelState.Connecting -> state.engineId.name
         is TunnelState.Connected -> state.engineId.name
         is TunnelState.Failed -> state.engineId.name
         else -> null
     }
+    return resolveHomeStatusEngine(state.homePhase(), engine, switching != null, switching?.from?.name)
 }
 
 @Composable

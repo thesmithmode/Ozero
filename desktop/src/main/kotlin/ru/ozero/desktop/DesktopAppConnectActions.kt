@@ -410,7 +410,7 @@ private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boo
             recordDesktopEvent(
                 DesktopLogStore.Level.WARN,
                 desktopEngineLogLabel(manualEngineId),
-                "connect_blocked reason=engine_not_configured engine=$manualEngineId",
+                "connect_blocked reason=engine_not_configured engine=$manualEngineId; $setupMessage",
             )
             return@connectDesktopEngine
         }

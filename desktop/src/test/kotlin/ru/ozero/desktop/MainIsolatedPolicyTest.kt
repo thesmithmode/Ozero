@@ -4,6 +4,8 @@ import androidx.compose.runtime.InternalComposeApi
 import androidx.compose.runtime.currentComposer
 import androidx.compose.runtime.tooling.CompositionData
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithContentDescription
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.runComposeUiTest
@@ -206,14 +208,14 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                         awaitMessage("192.0.2.7")
                         settle()
                         onNodeWithText("Подключено").assertExists()
-                        onNodeWithText("FPTN · Интернет проверен при запуске").assertExists()
+                        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         click(onNodeWithContentDescription("Отключить VPN"))
                     }
                     "unavailable" -> {
                         answer.complete(LinuxPolicyProbeResult.Unavailable("Сервис временно недоступен."))
                         awaitMessage("Маршрут активен")
                         settle()
-                        onNodeWithText("FPTN · Доступ в интернет не подтверждён").assertExists()
+                        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("FPTN")
                         onNodeWithText("Подключено").assertDoesNotExist()
                         assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
                         click(onNodeWithContentDescription("Отключить VPN"))

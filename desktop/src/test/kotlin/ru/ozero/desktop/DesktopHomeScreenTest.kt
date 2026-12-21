@@ -62,7 +62,7 @@ class DesktopHomeScreenTest {
             )
         }
         onNodeWithText("Локальный режим").assertIsDisplayed()
-        onNodeWithText("ByeDPI · без внешнего VPN").assertIsDisplayed()
+        onNodeWithText("ByeDPI").assertIsDisplayed()
         onNodeWithText("Подключено").assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertDoesNotExist()
         onNodeWithContentDescription("Остановить ByeDPI").assertIsEnabled().performClick()
@@ -364,63 +364,20 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Проверка подключения…").assertIsDisplayed()
-        onNodeWithText("SINGBOX · проверка подключения…").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
         onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
 
         assertEquals(1, disconnectCount)
     }
 
     @Test
-    fun `active WARP home announces profile and confirmed peer through accessible status`() = runComposeUiTest {
+    fun `WARP status uses the shared engine subtitle without profile or counters`() = runComposeUiTest {
+        val state = mutableStateOf(DesktopVpnController.State.VERIFIED)
         setContent {
             home(
                 otherSessionLabel = "WARP",
-                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                warpProfileName = "Travel",
-                peerHandshakeConfirmed = true,
-            )
-        }
-
-        onNodeWithText("WARP · Travel · Узел отвечает").assertIsDisplayed()
-        onNodeWithContentDescription("Состояние WARP: WARP · Travel · Узел отвечает").assertIsDisplayed()
-    }
-
-    @Test
-    fun `WARP peer status is omitted when another engine is active`() = runComposeUiTest {
-        setContent {
-            home(
-                otherSessionLabel = "FPTN",
-                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                warpProfileName = "Travel",
-            )
-        }
-
-        onAllNodesWithText("WARP · Travel · Узел отвечает").assertCountEquals(0)
-    }
-
-    @Test
-    fun `active WARP without peer confirmation reports pending response`() = runComposeUiTest {
-        setContent {
-            home(
-                otherSessionLabel = "WARP",
-                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                warpProfileName = "Travel",
-            )
-        }
-
-        onNodeWithText("WARP · Travel · Ожидание ответа узла").assertIsDisplayed()
-    }
-
-    @Test
-    fun `active WARP shows received and sent totals when desktop counters are available`() = runComposeUiTest {
-        setContent {
-            home(
-                otherSessionLabel = "WARP",
-                otherSessionState = DesktopVpnController.State.ACTIVE_UNVERIFIED,
-                warpState = DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                otherSessionState = state.value,
+                warpState = DesktopWarpConnection.State.VERIFIED,
                 warpProfileName = "Travel",
                 peerHandshakeConfirmed = true,
                 receivedBytes = 1536,
@@ -428,7 +385,12 @@ class DesktopHomeScreenTest {
             )
         }
 
-        onNodeWithText("WARP · Travel · Узел отвечает · ↓ 1.5 KB · ↑ 2.0 KB").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertIsDisplayed().assertTextEquals("WARP")
+        onNodeWithText("WARP · Travel · Узел отвечает").assertDoesNotExist()
+        runOnIdle { state.value = DesktopVpnController.State.ACTIVE_UNVERIFIED }
+        waitForIdle()
+        onNodeWithText("Проверка подключения…").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
     }
 
     @Test
@@ -474,7 +436,7 @@ class DesktopHomeScreenTest {
         }
 
         onNodeWithText("Отключение…").assertIsDisplayed()
-        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertIsDisplayed().assertTextEquals("WARP")
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertDoesNotExist()
     }
 
     @Test
@@ -741,13 +703,11 @@ class DesktopHomeScreenTest {
             )
         }
 
-        val confirmed = "Opera · Интернет проверен при запуске"
-        val unconfirmed = "Opera · Доступ в интернет не подтверждён"
         listOf(
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
             Triple(DesktopHomeAccess.Checking, "Проверка подключения…", "Opera"),
-            Triple(DesktopHomeAccess.Confirmed, "Подключено", confirmed),
-            Triple(DesktopHomeAccess.Unconfirmed, "Маршрут активен", unconfirmed),
+            Triple(DesktopHomeAccess.Confirmed, "Подключено", "Opera"),
+            Triple(DesktopHomeAccess.Unconfirmed, "Маршрут активен", "Opera"),
             Triple(DesktopHomeAccess.Failed, "Ошибка", "Opera"),
             Triple(DesktopHomeAccess.Standard, "Подключено", "Opera"),
         ).forEach { (state, title, description) ->
@@ -755,8 +715,6 @@ class DesktopHomeScreenTest {
             waitForIdle()
             onNodeWithText(title).assertIsDisplayed()
             onNodeWithText(description).assertIsDisplayed()
-            if (description != confirmed) onNodeWithText(confirmed).assertDoesNotExist()
-            if (description != unconfirmed) onNodeWithText(unconfirmed).assertDoesNotExist()
             onNodeWithContentDescription("Отключить VPN").assertIsEnabled().performClick()
         }
         assertEquals(6, stops)
