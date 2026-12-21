@@ -64,7 +64,8 @@ class HelperBrokerRequestValidationTest(unittest.TestCase):
         with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
                 mock.patch.object(helper, "run_resolvectl") as resolved:
             helper.revert_warp_dns("tun0", "resolved", 41)
-            helper.revert_warp_dns("tun0", "resolved", None)
+            with self.assertRaisesRegex(helper.HelperError, "ownership"):
+                helper.revert_warp_dns("tun0", "resolved", None)
             resolved.assert_not_called()
             helper.revert_warp_dns("tun0", "resolved", 42)
             resolved.assert_called_once_with(["revert", "42"])

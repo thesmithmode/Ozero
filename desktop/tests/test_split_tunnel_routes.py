@@ -1242,6 +1242,7 @@ Link 7 (vpn0)
             "mode": "routes",
             "phase": "stopping",
             "plan": plan,
+            "linkIndex": 42,
             "applied": [bridge_operation],
         }
         foreign_route = {"dst": "198.51.100.0/24", "dev": "other0", "protocol": "static"}
