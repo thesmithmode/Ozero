@@ -1,9 +1,8 @@
 package ru.ozero.desktop.engines.warp
 
 import ru.ozero.desktop.settings.DesktopApplicationExceptionLogging
-import org.json.JSONObject
+import ru.ozero.desktop.settings.DesktopConnectionDiagnostics
 import ru.ozero.desktop.vpn.linux.linuxHelperFailureDetails
-import ru.ozero.desktop.vpn.linux.linuxHelperFailureText
 import ru.ozero.desktop.vpn.linux.linuxHelperInstallHint
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionProvider
 import ru.ozero.desktop.vpn.linux.LinuxWarpSessionStarting
@@ -708,12 +707,7 @@ class DesktopWarpConnection internal constructor(
     private fun safeError(failure: Throwable): String {
         linuxHelperInstallHint(failure)?.let { return it }
         val errorCode = linuxHelperFailureDetails(failure)?.errorCode
-        val actionableCodes = setOf(
-            "ROUTE_CONFLICT", "RESOLVER_UNAVAILABLE", "RESOLVER_ACCESS_DENIED", "ROUTING_POLICY_UNVERIFIED",
-        )
-        if (errorCode in actionableCodes) {
-            return linuxHelperFailureText(requireNotNull(errorCode), JSONObject())
-        }
+        if (errorCode != null) return DesktopConnectionDiagnostics.sanitizeFailure(failure, safeError())
         return when {
             failure.causesContain("A conflicting VPN route policy is active") ||
                 failure.causesContain("An earlier routing policy rule can bypass the Ozero tunnel") ->

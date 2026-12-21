@@ -232,8 +232,8 @@ internal class DesktopPolicyRuntime(
                     }
                     if (result != SingboxPolicyTunRunner.State.Active) {
                         val failed = result as? SingboxPolicyTunRunner.State.Failed
-                        errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                            failed?.message,
+                        errorMessage = DesktopConnectionDiagnostics.sanitizeFailure(
+                            failed?.failure ?: failed?.message?.let { IllegalStateException(it) },
                             "The desktop routing policy did not become active.",
                         )
                         recordDiagnosticFailure(failed?.failure)
@@ -297,8 +297,8 @@ internal class DesktopPolicyRuntime(
                 DesktopProxyConnection.StartOutcome.Cancelled
             }
         }
-        val message = DesktopConnectionDiagnostics.sanitizeMessage(
-            failure.message,
+        val message = DesktopConnectionDiagnostics.sanitizeFailure(
+            failure,
             "The desktop routing policy could not start.",
         )
         return synchronized(lock) {
@@ -423,8 +423,8 @@ internal class DesktopPolicyRuntime(
                 } else {
                     synchronized(lock) {
                         val failed = active.state() as? SingboxPolicyTunRunner.State.Failed
-                        errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                            failed?.message,
+                        errorMessage = DesktopConnectionDiagnostics.sanitizeFailure(
+                            failed?.failure ?: failed?.message?.let { IllegalStateException(it) },
                             "Policy route cleanup failed; retry disconnect.",
                         )
                         recordDiagnosticFailure(failed?.failure)
@@ -432,8 +432,8 @@ internal class DesktopPolicyRuntime(
                 }
             } catch (failure: Throwable) {
                 synchronized(lock) {
-                    errorMessage = DesktopConnectionDiagnostics.sanitizeMessage(
-                        failure.message,
+                    errorMessage = DesktopConnectionDiagnostics.sanitizeFailure(
+                        failure,
                         "Policy route cleanup failed; retry disconnect.",
                     )
                     recordDiagnosticFailure(failure)

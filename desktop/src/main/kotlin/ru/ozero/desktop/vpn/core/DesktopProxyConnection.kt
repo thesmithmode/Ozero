@@ -345,7 +345,7 @@ class DesktopProxyConnection internal constructor(
                 "Не удалось подключить VPN-движок. Проверьте конфигурацию и права доступа к TUN."
             else -> "Подключение на этой платформе недоступно."
         }
-        return DesktopConnectionDiagnostics.sanitizeMessage(failure.message, fallback)
+        return DesktopConnectionDiagnostics.sanitizeFailure(failure, fallback)
     }
 
     companion object {
