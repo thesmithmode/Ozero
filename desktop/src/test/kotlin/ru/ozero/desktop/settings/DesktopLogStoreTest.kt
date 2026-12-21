@@ -245,6 +245,18 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `recent log tail only reads the previous rotation when necessary`() {
+        val log = directory.resolve("desktop.log")
+        val rotated = directory.resolve("desktop.log.1")
+        Files.writeString(log, "now-1\nnow-2\n")
+        val store = DesktopLogStore(log, fixedClock())
+        Files.writeString(rotated, "old-1\nold-2\n")
+        assertEquals(listOf("old-2", "now-1", "now-2"), store.readRecent(3))
+        Files.write(rotated, byteArrayOf(0xff.toByte()))
+        assertEquals(listOf("now-2"), store.readRecent(1))
+    }
+
+    @Test
     fun `append rotates files at the size limit and keeps recent entries bounded`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())
