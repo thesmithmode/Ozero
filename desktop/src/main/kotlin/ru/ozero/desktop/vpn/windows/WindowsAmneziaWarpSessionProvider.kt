@@ -847,9 +847,11 @@ class WindowsAmneziaWarpSessionProvider internal constructor(private val host: W
     internal fun isOwnedServiceBinary(binaryPath: String, expectedExecutable: Path): Boolean {
         val command = binaryPath.trim()
         val executable = if (command.startsWith('"')) {
-            command.substring(1).substringBefore('"')
+            val closingQuote = command.indexOf('"', 1)
+            if (closingQuote < 0 || command.getOrNull(closingQuote + 1)?.isWhitespace() == false) return false
+            command.substring(1, closingQuote)
         } else {
-            command.substringBefore(' ')
+            command.takeWhile { !it.isWhitespace() }.also { if ('"' in it) return false }
         }
         return runCatching {
             Path.of(executable).toAbsolutePath().normalize() == expectedExecutable.toAbsolutePath().normalize()
