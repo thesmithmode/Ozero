@@ -82,7 +82,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-linux-helper-tests", "linux-route-preflight",
             "native-windows", "native-windows-fptn", "linux-routing-smokes",
             "linux-functional-smokes", "windows-routing-smokes", "windows-functional-smokes",
-            "windows-service-package-contract", "windows-package",
+            "windows-test-compile", "windows-service-package-contract", "windows-package",
         ):
             with self.subTest(job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
@@ -568,7 +568,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         junit_upload = tests.split("- name: Upload Windows JUnit results", 1)[1]
         self.assertIn("if: always()", junit_upload)
         self.assertIn("name: desktop-junit-windows-${{ matrix.shard }}", junit_upload)
-        self.assertIn("path: desktop/build/test-results/test/TEST-*.xml", junit_upload)
+        self.assertIn("path: |\n", junit_upload)
+        self.assertIn("desktop/build/test-results/test/TEST-*.xml", junit_upload)
+        self.assertIn("desktop/build/windows-diagnostics/**", junit_upload)
         shard_script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("excludeTestsMatching(pattern)", shard_script)
         self.assertIn("remainderIndex", shard_script)

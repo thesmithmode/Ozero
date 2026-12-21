@@ -75,12 +75,20 @@ class DesktopCiProcessTest(unittest.TestCase):
             "windows-tests",
             "android-ci",
             "repository-native-coverage",
+            "whole-repository-coverage",
             "windows-service-package-contract",
             "windows-package",
             "windows-exe",
         ):
             with self.subTest(job=required_job):
                 self.assertIn(f"needs.{required_job}.result", final_gate)
+
+        for marker in ("REPOSITORY_COVERAGE_REQUIRED", "refs/heads/PC-grok-bot", "inputs.desktop-ref == ''"):
+            self.assertIn(marker, final_gate)
+        whole = self.job_block("whole-repository-coverage")
+        for dependency in ("android-ci", "repository-native-coverage", "desktop-kotlin-coverage"):
+            self.assertIn(dependency, whole)
+        self.assertIn("--android-shards", whole)
 
     def test_each_required_desktop_block_records_its_checked_sha(self):
         jobs = (
