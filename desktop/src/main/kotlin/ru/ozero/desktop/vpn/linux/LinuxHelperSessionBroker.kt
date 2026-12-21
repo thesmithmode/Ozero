@@ -755,12 +755,14 @@ internal class LinuxHelperSessionBrokerClient(
                 runCatching { stop(leaseId, CLEANUP_TIMEOUT_MILLIS) }
                     .onFailure {
                         cleanupFailed = true
-                        startFailure.addSuppressed(it)
+                        if (it !== startFailure) startFailure.addSuppressed(it)
                     }
             }
             if (cleanupFailed) {
                 // start() cannot return a lease on failure. Preserve a retry path for its owner.
-                runCatching { onCleanupFailed(leaseId) }.onFailure(startFailure::addSuppressed)
+                runCatching { onCleanupFailed(leaseId) }.onFailure {
+                    if (it !== startFailure) startFailure.addSuppressed(it)
+                }
             } else {
                 leases.remove(leaseId, leaseState)
             }
@@ -812,15 +814,14 @@ internal class LinuxHelperSessionBrokerClient(
             request("stop", leaseId, yieldPayload, timeoutMillis)
             completeLeaseStop(leaseId, leaseState, stopFuture)
         } catch (stopFailure: Throwable) {
-            if (failure.get() != null) {
+            val recovery = recoverOrphanedLease
+            if (failure.get() != null && recovery != null) {
                 try {
-                    val recovery = recoverOrphanedLease
-                        ?: throw LinuxHelperBrokerException("Linux helper session broker failed", stopFailure)
                     recovery(leaseId, timeoutMillis)
                     completeLeaseStop(leaseId, leaseState, stopFuture)
                     return
                 } catch (recoveryFailure: Throwable) {
-                    stopFailure.addSuppressed(recoveryFailure)
+                    if (recoveryFailure !== stopFailure) stopFailure.addSuppressed(recoveryFailure)
                 }
             }
             synchronized(stateLock) {
