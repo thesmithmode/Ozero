@@ -500,6 +500,55 @@ def stage_production_classes(
     return incompatible
 
 
+def shared_ui_classes(reports: list[Path], sources: dict[str, Path]) -> set[str]:
+    result = set()
+    for report in reports:
+        for cls in ET.parse(report).getroot().findall(".//class"):
+            name = cls.attrib["name"]
+            source = (name.rpartition("/")[0] + "/" + cls.get("sourcefilename", "")).lstrip("/")
+            if source in sources and is_shared_ui(sources[source]):
+                result.add(name)
+    return result
+
+
+def stage_shared_ui(root: Path, names: set[str], hits: dict[str, set[str]],
+                    platform: str, destination: Path, missing: list[str]) -> None:
+    roots = [
+        path for path in class_roots(root)
+        if (path.relative_to(root).parts[0].startswith("coverage-android")
+            if platform == "android" else path.relative_to(root).parts[0] == "coverage-desktop")
+    ]
+    destination.mkdir(parents=True, exist_ok=True)
+    for name in sorted(names):
+        relative = Path(name + ".class")
+        candidates = [base / relative for base in roots if (base / relative).is_file()]
+        ids = hits.get(name, set())
+        matching = [path for path in candidates if jacoco_id(path) in ids]
+        if ids and (len(ids) != 1 or not matching):
+            missing.append(f"JaCoCo {platform}: incompatible shared UI IDs for {name}")
+            continue
+        if not candidates:
+            continue  # Some compiler-generated classes exist on one platform only.
+        target = destination / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(matching[0] if matching else candidates[0], target)
+
+
+def filter_jacoco_sources(report: Path, sources: dict[str, Path], shared: bool, output: Path) -> Path:
+    tree = ET.parse(report)
+    for package in tree.getroot().findall(".//package"):
+        prefix = package.get("name", "")
+        for node in list(package):
+            if node.tag not in ("class", "sourcefile"):
+                continue
+            filename = node.get("sourcefilename", "") if node.tag == "class" else node.get("name", "")
+            source = sources.get((prefix + "/" + filename).lstrip("/"))
+            if bool(source and is_shared_ui(source)) != shared:
+                package.remove(node)
+    tree.write(output, encoding="utf-8", xml_declaration=True)
+    return output
+
+
 def source_roots(repo: Path) -> list[Path]:
     roots = set()
     for base in repo.iterdir():
@@ -546,11 +595,12 @@ def has_executable_body(path: Path) -> bool:
     ))
 
 
-def verify_production_sources(sources: dict[str, Path], report: Path, missing: list[str]) -> None:
-    root = ET.parse(report).getroot()
+def verify_production_sources(sources: dict[str, Path], report: Path, missing: list[str],
+                              extra: tuple[Path, ...] = ()) -> None:
     reported = {
         f"{package.get('name', '')}/{source.attrib['name']}".lstrip("/")
-        for package in root.findall(".//package") for source in package.findall("sourcefile")
+        for path in (report, *extra)
+        for package in ET.parse(path).getroot().findall(".//package") for source in package.findall("sourcefile")
         if source.find("line") is not None
     }
     for key in sorted(sources.keys() - reported):
@@ -593,6 +643,10 @@ def verify_variant_methods(
                 missing.append(f"JaCoCo inconsistent production methods across variants: {detail}")
 
 
+def is_shared_ui(source: Path) -> bool:
+    return "shared-ui" in source.parts
+
+
 def additional_production_classes(
     root: Path, sources: dict[str, Path], known: set[str], cli: Path,
     execution: Path, work: Path, missing: list[str],
@@ -624,10 +678,14 @@ def additional_production_classes(
         missing.append("JaCoCo production class inventory unavailable")
         return set()
     recovered = set()
-    for node in ET.parse(report).getroot().findall(".//class"):
+    primary = {cls.attrib["name"] for cls in ET.parse(report).getroot().findall(".//class")}
+    inventories = [report, *sorted(work.glob("variant-*.xml"))]
+    for node in (node for inventory in inventories for node in ET.parse(inventory).getroot().findall(".//class")):
         name = node.attrib["name"]
         source = (name.rpartition("/")[0] + "/" + node.get("sourcefilename", "")).lstrip("/")
         if source not in sources or name in known:
+            continue
+        if not is_shared_ui(sources[source]) and name not in primary:
             continue
         if any(c.get("type") in {"LINE", "BRANCH"} and int(c.get("covered")) + int(c.get("missed"))
                for c in node.findall("counter")):
@@ -656,12 +714,14 @@ def create_merged_jacoco_report(
     return destination if destination.is_file() else None
 
 
-def add_jacoco_lines(report: Path, lines: dict, branches: dict) -> None:
+def add_jacoco_lines(report: Path, lines: dict, branches: dict, namespace: str = "") -> None:
     root = ET.parse(report).getroot()
     for package in root.findall("./package"):
         package_name = package.attrib.get("name", "")
         for sourcefile in package.findall("./sourcefile"):
             source = f"{package_name}/{sourcefile.attrib['name']}".lstrip("/")
+            if namespace:
+                source = f"{namespace}/{source}"
             for line in sourcefile.findall("./line"):
                 number = int(line.attrib["nr"])
                 key = (source, number)
@@ -1004,6 +1064,7 @@ def main() -> int:
     for path in desktop_files:
         inputs["desktop"].append((str(path.relative_to(desktop_root)), path, grouped_classes["desktop"]))
     hits = defaultdict(set)
+    platform_hits = {"android": defaultdict(set), "desktop": defaultdict(set)}
     raw = defaultdict(set)
     sources = production_sources(repo, missing)
     measured_classes = set().union(*grouped_classes.values())
@@ -1022,6 +1083,7 @@ def main() -> int:
             missing.append(f"JaCoCo {group}: no raw hits for {len(absent)} covered classes, e.g. {min(absent)}")
         for name, ids in group_hits.items():
             hits[name].update(ids)
+            platform_hits["desktop" if group == "desktop" else "android"][name].update(ids)
 
     execs = [path for path in (android_exec, gfvpn_exec, desktop_exec) if path is not None]
     merged_exec = None
@@ -1039,9 +1101,29 @@ def main() -> int:
             ids = merged_ids.get(name, set())
             if raw.get(name, set()) != ids:
                 missing.append(f"JaCoCo merged execution IDs differ from raw inputs for {name}")
+    inventories = [path for group, path in reports if group in grouped_classes]
+    inventories.extend(path for path in (work / "unreported.xml", *work.glob("variant-*.xml")) if path.is_file())
+    shared = shared_ui_classes(inventories, sources) & all_classes
     incompatible = stage_production_classes(
-        root, all_classes, hits, work / "classes", missing, args.jacoco_cli, merged_exec
+        root, all_classes - shared, hits, work / "classes", missing, args.jacoco_cli, merged_exec
     )
+    shared_reports = []
+    for platform, execution in (("android", android_exec), ("desktop", desktop_exec)):
+        if execution is None or not shared:
+            continue
+        directory = work / f"shared-{platform}"
+        stage_shared_ui(root, shared, platform_hits[platform], platform, directory, missing)
+        report = create_merged_jacoco_report(
+            args.jacoco_cli, execution, directory, source_roots(repo), work / f"shared-{platform}.xml", missing
+        )
+        if report is None:
+            missing.append(f"JaCoCo {platform}: shared UI report missing")
+        else:
+            shared_reports.append((platform, report))
+    reported_shared = set().union(*(jacoco_classes(path)[0] for _, path in shared_reports))
+    if reported_shared != shared:
+        missing.append(f"JaCoCo shared UI class inventory mismatch: missing {sorted(shared - reported_shared)[:10]}, "
+                       f"unexpected {sorted(reported_shared - shared)[:10]}")
     jacoco_xml = None
     if merged_exec is not None:
         jacoco_xml = create_merged_jacoco_report(
@@ -1054,8 +1136,8 @@ def main() -> int:
         )
     if jacoco_xml is None:
         missing.append("Whole-repository JaCoCo XML missing")
-    elif (reported := jacoco_classes(jacoco_xml)[0]) != all_classes:
-        absent = sorted(all_classes - reported)
+    elif (reported := jacoco_classes(jacoco_xml)[0]) != all_classes - shared:
+        absent = sorted((all_classes - shared) - reported)
         missing.append(
             f"Merged JaCoCo report omitted {len(absent)} production classes from source reports"
         )
@@ -1063,10 +1145,19 @@ def main() -> int:
     line_hits: dict[tuple[str, int], list[bool]] = defaultdict(list)
     branch_counts: dict[tuple[str, int], list[tuple[int, int]]] = defaultdict(list)
     if jacoco_xml:
-        verify_production_sources(sources, jacoco_xml, missing)
-        verify_jacoco_reports(
-            [path for group, path in reports if group in grouped_classes], jacoco_xml, missing
-        )
+        verify_production_sources(sources, jacoco_xml, missing, tuple(path for _, path in shared_reports))
+        original_reports = [(group, path) for group, path in reports if group in grouped_classes]
+        base_reports = [filter_jacoco_sources(path, sources, False, work / f"base-input-{index}.xml")
+                        for index, (_, path) in enumerate(original_reports)]
+        verify_jacoco_reports(base_reports, jacoco_xml, missing)
+        for platform, report in shared_reports:
+            inputs = [
+                filter_jacoco_sources(path, sources, True, work / f"{platform}-input-{index}.xml")
+                for index, (group, path) in enumerate(original_reports)
+                if (group == "desktop") == (platform == "desktop")
+            ]
+            verify_jacoco_reports(inputs, report, missing)
+            add_jacoco_lines(report, line_hits, branch_counts, namespace=platform)
         add_jacoco_lines(jacoco_xml, line_hits, branch_counts)
     temporary.cleanup()
 

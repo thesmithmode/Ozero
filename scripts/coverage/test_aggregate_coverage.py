@@ -433,6 +433,39 @@ class AggregateTest(unittest.TestCase):
             coverage.stage_production_classes(self.root, {"pkg/Foo"}, {"pkg/Foo": ids}, output, missing)
             self.assertIn("incompatible", missing[0])
 
+    def test_shared_ui_platforms_keep_distinct_bytecode_and_reject_unknown_ids(self):
+        ids = {}
+        for platform in ("android", "desktop"):
+            path = self.root / f"coverage-{platform}/module/build/classes/kotlin/main/pkg/Foo.class"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(platform.encode())
+            ids[platform] = coverage.jacoco_id(path)
+        for platform, key in (("android", "android"), ("desktop", "desktop")):
+            missing = []
+            destination = self.root / platform
+            coverage.stage_shared_ui(self.root, {"pkg/Foo"}, {"pkg/Foo": {ids[key]}},
+                                     platform, destination, missing)
+            self.assertFalse(missing)
+            self.assertEqual((destination / "pkg/Foo.class").read_bytes(), key.encode())
+            coverage.stage_shared_ui(self.root, {"pkg/Foo"}, {"pkg/Foo": {"unknown"}},
+                                     platform, destination, missing)
+            self.assertIn("incompatible", missing[0])
+
+    def test_shared_ui_reports_are_partitioned_and_counted_per_platform(self):
+        report = self.root / "report.xml"
+        report.write_text('<report><package name="pkg"><class name="pkg/Foo" sourcefilename="Foo.kt"/>'
+                          '<class name="pkg/Bar" sourcefilename="Bar.kt"/>'
+                          '<sourcefile name="Foo.kt"><line nr="1" ci="1" cb="1" mb="1"/></sourcefile>'
+                          '<sourcefile name="Bar.kt"><line nr="1" ci="1" cb="0" mb="0"/></sourcefile>'
+                          '</package></report>')
+        sources = {"pkg/Foo.kt": Path("shared-ui/Foo.kt"), "pkg/Bar.kt": Path("app/Bar.kt")}
+        lines, branches = defaultdict(list), defaultdict(list)
+        for platform in ("android", "desktop"):
+            filtered = coverage.filter_jacoco_sources(report, sources, True, self.root / f"{platform}.xml")
+            coverage.add_jacoco_lines(filtered, lines, branches, namespace=platform)
+        self.assertEqual(set(lines), {("android/pkg/Foo.kt", 1), ("desktop/pkg/Foo.kt", 1)})
+        self.assertEqual(sum(total for values in branches.values() for _, total in values), 4)
+
     @patch.object(coverage, "run_cli")
     def test_jacoco_checks_raw_production_hits_per_platform(self, cli):
         cli.side_effect = [
