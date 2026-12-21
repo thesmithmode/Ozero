@@ -52,12 +52,14 @@ class DesktopSingboxProcessLateObserverFailureTest {
         override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
         override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
         override fun waitFor(): Int = exitValue()
-        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !isAlive
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean = !isAlive()
         override fun exitValue(): Int = code ?: throw IllegalThreadStateException()
         override fun isAlive(): Boolean = code == null
         override fun pid(): Long = 123
         override fun onExit(): CompletableFuture<Process> = observer
-        override fun destroy() { code = 0 }
+        override fun destroy() {
+            code = 0
+        }
         override fun destroyForcibly(): Process = apply { destroy() }
     }
 }

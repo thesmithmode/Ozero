@@ -82,7 +82,10 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState()
             state.profile = null
-            assertEquals("Импортируйте профиль sing-box в настройках движка.", state.karingStartupSetupFailure("SINGBOX"))
+            assertEquals(
+                "Импортируйте профиль sing-box в настройках движка.",
+                state.karingStartupSetupFailure("SINGBOX"),
+            )
             state.profile = ru.ozero.desktop.engines.singbox.SingboxDesktopProfile.parse(
                 cachedSource("Local").profiles.first().profileJson,
             )
@@ -90,5 +93,4 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
             assertNull(state.karingStartupSetupFailure("SINGBOX"))
         }
     }
-
 }

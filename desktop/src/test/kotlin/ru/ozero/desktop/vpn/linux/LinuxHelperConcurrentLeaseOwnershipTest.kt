@@ -25,14 +25,19 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         val launches = AtomicInteger()
         val process = FakeBrokerProcess()
         val client = LinuxHelperSessionBrokerClient(
-            launchBroker = { launches.incrementAndGet(); process },
+            launchBroker = {
+                launches.incrementAndGet()
+                process
+            },
             expectedUid = { 1000L },
             startupTimeoutMillis = 2_000,
             defaultRequestTimeoutMillis = 2_000,
             shutdownTimeoutMillis = 2_000,
         )
         fun payload(mode: String, release: CountDownLatch) = object : JSONObject() {
-            init { put("mode", mode) }
+            init {
+                put("mode", mode)
+            }
             override fun toString(): String {
                 preparing.countDown()
                 check(release.await(5, TimeUnit.SECONDS))
@@ -44,7 +49,10 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         val cancelled = FutureTask { client.start(cancelledId, payload("hev", releaseCancelled)) }
         val kept = FutureTask { client.start(keptId, payload("warp", releaseKept)) }
         val threads = listOf(cancelled, kept).map { task ->
-            Thread(task).apply { isDaemon = true; start() }
+            Thread(task).apply {
+                isDaemon = true
+                start()
+            }
         }
         try {
             assertTrue(preparing.await(2, TimeUnit.SECONDS))
@@ -94,7 +102,10 @@ class LinuxHelperConcurrentLeaseOwnershipTest {
         var thread: Thread? = null
         try {
             val first = client.start(firstId, JSONObject().put("mode", "hev"))
-            thread = Thread(second).apply { isDaemon = true; start() }
+            thread = Thread(second).apply {
+                isDaemon = true
+                start()
+            }
             assertTrue(secondRequest.await(2, TimeUnit.SECONDS))
             client.markYieldForActiveLeases()
             releaseResponse.countDown()
