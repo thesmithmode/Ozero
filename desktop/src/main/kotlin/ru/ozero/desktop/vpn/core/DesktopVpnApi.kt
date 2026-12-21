@@ -47,6 +47,8 @@ class ProxyEngineSession(
     val port: Int,
     val onExit: CompletionStage<Int>? = null,
     val socksCredentials: SocksCredentials? = null,
+    /** A local revision of the upstream connection, when the engine exposes one. */
+    val readRevision: (() -> String?)? = null,
     private val closeAction: () -> Unit,
 ) : AutoCloseable {
     private val closeLock = Any()

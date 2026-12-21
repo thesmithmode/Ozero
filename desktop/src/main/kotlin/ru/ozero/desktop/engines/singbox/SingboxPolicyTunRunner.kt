@@ -674,6 +674,7 @@ internal interface PolicyTunTarget : DesktopPolicyTunOutboundTarget, AutoCloseab
     fun startAfterProtectedRoutes(bypassRoutes: Collection<String>)
     fun exitSignal(): CompletionStage<*>?
     fun isExited(): Boolean
+    fun revisionReader(): (() -> String?)? = null
 }
 
 internal data class PolicyTunTargetFactory(
@@ -703,6 +704,8 @@ internal class PolicyTunTargetProxy private constructor(
     override fun exitSignal(): CompletionStage<Int>? = session.onExit
 
     override fun isExited(): Boolean = !session.isAlive()
+
+    override fun revisionReader(): (() -> String?)? = session.readRevision
 
     @Synchronized
     override fun close() {

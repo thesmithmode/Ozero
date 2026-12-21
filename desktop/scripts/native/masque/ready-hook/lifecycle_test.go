@@ -46,13 +46,15 @@ func TestLateEventsCannotPublishIntoRetiredSession(t *testing.T) {
 	if err := os.Remove(old); err != nil {
 		t.Fatal(err)
 	}
+	if err := os.Remove(old + ".revision"); err != nil {
+		t.Fatal(err)
+	}
 	if err := os.Remove(oldDir); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.Mkdir(newDir, 0700); err != nil {
 		t.Fatal(err)
 	}
-	invoke("disconnect", next, 1)
 	invoke("connect", old, 1)
 	for _, path := range []string{oldDir, next, filepath.Join(root, "ready")} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {

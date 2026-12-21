@@ -22,6 +22,7 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
     }
 
     val generation = desktopIpMetadataRequestGeneration.incrementAndGet()
+    val proof = session.probeResult
     lateinit var lookup: Job
     lookup = coroutineScope.launch(start = CoroutineStart.LAZY) {
         try {
@@ -31,6 +32,7 @@ internal val DesktopAppState.refreshDesktopHomeIp: () -> Unit get() = refresh@{
                 isCurrent = {
                     desktopIpMetadataRequestGeneration.get() == generation &&
                         policyRuntime.currentPolicySession === session &&
+                        session.probeResult === proof &&
                         policyRuntime.snapshot().state == DesktopVpnController.State.VERIFIED
                 },
                 publish = { desktopConnectionIpMetadata = it },
@@ -68,6 +70,7 @@ internal suspend fun refreshDesktopHomeIpSession(
                 session.engineId,
                 (result as? LinuxPolicyProbeResult.Verified)?.info,
                 session = session,
+                proofResult = session.probeResult.takeIf { session.proof.hasReaders() },
             ),
         )
     }

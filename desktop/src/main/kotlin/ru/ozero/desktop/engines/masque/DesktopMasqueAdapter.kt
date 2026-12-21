@@ -29,6 +29,24 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
+/** Missing, malformed or unreadable revisions cannot establish a current proof. */
+internal fun readMasqueRevision(readyMarker: Path): String? {
+    val revision = readyMarker.resolveSibling("${readyMarker.fileName}.revision")
+    return try {
+        if (!Files.isRegularFile(revision, LinkOption.NOFOLLOW_LINKS)) return null
+        Files.newInputStream(revision, LinkOption.NOFOLLOW_LINKS).use { input ->
+            val bytes = input.readNBytes(33)
+            bytes.toString(Charsets.US_ASCII).takeIf { it.matches(MASQUE_REVISION) }
+        }
+    } catch (_: IOException) {
+        null
+    } catch (_: SecurityException) {
+        null
+    }
+}
+
+private val MASQUE_REVISION = Regex("[0-9a-f]{32}")
+
 /**
  * Portable usque process boundary. A successful start provides a verified local SOCKS5
  * endpoint; it does not itself create a system VPN tunnel. The desktop tunnel controller
@@ -124,12 +142,14 @@ class DesktopMasqueAdapter internal constructor(
             throw IllegalArgumentException("Unsupported MASQUE transport", e)
         }
         val socks = start(config.getString("profileJson"), selectedTransport, config.getBoolean("ipv6Enabled"))
-        val child = active?.takeIf { it.port == socks.port }?.process
+        val running = active?.takeIf { it.port == socks.port }
             ?: throw IllegalStateException("MASQUE process was not available after startup")
+        val child = running.process
         return ProxyEngineSession(
             socks.host,
             socks.port,
             onExit = child.onExit().thenApply { it.exitValue() },
+            readRevision = { readMasqueRevision(running.readyMarker) },
         ) { stopIfProcess(child) }
     }
 
@@ -264,6 +284,8 @@ class DesktopMasqueAdapter internal constructor(
         add(port.toString())
         add("--always-reconnect")
         add("--on-connect")
+        add(binary.resolveSibling(readyHookName()).toAbsolutePath().toString())
+        add("--on-disconnect")
         add(binary.resolveSibling(readyHookName()).toAbsolutePath().toString())
         if (!ipv6Enabled) {
             add("--no-tunnel-ipv6")

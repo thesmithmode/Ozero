@@ -556,6 +556,7 @@ private fun DesktopAppState.MonitorDesktopConnections() {
         launch(Dispatchers.Default) { connectionMonitor.collectFptnState() }
         launch(Dispatchers.Default) { connectionMonitor.collectWarpState() }
         connectionMonitor.run { tick ->
+            withContext(Dispatchers.IO) { scheduleDesktopPolicyRecheck() }
             for (event in tick.transition.events) {
                 val failure = event.failure
                 if (failure != null) {

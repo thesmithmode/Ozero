@@ -48,6 +48,7 @@ internal class DesktopPolicyRuntime(
         val policy: DesktopRoutingPolicy,
         val engineId: String,
         val dnsServerAddress: String,
+        internal val proof: PolicyRevisionProof = PolicyRevisionProof(emptyList(), true),
     ) {
         @Volatile
         var probeResult: LinuxPolicyProbeResult? = null
@@ -106,13 +107,40 @@ internal class DesktopPolicyRuntime(
             return@synchronized false
         }
         session.probe = job
+        session.proof.capture()
         true
     }
 
-    fun markVerified(): Boolean = markVerified(null, null)
+    /** Check for stale evidence and optionally claim the next bounded probe. */
+    fun recheck(session: PolicySession, job: Job? = null): Boolean = synchronized(lock) {
+        if (policySession !== session) return@synchronized false
+        if (verified && !session.proof.matches()) {
+            verified = false
+            session.probeResult = LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+        }
+        if (verified || operationPending || disconnecting || closed) return@synchronized false
+        if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized false
+        if (session.probe?.isCompleted == false) return@synchronized false
+        val now = System.nanoTime()
+        if (!session.proof.claimable(now)) return@synchronized false
+        if (job == null) return@synchronized true
+        session.proof.claim(now)
+        session.proof.capture()
+        session.probe = job
+        true
+    }
+
+    fun completeRecheck(session: PolicySession, job: Job, result: LinuxPolicyProbeResult) = synchronized(lock) {
+        if (policySession !== session || session.probe !== job) return@synchronized
+        if (operationPending || disconnecting) return@synchronized
+        if (runner?.state() != SingboxPolicyTunRunner.State.Active) return@synchronized
+        if (!session.proof.matches()) return@synchronized
+        session.probeResult = result
+        verified = result is LinuxPolicyProbeResult.Verified
+    }
 
     fun markVerified(
-        expected: PolicySession?,
+        expected: PolicySession? = null,
         result: LinuxPolicyProbeResult? = null,
     ): Boolean = synchronized(lock) {
         if (expected != null && policySession !== expected) return@synchronized false
@@ -120,8 +148,18 @@ internal class DesktopPolicyRuntime(
         if (operationPending || disconnecting || runner?.state() != SingboxPolicyTunRunner.State.Active) {
             return@synchronized false
         }
-        if (expected != null) expected.probeResult = result
-        verified = true
+        if (expected != null) {
+            expected.proof.started = true
+            val current = expected.proof.startupCurrent()
+            verified = current && (!expected.proof.hasReaders() || result is LinuxPolicyProbeResult.Verified)
+            expected.probeResult = if (current && (result != null || !expected.proof.hasReaders())) {
+                result
+            } else {
+                LinuxPolicyProbeResult.Unavailable("Соединение требует повторной проверки.")
+            }
+        } else {
+            verified = true
+        }
         true
     }
 
@@ -227,7 +265,12 @@ internal class DesktopPolicyRuntime(
                         runner = activeRunner
                         liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
                         activeProxyEndpoint = if (result == SingboxPolicyTunRunner.State.Active) {
-                            policySession = PolicySession(policy, checkNotNull(engineId), dnsServerAddress)
+                            policySession = PolicySession(
+                                policy,
+                                checkNotNull(engineId),
+                                dnsServerAddress,
+                                policyRevisionProof(liveTargets, engineId),
+                            )
                             localProxyEndpointFor(liveTargets.firstOrNull())
                         } else {
                             null

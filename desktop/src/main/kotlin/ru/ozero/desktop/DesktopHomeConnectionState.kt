@@ -22,6 +22,7 @@ internal fun desktopHomeAccess(
     proxy.state == DesktopVpnController.State.STOPPED && byeDpi == DesktopVpnController.State.VERIFIED ->
         DesktopHomeAccess.Local
     !checkPolicy -> DesktopHomeAccess.Standard
+    proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED && result != null -> DesktopHomeAccess.Unconfirmed
     proxy.state == DesktopVpnController.State.ACTIVE_UNVERIFIED -> DesktopHomeAccess.Checking
     proxy.state != DesktopVpnController.State.VERIFIED -> DesktopHomeAccess.Standard
     result is LinuxPolicyProbeResult.Verified -> DesktopHomeAccess.Confirmed
@@ -125,6 +126,7 @@ internal fun desktopHomeIpMetadata(
     access == DesktopHomeAccess.Checking && session != null && homePolicyEngineMatches(session.engineId, engineId) ->
         DesktopConnectionIpMetadata(engineId, null, loading = true, session = session)
     access == DesktopHomeAccess.Confirmed && session != null && legacy != null && legacy.session === session &&
+        (!session.proof.hasReaders() || legacy.proofResult === result) &&
         homePolicyEngineMatches(legacy.engineId, engineId) -> legacy
     access == DesktopHomeAccess.Confirmed && session != null && homePolicyEngineMatches(session.engineId, engineId) &&
         result is LinuxPolicyProbeResult.Verified ->

@@ -90,7 +90,7 @@ internal suspend fun finalizeDesktopPolicyStart(
         startedOutcome = DesktopEngineStartOutcome.Started,
         advanceActiveSession = { advance(session, result) },
         disconnectSessions = { runtime.currentPolicySession === session && disconnect(session) },
-        onSessionActive = { onActive(result) },
+        onSessionActive = { onActive(session?.probeResult ?: result) },
     )
 }
 

@@ -47,7 +47,6 @@ func TestRejectedReadyEvents(t *testing.T) {
 	}
 	for _, tc := range []struct{ name, event, path string }{
 		{"missing event", "", marker},
-		{"disconnect", "disconnect", marker},
 		{"case sensitive", "Connect", marker},
 		{"trailing space", "connect ", marker},
 		{"missing marker", "connect", ""},
@@ -68,6 +67,24 @@ func TestRejectedReadyEvents(t *testing.T) {
 				t.Fatalf("marker=%q err=%v", contents, err)
 			}
 		})
+	}
+}
+
+func TestEveryHookPublishesNewRevisionWithoutChangingReadyOnDisconnect(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "ready")
+	t.Setenv("OZERO_MASQUE_READY_FILE", marker)
+	var previous string
+	for _, event := range []string{"connect", "disconnect", "connect", "disconnect"} {
+		t.Setenv("USQUE_EVENT", event)
+		main()
+		revision, err := os.ReadFile(marker + ".revision")
+		if err != nil || len(revision) != 32 || string(revision) == previous {
+			t.Fatalf("event %s: revision %q, err %v", event, revision, err)
+		}
+		previous = string(revision)
+		if ready, err := os.ReadFile(marker); err != nil || string(ready) != "ready" {
+			t.Fatalf("event %s: ready %q, err %v", event, ready, err)
+		}
 	}
 }
 

@@ -24,6 +24,23 @@ import org.junit.jupiter.api.io.TempDir
 
 class DesktopMasqueAdapterLifecycleTest {
     @Test
+    fun `only complete revisions from the session workspace are accepted`(@TempDir directory: Path) {
+        val marker = directory.resolve("ready")
+        val revision = directory.resolve("ready.revision")
+        assertEquals(null, readMasqueRevision(marker))
+        for (invalid in listOf("", "a".repeat(31), "a".repeat(33), "A".repeat(32), "a".repeat(32) + "\n")) {
+            Files.writeString(revision, invalid)
+            assertEquals(null, readMasqueRevision(marker))
+        }
+        val valid = "0123456789abcdef".repeat(2)
+        Files.writeString(revision, valid)
+        assertEquals(valid, readMasqueRevision(marker))
+        Files.delete(revision)
+        Files.createDirectory(revision)
+        assertEquals(null, readMasqueRevision(marker))
+    }
+
+    @Test
     fun `a child that exits during the grace wait never receives a forced stop`() {
         val children = listOf(true, false).map { waitResult ->
             object : FakeProcess() {
@@ -177,6 +194,9 @@ class DesktopMasqueAdapterLifecycleTest {
         assertTrue(readyHookIndex >= 0)
         val expectedHook = if (isWindows()) "ozero-masque-ready.exe" else "ozero-masque-ready"
         assertTrue(launchedCommand[readyHookIndex + 1].endsWith(expectedHook))
+        val disconnectHookIndex = launchedCommand.indexOf("--on-disconnect")
+        assertTrue(disconnectHookIndex >= 0)
+        assertEquals(launchedCommand[readyHookIndex + 1], launchedCommand[disconnectHookIndex + 1])
     }
 
     @Test
