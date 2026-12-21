@@ -67,7 +67,9 @@ def resolved_dns_root_route_devices_from_text(output):
             continue
         # A wrapped IPv6 address may begin with hex letters followed by a colon.
         # Status field values are separated from the colon by whitespace.
-        field = re.fullmatch(r"(?:[ \t]+|(?=Fallback DNS Servers:))([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
+        # table_print() places the longest label at column zero, including
+        # Protocols or Current Scopes when no DNS lists are present.
+        field = re.fullmatch(r"[ \t]*([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
         if field and section is not None:
             label, value = field.groups()
             if label not in (

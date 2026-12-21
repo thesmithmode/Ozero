@@ -148,13 +148,22 @@ class WindowsRoutePowerShellRunnerTest {
         val fixture = createRunner("OK")
         val runner = fixture.runner
         val launches = fixture.launches
-        runner.set(8, listOf("1.1.1.1", "1.1.1.1"), listOf("2606:4700:4700::1111"))
+        val owner = WindowsDnsOwner(8, "00000000-0000-0000-0000-000000000001", "Ozero1")
+        val record = WindowsDnsRecord(
+            owner,
+            WindowsDnsSnapshot(emptyList(), emptyList()),
+            WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111")),
+        )
+        runner.apply(record)
         assertEquals("8", launches.single().environment()["OZERO_INTERFACE_INDEX"])
-        assertEquals("1.1.1.1,2606:4700:4700::1111", launches.single().environment()["OZERO_DNS_SERVERS"])
+        assertEquals("1.1.1.1,2606:4700:4700::1111", launches.single().environment()["OZERO_DNS_DESIRED"])
+        assertEquals(owner.guid, launches.single().environment()["OZERO_TUNNEL_GUID"])
+        assertEquals("false", launches.single().environment()["OZERO_DNS_RESTORE"])
 
-        assertThrows(IllegalArgumentException::class.java) { runner.set(0, emptyList(), emptyList()) }
-        assertThrows(IllegalArgumentException::class.java) { runner.set(8, listOf("::1"), emptyList()) }
-        assertThrows(IllegalArgumentException::class.java) { runner.set(8, emptyList(), listOf("1.1.1.1")) }
+        assertThrows(UnsupportedOperationException::class.java) { runner.set(8, emptyList(), emptyList()) }
+        assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(index = 0))) }
+        assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(name = "Ethernet"))) }
+        assertThrows(IllegalArgumentException::class.java) { runner.apply(record.copy(owner = owner.copy(guid = "invalid"))) }
 
         val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 7)
         runner.addRoute(route)
@@ -162,6 +171,39 @@ class WindowsRoutePowerShellRunnerTest {
         assertEquals("12", launches[1].environment()["OZERO_INTERFACE_INDEX"])
         assertEquals("192.0.2.1", launches[1].environment()["OZERO_NEXT_HOP"])
         assertEquals("198.51.100.2/32", launches[2].environment()["OZERO_DESTINATION_PREFIX"])
+    }
+
+    @Test
+    fun `owned DNS restoration and route removal retain identity guards`() {
+        val fixture = createRunner("OK")
+        val owner = WindowsDnsOwner(8, "00000000-0000-0000-0000-000000000001", "Ozero1")
+        val previous = WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList())
+        val desired = WindowsDnsSnapshot(listOf("1.1.1.1"), listOf("2606:4700:4700::1111"))
+        val record = WindowsDnsRecord(owner, previous, desired)
+        fixture.runner.restore(record)
+        val dns = fixture.launches.single()
+        assertEquals("true", dns.environment()["OZERO_DNS_RESTORE"])
+        assertEquals("192.0.2.53", dns.environment()["OZERO_DNS_PREVIOUS"])
+        val dnsScript = String(Base64.getDecoder().decode(dns.command().last()), StandardCharsets.UTF_16LE)
+        assertTrue(dnsScript.contains("InterfaceGuid"))
+        assertTrue(dnsScript.contains("Tunnel DNS changed externally"))
+        assertTrue(dnsScript.contains("-ResetServerAddresses"))
+
+        assertThrows(IllegalArgumentException::class.java) {
+            fixture.runner.restore(record.copy(desired = WindowsDnsSnapshot(listOf("::1"), emptyList())))
+        }
+        val route = RouteEntry("198.51.100.2/32", 12, "192.0.2.1", 7)
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.removeRoute(route.copy(interfaceIndex = 0)) }
+        assertThrows(IllegalArgumentException::class.java) { fixture.runner.addRoute(route.copy(nextHop = "::1")) }
+        assertEquals(1, fixture.launches.size)
+        fixture.runner.removeRoute(route)
+        val routeScript = String(
+            Base64.getDecoder().decode(fixture.launches.last().command().last()),
+            StandardCharsets.UTF_16LE,
+        )
+        assertTrue(routeScript.contains("Owned route identity is ambiguous"))
+        assertTrue(routeScript.contains("-ErrorAction Stop"))
+        assertTrue(routeScript.contains("RouteMetric"))
     }
 
     @Test
@@ -179,6 +221,26 @@ class WindowsRoutePowerShellRunnerTest {
         }
         assertTrue(exitFailure.message.orEmpty().contains("status 7"))
         assertTrue(exitFailure.message.orEmpty().contains("failure detail"))
+    }
+
+    @Test
+    fun `adapter ownership and presence require explicit valid PowerShell results`() {
+        val guid = "00000000-0000-0000-0000-000000000001"
+        val ownerFixture = createRunner("  $guid\n")
+        val owner = ownerFixture.runner.owner(17, "Ozero1")
+        assertEquals(WindowsDnsOwner(17, guid, "Ozero1"), owner)
+        assertEquals(guid, ownerFixture.runner.owner(17, "Ozero1").guid)
+        assertEquals("Ozero1", ownerFixture.launches.first().environment()["OZERO_TUNNEL_ALIAS"])
+        assertThrows(IllegalArgumentException::class.java) { ownerFixture.runner.owner(0, "Ozero1") }
+        assertThrows(IllegalArgumentException::class.java) { ownerFixture.runner.owner(17, "Ethernet") }
+        assertEquals(2, ownerFixture.launches.size)
+        assertThrows(RouteConfigurationException::class.java) { createRunner("not-a-guid").runner.owner(17, "Ozero1") }
+
+        assertFalse(createRunner(" PRESENT\n").runner.isGone(owner))
+        assertTrue(createRunner("ABSENT\n").runner.isGone(owner))
+        assertThrows(RouteConfigurationException::class.java) { createRunner("unknown").runner.isGone(owner) }
+        assertThrows(IllegalArgumentException::class.java) { ownerFixture.runner.isGone(owner.copy(guid = "bad")) }
+        assertEquals(2, ownerFixture.launches.size)
     }
 
     @Test

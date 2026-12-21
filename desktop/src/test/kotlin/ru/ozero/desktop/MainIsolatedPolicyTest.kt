@@ -24,6 +24,7 @@ import okhttp3.Protocol
 import okhttp3.Response
 import okhttp3.ResponseBody.Companion.toResponseBody
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assertions.assertNull
@@ -231,8 +232,12 @@ internal class MainIsolatedPolicyTest : MainOrchestrationFixture() {
                 awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
                 assertNull(runtime.currentPolicySession)
                 answer.complete(LinuxPolicyProbeResult.Verified(info))
-                awaitMessage("Отключено")
+                val finalStatus = if (expected == "failed") "Ошибка" else "Отключено"
+                awaitMessage(finalStatus)
                 settle()
+                onNodeWithText(finalStatus).assertExists()
+                onNodeWithText(if (expected == "failed") "Отключено" else "Ошибка").assertDoesNotExist()
+                assertFalse(runtime.snapshot().operationPending)
                 onNodeWithText("192.0.2.7").assertDoesNotExist()
                 assertEquals(0, lookups.get())
                 assertEquals(1, probes.get())

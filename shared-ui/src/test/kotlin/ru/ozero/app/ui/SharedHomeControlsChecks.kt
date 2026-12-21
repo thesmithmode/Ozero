@@ -11,6 +11,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.SemanticsNodeInteractionsProvider
 import androidx.compose.ui.test.assertContentDescriptionEquals
+import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
@@ -22,6 +23,7 @@ import ru.ozero.app.ui.components.EngineChip
 import ru.ozero.app.ui.components.POWER_DISC_TEST_TAG
 import ru.ozero.app.ui.components.PowerDiscState
 import ru.ozero.app.ui.components.SharedPowerDisc
+import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginescore.EngineId
 
 /** Runs against the same production components in both Compose test hosts. */
@@ -29,6 +31,60 @@ internal class SharedHomeControlsChecks(
     private val ui: SemanticsNodeInteractionsProvider,
     private val render: (@Composable () -> Unit) -> Unit,
 ) {
+    fun neutralAndDisabledDisc(runOnIdle: (() -> Unit) -> Unit) {
+        val state = mutableStateOf(PowerDiscState.Off)
+        val neutral = mutableStateOf(true)
+        val enabled = mutableStateOf(false)
+        val animateIdle = mutableStateOf(false)
+        val clicks = mutableListOf<PowerDiscState>()
+        render {
+            OzeroTheme {
+                SharedPowerDisc(
+                    state = state.value,
+                    onClick = { clicks += state.value },
+                    contentDescription = "VPN",
+                    diameter = 96.dp,
+                    enabled = enabled.value,
+                    animateIdle = animateIdle.value,
+                    neutral = neutral.value,
+                    logo = {},
+                )
+            }
+        }
+
+        val disc = ui.onNodeWithTag(POWER_DISC_TEST_TAG)
+        disc.assertContentDescriptionEquals("VPN").assertIsNotEnabled()
+        runOnIdle {
+            state.value = PowerDiscState.Connecting
+            neutral.value = false
+            enabled.value = true
+        }
+        disc.assertIsEnabled().performClick()
+        runOnIdle {
+            state.value = PowerDiscState.Switching
+            animateIdle.value = true
+        }
+        disc.assertIsEnabled().performClick()
+        runOnIdle { state.value = PowerDiscState.Connected }
+        disc.assertIsEnabled().performClick()
+        runOnIdle { state.value = PowerDiscState.Off }
+        disc.assertIsEnabled().performClick()
+        runOnIdle { animateIdle.value = false }
+        disc.assertIsEnabled().performClick()
+        runOnIdle {
+            assertEquals(
+                listOf(
+                    PowerDiscState.Connecting,
+                    PowerDiscState.Switching,
+                    PowerDiscState.Connected,
+                    PowerDiscState.Off,
+                    PowerDiscState.Off,
+                ),
+                clicks,
+            )
+        }
+    }
+
     fun controlsAtPhoneWidth() {
         val connected = mutableStateOf(false)
         val selected = mutableStateOf<EngineId?>(null)

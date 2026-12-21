@@ -9,6 +9,7 @@ import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsOff
 import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.isToggleable
@@ -37,6 +38,44 @@ import ru.ozero.enginescore.settings.SettingsModel
 class SettingsScreenStateMatrixTest {
     @get:Rule
     val composeRule = createComposeRule()
+
+    @Test
+    fun languageRowDisplaysTheSelectedLanguageAndFallsBackToSystem() {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val language = mutableStateOf<String?>(null)
+        composeRule.setContent {
+            OzeroTheme {
+                SettingsScreenContent(
+                    state = SettingsUiState.Content(SettingsModel.DEFAULT.copy(uiLocaleTag = language.value)),
+                    onBack = {},
+                    onIpv6Toggle = {},
+                    onAutoStartToggle = {},
+                    onManualEngineSelect = {},
+                )
+            }
+        }
+        val cases = listOf(
+            SettingsModel.LOCALE_RU to R.string.settings_language_ru,
+            SettingsModel.LOCALE_EN to R.string.settings_language_en,
+            SettingsModel.LOCALE_ZH_CN to R.string.settings_language_zh_cn,
+            SettingsModel.LOCALE_ES to R.string.settings_language_es,
+            SettingsModel.LOCALE_AR to R.string.settings_language_ar,
+            SettingsModel.LOCALE_FR to R.string.settings_language_fr,
+            SettingsModel.LOCALE_HI to R.string.settings_language_hi,
+            SettingsModel.LOCALE_PT to R.string.settings_language_pt,
+            SettingsModel.LOCALE_ID to R.string.settings_language_id,
+            SettingsModel.LOCALE_DE to R.string.settings_language_de,
+            SettingsModel.LOCALE_JA to R.string.settings_language_ja,
+            "unknown" to R.string.settings_language_system,
+        )
+        composeRule.onNode(SemanticsMatcher.keyIsDefined(SemanticsActions.ScrollToIndex))
+            .performScrollToNode(hasTestTag(SettingsTestTags.LANGUAGE_ROW))
+        for ((tag, label) in cases) {
+            composeRule.runOnIdle { language.value = tag }
+            composeRule.onNodeWithTag(SettingsTestTags.LANGUAGE_ROW)
+                .assertTextContains(context.getString(label))
+        }
+    }
 
     @Test
     fun securitySwitchesEmitTheOppositeOfTheirCurrentValues() {

@@ -259,12 +259,19 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         }
         DesktopPolicyRuntime(policy) { throw error }.use { runtime ->
             val failed = start(runtime, Engine()).outcome()
-            val expected = if (conflict) {
-                DesktopEngineStartOutcome.Failed(true, reason, "ROUTE_CONFLICT", "tun0", "Office", "network-manager")
+            val outcome = failed as DesktopEngineStartOutcome.Failed
+            assertTrue(outcome.cleanupComplete)
+            if (conflict) {
+                assertTrue(outcome.message.startsWith("Обнаружен конфликт маршрутизации"))
+                assertTrue(outcome.message.contains("tun0"))
+                assertTrue(outcome.message.contains("Office"))
+                assertEquals("ROUTE_CONFLICT", outcome.errorCode)
+                assertEquals("tun0", outcome.conflictInterface)
+                assertEquals("Office", outcome.conflictOwner)
+                assertEquals("network-manager", outcome.handoverManager)
             } else {
-                DesktopEngineStartOutcome.Failed(true, reason)
+                assertEquals(DesktopEngineStartOutcome.Failed(true, reason), outcome)
             }
-            assertEquals(expected, failed)
             assertEquals(listOf("start:{}", "session:close", "engine:close"), events.toList())
         }
     }

@@ -38,7 +38,7 @@ class WindowsDnsLeaseJournalRetryTest {
         assertEquals(
             listOf(
                 "journal-record", "set-desired", "set-previous", "journal-clear-1",
-                "set-previous", "journal-clear-2",
+                "journal-clear-2",
             ),
             events,
         )
@@ -67,6 +67,10 @@ class WindowsDnsLeaseJournalRetryTest {
         assertEquals(0, clearAttempts)
         assertEquals(WindowsDnsSnapshot(listOf("192.0.2.54"), emptyList()), backend.current)
 
+        assertThrows(IllegalStateException::class.java) { lease.close() }
+        assertEquals(0, clearAttempts)
+        assertEquals(2, backend.setCalls.size)
+        backend.current = desired
         lease.close()
 
         assertEquals(1, clearAttempts)
@@ -79,13 +83,16 @@ class WindowsDnsLeaseJournalRetryTest {
         private val events: MutableList<String>,
         mismatchFirstRestore: Boolean = false,
     ) : WindowsDnsBackend {
-            override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                "00000000-0000-0000-0000-000000000001",
+                expectedName,
+            )
 
         private val initial = initial
         private var mismatchFirstRestore = mismatchFirstRestore
         var current = initial
-            private set
         val setCalls = mutableListOf<WindowsDnsSnapshot>()
 
         override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = current

@@ -6,6 +6,54 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 
 class DesktopEngineReadinessTest {
     @Test
+    fun `unavailable reasons preserve requested order and skip blank prerequisites`() {
+        val readiness = DesktopEngineReadiness(byeDpiUnavailableReason = "  ")
+        val fallback = "Нет доступного протокола: включите или настройте хотя бы один движок " +
+            "в настройках."
+        val opera = "Добавьте адрес сервера Opera Proxy в настройках движка."
+        val fptn = "Импортируйте токен FPTN и выберите сервер в настройках движка."
+        assertEquals(fallback, readiness.unavailableReason(listOf("WARP", "BYEDPI", "unknown"), " "))
+        assertEquals(opera, readiness.unavailableReason(listOf("BYEDPI", "OPERA", "FPTN"), ""))
+        assertEquals(fptn, readiness.unavailableReason(listOf("FPTN", "OPERA"), ""))
+        assertEquals(
+            "WARP helper missing",
+            readiness.unavailableReason(listOf("WARP", "OPERA"), "WARP helper missing"),
+        )
+        assertEquals(opera, readiness.unavailableReason(listOf("WARP", "OPERA"), ""))
+        assertEquals(
+            "ByeDPI helper missing",
+            readiness.copy(byeDpiUnavailableReason = "ByeDPI helper missing")
+                .unavailableReason(listOf("BYEDPI", "FPTN"), ""),
+        )
+        assertEquals(
+            null,
+            readiness.copy(warpSupported = true).unavailableReason(listOf("OPERA", "WARP"), "missing"),
+        )
+        assertEquals(null, readiness.copy(byeDpiSupported = true).unavailableReason(listOf("FPTN", "BYEDPI"), ""))
+    }
+
+    @Test
+    fun `each configured engine suppresses only its own setup guidance`() {
+        val configured = DesktopEngineReadiness(
+            singboxConfigured = true,
+            operaConfigured = true,
+            masqueConfigured = true,
+            masterDnsConfigured = true,
+            fptnConfigured = true,
+            gfVpnSupported = true,
+            gfVpnConfigured = true,
+        )
+        listOf("SINGBOX", "OPERA", "MASQUE", "MASTERDNS", "FPTN", "GFVPN").forEach { id ->
+            assertEquals(true, configured.isAvailable(id), id)
+            assertEquals(null, configured.setupMessage(id), id)
+        }
+        val unsupported = configured.copy(gfVpnSupported = false)
+        assertEquals(false, unsupported.isAvailable("GFVPN"))
+        assertEquals(null, unsupported.setupMessage("GFVPN"))
+        assertEquals(false, unsupported.isSupported("unknown"))
+    }
+
+    @Test
     fun `availability maps each configured desktop engine independently`() {
         val readiness = DesktopEngineReadiness(
             warpSupported = true,

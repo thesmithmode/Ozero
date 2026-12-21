@@ -83,7 +83,11 @@ class WindowsNetworkServiceJournalMalformedLeaseTest {
         val journal = WindowsNetworkServiceJournal(temp)
         val backend = object : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                    interfaceIndex,
+                    "00000000-0000-0000-0000-000000000001",
+                    expectedName,
+                )
 
             override fun snapshot(interfaceIndex: Int) = error("malformed records must not query DNS")
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) =

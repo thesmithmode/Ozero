@@ -99,6 +99,26 @@ class DesktopRoutingScreenTest {
         onNode(hasText(text) and hasClickAction() and hasAnyAncestor(hasTestTag(tag)))
 
     @Test
+    fun `check summary reports priority only for a group still in the current policy`() {
+        val first = RoutingGroup("first", "First", true, RoutingGroupAction.Auto)
+        val second = RoutingGroup("second", "Second", true, RoutingGroupAction.Block)
+        val config = RoutingConfig(groups = listOf(first, second))
+        val result = RoutingCheckResult(second, RoutingGroupAction.Block, listOf("geosite:missing"))
+        assertEquals(
+            "Группа «Second» → Блокировать\nПервое совпадение, приоритет 2\n" +
+                "Не загружены списки: geosite:missing — нажмите «Обновить».",
+            routingCheckMessage(result, config),
+        )
+        val head = "Группа «Second» → Блокировать\nНе загружены списки: geosite:missing — нажмите «Обновить»."
+        assertEquals(head, routingCheckMessage(result, config.copy(groups = listOf(first))))
+        assertEquals(head, routingCheckMessage(result))
+        assertEquals(
+            "Ни одна группа не совпала → маршрут по умолчанию: Блокировать",
+            routingCheckMessage(RoutingCheckResult(null, RoutingGroupAction.Block), config),
+        )
+    }
+
+    @Test
     fun `editing a saved group retains an unavailable engine and its protocol filter`() = runComposeUiTest {
         val group = RoutingGroup(
             "custom", "Custom", true, RoutingGroupAction.engine("opera"),

@@ -1,12 +1,48 @@
 package ru.ozero.desktop
 
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class DesktopAppProfileBackupActionsTest {
+    @Test
+    fun `password is wiped after successful failed and cancelled operations`() {
+        val failures = java.util.concurrent.ConcurrentLinkedQueue<Throwable>()
+        val scope = CoroutineScope(SupervisorJob() + CoroutineExceptionHandler { _, failure -> failures.add(failure) })
+        try {
+            runBlocking {
+                val success = "success".toCharArray()
+                val failure = "failure".toCharArray()
+                val cancelled = "cancelled".toCharArray()
+                val entered = CompletableDeferred<Unit>()
+
+                scope.launchWithPassword(success) { assertEquals("success", String(success)) }.join()
+                scope.launchWithPassword(failure) { throw IllegalStateException("write failed") }.join()
+                val running = scope.launchWithPassword(cancelled) {
+                    entered.complete(Unit)
+                    awaitCancellation()
+                }
+                entered.await()
+                running.cancelAndJoin()
+
+                listOf(success, failure, cancelled).forEach { password ->
+                    assertTrue(password.all { it == '\u0000' })
+                }
+                assertEquals("write failed", failures.single().message)
+            }
+        } finally {
+            scope.coroutineContext[Job]?.cancel()
+        }
+    }
+
     @Test
     fun `password is wiped when scope is already cancelled before IO dispatch`() {
         val password = "secret".toCharArray()

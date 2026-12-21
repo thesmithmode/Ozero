@@ -1178,10 +1178,7 @@ internal class LinuxHelperSessionBrokerClient(
             } else {
                 null
             }
-            val brokerFailure = if (
-                exitCode != null &&
-                (exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR)
-            ) {
+            val brokerFailure = if (exitCode != null && isAuthorizationExit(exitCode)) {
                 brokerExitFailure(exitCode, readFailure)
             } else {
                 readFailure
@@ -1441,9 +1438,7 @@ internal class LinuxHelperSessionBrokerClient(
             code?.let { linuxHelperFailureText(it, JSONObject()) }
                 ?: "Linux helper session broker exited with status $exitCode",
             cause,
-            helperDidNotRun = !readyReceived && (
-                exitCode in AUTH_AGENT_EXIT_CODES || exitCode == PKEXEC_AUTHORIZATION_DENIED || exitCode == PKEXEC_ERROR
-            ),
+            helperDidNotRun = !readyReceived && isAuthorizationExit(exitCode),
             errorCode = code,
         )
     }
@@ -1487,6 +1482,11 @@ internal class LinuxHelperSessionBrokerClient(
         const val CLEANUP_TIMEOUT_MILLIS = 120_000L
         const val MAX_DIAGNOSTIC_FRAME_BYTES = 8_192
         val READY_METADATA_FIELDS = setOf("ready", "pid", "port", "token")
+
+        fun isAuthorizationExit(exitCode: Int): Boolean =
+            exitCode in AUTH_AGENT_EXIT_CODES ||
+                exitCode == PKEXEC_AUTHORIZATION_DENIED ||
+                exitCode == PKEXEC_ERROR
 
         fun readBoundedLine(input: InputStream, maxBytes: Int): String {
             val bytes = ByteArrayOutputStream()
@@ -1708,8 +1708,11 @@ internal object LinuxHelperSessionBroker {
                     }
                 }
                 processLauncher(
-                    if (installedAgent) listOf(agent.toString())
-                    else listOf(pkexecPath.toString(), helperPath.toString(), "session"),
+                    if (installedAgent) {
+                        listOf(agent.toString())
+                    } else {
+                        listOf(pkexecPath.toString(), helperPath.toString(), "session")
+                    },
                 )
             },
             authorizationTimeoutMillis = authorizationTimeoutMillis,

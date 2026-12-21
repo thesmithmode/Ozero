@@ -18,6 +18,12 @@ class SharedUiContractTest {
     }
 
     @Test
+    fun neutralAndDisabledDisc() = runComposeUiTest {
+        SharedHomeControlsChecks(this) { setContent(it) }
+            .neutralAndDisabledDisc { action -> runOnIdle { action() } }
+    }
+
+    @Test
     fun settingsRows() = verify { settingsRows() }
 
     @Test

@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.test.ExperimentalTestApi
+import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithText
@@ -21,6 +23,8 @@ import ru.ozero.desktop.engines.fptn.DesktopFptnEgressTarget
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnRunnerSession
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.linux.LinuxHelperBrokerException
@@ -71,30 +75,40 @@ internal class MainOfflineHandoverTest : MainOrchestrationFixture() {
         val fixture = DesktopAppTestFixture(home, policy, policyRuntime = runtime, fptnConnection = fptn)
         val title = "Обнаружен активный VPN через интерфейс tun0 (владелец: Office)"
         val decline = "Оставить как есть"
-        app(SettingsDestination.Fptn, fixture) {
-            click("Подключить FPTN")
-            awaitMessage(title)
-            click(decline)
-            onNodeWithText(title).assertDoesNotExist()
-            assertEquals(1, attempts.get())
-            assertEquals(listOf("prepare", "routes", "tun"), events.toList())
-            click("Подключить FPTN")
-            awaitMessage(title)
-            try {
-                click("Отключить и продолжить")
-                awaitState { attempts.get() == 3 }
-                onNodeWithText(decline).assertIsNotEnabled()
-                onNodeWithText("Подключение…").assertIsNotEnabled()
-            } finally {
-                release.countDown()
+        DesktopPreferencesStore().save(DesktopUserPreferences(engineAutoPriority = listOf("FPTN")))
+        val state = fixture.contentState()
+        fixture.use {
+            runComposeUiTest {
+                mainClock.autoAdvance = false
+                setContent {
+                    state.coroutineScope = rememberCoroutineScope()
+                    state.DesktopAppContent()
+                }
+                settle()
+                runOnIdle { state.autoConnectDesktopEngine() }
+                awaitMessage(title)
+                click(decline)
+                onNodeWithText(title).assertDoesNotExist()
+                assertEquals(1, attempts.get())
+                assertEquals(listOf("prepare", "routes", "tun"), events.toList())
+                runOnIdle { state.autoConnectDesktopEngine() }
+                awaitMessage(title)
+                try {
+                    click("Отключить и продолжить")
+                    awaitState { attempts.get() == 3 }
+                    onNodeWithText(decline).assertIsNotEnabled()
+                    onNodeWithText("Подключение…").assertIsNotEnabled()
+                } finally {
+                    release.countDown()
+                }
+                awaitMessage("Ошибка повторного запуска.")
+                click(decline)
+                assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isEmpty())
+                assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
+                assertFalse(fptn.snapshot().operationPending)
+                assertEquals(3, attempts.get())
+                assertEquals(List(3) { listOf("prepare", "routes", "tun") }.flatten(), events.toList())
             }
-            awaitMessage("Ошибка повторного запуска.")
-            click(decline)
-            assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isEmpty())
-            assertEquals(DesktopVpnController.State.STOPPED, fptn.snapshot().state)
-            assertFalse(fptn.snapshot().operationPending)
-            assertEquals(3, attempts.get())
-            assertEquals(List(3) { listOf("prepare", "routes", "tun") }.flatten(), events.toList())
         }
     }
 

@@ -32,6 +32,34 @@ import ru.ozero.desktop.OzeroDesktopTheme
 @OptIn(ExperimentalTestApi::class)
 class DesktopEngineChipsRowMatrixTest {
     @Test
+    fun `unknown selection leaves scroll unchanged and returning to auto reveals the first chip`() =
+        runComposeUiTest {
+            val chips = ScrollState(0)
+            val last = desktopManualEngineChipOrder(emptyList()).last().name
+            var selected by mutableStateOf<String?>("unknown")
+            setContent {
+                OzeroDesktopTheme {
+                    Box(Modifier.width(240.dp)) {
+                        DesktopEngineChipsRow(selected, emptyList(), {}, scrollState = chips)
+                    }
+                }
+            }
+
+            waitForIdle()
+            assertEquals(0, chips.value)
+            runOnIdle { selected = last }
+            waitForIdle()
+            assertTrue(chips.value > 0)
+            val previous = chips.value
+            runOnIdle { selected = "unknown" }
+            waitForIdle()
+            assertEquals(previous, chips.value)
+            runOnIdle { selected = null }
+            waitForIdle()
+            assertEquals(0, chips.value)
+        }
+
+    @Test
     fun `selected state is exclusive for auto every engine and unknown ids`() = runComposeUiTest {
         val order = listOf("FPTN", "UNKNOWN", "WARP", "FPTN")
         val engines = desktopManualEngineChipOrder(order)

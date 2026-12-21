@@ -36,10 +36,10 @@ std::FILE* event_stream = nullptr;
 bool SeparateEventStream() {
 #ifdef _WIN32
   const int event_fd = _dup(_fileno(stdout));
-  std::FILE* sink = std::fopen("NUL", "w");
-  if (event_fd < 0 || sink == nullptr) {
-    if (event_fd >= 0) _close(event_fd);
-    if (sink != nullptr) std::fclose(sink);
+  if (event_fd < 0) return false;
+  std::FILE* sink = nullptr;
+  if (::fopen_s(&sink, "NUL", "w") != 0 || sink == nullptr) {
+    _close(event_fd);
     return false;
   }
   const int redirected = _dup2(_fileno(sink), _fileno(stdout));

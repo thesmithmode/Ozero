@@ -15,7 +15,7 @@ NATIVE_INPUT_PATHS = (
     ".github/actions/record-desktop-validation-sha",
     "engine-opera/LICENSE.upstream",
 )
-NATIVE_JOBS = ("native-linux", "native-linux-fptn")
+NATIVE_JOBS = ("native-linux-test-runtimes", "native-linux", "native-linux-fptn")
 EXPECTED_ARTIFACTS = {
     "native-linux-byedpi",
     "native-linux-masque",
@@ -43,7 +43,10 @@ def parse_reuse_tag(tag_name):
 
 def extract_job_block(workflow_text, job_name):
     lines = workflow_text.splitlines()
-    start = lines.index(f"  {job_name}:")
+    try:
+        start = lines.index(f"  {job_name}:")
+    except ValueError as error:
+        raise ReuseError(f"Native job is missing from the source workflow: {job_name}.") from error
     end = next(
         (index for index in range(start + 1, len(lines)) if lines[index].startswith("  ") and not lines[index].startswith("    ") and lines[index].strip()),
         len(lines),

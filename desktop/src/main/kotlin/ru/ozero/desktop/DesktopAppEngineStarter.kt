@@ -283,7 +283,9 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                 } else {
                     val profileJson = masqueProfile.exportJson()
                     val profileFields = org.json.JSONObject(profileJson)
-                    val upstreamHosts = masqueUpstreamHosts(profileFields, masqueSettings.transport, userPreferences.ipv6Enabled)
+                    val upstreamHosts = masqueUpstreamHosts(
+                        profileFields, masqueSettings.transport, userPreferences.ipv6Enabled,
+                    )
                     val config = masqueSettings.engineConfigJson(userPreferences.ipv6Enabled)
                     connectProxyEngine(
                         DesktopProxyEngineFactory.MASQUE_ID,

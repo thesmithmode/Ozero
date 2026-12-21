@@ -173,7 +173,11 @@ class WindowsNetworkServiceJournalTest {
         journal.recordTestDns(7, previous)
         val backend = object : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                    interfaceIndex,
+                    "00000000-0000-0000-0000-000000000001",
+                    expectedName,
+                )
 
             private var actual = WindowsDnsSnapshot(emptyList(), emptyList())
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
@@ -199,7 +203,11 @@ class WindowsNetworkServiceJournalTest {
         journal.recordTestDns(8, previous)
         val backend = object : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                    interfaceIndex,
+                    "00000000-0000-0000-0000-000000000001",
+                    expectedName,
+                )
 
             override fun snapshot(interfaceIndex: Int) = WindowsDnsSnapshot(emptyList(), emptyList())
             override fun set(interfaceIndex: Int, ipv4: List<String>, ipv6: List<String>) = Unit

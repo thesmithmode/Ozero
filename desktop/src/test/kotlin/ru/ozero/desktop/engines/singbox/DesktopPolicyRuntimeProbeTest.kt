@@ -42,6 +42,23 @@ class DesktopPolicyRuntimeProbeTest {
     }
 
     @Test
+    fun `only the owning engine can disconnect its policy session`() {
+        runtime().use { runtime ->
+            assertNull(runtime.disconnectIfOwnedBy("masque"))
+            val session = runtime.startSession()
+            assertNull(runtime.disconnectIfOwnedBy("opera"))
+            assertSame(session, runtime.currentPolicySession)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val stopped = checkNotNull(runtime.disconnectIfOwnedBy("masque"))
+            assertTrue(stopped.get(5, TimeUnit.SECONDS))
+            assertNull(runtime.currentPolicySession)
+            assertNull(runtime.disconnectIfOwnedBy("masque"))
+            assertEquals(1, events.count { it == "routes:close" })
+        }
+    }
+
+    @Test
     fun `a stale probe cannot verify or stop a reconnect to the same engine`() {
         runtime().use { runtime ->
             val previous = runtime.startSession()

@@ -18,7 +18,9 @@ internal fun homeSwitchTarget(
     if (!sessionRunning || previousSelection == selection) return null
     val target = selection?.takeIf(available) ?: if (selection == null) {
         priority.firstOrNull(available)
-    } else null
+    } else {
+        null
+    }
     return target?.takeUnless { it == (runningEngine ?: previousSelection) }
 }
 

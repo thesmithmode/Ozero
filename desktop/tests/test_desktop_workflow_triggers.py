@@ -28,6 +28,52 @@ def job_block(workflow_path, job):
 
 
 class DesktopWorkflowTriggersTest(unittest.TestCase):
+    def test_junit_timings_are_summarized_for_both_platforms_and_workflows(self):
+        script = (REPOSITORY_ROOT / ".github/scripts/junit-timings.ps1").read_text()
+        self.assertIn("GetAttribute('classname')", script)
+        self.assertIn("GetAttribute('time')", script)
+        self.assertIn("DtdProcessing]::Prohibit", script)
+        self.assertIn("Select-Object -First 10", script)
+        self.assertNotIn("GetAttribute('name')", script)
+        self.assertNotIn("GetAttribute('message')", script)
+        for workflow in ("desktop", "coverage-only"):
+            content = (REPOSITORY_ROOT / f".github/workflows/{workflow}.yml").read_text()
+            for platform in ("Linux", "Windows"):
+                step = content.split(f"- name: Summarize slowest {platform} test classes", 1)[1].split("      - ", 1)[0]
+                self.assertIn("if: always()", step)
+                self.assertIn("shell: pwsh", step)
+                self.assertIn("./.github/scripts/junit-timings.ps1", step)
+                self.assertIn("desktop/build/test-results/test", step)
+                if platform == "Linux":
+                    self.assertIn("shared-routing-ui/build/test-results/jvmTest", step)
+
+    def test_linux_native_matrices_partition_components_and_gate_consumers(self):
+        workflow = ".github/workflows/desktop.yml"
+        test_runtimes = job_block(workflow, "native-linux-test-runtimes")
+        other_runtimes = job_block(workflow, "native-linux")
+        import re
+
+        def components(block):
+            return re.findall(r"^\s*- component: ([a-z0-9-]+)$", block, re.MULTILINE)
+
+        self.assertCountEqual(components(test_runtimes), ["hev", "singbox"])
+        self.assertCountEqual(
+            components(other_runtimes), ["warp", "masque", "byedpi", "masterdns", "opera", "urnetwork-sdk"],
+        )
+        self.assertIn("steps: &native-linux-steps", test_runtimes)
+        self.assertIn("steps: *native-linux-steps", other_runtimes)
+        kotlin = job_block(workflow, "desktop-kotlin-tests")
+        self.assertIn("needs.native-linux-test-runtimes.result == 'success'", kotlin)
+        self.assertNotIn("needs.native-linux.result", kotlin)
+        for name in ("linux-routing-smokes", "linux-functional-smokes", "linux-deb-build"):
+            block = job_block(workflow, name)
+            needs = next(line for line in block.splitlines() if line.strip().startswith("needs:"))
+            self.assertIn("native-linux-test-runtimes", needs)
+            self.assertIn("native-linux", needs.replace("native-linux-test-runtimes", ""))
+        gate = job_block(workflow, "desktop-final-gate")
+        for name in ("native-linux-test-runtimes", "native-linux"):
+            self.assertIn(f"needs.{name}.result", gate)
+
     def test_deb_build_tags_run_only_linux_package_prerequisites(self):
         workflow = (REPOSITORY_ROOT / ".github/workflows/desktop.yml").read_text(encoding="utf-8")
         push = event_block(".github/workflows/desktop.yml", "push")
@@ -44,14 +90,14 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         windows_aggregate = job_block(".github/workflows/desktop.yml", "windows-exe")
         self.assertIn("always() && !cancelled()", windows_aggregate)
         self.assertIn("!startsWith(github.ref, 'refs/tags/deb-build/')", windows_aggregate)
-        for job in ("native-linux", "native-linux-fptn"):
+        for job in ("native-linux", "native-linux-test-runtimes", "native-linux-fptn"):
             with self.subTest(required_job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
                 self.assertIn("refs/tags/deb-build/reuse-", block)
                 self.assertNotIn("refs/tags/deb-build/')", block)
         package = job_block(".github/workflows/desktop.yml", "linux-deb-build")
         self.assertNotIn("refs/tags/deb-build/", package)
-        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb-build"))
+        self.assertIn("needs: [native-artifact-reuse, native-linux-test-runtimes, native-linux, native-linux-fptn]", job_block(".github/workflows/desktop.yml", "linux-deb-build"))
         reuse_gate = job_block(".github/workflows/desktop.yml", "native-artifact-reuse")
         self.assertIn("startsWith(github.ref, 'refs/tags/deb-build/reuse-')", reuse_gate)
         self.assertIn("verify-native-artifact-reuse.py", reuse_gate)
@@ -90,6 +136,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-kotlin-coverage:",
             "linux-route-preflight:",
             "native-linux:",
+            "native-linux-test-runtimes:",
             "native-linux-fptn:",
             "native-windows:",
             "native-windows-fptn:",
@@ -129,7 +176,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         linux = job_block(workflow, "desktop-kotlin-tests")
         coverage = job_block(workflow, "desktop-kotlin-coverage")
 
-        self.assertIn("needs: [desktop-coverage-scope, native-linux, native-artifact-reuse]", linux)
+        self.assertIn("needs: [desktop-coverage-scope, native-linux-test-runtimes, native-artifact-reuse]", linux)
         self.assertNotIn("windows-tests", linux)
         self.assertIn("needs.native-artifact-reuse.result == 'success'", linux)
         self.assertIn("Download Linux sing-box runtime for bundled-config checks", linux)
@@ -143,6 +190,18 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("shared-routing-ui/build/jacoco/jvmTest.exec", linux)
         self.assertIn("desktop/build/classes/kotlin/main", linux)
         self.assertIn("shared-routing-ui/build/classes/kotlin/jvm/main", linux)
+        package = linux.split("      - name: Package Linux JaCoCo execution data and matching classes\n", 1)[1]
+        package, upload = package.split("      - name: Upload Linux JaCoCo execution data\n", 1)
+        self.assertIn("id: linux-jacoco-package", package)
+        self.assertIn("!cancelled()", package)
+        self.assertIn("steps.desktop-coverage.outcome == 'failure'", package)
+        self.assertIn("steps.desktop-coverage.outcome == 'success'", package)
+        self.assertIn("test -s desktop/build/jacoco/test.exec", package)
+        self.assertIn("test -s shared-routing-ui/build/jacoco/jvmTest.exec", package)
+        self.assertIn("test -d desktop/build/classes/kotlin/main", package)
+        self.assertIn("test -d shared-routing-ui/build/classes/kotlin/jvm/main", package)
+        self.assertIn("!cancelled() && steps.linux-jacoco-package.outcome == 'success'", upload)
+        self.assertIn("if-no-files-found: error", upload)
         self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests]", coverage)
         self.assertIn('WINDOWS_TESTS_RESULT: ${{ needs.windows-tests.result }}', coverage)
         self.assertIn('LINUX_TESTS_RESULT: ${{ needs.desktop-kotlin-tests.result }}', coverage)
@@ -193,6 +252,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             (windows_package, "native-windows"),
         ):
             self.assertIn(f"{native_id}, {native_id}-fptn", job)
+        self.assertIn("needs.native-linux-test-runtimes.result == 'skipped'", linux_package)
+        self.assertIn("needs.native-linux-test-runtimes.result == 'success'", linux_package)
         self.assertIn("needs: [native-windows, native-windows-fptn]", windows_tests)
         expected_runtime_patterns = {
             "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
@@ -215,7 +276,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
                     self.assertIn("Verify Windows functional smoke inputs", job)
 
     def test_linux_warp_build_uses_preinstalled_compiler_tools_without_apt_network_access(self):
-        native_linux = job_block(".github/workflows/desktop.yml", "native-linux")
+        native_linux = job_block(".github/workflows/desktop.yml", "native-linux-test-runtimes")
 
         self.assertIn("Verify Linux native compiler tools", native_linux)
         self.assertIn('for tool in gcc g++ make git; do', native_linux)
@@ -362,7 +423,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             ("windows-functional-smokes", windows_functional, windows_package, "windows"),
         ):
             with self.subTest(job=job):
-                self.assertIn(f"needs: [native-{native}]", block)
+                expected = "needs: [native-linux-test-runtimes, native-linux]" if native == "linux" else "needs: [native-windows]"
+                self.assertIn(expected, block)
                 self.assertNotIn(job, package)
 
     def test_each_desktop_validation_job_records_its_immutable_source_and_tree_sha(self):
@@ -373,6 +435,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop-kotlin-coverage",
             "linux-route-preflight",
             "native-linux",
+            "native-linux-test-runtimes",
             "native-linux-fptn",
             "native-windows",
             "native-windows-fptn",
@@ -389,6 +452,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         ):
             with self.subTest(job=job):
                 block = job_block(".github/workflows/desktop.yml", job)
+                if job == "native-linux":
+                    block = job_block(".github/workflows/desktop.yml", "native-linux-test-runtimes")
                 self.assertIn("./.github/actions/record-desktop-validation-sha", block)
                 self.assertIn("block_sha:", block)
                 self.assertIn("checkout_sha:", block)
@@ -487,7 +552,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         required = job_block(workflow, "windows-exe")
 
         self.assertIn("fail-fast: false", tests)
-        for shard in ("desktop-app", "warp-profile-settings", "home-error-card", "singbox-profile-settings",
+        self.assertNotIn("home-error-card", tests)
+        for shard in ("desktop-app", "warp-profile-settings", "singbox-profile-settings",
                       "remaining-tests-1", "remaining-tests-2", "remaining-tests-3",
                       "remaining-tests-4", "remaining-tests-5", "remaining-tests-6"):
             self.assertIn(shard, tests)
@@ -503,7 +569,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
         self.assertIn("needs: [native-windows, native-windows-fptn]", package)
         linux_package = job_block(workflow, "linux-deb-build")
-        self.assertIn("needs: [native-artifact-reuse, native-linux, native-linux-fptn]", linux_package)
+        self.assertIn("needs: [native-artifact-reuse, native-linux-test-runtimes, native-linux, native-linux-fptn]", linux_package)
         self.assertIn("pattern: native-linux-*", linux_package)
         self.assertIn("if: needs.native-artifact-reuse.result == 'success'", linux_package)
         self.assertIn("run-id: ${{ needs.native-artifact-reuse.outputs.source-run-id }}", linux_package)

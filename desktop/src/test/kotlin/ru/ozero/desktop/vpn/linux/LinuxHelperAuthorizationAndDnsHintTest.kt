@@ -159,4 +159,38 @@ class LinuxHelperAuthorizationAndDnsHintTest {
             linuxHelperInstallHint(LinuxHelperBrokerException("systemd-resolved failed", errorCode = "HELPER_FAILED")),
         )
     }
+
+    @Test
+    fun `structured hints survive unknown wrappers and preserve cause priority`() {
+        val codes = listOf(
+            "POLKIT_CANCELLED",
+            "POLKIT_FAILED",
+            "AUTH_AGENT_DISPLAY_UNAVAILABLE",
+            "AUTH_AGENT_REGISTRATION_FAILED",
+            "AUTH_AGENT_SECURITY_FAILED",
+            "AUTH_AGENT_LAUNCH_FAILED",
+            "RESOLVER_UNAVAILABLE",
+            "RESOLVER_ACCESS_DENIED",
+        )
+        for (code in codes) {
+            val inner = LinuxHelperBrokerException("private details", errorCode = code)
+            val unknown = LinuxHelperBrokerException("unknown", cause = inner, errorCode = "HELPER_FAILED")
+            val failure = IOException("outer", LinuxHelperBrokerException("no code", cause = unknown))
+            assertEquals(linuxHelperFailureText(code, JSONObject()), linuxHelperInstallHint(failure))
+        }
+
+        val dependency = LinuxHelperDependency.NETWORK_MANAGER
+        val both = LinuxHelperBrokerException("both", missingDependency = dependency, errorCode = "POLKIT_FAILED")
+        assertEquals(dependency.installHint, linuxHelperInstallHint(both))
+        val outer = LinuxHelperBrokerException("outer", cause = both, errorCode = "POLKIT_CANCELLED")
+        assertEquals(linuxHelperFailureText("POLKIT_CANCELLED", JSONObject()), linuxHelperInstallHint(outer))
+    }
+
+    @Test
+    fun `unknown cyclic causes do not produce a hint`() {
+        val first = IOException("first")
+        val second = LinuxHelperBrokerException("second", cause = first, errorCode = "HELPER_FAILED")
+        first.initCause(second)
+        assertNull(linuxHelperInstallHint(first))
+    }
 }

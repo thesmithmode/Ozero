@@ -153,6 +153,24 @@ internal class DesktopPolicyRuntime(
         )
     }
 
+    private fun createTargets(
+        targetFactories: List<PolicyTunTargetFactory>,
+        liveTargets: MutableList<PolicyTunTarget>,
+    ) {
+        targetFactories.forEach { factory ->
+            if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
+            require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
+                "A routing engine target was requested more than once."
+            }
+            val target = factory.create()
+            liveTargets += target
+            require(target.engineId == factory.engineId) {
+                "A routing target factory returned a different engine identifier."
+            }
+        }
+        if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
+    }
+
     fun startTargets(
         targets: List<PolicyTunTarget>,
         bypassLan: Boolean,
@@ -190,18 +208,7 @@ internal class DesktopPolicyRuntime(
             val liveTargets = targets.toMutableList()
             var targetOwnershipTransferred = false
             val startupOutcome = try {
-                targetFactories.forEach { factory ->
-                    if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
-                    require(factory.engineId !in liveTargets.map(PolicyTunTarget::engineId)) {
-                        "A routing engine target was requested more than once."
-                    }
-                    val target = factory.create()
-                    liveTargets += target
-                    require(target.engineId == factory.engineId) {
-                        "A routing target factory returned a different engine identifier."
-                    }
-                }
-                if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
+                createTargets(targetFactories, liveTargets)
                 activeRunner = runnerFactory()
                 val routing = policyStore.loadConfig()
                 // Verification runs on the legacy view; v3 configs pin the probe hosts to the active engine.

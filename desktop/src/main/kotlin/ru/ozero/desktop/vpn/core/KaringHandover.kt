@@ -48,7 +48,7 @@ internal object KaringScheme {
                         1_024,
                     ).trim()
                 },
-                readDesktop = ::readDesktop,
+                readDesktop = { readDesktop(it) },
                 launch = { path, uri ->
                     awaitLaunch(
                         ProcessBuilder("gio", "launch", path, uri)
@@ -110,10 +110,15 @@ internal object KaringScheme {
         }.getOrDefault(false)
     }
 
-    private fun readDesktop(handler: String): DesktopEntry? {
-        val home = System.getenv("XDG_DATA_HOME")?.takeIf { it.isNotBlank() }
-            ?: Path.of(System.getProperty("user.home"), ".local", "share").toString()
-        val dirs = System.getenv("XDG_DATA_DIRS")?.takeIf { it.isNotBlank() } ?: "/usr/local/share:/usr/share"
+    internal fun readDesktop(
+        handler: String,
+        dataHome: String? = System.getenv("XDG_DATA_HOME"),
+        dataDirs: String? = System.getenv("XDG_DATA_DIRS"),
+        userHome: String? = System.getProperty("user.home"),
+    ): DesktopEntry? {
+        val home = dataHome?.takeIf { it.isNotBlank() }
+            ?: Path.of(userHome, ".local", "share").toString()
+        val dirs = dataDirs?.takeIf { it.isNotBlank() } ?: "/usr/local/share:/usr/share"
         val desktop = (listOf(home) + dirs.split(':')).asSequence()
             .filter { Path.of(it).isAbsolute }
             .map { Path.of(it, "applications", handler) }
@@ -140,19 +145,23 @@ internal object KaringScheme {
         val choiceKey = """Software\Microsoft\Windows\Shell\Associations\UrlAssociations\$scheme\UserChoice"""
         return if (Advapi32Util.registryKeyExists(WinReg.HKEY_CURRENT_USER, choiceKey)) {
             Advapi32Util.registryGetStringValue(WinReg.HKEY_CURRENT_USER, choiceKey, "ProgId")
-        } else null
+        } else {
+            null
+        }
     }
 
     private fun isLocalWindowsPath(path: String): Boolean =
         Regex("""^[A-Za-z]:[\\/].+""").matches(path)
 
+    internal fun matchesWindowsProcess(expected: Path, command: () -> String?): Boolean = runCatching {
+        val path = command() ?: return@runCatching false
+        isLocalWindowsPath(path) && Path.of(path).toAbsolutePath().normalize() == expected
+    }.getOrDefault(false)
+
     private fun windowsRunning(executable: String): Boolean = ProcessHandle.allProcesses().use { processes ->
         val expected = Path.of(executable).toAbsolutePath().normalize()
         processes.anyMatch { process ->
-            runCatching {
-                val command = process.info().command().orElse(null) ?: return@runCatching false
-                isLocalWindowsPath(command) && Path.of(command).toAbsolutePath().normalize() == expected
-            }.getOrDefault(false)
+            matchesWindowsProcess(expected) { process.info().command().orElse(null) }
         }
     }
 
@@ -185,7 +194,8 @@ internal object KaringScheme {
             path.takeIf {
                 isLocalWindowsPath(it) &&
                     it.substringAfterLast('\\').substringAfterLast('/').equals("karing.exe", true) &&
-                    fileExists(it) && running(it)
+                    fileExists(it) &&
+                    running(it)
             }
         }.getOrNull()
     }.firstOrNull()
@@ -266,6 +276,7 @@ internal class KaringHandover(
         onRestoreFailed: () -> Unit = {},
         onWaiting: () -> Boolean = { true },
         onStarting: () -> Unit = {},
+        validateBeforeHandover: () -> String? = { null },
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -276,12 +287,16 @@ internal class KaringHandover(
             start()
         }
         val failure = initial as? DesktopEngineStartOutcome.Failed ?: return initial
-        if (!consent || !systemVpn || !failure.cleanupComplete || failure.errorCode != "ROUTE_CONFLICT" ||
-            !isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null
-        ) return initial
+        val canHandover = consent && systemVpn && failure.cleanupComplete
+        if (!canHandover || failure.errorCode != "ROUTE_CONFLICT") return initial
+        if (!isKaringOwner(failure.conflictOwner) || failure.conflictInterface == null) {
+            return initial
+        }
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val rejected = validateConflict(failure)
         if (rejected != null) return rejected
+        val setupFailure = validateBeforeHandover()
+        if (setupFailure != null) return DesktopEngineStartOutcome.Failed(true, setupFailure)
         return performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
     }
 
@@ -290,7 +305,8 @@ internal class KaringHandover(
         systemVpn: Boolean,
         isCancelled: () -> Boolean,
     ): DesktopEngineStartOutcome? {
-        val verifiedLinuxRoute = if (consent && systemVpn && !windows() && linuxPreflight != null) {
+        val shouldInspectLinux = consent && systemVpn && !windows()
+        val verifiedLinuxRoute = if (shouldInspectLinux && linuxPreflight != null) {
             try {
                 withContext(Dispatchers.IO) {
                     val localRoutes = snapshot()
@@ -302,7 +318,9 @@ internal class KaringHandover(
             } catch (failure: Exception) {
                 return preflightFailure(failure)
             }
-        } else null
+        } else {
+            null
+        }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         return if (consent && systemVpn) {
             val route = if (windows()) {
@@ -330,9 +348,8 @@ internal class KaringHandover(
         failure: DesktopEngineStartOutcome.Failed,
     ): DesktopEngineStartOutcome.Failed? {
         val route = routes()?.singleOrNull() ?: return failure
-        if (!route.interfaceName.equals(failure.conflictInterface, true) ||
-            (windows() && !isVerifiedKaring(route))
-        ) return failure
+        if (!route.interfaceName.equals(failure.conflictInterface, true)) return failure
+        if (windows() && !isVerifiedKaring(route)) return failure
         if (!windows() && linuxPreflight != null) {
             val verified = try {
                 withContext(Dispatchers.IO) { linuxPreflight.invoke() }
@@ -442,7 +459,9 @@ internal class KaringHandover(
             for (attempt in 0 until 12) {
                 if (pendingDisconnect == null ||
                     observed?.singleOrNull()?.interfaceName?.equals(pendingDisconnect, true) != true
-                ) break
+                ) {
+                    break
+                }
                 restorePause()
                 observed = snapshot()
             }
@@ -478,7 +497,17 @@ internal class KaringHandover(
             karingAdapterName.containsMatchIn(route.interfaceName) &&
                 karingAdapterName.containsMatchIn(route.displayName) &&
                 withContext(Dispatchers.IO) { windowsOwnerVerified() }
-        } else isKaringOwner(route.displayName)
+        } else {
+            isKaringOwner(route.displayName)
+        }
+}
+
+internal fun parseKaringPreflight(result: JSONObject): DesktopVpnRouteOwner? {
+    if (result.length() == 0) return null
+    require(result.length() == 2 && result.getString("owner") == "karing")
+    val name = result.getString("interface")
+    require(Regex("[A-Za-z0-9_.-]{1,15}").matches(name))
+    return DesktopVpnRouteOwner(name, "karing")
 }
 
 internal val defaultKaringHandover = KaringHandover(
@@ -487,16 +516,10 @@ internal val defaultKaringHandover = KaringHandover(
     windows = { System.getProperty("os.name").startsWith("Windows", true) },
     windowsOwnerVerified = KaringScheme::windowsReady,
     linuxPreflight = if (System.getProperty("os.name").startsWith("Linux", true)) {
-        {
-            val result = LinuxHelperSessionBroker.karingPreflight()
-            if (result.length() == 0) null else {
-                require(result.length() == 2 && result.getString("owner") == "karing")
-                val name = result.getString("interface")
-                require(Regex("[A-Za-z0-9_.-]{1,15}").matches(name))
-                DesktopVpnRouteOwner(name, "karing")
-            }
-        }
-    } else null,
+        { parseKaringPreflight(LinuxHelperSessionBroker.karingPreflight()) }
+    } else {
+        null
+    },
 )
 
 internal suspend fun startWithKaringHandover(
@@ -506,6 +529,7 @@ internal suspend fun startWithKaringHandover(
     isCancelled: () -> Boolean = { false },
     onRestoreFailed: () -> Unit = {},
     handover: KaringHandover = defaultKaringHandover,
+    validateBeforeHandover: () -> String? = { null },
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
     val attempt = KaringCancellationRegistry.Attempt(engineId)
@@ -517,6 +541,7 @@ internal suspend fun startWithKaringHandover(
             onRestoreFailed = onRestoreFailed,
             onWaiting = { karingCancellation.register(attempt) },
             onStarting = { karingCancellation.release(attempt) },
+            validateBeforeHandover = validateBeforeHandover,
             start = start,
         )
     } finally {

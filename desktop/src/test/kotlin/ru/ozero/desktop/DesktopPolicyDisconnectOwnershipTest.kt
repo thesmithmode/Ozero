@@ -1,0 +1,128 @@
+package ru.ozero.desktop
+
+import java.nio.file.Path
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.runBlocking
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertSame
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import org.junit.jupiter.api.io.TempDir
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
+import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
+import ru.ozero.desktop.engines.singbox.desktopPolicyRuntimeFakeRunner
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController
+import ru.ozero.desktop.vpn.core.LinuxPolicyProbeResult
+
+class DesktopPolicyDisconnectOwnershipTest {
+    @TempDir
+    lateinit var directory: Path
+
+    private val events = CopyOnWriteArrayList<String>()
+
+    private fun runtime() = DesktopPolicyRuntime(
+        policyStore = DesktopRoutingPolicyStore(directory.resolve("policy.json")),
+        runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+    )
+
+    private fun start(
+        runtime: DesktopPolicyRuntime,
+        id: String,
+        failClose: Boolean = false,
+    ): DesktopPolicyRuntime.PolicySession {
+        val target = DesktopPolicyRuntimeTestTarget(id, 24001, events, failFirstClose = failClose)
+        assertEquals(
+            DesktopProxyConnection.StartOutcome.Started,
+            runtime.startTargets(listOf(target), bypassLan = false).get(5, TimeUnit.SECONDS),
+        )
+        return checkNotNull(runtime.currentPolicySession)
+    }
+
+    private fun owner(stops: MutableList<String>, id: String): DesktopEngineSwitch.Session {
+        var state = DesktopVpnController.State.VERIFIED
+        return DesktopEngineSwitch.Session(
+            readState = { state },
+            cancelStart = { error("Unexpected cancellation") },
+            stop = {
+                stops += id
+                state = DesktopVpnController.State.STOPPED
+            },
+        )
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["WARP", "FPTN", "URNETWORK"])
+    fun `only the current policy owner is stopped after routes are released`(id: String) = runBlocking {
+        runtime().use { runtime ->
+            val session = start(runtime, id.lowercase())
+            val stops = mutableListOf<String>()
+            val owners = mapOf(id to owner(stops, id))
+            val engineSwitch = DesktopEngineSwitch()
+
+            assertTrue(disconnectDesktopStartupOwner(runtime, session, "WARP", "other", engineSwitch, emptyMap()))
+            assertSame(session, runtime.currentPolicySession)
+            assertTrue(stops.isEmpty())
+
+            assertTrue(disconnectDesktopStartupOwner(runtime, session, id, id.lowercase(), engineSwitch, owners))
+            assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
+            assertEquals(listOf(id), stops)
+            assertEquals(1, events.count { it == "routes:close" })
+        }
+    }
+
+    @Test
+    fun `failed policy cleanup does not stop the engine underneath its routes`() = runBlocking {
+        runtime().use { runtime ->
+            val session = start(runtime, "fptn", failClose = true)
+            val stops = mutableListOf<String>()
+            val owners = mapOf("FPTN" to owner(stops, "FPTN"))
+            val engineSwitch = DesktopEngineSwitch()
+
+            assertFalse(disconnectDesktopStartupOwner(runtime, session, "FPTN", "fptn", engineSwitch, owners))
+            assertTrue(stops.isEmpty())
+            assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `standalone ByeDPI stops its owner without a policy session`() = runBlocking {
+        runtime().use { runtime ->
+            val stops = mutableListOf<String>()
+            val owners = mapOf("BYEDPI" to owner(stops, "BYEDPI"))
+            assertTrue(disconnectDesktopStartupOwner(runtime, null, "BYEDPI", null, DesktopEngineSwitch(), owners))
+            assertEquals(listOf("BYEDPI"), stops)
+        }
+    }
+
+    @Test
+    fun `probe exception marks the captured session unverified without tearing it down`() = runBlocking {
+        runtime().use { runtime ->
+            val session = start(runtime, "singbox")
+            var observed: LinuxPolicyProbeResult? = null
+            val outcome = finalizeDesktopPolicyStart(
+                runtime = runtime,
+                expectedPolicyEngineId = "singbox",
+                probe = DesktopPolicyProbe { throw IllegalStateException("probe failed") },
+                advance = { captured, result -> runtime.markVerified(captured, result) },
+                disconnect = { error("Unexpected disconnect") },
+                onActive = { observed = it },
+            )
+            assertEquals(DesktopEngineStartOutcome.Started, outcome)
+            assertEquals(
+                LinuxPolicyProbeResult.Unavailable("Не удалось проверить доступ в интернет."),
+                observed,
+            )
+            assertSame(session, runtime.currentPolicySession)
+            assertEquals(observed, session.probeResult)
+            assertTrue("routes:close" !in events)
+        }
+    }
+}

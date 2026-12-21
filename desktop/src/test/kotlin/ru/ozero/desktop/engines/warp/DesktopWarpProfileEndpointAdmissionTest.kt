@@ -47,7 +47,11 @@ class DesktopWarpProfileEndpointAdmissionTest {
         )
 
         for (address in addresses) {
-            assertEquals(DesktopWarpProfileResult.InvalidProfile, DesktopWarpProfile.parse(profile(address = address)), address)
+            assertEquals(
+                DesktopWarpProfileResult.InvalidProfile,
+                DesktopWarpProfile.parse(profile(address = address)),
+                address,
+            )
         }
         assertTrue(DesktopWarpProfile.parse(profile(address = "fd00::2/128")) is DesktopWarpProfileResult.Parsed)
     }

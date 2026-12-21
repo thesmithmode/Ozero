@@ -98,10 +98,11 @@ class HevSocksTunnel private constructor(
     private val closeLock = Any()
     private var processClosed = false
     private var proxyReleased = false
+    private val processExitSignal = process.onExit
 
     val interfaceName: String get() = config.interfaceName
     val ownsRoutePlan: Boolean get() = process.ownsRoutePlan
-    val processExit: CompletionStage<Int> get() = process.onExit
+    val processExit: CompletionStage<Int> get() = processExitSignal
     val engineExit: CompletionStage<Int>? get() = proxySession.onExit
 
     init {

@@ -19,6 +19,42 @@ class WindowsNetworkServiceJournalRecoveryContractTest {
     lateinit var temp: Path
 
     @Test
+    fun `pending DNS journal cannot be replaced by another valid owner`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        val file = temp.resolve("dns-recovery.bin")
+        journal.recordTestDns(17, WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()))
+        val pending = Files.readAllBytes(file)
+
+        assertThrows(IllegalArgumentException::class.java) {
+            journal.recordTestDns(18, WindowsDnsSnapshot(listOf("198.51.100.53"), emptyList()))
+        }
+        assertTrue(pending.contentEquals(Files.readAllBytes(file)))
+        journal.clearAfterRestore(17)
+        journal.recordTestDns(18, WindowsDnsSnapshot(listOf("198.51.100.53"), emptyList()))
+        assertTrue(Files.exists(file))
+    }
+
+    @Test
+    fun `invalid owned DNS address is rejected before accessing the adapter`() {
+        val journal = WindowsNetworkServiceJournal(temp)
+        journal.recordTestDns(17, WindowsDnsSnapshot(listOf("192.0.2.53"), emptyList()))
+        val file = temp.resolve("dns-recovery.bin")
+        val damaged = Files.readAllBytes(file)
+        val offset = damaged.toString(Charsets.ISO_8859_1).indexOf("192.0.2.53")
+        assertTrue(offset >= 0)
+        damaged[offset] = 'x'.code.toByte()
+        Files.write(file, damaged)
+        val backend = object : WindowsDnsBackend {
+            override fun isGone(owner: ru.ozero.desktop.vpn.routing.WindowsDnsOwner): Boolean =
+                error("Invalid journal reached adapter")
+            override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot = error("Invalid journal reached DNS")
+        }
+
+        assertThrows(IllegalArgumentException::class.java) { journal.recover(backend) }
+        assertTrue(damaged.contentEquals(Files.readAllBytes(file)))
+    }
+
+    @Test
     fun `legacy DNS journal is archived without changing any adapter`() {
         val journal = WindowsNetworkServiceJournal(temp)
         val file = temp.resolve("dns-recovery.bin")
@@ -31,8 +67,12 @@ class WindowsNetworkServiceJournalRecoveryContractTest {
         journal.recover(backend)
         assertFalse(Files.exists(file))
         Files.list(temp).use { paths ->
-            assertTrue(paths.anyMatch { it.fileName.toString().startsWith("dns-recovery-legacy-") &&
-                Files.readAllBytes(it).contentEquals(bytes) })
+            assertTrue(
+                paths.anyMatch {
+                    it.fileName.toString().startsWith("dns-recovery-legacy-") &&
+                        Files.readAllBytes(it).contentEquals(bytes)
+                },
+            )
         }
     }
 
@@ -46,7 +86,11 @@ class WindowsNetworkServiceJournalRecoveryContractTest {
         var backendCalls = 0
         val backend = object : WindowsDnsBackend {
             override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                    interfaceIndex,
+                    "00000000-0000-0000-0000-000000000001",
+                    expectedName,
+                )
 
             override fun snapshot(interfaceIndex: Int): WindowsDnsSnapshot {
                 backendCalls++

@@ -28,10 +28,12 @@ class KaringSchemeTest {
     fun `standard desktop entry sends background commands`() {
         val calls = mutableListOf<Pair<String, String>>()
         for (connect in listOf(true, false)) {
-            assertTrue(linux("Exec=karing %U", connect) { path, uri ->
-                calls += path to uri
-                true
-            })
+            assertTrue(
+                linux("Exec=karing %U", connect) { path, uri ->
+                    calls += path to uri
+                    true
+                },
+            )
         }
         assertEquals(
             listOf(
@@ -55,7 +57,9 @@ class KaringSchemeTest {
             "Exec=other\n[Desktop Action Connect]\nExec=karing %U",
             "Exec=karing\nExec=other",
             "Name=Karing",
-        )) assertFalse(linux(exec))
+        )) {
+            assertFalse(linux(exec))
+        }
         assertFalse(linux("Exec=karing %U", handler = "other.desktop"))
         assertFalse(linux("Exec=karing %U") { _, _ -> false })
         assertFalse(linux("Exec=karing %U") { _, _ -> error("launch failed") })
@@ -72,28 +76,45 @@ class KaringSchemeTest {
         val calls = mutableListOf<String>()
         val path = """C:\Program Files\Karing\karing.exe"""
         for (connect in listOf(true, false)) {
-            assertTrue(KaringScheme.windows(
-                connect,
-                choice = { "Karing.Url" },
-                command = { assertEquals("Karing.Url", it); "\"$path\" \"%1\"" },
-                fileExists = { assertEquals(path, it); true },
-                running = { assertEquals(path, it); true },
-                launch = { executable, uri -> assertEquals(path, executable); calls += uri; 33 },
-            ))
+            assertTrue(
+                KaringScheme.windows(
+                    connect,
+                    choice = { "Karing.Url" },
+                    command = {
+                        assertEquals("Karing.Url", it)
+                        "\"$path\" \"%1\""
+                    },
+                    fileExists = {
+                        assertEquals(path, it)
+                        true
+                    },
+                    running = {
+                        assertEquals(path, it)
+                        true
+                    },
+                    launch = { executable, uri ->
+                        assertEquals(path, executable)
+                        calls += uri
+                        33
+                    },
+                ),
+            )
         }
         assertEquals(listOf("karing://connect?background=true", "karing://disconnect?background=true"), calls)
-        assertTrue(KaringScheme.windows(
-            true,
-            choice = { null },
-            command = {
-                if (it == "karing") error("missing association")
-                assertEquals("clash", it)
-                """C:\Karing\karing.exe "%1""""
-            },
-            fileExists = { true },
-            running = { true },
-            launch = { _, _ -> 33 },
-        ))
+        assertTrue(
+            KaringScheme.windows(
+                true,
+                choice = { null },
+                command = {
+                    if (it == "karing") error("missing association")
+                    assertEquals("clash", it)
+                    """C:\Karing\karing.exe "%1""""
+                },
+                fileExists = { true },
+                running = { true },
+                launch = { _, _ -> 33 },
+            ),
+        )
     }
 
     @Test
@@ -107,21 +128,36 @@ class KaringSchemeTest {
         assertFalse(attempt("karing", """karing.exe "%1""""))
         assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", exists = false))
         assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", result = 32))
-        assertFalse(KaringScheme.windows(true, { error("registry denied") }, { error("unexpected") }, { false }, { false }, { _, _ -> 33 }))
-        assertFalse(KaringScheme.windows(true, { null }, { error("missing key") }, { false }, { false }, { _, _ -> 33 }))
+        assertFalse(
+            KaringScheme.windows(
+                true, { error("registry denied") }, { error("unexpected") }, { false }, { false }, { _, _ -> 33 },
+            ),
+        )
+        assertFalse(
+            KaringScheme.windows(
+                true, { null }, { error("missing key") }, { false }, { false }, { _, _ -> 33 },
+            ),
+        )
     }
 
     @Test
     fun `windows never launches a different handler or a stopped instance`() {
         val commands = mutableListOf<String>()
-        assertFalse(KaringScheme.windows(
-            true,
-            choice = { null },
-            command = { if (it == "karing") """C:\Windows\other.exe "%1"""" else """C:\Karing\karing.exe "%1"""" },
-            fileExists = { true },
-            running = { false },
-            launch = { _, uri -> commands += uri; 33 },
-        ))
+        assertFalse(
+            KaringScheme.windows(
+                true,
+                choice = { null },
+                command = {
+                    if (it == "karing") """C:\Windows\other.exe "%1"""" else """C:\Karing\karing.exe "%1""""
+                },
+                fileExists = { true },
+                running = { false },
+                launch = { _, uri ->
+                    commands += uri
+                    33
+                },
+            ),
+        )
         assertEquals(emptyList<String>(), commands)
     }
 
@@ -133,14 +169,22 @@ class KaringSchemeTest {
             """ "//server/share/karing.exe" "%1" """,
             """ "\\?\C:\Karing\karing.exe" "%1" """,
         )) {
-            assertFalse(KaringScheme.windows(
-                true,
-                choice = { null },
-                command = { command },
-                fileExists = { checked += it; true },
-                running = { checked += it; true },
-                launch = { _, _ -> error("unexpected launch") },
-            ))
+            assertFalse(
+                KaringScheme.windows(
+                    true,
+                    choice = { null },
+                    command = { command },
+                    fileExists = {
+                        checked += it
+                        true
+                    },
+                    running = {
+                        checked += it
+                        true
+                    },
+                    launch = { _, _ -> error("unexpected launch") },
+                ),
+            )
         }
         assertEquals(emptyList<String>(), checked)
     }
@@ -167,7 +211,9 @@ class KaringSchemeTest {
             check(completed)
             return code
         }
-        override fun destroy() { destroyed = true }
+        override fun destroy() {
+            destroyed = true
+        }
     }
 
     @Test

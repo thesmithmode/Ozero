@@ -1,0 +1,202 @@
+package ru.ozero.desktop
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+
+internal class DesktopAppHomeProjectionTest : MainDesktopActionFixture() {
+    @Test
+    fun `home projects the highest priority session and preserves pending state`() {
+        with(desktop) {
+            assertFalse(homeOtherSession().active)
+            assertNull(homeOtherSession().label)
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.VERIFIED,
+                sessionPresent = true,
+            )
+            assertEquals("WARP", homeOtherSession().label)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
+            assertEquals("WARP", homeOtherSession().label)
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(sessionPresent = false)
+            assertEquals("singbox", homeOtherSession().label)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = null)
+            assertEquals("Proxy", homeOtherSession().label)
+            byeDpiState = State.VERIFIED
+            assertEquals("ByeDPI", homeOtherSession().label)
+            fptnSnapshot = fptnSnapshot.copy(state = State.STARTING, operationPending = true)
+            assertEquals("FPTN", homeOtherSession().label)
+            assertTrue(homeOtherSession().operationPending)
+            urNetworkSnapshot = urNetworkSnapshot.copy(state = UrnetworkDesktopConnection.State.CONNECTED)
+            assertEquals("URnetwork", homeOtherSession().label)
+            assertEquals(State.ACTIVE_UNVERIFIED, homeOtherSession().state)
+            autoConnectPending = true
+            assertEquals(State.STARTING, homeOtherSession().state)
+            assertTrue(homeOtherSession().operationPending)
+        }
+    }
+
+    @Test
+    fun `cancel is offered for starts and checks but not for stopping sessions`() {
+        with(desktop) {
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Checking))
+            autoConnectPending = true
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            autoConnectPending = false
+            connectionSnapshot = connectionSnapshot.copy(operationPending = true, disconnecting = true)
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            connectionSnapshot = connectionSnapshot.copy(disconnecting = false)
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            connectionSnapshot = connectionSnapshot.copy(operationPending = false)
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(operationPending = true, disconnecting = true)
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(disconnecting = false)
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(operationPending = false)
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.STARTING,
+                operationPending = true,
+            )
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(state = DesktopWarpConnection.State.STOPPING)
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            fptnSnapshot = fptnSnapshot.copy(state = State.STARTING, operationPending = true)
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            fptnSnapshot = fptnSnapshot.copy(state = State.STOPPING)
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            byeDpiOperationPending = true
+            byeDpiState = State.STARTING
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            byeDpiState = State.STOPPING
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+            urNetworkSnapshot = urNetworkSnapshot.copy(state = UrnetworkDesktopConnection.State.STARTING)
+            assertTrue(homeShowsCancel(DesktopHomeAccess.Standard))
+            urNetworkSnapshot = urNetworkSnapshot.copy(state = UrnetworkDesktopConnection.State.STOPPING)
+            assertFalse(homeShowsCancel(DesktopHomeAccess.Standard))
+        }
+    }
+
+    @Test
+    fun `a newer selection replaces the queued target without starting a second switch`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "OPERA",
+                operaServerAddress = "node.example,192.0.2.1:443",
+                engineAutoPriority = listOf("OPERA"),
+            )
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
+            homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
+            homeSwitchQueued = true
+            autoConnectPending = true
+            assertTrue(selectManualEngine(null) { error("Queued switch must not start immediately") })
+            assertEquals(DesktopHomeSwitchSelection(null, "SINGBOX"), homeSwitchSelection)
+            assertTrue(homeSwitchQueued)
+            assertNull(userPreferences.manualEngineId)
+        }
+    }
+
+    @Test
+    fun `an unowned pending switch cannot queue another connection`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "SINGBOX",
+                operaServerAddress = "node.example,192.0.2.1:443",
+            )
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
+            autoConnectPending = true
+            assertTrue(selectManualEngine("OPERA") { error("No active attempt can be cancelled") })
+            assertFalse(homeSwitchQueued)
+            assertNull(homeSwitchSelection)
+            assertEquals("OPERA", userPreferences.manualEngineId)
+        }
+    }
+
+    @Test
+    fun `selecting WARP without a profile cancels a queued switch`() {
+        with(desktop) {
+            warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
+            userPreferences = userPreferences.copy(manualEngineId = "OPERA")
+            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
+            homeSwitchSelection = DesktopHomeSwitchSelection("OPERA", "SINGBOX")
+            homeSwitchQueued = true
+            autoConnectPending = true
+            assertTrue(selectManualEngine("WARP") { error("No WARP profile can be started") })
+            assertFalse(homeSwitchQueued)
+            assertNull(homeSwitchSelection)
+        }
+    }
+
+    @Test
+    fun `dismissed failures are hidden only after operations settle`() {
+        with(desktop) {
+            connectionSnapshot = connectionSnapshot.copy(state = State.FAILED, errorMessage = "offline")
+            homeDismissedFailure = true
+            var model = homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals(State.STOPPED, model.session.connection.snapshot.state)
+            assertNull(model.session.connection.snapshot.errorMessage)
+            connectionSnapshot = connectionSnapshot.copy(operationPending = true)
+            model = homeModel(DesktopHomeAccess.Standard, null)
+            assertEquals(State.FAILED, model.session.connection.snapshot.state)
+            connectionSnapshot = connectionSnapshot.copy(state = State.STOPPED, operationPending = false)
+            fptnSnapshot = fptnSnapshot.copy(state = State.FAILED, operationPending = false)
+            model = homeModel(DesktopHomeAccess.Failed, null)
+            assertFalse(model.session.otherSession.active)
+            fptnSnapshot = fptnSnapshot.copy(operationPending = true)
+            model = homeModel(DesktopHomeAccess.Failed, null)
+            assertTrue(model.session.otherSession.active)
+            assertFalse(model.showCancelConnect)
+        }
+    }
+
+    @Test
+    fun `home controls reflect selection, configuration and queued switching independently`() {
+        with(desktop) {
+            userPreferences = userPreferences.copy(
+                manualEngineId = "OPERA",
+                operaServerAddress = "node.example,192.0.2.1:443",
+                engineAutoPriority = listOf("OPERA"),
+            )
+            var model = homeModel(DesktopHomeAccess.Standard, null)
+            assertTrue(model.controls.selectedEngineAvailable)
+            assertTrue(model.controls.selectedEngineSupported)
+            assertEquals("OPERA", model.controls.uiSelectedEngineId)
+            homeSwitchSelection = DesktopHomeSwitchSelection(null, "SINGBOX")
+            model = homeModel(DesktopHomeAccess.Standard, null)
+            assertTrue(model.session.switching)
+            assertEquals("SINGBOX", model.session.switchingFrom)
+            assertNull(model.controls.uiSelectedEngineId)
+            homeSwitchSelection = null
+            userPreferences = userPreferences.copy(manualEngineId = null, operaServerAddress = null)
+            model = homeModel(DesktopHomeAccess.Standard, null)
+            assertFalse(model.controls.selectedEngineAvailable)
+            assertFalse(model.controls.selectedEngineSupported)
+            userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
+            model = homeModel(DesktopHomeAccess.Standard, null)
+            assertTrue(model.controls.selectedEngineAvailable)
+        }
+    }
+
+    @Test
+    fun `WARP diagnostics are shown only for an undismissed failure`() {
+        with(desktop) {
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(
+                state = DesktopWarpConnection.State.FAILED,
+                errorMessage = "handshake failed",
+            )
+            assertEquals(
+                "handshake failed",
+                homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage,
+            )
+            homeDismissedFailure = true
+            assertNull(homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage)
+            homeDismissedFailure = false
+            warpConnectionSnapshot = warpConnectionSnapshot.copy(state = DesktopWarpConnection.State.STOPPED)
+            assertNull(homeModel(DesktopHomeAccess.Standard, null).session.warpSnapshot.errorMessage)
+        }
+    }
+}

@@ -69,8 +69,12 @@ class WindowsDnsLeaseJournalActivationFailureTest {
         initial: WindowsDnsSnapshot,
         private val reportMismatchAfterApply: Boolean = false,
     ) : WindowsDnsBackend {
-            override fun owner(interfaceIndex: Int, expectedName: String) =
-                ru.ozero.desktop.vpn.routing.WindowsDnsOwner(interfaceIndex, "00000000-0000-0000-0000-000000000001", expectedName)
+        override fun owner(interfaceIndex: Int, expectedName: String) =
+            ru.ozero.desktop.vpn.routing.WindowsDnsOwner(
+                interfaceIndex,
+                "00000000-0000-0000-0000-000000000001",
+                expectedName,
+            )
 
         private val initial = initial
         var current = initial

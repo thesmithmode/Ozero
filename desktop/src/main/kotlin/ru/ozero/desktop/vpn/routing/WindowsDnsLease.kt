@@ -6,6 +6,15 @@ internal data class WindowsDnsSnapshot(
     val ipv6: List<String>,
 )
 
+internal fun WindowsDnsSnapshot.validate() {
+    require(ipv4.size <= RoutePlan.MAX_DNS_SERVERS && ipv6.size <= RoutePlan.MAX_DNS_SERVERS) {
+        "Too many Windows DNS addresses"
+    }
+    require(ipv4.all { RouteInputs.ip(it).family == 4 } && ipv6.all { RouteInputs.ip(it).family == 6 }) {
+        "Windows DNS address family mismatch"
+    }
+}
+
 internal data class WindowsDnsOwner(val index: Int, val guid: String, val name: String)
 
 internal data class WindowsDnsRecord(
@@ -31,8 +40,10 @@ internal interface WindowsDnsBackend {
         val current = snapshot(record.owner.index)
         fun owned(current: List<String>, previous: List<String>, desired: List<String>) =
             current == previous || current == desired
-        check(owned(current.ipv4, record.previous.ipv4, record.desired.ipv4) &&
-            owned(current.ipv6, record.previous.ipv6, record.desired.ipv6)) { "DNS settings changed externally" }
+        check(
+            owned(current.ipv4, record.previous.ipv4, record.desired.ipv4) &&
+                owned(current.ipv6, record.previous.ipv6, record.desired.ipv6),
+        ) { "DNS settings changed externally" }
         if (current != record.previous) set(record.owner.index, record.previous.ipv4, record.previous.ipv6)
     }
 
@@ -104,7 +115,8 @@ internal class WindowsDnsLease private constructor(
                 } catch (cleanupFailure: Throwable) {
                     failure.addSuppressed(cleanupFailure)
                     throw RouteConfigurationException(
-                        "Windows DNS activation failed and previous settings could not be restored; cleanup is retained for retry",
+                        "Windows DNS activation failed and previous settings could not be restored; " +
+                            "cleanup is retained for retry",
                         failure,
                         lease,
                     )

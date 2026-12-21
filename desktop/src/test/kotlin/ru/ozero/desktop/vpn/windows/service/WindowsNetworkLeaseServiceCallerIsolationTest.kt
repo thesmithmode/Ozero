@@ -30,8 +30,12 @@ class WindowsNetworkLeaseServiceCallerIsolationTest {
                 override fun persistPending(leaseId: UUID, ownerSid: String, plan: RoutePlan) {
                     events += "pending"
                 }
-                override fun markActive(leaseId: UUID) { events += "active" }
-                override fun clear(leaseId: UUID) { events += "clear" }
+                override fun markActive(leaseId: UUID) {
+                    events += "active"
+                }
+                override fun clear(leaseId: UUID) {
+                    events += "clear"
+                }
             },
         )
         service.start(caller, leaseId, plan)

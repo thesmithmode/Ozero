@@ -443,7 +443,7 @@ jobs:
       fail-fast: false
       max-parallel: 10
       matrix:
-        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, remaining-tests-4, remaining-tests-5, remaining-tests-6, desktop-app, warp-profile-settings, home-error-card, singbox-profile-settings]
+        shard: [remaining-tests-1, remaining-tests-2, remaining-tests-3, remaining-tests-4, remaining-tests-5, remaining-tests-6, desktop-app, warp-profile-settings, singbox-profile-settings]
     timeout-minutes: 50
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
@@ -486,6 +486,10 @@ jobs:
             throw 'Windows test shard produced no JUnit reports.'
           }
           Set-Content -Path desktop/build/jacoco/completed.txt -Value $env:WINDOWS_SHARD -Encoding ascii
+      - name: Summarize slowest Windows test classes
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test')
       - name: Record coverage run and commit
         if: always()
         shell: bash
@@ -536,26 +540,35 @@ jobs:
         run: |
           xvfb-run -a ./gradlew -p desktop --continue --max-workers=3 --console=plain --stacktrace --build-cache --init-script ../.github/scripts/linux-kotlin-cache.init.gradle \
             test :shared-routing-ui:jvmTest
+      - name: Summarize slowest Linux test classes
+        if: always()
+        shell: pwsh
+        run: ./.github/scripts/junit-timings.ps1 -ResultsDirectories @('desktop/build/test-results/test', 'shared-routing-ui/build/test-results/jvmTest')
       - name: Record coverage run and commit
         if: always()
         run: |
-          test -s desktop/build/jacoco/test.exec
+          mkdir -p desktop/build/jacoco
           printf '%s %s\n' "$GITHUB_RUN_ID" "$GITHUB_SHA" > "desktop/build/jacoco/linux-origin.txt"
+          paths=()
+          for path in \
+            desktop/build/jacoco/test.exec \
+            shared-routing-ui/build/jacoco/jvmTest.exec \
+            desktop/build/classes shared-routing-ui/build/classes \
+            desktop/build/test-results shared-routing-ui/build/test-results \
+            desktop/build/reports/tests shared-routing-ui/build/reports/tests \
+            desktop/build/jacoco/linux-origin.txt; do
+            if [[ -e "$path" ]]; then paths+=("$path"); fi
+          done
+          tar --hard-dereference -cf "$RUNNER_TEMP/desktop-jacoco-linux.tar" "${paths[@]}"
+          test -s desktop/build/jacoco/test.exec
+          test -s shared-routing-ui/build/jacoco/jvmTest.exec
       - name: Upload Linux execution data, tested classes and test reports
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: desktop-jacoco-linux
-          path: |
-            desktop/build/jacoco/test.exec
-            shared-routing-ui/build/jacoco/jvmTest.exec
-            desktop/build/classes/**
-            shared-routing-ui/build/classes/**
-            desktop/build/test-results/**
-            shared-routing-ui/build/test-results/**
-            desktop/build/reports/tests/**
-            shared-routing-ui/build/reports/tests/**
-            desktop/build/jacoco/linux-origin.txt
+          path: ${{ runner.temp }}/desktop-jacoco-linux.tar
+          compression-level: 1
           if-no-files-found: error
           retention-days: 7
 
@@ -575,9 +588,44 @@ jobs:
         with:
           cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/PC' }}
       - name: Restore Linux execution data, tested classes and test reports
+        if: ${{ !cancelled() }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         with:
           name: desktop-jacoco-linux
+          path: ${{ runner.temp }}/desktop-jacoco-linux
+      - name: Unpack Linux execution data and reports
+        if: ${{ !cancelled() }}
+        run: |
+          archive="$RUNNER_TEMP/desktop-jacoco-linux/desktop-jacoco-linux.tar"
+          python3 - "$archive" <<'PY'
+          import sys
+          import tarfile
+          from pathlib import Path, PurePosixPath
+
+          root = Path.cwd().resolve()
+          files = {
+              "desktop/build/jacoco/test.exec",
+              "shared-routing-ui/build/jacoco/jvmTest.exec",
+              "desktop/build/jacoco/linux-origin.txt",
+          }
+          directories = (
+              "desktop/build/classes", "shared-routing-ui/build/classes",
+              "desktop/build/test-results", "shared-routing-ui/build/test-results",
+              "desktop/build/reports/tests", "shared-routing-ui/build/reports/tests",
+          )
+          with tarfile.open(sys.argv[1], "r:") as archive:
+              for member in archive:
+                  name = member.name
+                  path = PurePosixPath(name)
+                  target = root.joinpath(*path.parts)
+                  if (not (name in files or any(name == d or name.startswith(d + "/") for d in directories))
+                          or path.is_absolute() or ".." in path.parts or "\\" in name
+                          or not (member.isfile() or member.isdir())
+                          or not target.resolve().is_relative_to(root)
+                          or any(p.is_symlink() for p in (target, *target.parents))):
+                      raise ValueError(f"Unsafe archive member: {name}")
+              archive.extractall(root, filter="data")
+          PY
       - name: Download Windows JaCoCo execution data
         if: ${{ !cancelled() }}
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
