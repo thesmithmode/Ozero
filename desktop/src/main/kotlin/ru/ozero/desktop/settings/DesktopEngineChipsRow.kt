@@ -83,7 +83,7 @@ fun DesktopEngineChipsRow(
                         // Keep every engine discoverable and actionable. Home routes unsupported chips
                         // to their desktop capability/settings explanation without selecting them.
                         enabled = true,
-                        label = { Text(engine?.displayName ?: "Авто") },
+                        label = { Text(engine?.displayName ?: desktopString("engine_chip_auto")) },
                         modifier = Modifier.testTag("$DESKTOP_ENGINE_CHIP_TEST_TAG_PREFIX${id ?: "AUTO"}")
                             .onGloballyPositioned { chipCoordinates[id] = it },
                         colors = FilterChipDefaults.filterChipColors(

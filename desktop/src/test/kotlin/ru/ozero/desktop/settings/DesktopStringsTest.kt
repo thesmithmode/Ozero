@@ -46,6 +46,41 @@ class DesktopStringsTest {
     }
 
     @Test
+    fun `home and settings use localized desktop labels`() {
+        val keys = listOf(
+            "desktop_proxy_unavailable",
+            "desktop_settings_separate",
+            "desktop_traffic_unavailable",
+            "desktop_engine_settings",
+            "desktop_open_engine_settings",
+            "desktop_switch_engine",
+            "desktop_ip_unknown",
+            "desktop_error_message",
+            "desktop_details",
+            "desktop_hide",
+            "desktop_cancel_connect",
+            "desktop_stop_byedpi",
+        )
+        val cyrillic = Regex("[А-Яа-яЁё]")
+        for (key in keys) {
+            val russian = DesktopStrings.get(key, "ru")
+            for (tag in DesktopStrings.SUPPORTED_TAGS.filter(String::isNotEmpty)) {
+                val value = DesktopStrings.get(key, tag)
+                assertTrue(value.isNotBlank(), "$key: $tag")
+                if (tag != "ru") {
+                    assertFalse(cyrillic.containsMatchIn(value), "$key: $tag")
+                    assertFalse(value == russian, "$key: $tag")
+                }
+            }
+        }
+        assertTrue(DesktopStrings.get("desktop_proxy_unavailable", "en").contains("Only TUN mode"))
+        assertEquals("Engine settings", DesktopStrings.get("desktop_engine_settings", "en"))
+        assertEquals("Uptime: 00:00", DesktopStrings.get("stats_uptime", "en", "00:00"))
+        assertEquals("1m", DesktopStrings.get(DesktopChartTimeframe.M1.labelKey, "en"))
+        assertEquals("Auto", DesktopStrings.get("engine_chip_auto", "en"))
+    }
+
+    @Test
     fun `stored preference and system locale resolve like Android LocaleApplier`() {
         assertEquals("ru", DesktopStrings.resolveTag(null, Locale.ROOT))
         assertEquals("ru", DesktopStrings.resolveTag("und", Locale.US))

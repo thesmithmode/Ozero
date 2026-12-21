@@ -84,14 +84,6 @@ internal fun SettingsPage(
     }
 }
 
-/**
- * Desktop has no Proxy runtime yet: every desktop engine is started behind the policy TUN.
- * The Android choice is shown with the reason instead of a silently dead control.
- */
-internal const val DESKTOP_PROXY_MODE_UNAVAILABLE =
-    "В ПК-версии пока доступен только режим TUN: движки запускаются за системным TUN, " +
-        "отдельный локальный SOCKS5 для ручной настройки приложений ещё не реализован."
-
 @Composable
 private fun SettingsConnectionSection(
     manualEngineId: String?,
@@ -102,7 +94,7 @@ private fun SettingsConnectionSection(
     SectionHeader(desktopString("settings_section_connection"))
     SubsectionLabel(desktopString("settings_traffic_mode_title"))
     Text(
-        text = DESKTOP_PROXY_MODE_UNAVAILABLE,
+        text = desktopString("desktop_proxy_unavailable"),
         style = MaterialTheme.typography.bodySmall,
         modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 8.dp),
     )
@@ -320,7 +312,7 @@ internal fun SettingsDestinationPage(
         SettingsDestination.Logs,
         SettingsDestination.TrafficStats,
         SettingsDestination.Backup,
-        SettingsDestination.About -> "Для этого раздела доступен отдельный экран настроек."
+        SettingsDestination.About -> desktopString("desktop_settings_separate")
     }
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 20.dp),

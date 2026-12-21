@@ -54,7 +54,7 @@ internal fun DesktopLiveTrafficCard(
             shape = RoundedCornerShape(20.dp),
         ) {
             Text(
-                text = "Счётчики трафика недоступны",
+                text = desktopString("desktop_traffic_unavailable"),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,
@@ -65,7 +65,7 @@ internal fun DesktopLiveTrafficCard(
     TrafficCard(
         rxSpeed = formatTrafficSpeed(traffic.rxBps),
         txSpeed = formatTrafficSpeed(traffic.txBps),
-        uptime = "Время: ${formatSessionDuration(sessionMs)}",
+        uptime = desktopString("stats_uptime", formatSessionDuration(sessionMs)),
         rxTotal = formatTrafficTotal(traffic.rxBytes),
         txTotal = formatTrafficTotal(traffic.txBytes),
         history = history,
@@ -78,7 +78,7 @@ internal fun DesktopLiveTrafficCard(
         TrafficPeriods(
             options = DesktopChartTimeframe.entries,
             selected = selectedTf,
-            label = { it.label },
+            label = { desktopString(it.labelKey) },
             onSelect = { selectedTf = it },
             modifier = row.testTag("desktop_traffic_periods"),
             scroll = { it.horizontalChipScroll(rememberScrollState()) },
