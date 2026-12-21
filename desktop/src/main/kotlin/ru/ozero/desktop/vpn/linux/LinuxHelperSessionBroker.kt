@@ -811,34 +811,39 @@ internal class LinuxHelperSessionBrokerClient(
         try {
             val yieldPayload = if (leaseId in yieldingLeases) JSONObject().put("yieldToOtherVpn", true) else null
             request("stop", leaseId, yieldPayload, timeoutMillis)
-            yieldingLeases.remove(leaseId)
-            synchronized(stateLock) {
-                leaseState.stopped = true
-                leases.remove(leaseId, leaseState)
-            }
-            notifyLeaseStopped(leaseId)
-            stopFuture.complete(Unit)
-            // Completion can synchronously close another lease. Never run callbacks under stateLock.
-            leaseState.exitSignal.complete(0)
+            completeLeaseStop(leaseId, leaseState, stopFuture)
         } catch (stopFailure: Throwable) {
-            synchronized(stateLock) {
-                if (leaseState.stopFuture === stopFuture) leaseState.stopFuture = null
-            }
             if (failure.get() != null) {
                 try {
                     val recovery = recoverOrphanedLease
                         ?: throw LinuxHelperBrokerException("Linux helper session broker failed", stopFailure)
                     recovery(leaseId, timeoutMillis)
-                    notifyLeaseStopped(leaseId)
-                    stopFuture.complete(Unit)
+                    completeLeaseStop(leaseId, leaseState, stopFuture)
                     return
                 } catch (recoveryFailure: Throwable) {
                     stopFailure.addSuppressed(recoveryFailure)
                 }
             }
+            synchronized(stateLock) {
+                if (leaseState.stopFuture === stopFuture) leaseState.stopFuture = null
+            }
             stopFuture.completeExceptionally(stopFailure)
             throw stopFailure
         }
+    }
+
+    private fun completeLeaseStop(leaseId: String, leaseState: LeaseState, stopFuture: CompletableFuture<Unit>) {
+        yieldingLeases.remove(leaseId)
+        synchronized(stateLock) {
+            leaseState.stopped = true
+            // A failed broker cannot accept new leases. Keep the stopped state so a racing
+            // caller cannot start another privileged recovery for this lease.
+            if (failure.get() == null) leases.remove(leaseId, leaseState)
+        }
+        notifyLeaseStopped(leaseId)
+        stopFuture.complete(Unit)
+        // Completion can synchronously close another lease. Never run callbacks under stateLock.
+        leaseState.exitSignal.complete(0)
     }
 
     private fun notifyLeaseStopped(leaseId: String) {
@@ -1390,7 +1395,9 @@ internal class LinuxHelperSessionBrokerClient(
         pending.forEach { (_, future) -> future.completeExceptionally(failureCause) }
         pending.clear()
         leases.values.forEach { lease -> lease.exitSignal.completeExceptionally(failureCause) }
-        leases.clear()
+        // Keep potentially owned leases until recovery finishes. Concurrent stop callers must
+        // share the same recovery future even after the broker has failed.
+        if (!readyReceived) leases.clear()
     }
 
     private fun recordFailure(message: String, failureCause: Throwable) {

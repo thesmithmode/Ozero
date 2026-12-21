@@ -55,7 +55,7 @@ internal class DesktopEngineSwitch(
                 if (predecessor != null) {
                     waitForPreviousStart(attempt, predecessor, sessions)
                 }
-                !isCancelled(attempt) && sessions.all { stop(it) }
+                sessions.all { !isCancelled(attempt) && stop(it) } && !isCancelled(attempt)
             }
             when {
                 isCancelled(attempt) && stopped != null -> DesktopEngineStartOutcome.Cancelled
