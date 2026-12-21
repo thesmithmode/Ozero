@@ -45,6 +45,30 @@ class HelperBrokerRequestValidationTest(unittest.TestCase):
                 self.assertTrue(broker._handle_request(request))
         self.assertEqual(4, broker.output.getvalue().count('"ok":false'))
 
+    def test_yield_stop_requires_explicit_true(self):
+        self.assertFalse(helper.validate_stop_request(None))
+        self.assertTrue(helper.validate_stop_request({"yieldToOtherVpn": True}))
+        for payload in ({}, {"yieldToOtherVpn": False}, {"yieldToOtherVpn": 1},
+                        {"yieldToOtherVpn": True, "extra": True}, True):
+            with self.subTest(payload=payload), self.assertRaises(helper.HelperError):
+                helper.validate_stop_request(payload)
+
+    def test_yield_dispatches_explicit_stop(self):
+        broker = self.broker()
+        request = self.request(operation="stop", payload={"yieldToOtherVpn": True})
+        with mock.patch.object(broker, "_handle_stop") as stop:
+            self.assertTrue(broker._handle_request(request))
+        stop.assert_called_once_with(REQUEST_ID, LEASE_ID, True)
+
+    def test_resolved_cleanup_never_reverts_a_reused_link(self):
+        with mock.patch.object(helper.socket, "if_nametoindex", return_value=42), \
+                mock.patch.object(helper, "run_resolvectl") as resolved:
+            helper.revert_warp_dns("tun0", "resolved", 41)
+            helper.revert_warp_dns("tun0", "resolved", None)
+            resolved.assert_not_called()
+            helper.revert_warp_dns("tun0", "resolved", 42)
+            resolved.assert_called_once_with(["revert", "42"])
+
     def test_start_validation_and_stop_dispatch_use_the_broker_handlers(self):
         broker = self.broker()
         with mock.patch.object(broker, "start_validator", side_effect=helper.HelperError("invalid payload")), \

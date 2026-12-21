@@ -67,11 +67,15 @@ def start_routes(lease_id, uid, plan, cancel_event=None):
             check_cancelled()
             if operation["kind"] == "dns":
                 state["dnsBackend"] = warp_dns_backend()
+                state["linkIndex"] = tunnel_link_index(plan["interfaceName"])
             # Journal the exact operation first. If the helper is interrupted after the
             # kernel change but before the next state write, stop can still undo it.
             state["applied"].append(operation)
             write_state(state)
-            add_route_operation(operation, plan, state.get("dnsBackend"))
+            if operation["kind"] == "dns":
+                add_route_operation(operation, plan, state.get("dnsBackend"), state["linkIndex"])
+            else:
+                add_route_operation(operation, plan, state.get("dnsBackend"))
         check_cancelled()
         state["phase"] = "active"
         write_state(state)
@@ -206,7 +210,10 @@ def rollback_routes(state):
     write_state(state)
     while state["applied"]:
         operation = state["applied"][-1]
-        remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
+        if operation["kind"] == "dns" and state.get("linkIndex") is not None:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"), state["linkIndex"])
+        else:
+            remove_route_operation(operation, state["plan"], state.get("dnsBackend"))
         state["applied"].pop()
         write_state(state)
     restore_managed_vpns(state)
@@ -505,10 +512,29 @@ def remove_nft_dns_redirect():
     )
 
 
-def revert_warp_dns(interface_name, backend=None):
-    remove_nft_dns_redirect()
-    if (backend or warp_dns_backend()) == "resolved":
-        run_resolvectl(["revert", interface_name])
+def tunnel_link_index(interface_name):
+    try:
+        index = socket.if_nametoindex(interface_name)
+    except OSError:
+        raise HelperError("The tunnel link identity is unavailable") from None
+    if index <= 0:
+        raise HelperError("The tunnel link identity is unavailable")
+    return index
+
+
+def revert_warp_dns(interface_name, backend=None, link_index=None):
+    backend = backend or warp_dns_backend()
+    if backend == "nftables":
+        remove_nft_dns_redirect()
+        return
+    if link_index is None:
+        return
+    try:
+        current_index = socket.if_nametoindex(interface_name)
+    except OSError:
+        return
+    if current_index == link_index:
+        run_resolvectl(["revert", str(link_index)])
 
 
 def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
@@ -525,11 +551,12 @@ def interface_has_ipv6(interface_name, proc_path="/proc/net/if_inet6"):
     return False
 
 
-def apply_warp_dns(interface_name, dns_servers, backend=None):
+def apply_warp_dns(interface_name, dns_servers, backend=None, link_index=None):
     if (backend or warp_dns_backend()) != "resolved":
         apply_nft_dns_redirect(dns_servers, tunnel_ipv6=interface_has_ipv6(interface_name))
         return
-    run_resolvectl(["dns", interface_name, *dns_servers])
-    run_resolvectl(["domain", interface_name, "~."])
-    run_resolvectl(["default-route", interface_name, "yes"])
+    link = str(link_index) if link_index is not None else interface_name
+    run_resolvectl(["dns", link, *dns_servers])
+    run_resolvectl(["domain", link, "~."])
+    run_resolvectl(["default-route", link, "yes"])
     verify_system_dns(dns_servers)
