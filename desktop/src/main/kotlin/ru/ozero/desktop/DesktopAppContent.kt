@@ -254,6 +254,7 @@ private fun DesktopAppState.homeModel(
 
 @Composable
 internal fun DesktopAppState.DesktopAppContent() {
+    val homeErrorVisibility = remember { HomeErrorVisibility() }
     OzeroDesktopTheme(languageTag = DesktopStrings.resolveTag(userPreferences.languageTag)) {
         Surface(
             modifier = Modifier.fillMaxSize(),
@@ -306,7 +307,7 @@ internal fun DesktopAppState.DesktopAppContent() {
                         )
                     }
                     when (selectedTab) {
-                        DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions)
+                        DesktopTab.Home -> HomePage(Modifier.weight(1f), home, actions, errorVisibility = homeErrorVisibility)
                         DesktopTab.Servers -> DesktopServersScreen(
                             modifier = Modifier.weight(1f),
                             selectedServerId = selectedDesktopServerId,
