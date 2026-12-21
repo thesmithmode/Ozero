@@ -146,12 +146,26 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
                 state.startDesktopEngineAttempt("FPTN", false).get(5, TimeUnit.SECONDS),
             )
             state.fptnToken = null
-            val result = state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS)
-            assertTrue(result is DesktopEngineStartOutcome.Failed)
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, "Импортируйте токен и выберите сервер FPTN перед подключением."),
+                state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
+            )
+            assertEquals(
+                DesktopEngineStartOutcome.Failed(true, "Добавьте конфигурацию MasterDNS перед подключением."),
+                state.startDesktopEngine("MASTERDNS").get(5, TimeUnit.SECONDS),
+            )
             assertEquals(listOf("start"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
         } finally {
             state.closeState()
         }
+    }
+
+    @Test
+    fun `standalone Linux ByeDPI requires a system tunnel only with full tunnel support`() {
+        assertTrue(requiresDesktopSystemVpn("BYEDPI", null, linux = true, byeDpiFullTunnelAvailable = true))
+        assertFalse(requiresDesktopSystemVpn("BYEDPI", null, linux = true, byeDpiFullTunnelAvailable = false))
+        assertFalse(requiresDesktopSystemVpn("BYEDPI", null, linux = false, byeDpiFullTunnelAvailable = true))
+        assertTrue(requiresDesktopSystemVpn("BYEDPI", "byedpi-singbox", linux = true, byeDpiFullTunnelAvailable = true))
     }
 }

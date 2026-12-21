@@ -22,6 +22,49 @@ import ru.ozero.desktop.vpn.core.DesktopLoopbackPorts
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
+private const val FPTN_SETUP = "Импортируйте токен и выберите сервер FPTN перед подключением."
+private const val MASTER_DNS_SETUP = "Добавьте конфигурацию MasterDNS перед подключением."
+private const val OPERA_SETUP = "Закрепите сервер Opera перед подключением."
+private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-профиль перед подключением."
+private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
+private const val BYEDPI_CONFIG = "Параметры ByeDPI некорректны."
+private const val URNETWORK_TERMS = "Подтвердите условия URnetwork перед Auto-подключением."
+
+internal fun requiresDesktopSystemVpn(
+    engineId: String,
+    expectedPolicyEngineId: String?,
+    linux: Boolean,
+    byeDpiFullTunnelAvailable: Boolean,
+): Boolean = expectedPolicyEngineId != null ||
+    (engineId == DesktopEngineOption.BYEDPI.name && linux && byeDpiFullTunnelAvailable)
+
+internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
+    DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
+    DesktopEngineOption.MASTERDNS.name -> MASTER_DNS_SETUP.takeIf {
+        masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()
+    }
+    DesktopEngineOption.OPERA.name -> OPERA_SETUP.takeIf { userPreferences.operaServerAddress == null }
+    DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
+    DesktopEngineOption.URNETWORK.name -> URNETWORK_TERMS.takeIf { !userPreferences.urNetworkTermsAccepted }
+    DesktopEngineOption.SINGBOX.name -> resolveConfiguredSingbox().exceptionOrNull()?.message
+        ?: byeDpiChainUnavailable().takeIf { userPreferences.desktopProxyChainEnabled }
+    DesktopEngineOption.BYEDPI.name -> {
+        if (!byeDpiCapabilities.availableForFullTunnel) {
+            byeDpiCapabilities.reason
+        } else {
+            runCatching { byeDpiSettings.runtimeConfig() }.exceptionOrNull()?.let { BYEDPI_CONFIG }
+        }
+    }
+    else -> null
+}
+
+private fun DesktopAppState.byeDpiChainUnavailable(): String? =
+    byeDpiCapabilities.reason.takeUnless { byeDpiCapabilities.availableForFullTunnel }
+
+internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String? = runCatching {
+    configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
+}.exceptionOrNull()?.message
+
 internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = {
         engineId,
         consentHandover,
@@ -37,7 +80,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                         CompletableFuture.completedFuture(
                             DesktopEngineStartOutcome.Failed(
                                 true,
-                                "Подтвердите условия URnetwork перед Auto-подключением.",
+                                URNETWORK_TERMS,
                             ),
                         )
                     } else {
@@ -167,7 +210,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                 val token = fptnToken
                 val server = selectedFptnServer
                 if (token == null || server == null) {
-                    failedBeforeStart("Импортируйте токен и выберите сервер FPTN перед подключением.")
+                    failedBeforeStart(FPTN_SETUP)
                 } else {
                     fptnConnection.connectEgressAsync(
                         token,
@@ -233,12 +276,12 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                         consentHandover,
                         userPreferences.ipv6Enabled,
                     )
-                } ?: failedBeforeStart("Закрепите сервер Opera перед подключением.")
+                } ?: failedBeforeStart(OPERA_SETUP)
             }
             DesktopEngineOption.MASQUE.name -> {
                 val masqueProfile = masqueSettings.profile
                 if (masqueProfile == null) {
-                    failedBeforeStart("Зарегистрируйте MASQUE-профиль перед подключением.")
+                    failedBeforeStart(MASQUE_SETUP)
                 } else {
                     val profileJson = masqueProfile.exportJson()
                     val profileFields = org.json.JSONObject(profileJson)
@@ -256,7 +299,7 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
             }
             DesktopEngineOption.MASTERDNS.name -> {
                 if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
-                    failedBeforeStart("Добавьте конфигурацию MasterDNS перед подключением.")
+                    failedBeforeStart(MASTER_DNS_SETUP)
                 } else {
                     val upstreamHosts = masterDnsConfig.resolvers.map(::masterDnsResolverHost)
                     val config = org.json.JSONObject()
@@ -298,7 +341,7 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
     consentHandover: Boolean,
 ): CompletableFuture<DesktopEngineStartOutcome> {
     val config = runCatching { byeDpiSettings.runtimeConfig() }.getOrElse {
-        return failedBeforeStart("Параметры ByeDPI некорректны.")
+        return failedBeforeStart(BYEDPI_CONFIG)
     }
     val additionalTargets = runCatching {
         configuredProxyTargetFactories(
@@ -321,10 +364,8 @@ private fun DesktopAppState.startConfiguredByeDpiChain(
     )
 }
 
-private fun DesktopAppState.startConfiguredSingbox(
-    consentHandover: Boolean,
-): CompletableFuture<DesktopEngineStartOutcome> {
-    val selected = profile ?: return failedBeforeStart("Импортируйте профиль sing-box в настройках движка.")
+private fun DesktopAppState.resolveConfiguredSingbox(): Result<SingboxDesktopProfile> = runCatching {
+    val selected = checkNotNull(profile) { SINGBOX_SETUP }
     val selectedId = selectedSubscriptionProfileId
     val wrapperIds = if (selectedId == null) {
         emptyList()
@@ -335,22 +376,26 @@ private fun DesktopAppState.startConfiguredSingbox(
         .flatMap { it.profiles.asSequence() }
         .filter { it.id in wrapperIds }
         .associateBy(DesktopSubscriptionProfile::id)
-    if (wrappers.size != wrapperIds.size) {
-        return failedBeforeStart("Обновите подписку: один из узлов цепочки больше недоступен.")
-    }
+    check(wrappers.size == wrapperIds.size) { "Обновите подписку: один из узлов цепочки больше недоступен." }
 
     val useByeDpi = userPreferences.desktopProxyChainEnabled
-    val composed = if (useByeDpi || wrapperIds.isNotEmpty()) {
+    if (useByeDpi || wrapperIds.isNotEmpty()) {
         runCatching {
             val sources = wrapperIds.map { SingboxDesktopProfile.parse(wrappers.getValue(it).profileJson).sourceJson }
             SingboxDesktopProfile.parse(DesktopSingboxChainConfig.build(selected.sourceJson, sources))
-        }.getOrElse {
-            return failedBeforeStart("Не удалось собрать цепочку sing-box из выбранных профилей.")
-        }
+        }.getOrElse { throw IllegalArgumentException("Не удалось собрать цепочку sing-box из выбранных профилей.", it) }
     } else {
         selected
     }
-    if (useByeDpi) return startConfiguredByeDpiChain(composed, consentHandover)
+}
+
+private fun DesktopAppState.startConfiguredSingbox(
+    consentHandover: Boolean,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val composed = resolveConfiguredSingbox().getOrElse {
+        return failedBeforeStart(it.message ?: SINGBOX_SETUP)
+    }
+    if (userPreferences.desktopProxyChainEnabled) return startConfiguredByeDpiChain(composed, consentHandover)
     return runCatching {
         val runtime = BundledSingboxRuntime.extract()
         val ownedEngine = OwnedSingboxProxyEngine(runtime, composed)

@@ -119,9 +119,20 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         System.getProperty("os.name").startsWith("Linux", ignoreCase = true) &&
                         shouldUseByeDpiSingboxChain(profile != null, userPreferences.desktopProxyChainEnabled),
                 )
-                if (consentHandover && expectedPolicyEngineId != null) {
-                    manualEngineSetupMessage(engineId)?.let { message ->
+                val systemVpn = requiresDesktopSystemVpn(
+                    engineId,
+                    expectedPolicyEngineId,
+                    System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+                    byeDpiCapabilities.availableForFullTunnel,
+                )
+                if (consentHandover && systemVpn) {
+                    karingStartupSetupFailure(engineId)?.let { message ->
                         return@connect DesktopEngineStartOutcome.Failed(true, message)
+                    }
+                    expectedPolicyEngineId?.let { policyId ->
+                        karingPolicySetupFailure(policyId)?.let { message ->
+                            return@connect DesktopEngineStartOutcome.Failed(true, message)
+                        }
                     }
                 }
                 var handoverSucceeded = false
@@ -129,7 +140,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 try {
                     val started = startWithKaringHandover(
                         consentHandover,
-                        systemVpn = expectedPolicyEngineId != null,
+                        systemVpn = systemVpn,
                         engineId = engineId,
                         handover = karingHandover,
                         isCancelled = { warpCancellation?.get() == true },
