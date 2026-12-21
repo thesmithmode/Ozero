@@ -2,6 +2,7 @@ package ru.ozero.desktop.settings
 
 import java.util.Locale
 import kotlin.math.abs
+import ru.ozero.app.ui.components.bucketizeTrafficSamples
 
 /** One speed measurement; mirrors the Android SpeedSample used by the home traffic chart. */
 data class DesktopSpeedSample(val tsMs: Long, val rxBps: Float, val txBps: Float)
@@ -115,27 +116,14 @@ fun bucketizeTimeAligned(
     samples: List<DesktopSpeedSample>,
     windowMs: Long,
     bucketCount: Int,
-): List<Pair<Float, Float>> {
-    if (bucketCount <= 0) return emptyList()
-    val bucketMs = windowMs / bucketCount
-    if (bucketMs <= 0L) return emptyList()
-    val latestSampleMs = samples.maxOfOrNull { it.tsMs } ?: return List(bucketCount) { 0f to 0f }
-    val firstBucketStart = (latestSampleMs / bucketMs) * bucketMs - (bucketCount - 1L) * bucketMs
-    val sumsRx = FloatArray(bucketCount)
-    val sumsTx = FloatArray(bucketCount)
-    val counts = IntArray(bucketCount)
-    for (sample in samples) {
-        val index = Math.floorDiv(sample.tsMs - firstBucketStart, bucketMs).toInt()
-        if (index in 0 until bucketCount) {
-            sumsRx[index] += sample.rxBps
-            sumsTx[index] += sample.txBps
-            counts[index]++
-        }
-    }
-    return List(bucketCount) { i ->
-        if (counts[i] > 0) sumsRx[i] / counts[i] to sumsTx[i] / counts[i] else 0f to 0f
-    }
-}
+): List<Pair<Float, Float>> = bucketizeTrafficSamples(
+    samples,
+    windowMs,
+    bucketCount,
+    DesktopSpeedSample::tsMs,
+    DesktopSpeedSample::rxBps,
+    DesktopSpeedSample::txBps,
+)
 
 private val BYTE_UNITS = arrayOf("B", "KB", "MB", "GB", "TB")
 

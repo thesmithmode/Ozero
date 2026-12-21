@@ -123,6 +123,21 @@ class DesktopLiveTrafficTest {
     }
 
     @Test
+    fun `buckets use latest timestamp and average both directions across gaps`() {
+        val samples = listOf(
+            DesktopSpeedSample(10_000L, 4f, 8f),
+            DesktopSpeedSample(6_999L, 99f, 99f),
+            DesktopSpeedSample(8_000L, 2f, 4f),
+            DesktopSpeedSample(7_000L, 1f, 2f),
+            DesktopSpeedSample(8_500L, 4f, 8f),
+        )
+        assertEquals(
+            listOf(1f to 2f, 3f to 6f, 0f to 0f, 4f to 8f),
+            bucketizeTimeAligned(samples, windowMs = 4_000L, bucketCount = 4),
+        )
+    }
+
+    @Test
     fun `formatters match Android labels`() {
         assertEquals("0 B/s", formatTrafficSpeed(0.0))
         assertEquals("512 B/s", formatTrafficSpeed(512.0))

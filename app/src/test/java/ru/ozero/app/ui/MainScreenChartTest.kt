@@ -102,6 +102,21 @@ class MainScreenChartTest {
     }
 
     @Test
+    fun `buckets use latest timestamp and average both directions across gaps`() {
+        val samples = listOf(
+            SpeedSample(10_000L, 4f, 8f),
+            SpeedSample(6_999L, 99f, 99f),
+            SpeedSample(8_000L, 2f, 4f),
+            SpeedSample(7_000L, 1f, 2f),
+            SpeedSample(8_500L, 4f, 8f),
+        )
+        assertEquals(
+            listOf(1f to 2f, 3f to 6f, 0f to 0f, 4f to 8f),
+            bucketizeTimeAligned(samples, windowMs = 4_000L, bucketCount = 4),
+        )
+    }
+
+    @Test
     fun `chartNiceMax содержит 1-2-2_5-5 гранулярные уровни`() {
         assertTrue(chartUtilsSource.contains("2f"), "2x уровень отсутствует")
         assertTrue(chartUtilsSource.contains("2.5f"), "2.5x уровень отсутствует")
