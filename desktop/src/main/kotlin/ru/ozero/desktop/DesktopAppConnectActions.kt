@@ -440,6 +440,18 @@ private fun DesktopAppState.connectDesktopEngineWithConsent(consentHandover: Boo
         ).whenComplete { result, failure ->
             SwingUtilities.invokeLater {
                 autoConnectPending = false
+                if (homeSwitchQueued) {
+                    homeSwitchQueued = false
+                    if (homeSwitchSelection != null && failure == null &&
+                        (result == DesktopAutoConnectCoordinator.Result.Cancelled ||
+                            result is DesktopAutoConnectCoordinator.Result.Connected)
+                    ) {
+                        connectDesktopEngine()
+                        if (!autoConnectPending) homeSwitchSelection = null
+                        return@invokeLater
+                    }
+                }
+                homeSwitchSelection = null
                 profileError = autoConnectFeedback(
                     result,
                     failure,

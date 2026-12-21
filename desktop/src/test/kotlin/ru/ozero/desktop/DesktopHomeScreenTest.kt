@@ -414,15 +414,13 @@ class DesktopHomeScreenTest {
                     profileError = "Profile problem",
                     errorMessage = "Connection problem",
                     warpErrorMessage = "WARP problem",
-                    showSwitchEngine = true,
-                    onConnect = { actions += "switch" },
                 )
             }
 
-            onNodeWithText("Переключить движок").assertIsDisplayed().performClick()
+            onNodeWithText("Переключить движок").assertDoesNotExist()
             onNodeWithText("Подробнее (3)").assertDoesNotExist()
             onNodeWithText("Скрыть").assertDoesNotExist()
-            assertEquals(listOf("disconnect-other", "switch"), actions)
+            assertEquals(listOf("disconnect-other"), actions)
         }
 
     @Test
@@ -864,7 +862,6 @@ class DesktopHomeScreenTest {
                             supportedEngineIds = emptySet(),
                             selectedEngineAvailable = true,
                             selectedEngineSupported = false,
-                            showSwitchEngine = false,
                         ),
                         autoConnectAtLaunch = false,
                         showCancelConnect = false,
@@ -900,7 +897,6 @@ class DesktopHomeScreenTest {
         autoConnectAtLaunch: Boolean = false,
         showCancelConnect: Boolean = false,
         compact: Boolean = false,
-        showSwitchEngine: Boolean = false,
         otherSessionActive: Boolean = false,
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
@@ -959,7 +955,6 @@ class DesktopHomeScreenTest {
                             supportedEngineIds = platformSupportedEngineIds,
                             selectedEngineAvailable = selectedEngineAvailable,
                             selectedEngineSupported = unconfiguredEngineFixture.supported,
-                            showSwitchEngine = showSwitchEngine,
                         ),
                         autoConnectAtLaunch = autoConnectAtLaunch,
                         showCancelConnect = showCancelConnect,

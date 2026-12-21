@@ -7,14 +7,12 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.ExperimentalTestApi
-import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.assertIsDisplayed
-import androidx.compose.ui.test.onAllNodesWithText
+import androidx.compose.ui.test.assertTextEquals
+import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
-import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
-import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -64,25 +62,19 @@ class DesktopHomeScreenStateMatrixTest {
     }
 
     @Test
-    fun `switch engine action is exposed only when requested and routes to connect callback`() = runComposeUiTest {
-        var showSwitchEngine by mutableStateOf(false)
-        var connects = 0
+    fun `switching shows the transition and previous engine`() = runComposeUiTest {
         setContent {
             OzeroDesktopTheme {
                 Box(Modifier.size(900.dp, 900.dp)) {
                     HomePage(
-                        model = model(showSwitchEngine = showSwitchEngine),
-                        actions = actions(onConnect = { connects++ }),
+                        model = model(switching = true),
+                        actions = actions(),
                     )
                 }
             }
         }
-
-        onAllNodesWithText("Переключить движок").assertCountEquals(0)
-        runOnIdle { showSwitchEngine = true }
-        waitForIdle()
-        onNodeWithText("Переключить движок").assertIsDisplayed().performClick()
-        assertEquals(1, connects)
+        onNodeWithText("Переключение…").assertIsDisplayed()
+        onNodeWithTag(HOME_STATUS_SUBTITLE_TEST_TAG).assertTextEquals("WARP")
     }
 
     private fun model(
@@ -90,7 +82,7 @@ class DesktopHomeScreenStateMatrixTest {
         otherSessionLabel: String? = null,
         otherSessionState: DesktopVpnController.State = DesktopVpnController.State.STOPPED,
         otherSessionOperationPending: Boolean = false,
-        showSwitchEngine: Boolean = false,
+        switching: Boolean = false,
     ) = DesktopHomePageModel(
         profileError = null,
         session = DesktopHomePageSession(
@@ -120,6 +112,8 @@ class DesktopHomeScreenStateMatrixTest {
                 operationPending = otherSessionOperationPending,
             ),
             liveTraffic = DesktopLiveTraffic.EMPTY,
+            switching = switching,
+            switchingFrom = "WARP".takeIf { switching },
         ),
         controls = DesktopHomePageControls(
             manualEngineId = null,
@@ -127,7 +121,6 @@ class DesktopHomeScreenStateMatrixTest {
             supportedEngineIds = emptySet(),
             selectedEngineAvailable = true,
             selectedEngineSupported = false,
-            showSwitchEngine = showSwitchEngine,
         ),
         autoConnectAtLaunch = false,
         showCancelConnect = false,

@@ -26,7 +26,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -84,7 +83,6 @@ internal fun HomePage(
     val otherSessionLabel = model.session.otherSession.label
     val otherSessionState = model.session.otherSession.state
     val otherSessionOperationPending = model.session.otherSession.operationPending
-    val showSwitchEngine = model.controls.showSwitchEngine
     HomeAutoConnect(model.autoConnectAtLaunch, model.controls.selectedEngineAvailable, actions)
     val idle = connectionSnapshot.state == DesktopVpnController.State.STOPPED
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
@@ -115,6 +113,8 @@ internal fun HomePage(
                     otherSessionState,
                     otherSessionOperationPending,
                     model.session.access,
+                    model.session.switching,
+                    model.session.switchingFrom,
                     hasError = listOfNotNull(profileError, connectionSnapshot.errorMessage, warpSnapshot.errorMessage).isNotEmpty(),
                 )
             }
@@ -125,7 +125,6 @@ internal fun HomePage(
                 supportedEngineIds = supportedEngineIds,
                 onManualEngineSelect = onManualEngineSelect,
                 onOpenManualEngineSettings = actions.onOpenManualEngineSettings,
-                onSwitchEngine = onConnectAttempt.takeIf { showSwitchEngine },
             ) {
                 HomeStatusCards(model.session, compact)
             }
@@ -276,6 +275,8 @@ internal class DesktopHomePageSession(
     val otherSession: DesktopHomeOtherSession,
     val liveTraffic: DesktopLiveTraffic,
     val access: DesktopHomeAccess = DesktopHomeAccess.Standard,
+    val switching: Boolean = false,
+    val switchingFrom: String? = null,
 )
 
 internal class DesktopHomeOtherSession(
@@ -291,7 +292,6 @@ internal class DesktopHomePageControls(
     val supportedEngineIds: Set<String>,
     val selectedEngineAvailable: Boolean,
     val selectedEngineSupported: Boolean,
-    val showSwitchEngine: Boolean,
     val uiSelectedEngineId: String? = manualEngineId,
 )
 
@@ -390,9 +390,13 @@ private fun HomeDesktopConnectionStatus(
     otherSessionState: DesktopVpnController.State,
     otherSessionOperationPending: Boolean,
     access: DesktopHomeAccess,
+    switching: Boolean,
+    switchingFrom: String?,
     hasError: Boolean,
 ) {
-    val status = if (hasError && snapshot.state == DesktopVpnController.State.STOPPED && otherSessionLabel == null) {
+    val status = if (switching) {
+        "Переключение…"
+    } else if (hasError && snapshot.state == DesktopVpnController.State.STOPPED && otherSessionLabel == null) {
         "Ошибка"
     } else {
         homeDesktopConnectionStatus(
@@ -418,7 +422,9 @@ private fun HomeDesktopConnectionStatus(
             DesktopVpnController.State.FAILED -> HomeEnginePhase.Failed
         }
     }
-    val subtitle = if (access == DesktopHomeAccess.Local) "ByeDPI" else resolveHomeStatusEngine(phase, engine)
+    val subtitle = if (access == DesktopHomeAccess.Local && !switching) {
+        "ByeDPI"
+    } else resolveHomeStatusEngine(phase, engine, switching, switchingFrom)
     AnimatedContent(
         targetState = status to subtitle,
         transitionSpec = { fadeIn(tween(150)) togetherWith fadeOut(tween(150)) },
@@ -516,7 +522,6 @@ private fun HomeConnectionControls(
     supportedEngineIds: Set<String>,
     onManualEngineSelect: (String?) -> Boolean,
     onOpenManualEngineSettings: (String) -> Unit,
-    onSwitchEngine: (() -> Unit)?,
     statusCards: @Composable () -> Unit,
 ) {
     Column(
@@ -537,20 +542,13 @@ private fun HomeConnectionControls(
             },
             modifier = Modifier.fillMaxWidth(),
         )
-        if (onSwitchEngine != null) {
-            OutlinedButton(
-                onClick = onSwitchEngine,
-                modifier = Modifier.fillMaxWidth().padding(horizontal = OzeroDesktopTokens.MainHorizontalPadding),
-            ) {
-                Text(desktopString("desktop_switch_engine"))
-            }
-        }
     }
 }
 
 internal fun desktopHomeStatusKey(status: String): String? = when (status) {
     "Отключено" -> "main_status_disconnected"
     "Подключение…" -> "main_status_connecting"
+    "Переключение…" -> "main_status_switching"
     "Подключено" -> "main_status_connected"
     "Отключение…" -> "main_status_disconnecting"
     "Ошибка" -> "main_status_failed"

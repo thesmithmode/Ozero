@@ -53,7 +53,6 @@ class DesktopStringsTest {
             "desktop_traffic_unavailable",
             "desktop_engine_settings",
             "desktop_open_engine_settings",
-            "desktop_switch_engine",
             "desktop_ip_unknown",
             "desktop_error_message",
             "desktop_details",
