@@ -83,6 +83,65 @@ class DesktopVpnTakeoverDetectorTest {
     }
 
     @Test
+    fun splitDefaultsMustBelongToSameTableAndFamily() {
+        val owners = linuxSnapshot(
+            """[{"dst":"0.0.0.0/1","dev":"tun0","table":2022},
+                {"dst":"128.0.0.0/1","dev":"tun0","table":254},
+                {"dst":"::/0","dev":"tun0","table":2022}]""",
+            "[]",
+        ) { error("Unexpected lookup") }
+        assertTrue(owners.isEmpty())
+    }
+
+    private fun windowsSnapshot(rows: String): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.windows { arguments ->
+        assertEquals(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command"), arguments.take(4))
+        assertTrue(arguments.last().contains("Find-NetRoute"))
+        rows
+    }
+
+    @Test
+    fun windowsAcceptsFullTunnelRowsAndExcludesOzero() {
+        val rows = """[
+            {"name":"tun0","description":"Karing","family":"IPv4","prefix":"0.0.0.0/1"},
+            {"name":"tun0","description":"Karing","family":"IPv4","prefix":"128.0.0.0/1"},
+            {"name":"ozero0","description":"Ozero","family":"IPv6","prefix":"::/0"}
+        ]"""
+        assertEquals(setOf(DesktopVpnRouteOwner("tun0", "Karing")), windowsSnapshot(rows))
+    }
+
+    @Test
+    fun windowsNeverCombinesFamiliesOrAcceptsUnknownFamilies() {
+        val rows = """[
+            {"name":"tun0","description":"Karing","family":"IPv4","prefix":"0.0.0.0/1"},
+            {"name":"tun0","description":"Karing","family":"IPv6","prefix":"128.0.0.0/1"},
+            {"name":"tun1","description":"Other","family":"unknown","prefix":"::/0"}
+        ]"""
+        assertTrue(windowsSnapshot(rows).isEmpty())
+        assertThrows(IOException::class.java) {
+            DesktopVpnRoutes.windows { throw IOException("Route lookup failed") }
+        }
+        assertTrue(windowsSnapshot("[]").isEmpty())
+    }
+
+    @Test
+    fun linuxIPv6PolicyRoutesUseGlobalDestinationsAndRequireBothLookups() {
+        val lookedUp = mutableListOf<String>()
+        val owners = linuxSnapshot(
+            "[]",
+            """[{"dst":"::/1","dev":"tun1","table":2022},
+                {"dst":"8000::/1","dev":"tun1","table":2022}]""",
+        ) { address ->
+            lookedUp += address
+            """[{"dev":"tun1"}]"""
+        }
+        assertEquals(setOf(incoming), owners)
+        assertEquals(listOf("2606:4700:4700::1111", "2620:fe::fe"), lookedUp)
+        assertThrows(IllegalArgumentException::class.java) {
+            linuxSnapshot("""[{"dst":"default","dev":"tun0"}]""", "[]") { "[]" }
+        }
+    }
+
+    @Test
     fun `existing VPN and transient changes do not disconnect`() {
         val detector = DesktopVpnTakeoverDetector()
         assertNull(detector.observe(setOf(existing)))

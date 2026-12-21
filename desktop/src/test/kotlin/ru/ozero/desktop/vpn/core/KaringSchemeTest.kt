@@ -1,0 +1,157 @@
+package ru.ozero.desktop.vpn.core
+
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class KaringSchemeTest {
+    private fun linux(
+        exec: String,
+        connect: Boolean = true,
+        handler: String = "karing.desktop",
+        launch: (String, String) -> Boolean = { _, _ -> true },
+    ): Boolean = KaringScheme.linux(
+        connect,
+        queryHandler = { handler },
+        readDesktop = {
+            assertEquals("karing.desktop", it)
+            KaringScheme.DesktopEntry("/test/karing.desktop", "[Desktop Entry]\n$exec\n")
+        },
+        launch = launch,
+    )
+
+    @Test
+    fun `standard desktop entry sends background commands`() {
+        val calls = mutableListOf<Pair<String, String>>()
+        for (connect in listOf(true, false)) {
+            assertTrue(linux("Exec=karing %U", connect) { path, uri ->
+                calls += path to uri
+                true
+            })
+        }
+        assertEquals(
+            listOf(
+                "/test/karing.desktop" to "karing://connect?background=true",
+                "/test/karing.desktop" to "karing://disconnect?background=true",
+            ),
+            calls,
+        )
+        assertTrue(linux("""Exec="/opt/Karing App/karing" %U""") { _, _ -> true })
+        assertTrue(linux("Exec=/usr/bin/karing %U") { _, _ -> true })
+    }
+
+    @Test
+    fun `linux rejects other executables arguments and desktop actions`() {
+        for (exec in listOf(
+            "Exec=sh -c karing",
+            "Exec=env karing %U",
+            "Exec=/usr/bin/other /usr/bin/karing",
+            "Exec=notkaring %U",
+            "Exec=relative/karing %U",
+            "Exec=other\n[Desktop Action Connect]\nExec=karing %U",
+            "Exec=karing\nExec=other",
+            "Name=Karing",
+        )) assertFalse(linux(exec))
+        assertFalse(linux("Exec=karing %U", handler = "other.desktop"))
+        assertFalse(linux("Exec=karing %U") { _, _ -> false })
+        assertFalse(linux("Exec=karing %U") { _, _ -> error("launch failed") })
+        assertFalse(
+            KaringScheme.linux(true, { "karing.desktop" }, { null }) { _, _ -> error("Unexpected launch") },
+        )
+        assertFalse(
+            KaringScheme.linux(true, { error("query failed") }, { error("Unexpected read") }) { _, _ -> true },
+        )
+    }
+
+    @Test
+    fun `windows resolves registered executable before sending`() {
+        val calls = mutableListOf<String>()
+        val path = """C:\Program Files\Karing\karing.exe"""
+        for (connect in listOf(true, false)) {
+            assertTrue(KaringScheme.windows(
+                connect,
+                choice = { "Karing.Url" },
+                command = { assertEquals("Karing.Url", it); "\"$path\" \"%1\"" },
+                fileExists = { assertEquals(path, it); true },
+                launch = { calls += it; 33 },
+            ))
+        }
+        assertEquals(listOf("karing://connect?background=true", "karing://disconnect?background=true"), calls)
+        assertTrue(KaringScheme.windows(
+            true,
+            choice = { null },
+            command = { assertEquals("karing", it); """C:\Karing\karing.exe "%1"""" },
+            fileExists = { true },
+            launch = { 33 },
+        ))
+    }
+
+    @Test
+    fun `windows refuses invalid registrations missing files and shell errors`() {
+        fun attempt(choice: String?, command: String, exists: Boolean = true, result: Long = 33): Boolean =
+            KaringScheme.windows(
+                true, { choice }, { command }, { exists }, { result },
+            )
+        assertFalse(attempt("../bad", """C:\Karing\karing.exe "%1""""))
+        assertFalse(attempt("karing", """C:\Windows\other.exe karing.exe"""))
+        assertFalse(attempt("karing", """karing.exe "%1""""))
+        assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", exists = false))
+        assertFalse(attempt("karing", """"C:\Karing\karing.exe" "%1"""", result = 32))
+        assertFalse(KaringScheme.windows(true, { error("registry denied") }, { error("unexpected") }, { false }, { 33 }))
+        assertFalse(KaringScheme.windows(true, { null }, { error("missing key") }, { false }, { 33 }))
+    }
+
+    private class FakeProcess(
+        private val completed: Boolean,
+        private val code: Int,
+        private val interrupted: Boolean = false,
+    ) : Process() {
+        var destroyed = false
+        var waited = false
+        override fun getOutputStream() = ByteArrayOutputStream()
+        override fun getInputStream() = ByteArrayInputStream(byteArrayOf())
+        override fun getErrorStream() = ByteArrayInputStream(byteArrayOf())
+        override fun waitFor(): Int = error("Unbounded wait")
+        override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            assertEquals(5L, timeout)
+            assertEquals(TimeUnit.SECONDS, unit)
+            waited = true
+            if (interrupted) throw InterruptedException()
+            return completed
+        }
+        override fun exitValue(): Int {
+            check(completed)
+            return code
+        }
+        override fun destroy() { destroyed = true }
+    }
+
+    @Test
+    fun `launch wait is bounded and handles failure`() {
+        val success = FakeProcess(true, 0)
+        val failed = FakeProcess(true, 1)
+        val timeout = FakeProcess(false, 0)
+        assertTrue(KaringScheme.awaitLaunch(success))
+        assertFalse(KaringScheme.awaitLaunch(failed))
+        assertFalse(KaringScheme.awaitLaunch(timeout))
+        assertTrue(success.waited && failed.waited && timeout.waited)
+        assertFalse(success.destroyed || failed.destroyed)
+        assertTrue(timeout.destroyed)
+    }
+
+    @Test
+    fun interruptedWaitDestroysProcessAndPreservesInterrupt() {
+        val process = FakeProcess(false, 0, interrupted = true)
+        try {
+            assertFalse(KaringScheme.awaitLaunch(process))
+            assertTrue(process.destroyed)
+            assertTrue(Thread.currentThread().isInterrupted)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+}
