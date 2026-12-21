@@ -2,25 +2,13 @@
 
 package ru.ozero.app.ui.components
 
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.foundation.Image
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
 import ru.ozero.app.R
-import ru.ozero.app.ui.theme.OzeroPalette
-
-enum class PowerDiscState { Off, Connecting, Switching, Connected }
 
 @Composable
 fun PowerDisc(
@@ -30,55 +18,12 @@ fun PowerDisc(
     modifier: Modifier = Modifier,
     diameterDp: Int = POWER_DISC_DIAMETER_DP,
 ) {
-    val haloColor = when (state) {
-        PowerDiscState.Off -> Color.Transparent
-        PowerDiscState.Connecting -> OzeroPalette.StateConnecting.copy(alpha = 0.50f)
-        PowerDiscState.Switching -> OzeroPalette.Amber.copy(alpha = 0.60f)
-        PowerDiscState.Connected -> OzeroPalette.StateConnected.copy(alpha = 0.55f)
-    }
-    val edgeColor = when (state) {
-        PowerDiscState.Off -> OzeroPalette.GlassEdge
-        PowerDiscState.Connecting -> OzeroPalette.StateConnecting.copy(alpha = 0.40f)
-        PowerDiscState.Switching -> OzeroPalette.Amber.copy(alpha = 0.50f)
-        PowerDiscState.Connected -> OzeroPalette.StateConnected.copy(alpha = 0.45f)
-    }
-    val transition = rememberInfiniteTransition(label = "power-disc")
-    val breathScale by transition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = if (state == PowerDiscState.Off) BREATHE_PEAK else 1.0f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(BREATHE_DURATION_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "breath",
-    )
-    val haloPulse by transition.animateFloat(
-        initialValue = 1.0f,
-        targetValue = if (
-            state == PowerDiscState.Connecting ||
-            state == PowerDiscState.Switching
-        ) {
-            HALO_PULSE_PEAK
-        } else {
-            1.0f
-        },
-        animationSpec = infiniteRepeatable(
-            animation = tween(HALO_PULSE_DURATION_MS, easing = LinearEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "halo",
-    )
-    PowerDiscSurface(
-        diameter = diameterDp.dp,
-        inset = POWER_DISC_INSET_DP.dp,
-        haloColor = haloColor,
-        edgeColor = edgeColor,
-        haloPulse = haloPulse,
-        breathScale = if (state == PowerDiscState.Off) breathScale else 1f,
-        contentDescription = contentDescription,
+    SharedPowerDisc(
+        state = state,
         onClick = onClick,
+        contentDescription = contentDescription,
+        diameter = diameterDp.dp,
         modifier = modifier,
-        buttonModifier = Modifier.testTag(POWER_DISC_TEST_TAG),
     ) { logoModifier ->
         Image(
             painter = painterResource(R.drawable.ozero_logo_white),
@@ -90,10 +35,3 @@ fun PowerDisc(
 }
 
 private const val POWER_DISC_DIAMETER_DP: Int = 256
-private const val POWER_DISC_INSET_DP: Int = 22
-private const val BREATHE_DURATION_MS: Int = 3600
-private const val HALO_PULSE_DURATION_MS: Int = 2200
-private const val BREATHE_PEAK: Float = 1.06f
-private const val HALO_PULSE_PEAK: Float = 1.04f
-
-const val POWER_DISC_TEST_TAG: String = "power_disc"

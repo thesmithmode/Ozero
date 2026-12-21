@@ -35,7 +35,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -50,7 +49,9 @@ import kotlinx.coroutines.delay
 import ru.ozero.app.ui.components.ConnectionStatus
 import ru.ozero.app.ui.components.ExitNodeCard
 import ru.ozero.app.ui.components.ExitNodeValue
-import ru.ozero.app.ui.components.PowerDiscSurface
+import ru.ozero.app.ui.components.PowerDiscColors
+import ru.ozero.app.ui.components.PowerDiscState
+import ru.ozero.app.ui.components.SharedPowerDisc
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.displayAddress
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -502,33 +503,26 @@ private fun DesktopPowerDisc(
 ) {
     val connectLabel = desktopString("a11y_connect_button")
     val disconnectLabel = desktopString("a11y_disconnect_button")
-    val haloPulse = if (state.hasAnimatedHalo) rememberDesktopHaloPulse() else null
-    val haloColor = when (state) {
-        DesktopPowerDiscState.Neutral -> OzeroDesktopPalette.Violet.copy(alpha = 0.35f)
-        DesktopPowerDiscState.Off -> Color.Transparent
-        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.5f)
-        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.55f)
-    }
-    val edgeColor = when (state) {
-        DesktopPowerDiscState.Neutral -> OzeroDesktopPalette.Violet.copy(alpha = 0.45f)
-        DesktopPowerDiscState.Off -> OzeroDesktopPalette.GlassEdge
-        DesktopPowerDiscState.Connecting -> OzeroDesktopPalette.StateConnecting.copy(alpha = 0.4f)
-        DesktopPowerDiscState.Connected -> OzeroDesktopPalette.StateConnected.copy(alpha = 0.45f)
-    }
-
     BoxWithConstraints(
         modifier = Modifier.size(diameter).testTag("power_disc"),
         contentAlignment = Alignment.Center,
     ) {
         val discSize = minOf(maxWidth, maxHeight)
         val inset = ((discSize - 96.dp) / 2).coerceIn(0.dp, OzeroDesktopTokens.PowerDiscInset)
-        PowerDiscSurface(
+        SharedPowerDisc(
+            state = state.toSharedPowerDiscState(),
             diameter = discSize,
             inset = inset,
-            haloColor = haloColor,
-            edgeColor = edgeColor,
-            haloPulse = haloPulse?.value ?: 1f,
-            breathScale = 1f,
+            animateIdle = false,
+            neutral = state == DesktopPowerDiscState.Neutral,
+            colors = PowerDiscColors(
+                connecting = OzeroDesktopPalette.StateConnecting,
+                connected = OzeroDesktopPalette.StateConnected,
+                amber = OzeroDesktopPalette.Amber,
+                violet = OzeroDesktopPalette.Violet,
+                glassEdge = OzeroDesktopPalette.GlassEdge,
+            ),
+            buttonModifier = Modifier,
             enabled = enabled,
             onClick = onClick,
             contentDescription = when {
@@ -548,24 +542,10 @@ private fun DesktopPowerDisc(
     }
 }
 
-internal val DesktopPowerDiscState.hasAnimatedHalo: Boolean
-    get() = this == DesktopPowerDiscState.Connecting
-
-@Composable
-private fun rememberDesktopHaloPulse(): androidx.compose.runtime.State<Float> {
-    val transition = androidx.compose.animation.core.rememberInfiniteTransition(label = "desktop-power-disc")
-    return transition.animateFloat(
-        initialValue = 1f,
-        targetValue = 1.04f,
-        animationSpec = androidx.compose.animation.core.infiniteRepeatable(
-            animation = androidx.compose.animation.core.tween(
-                durationMillis = 2_200,
-                easing = androidx.compose.animation.core.LinearEasing,
-            ),
-            repeatMode = androidx.compose.animation.core.RepeatMode.Reverse,
-        ),
-        label = "desktop-power-halo",
-    )
+internal fun DesktopPowerDiscState.toSharedPowerDiscState(): PowerDiscState = when (this) {
+    DesktopPowerDiscState.Off -> PowerDiscState.Off
+    DesktopPowerDiscState.Connecting -> PowerDiscState.Connecting
+    DesktopPowerDiscState.Connected, DesktopPowerDiscState.Neutral -> PowerDiscState.Connected
 }
 
 @Composable
