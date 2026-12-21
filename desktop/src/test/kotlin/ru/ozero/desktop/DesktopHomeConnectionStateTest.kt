@@ -272,6 +272,45 @@ class DesktopHomeConnectionStateTest {
         assertEquals(old, desktopHomeIpMetadata(legacy, "warp", null, old))
     }
 
+    @Test
+    fun `failed policy overrides prior verification and pending probe states never show a connected backdrop`() {
+        val stopped = DesktopVpnController.State.STOPPED
+        val verifiedWarp = warp(DesktopWarpConnection.State.VERIFIED)
+        val sink = singbox(stopped)
+        val unchecked = proxy(DesktopVpnController.State.ACTIVE_UNVERIFIED)
+        assertEquals(
+            OzeroDesktopBackdropState.Off,
+            desktopHomeBackdropState(sink, verifiedWarp, unchecked, stopped, DesktopHomeAccess.Failed),
+        )
+        assertEquals(
+            OzeroDesktopBackdropState.Connecting,
+            desktopHomeBackdropState(sink, verifiedWarp, unchecked, stopped, DesktopHomeAccess.Checking),
+        )
+        assertEquals(
+            OzeroDesktopBackdropState.Connecting,
+            desktopHomeBackdropState(sink, warp(DesktopWarpConnection.State.STOPPED), unchecked, stopped),
+        )
+        assertEquals(
+            OzeroDesktopBackdropState.Connecting,
+            desktopHomeBackdropState(
+                singbox(DesktopVpnController.State.ACTIVE_UNVERIFIED),
+                warp(DesktopWarpConnection.State.STOPPED),
+                proxy(stopped),
+                stopped,
+            ),
+        )
+        assertEquals("Отключено", connectionStatusText(sink))
+    }
+
+    @Test
+    fun `IP metadata is never reused for a different or missing engine`() {
+        val existing = DesktopConnectionIpMetadata("WARP", DesktopIpInfo("192.0.2.11", null, null, null))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Standard, "FPTN", null, existing))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Standard, null, null, existing))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Standard, "WARP", null, null))
+        assertEquals(null, desktopHomeIpMetadata(DesktopHomeAccess.Confirmed, "WARP", null, existing))
+    }
+
     private fun singbox(
         state: DesktopVpnController.State,
         operationPending: Boolean = false,
