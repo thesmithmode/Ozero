@@ -253,6 +253,45 @@ Link 3 (ozero0)
             self.assertIsNone(helper.conflicting_resolved_dns_tunnel("ozero0"))
         describe.assert_not_called()
 
+    def test_systemd_257_258_default_route_and_wrapped_dns_lists(self):
+        # resolvectl status: v257/v258 status_ifindex(), dump_list().
+        output = b"""Global
+           Protocols: -LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+    resolv.conf mode: stub
+         DNS Servers: 192.0.2.1:853#dns.example
+                      [2001:db8::1]:853#dns.example
+                      dead:beef::1
+Fallback DNS Servers: 192.0.2.2
+
+Link 7 (tun9)
+    Current Scopes: DNS
+         Protocols: -DefaultRoute +LLMNR -mDNS -DNSOverTLS DNSSEC=no/unsupported
+ Current DNS Server: fe80::1%7
+        DNS Servers: fe80::1%7
+                     dead:beef::2
+        DNS Domain: corp.example
+                    ~.
+     Default Route: no
+"""
+        conflict = ("DNS", "tun9", None)
+        with mock.patch.object(helper.subprocess, "run", return_value=completed(output)), \
+                mock.patch.object(helper, "describe_tunnel_device", return_value=conflict):
+            self.assertEqual(conflict, helper.conflicting_resolved_dns_tunnel("ozero0"))
+
+    def test_status_rejects_unknown_scopes_fields_and_malformed_servers(self):
+        prefix = b"Global\n  Protocols: -LLMNR\nLink 2 (eth0)\n"
+        for suffix in (
+            b"  Current Scopes: Unknown\n  Protocols: +DefaultRoute\n",
+            b"  Current Scopes: none DNS\n  Protocols: +DefaultRoute\n",
+            b"  Current Scopes: DNS\n  Protocols: +DefaultRoute\n  Default Route: unknown\n",
+            b"  Current Scopes: DNS\n  Protocols: +DefaultRoute\n  DNS Servers: garbage\n",
+            b"  Current Scopes: DNS\n  Protocols: +DefaultRoute\n  DNSSEC NTA: example.org\n",
+            b"  Current Scopes: DNS\n  Protocols: +DefaultRoute\nDelegate example\n  DNS Domain: ~.\n",
+        ):
+            with self.subTest(suffix=suffix), mock.patch.object(helper.subprocess, "run", return_value=completed(prefix + suffix)), \
+                    self.assertRaises(helper.ResolverInspectionError):
+                helper.conflicting_resolved_dns_tunnel("ozero0")
+
     def test_legacy_resolver_status_rejects_success_without_a_recognized_status(self):
         for output in (b"", b"unknown", b"\xff"):
             with self.subTest(output=output), \

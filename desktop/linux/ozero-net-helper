@@ -2848,6 +2848,34 @@ def valid_resolved_domain(value):
     ) is not None
 
 
+def valid_resolved_server(value):
+    # in_addr_port_ifindex_name_to_string() may add a port, zone and TLS name.
+    endpoint, separator, name = value.partition("#")
+    if separator and not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+        return False
+    bracketed = re.fullmatch(r"\[([^]]+)\]:([0-9]{1,5})(?:%([0-9]+))?", endpoint)
+    if bracketed:
+        address, port, _ = bracketed.groups()
+        if not 0 < int(port) <= 65535:
+            return False
+    else:
+        address = endpoint.split("%", 1)[0]
+        if "%" in endpoint and not re.fullmatch(r"[^%]+%[0-9]+", endpoint):
+            return False
+    try:
+        ipaddress.ip_address(address)
+        return True
+    except ValueError:
+        if bracketed or "%" in endpoint:
+            return False
+    address, separator, port = endpoint.rpartition(":")
+    try:
+        return bool(separator and re.fullmatch(r"[0-9]{1,5}", port) and
+                    0 < int(port) <= 65535 and ipaddress.IPv4Address(address))
+    except ValueError:
+        return False
+
+
 def resolved_dns_root_route_devices_from_text(output):
     devices = []
     current_device = None
@@ -2881,14 +2909,18 @@ def resolved_dns_root_route_devices_from_text(output):
             domain_field = False
             active_field = None
             continue
-        field = re.fullmatch(r"[ \t]+([A-Za-z][A-Za-z ./-]*):[ \t]*(.*)", line)
+        # A wrapped IPv6 address may begin with hex letters followed by a colon.
+        # Status field values are separated from the colon by whitespace.
+        field = re.fullmatch(r"[ \t]+([A-Za-z][A-Za-z ./-]*):[ \t]+(.*)", line)
         if field and section is not None:
             label, value = field.groups()
             if label not in (
                 "Current Scopes", "Protocols", "resolv.conf mode", "Current DNS Server",
-                "DNS Servers", "Fallback DNS Servers", "DNS Domain", "DNS Domains",
+                "DNS Servers", "Fallback DNS Servers", "DNS Domain", "DNS Domains", "Default Route",
             ) or label in fields[section] or not value.strip():
                 raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl field")
+            if label == "Default Route" and (current_device is None or value not in ("yes", "no")):
+                raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl default route")
             fields[section].add(label)
             active_field = label
             domain_field = label in ("DNS Domain", "DNS Domains")
@@ -2900,6 +2932,10 @@ def resolved_dns_root_route_devices_from_text(output):
             raise ResolverInspectionError("DNS route state could not be inspected: unexpected resolvectl status text")
         if domain_field and any(not valid_resolved_domain(value) for value in values):
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl domain")
+        if active_field in ("Current DNS Server", "DNS Servers", "Fallback DNS Servers") and any(
+            not valid_resolved_server(value) for value in values
+        ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl DNS server")
         if active_field == "Protocols" and any(
             not re.fullmatch(r"(?:[+-](?:DefaultRoute|LLMNR|mDNS|DNSOverTLS)|(?:LLMNR|mDNS|DNSOverTLS|DNSSEC)=[A-Za-z0-9?/-]+)", value)
             for value in values
@@ -2909,6 +2945,8 @@ def resolved_dns_root_route_devices_from_text(output):
             value not in ("none", "DNS", "LLMNR/IPv4", "LLMNR/IPv6", "mDNS/IPv4", "mDNS/IPv6")
             for value in values
         ):
+            raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
+        if active_field == "Current Scopes" and "none" in values and len(values) != 1:
             raise ResolverInspectionError("DNS route state could not be inspected: invalid resolvectl scopes")
         if current_device is not None and domain_field and "~." in values and current_device not in devices:
             devices.append(current_device)
