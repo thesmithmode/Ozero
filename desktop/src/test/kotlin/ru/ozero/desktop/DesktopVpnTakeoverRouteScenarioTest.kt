@@ -27,6 +27,9 @@ class DesktopVpnTakeoverRouteScenarioTest {
             ]"""
             listOf("ip", "-j", "-4", "route", "show", "table", "all") -> ipv4
             listOf("ip", "-j", "-6", "route", "show", "table", "all") -> ipv6
+            listOf("ip", "-j", "-4", "rule", "show"),
+            listOf("ip", "-j", "-6", "rule", "show"),
+            -> "[]"
             else -> {
                 require(command.take(2) == listOf("ip", "-j") && command[3] == "route" && command[4] == "get")
                 lookup(command.last())

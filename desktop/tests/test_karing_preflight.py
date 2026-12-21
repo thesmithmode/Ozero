@@ -28,6 +28,8 @@ class KaringPreflightTest(unittest.TestCase):
                 return links
             if arguments[1:3] == ["route", "show"]:
                 return routes if arguments[0] == "-4" else list(routes6)
+            if arguments[1:3] == ["rule", "show"]:
+                return []
             if arguments[1:3] == ["route", "get"]:
                 return [{"dev": selected.get(arguments[3], "eth0")}]
             raise AssertionError(arguments)

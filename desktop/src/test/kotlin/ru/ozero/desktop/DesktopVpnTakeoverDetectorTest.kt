@@ -23,6 +23,9 @@ class DesktopVpnTakeoverDetectorTest {
                     {"ifname":"tun1","flags":["UP"],"linkinfo":{"info_kind":"tun"}}]"""
             listOf("ip", "-j", "-4", "route", "show", "table", "all") -> ipv4
             listOf("ip", "-j", "-6", "route", "show", "table", "all") -> ipv6
+            listOf("ip", "-j", "-4", "rule", "show"),
+            listOf("ip", "-j", "-6", "rule", "show"),
+            -> "[]"
             else -> {
                 require(arguments.take(2) == listOf("ip", "-j") && arguments[3] == "route" && arguments[4] == "get")
                 lookup(arguments.last())

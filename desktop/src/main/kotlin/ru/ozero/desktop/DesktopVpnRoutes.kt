@@ -66,8 +66,63 @@ internal object DesktopVpnRoutes {
             // Divergent lookups leave the effective route owner unknown.
             require(selected.size == 1) { "VPN route selection is ambiguous" }
             owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
+
+            // sing-tun may redirect local packets through a marked policy table.
+            // This is a hint only. The privileged helper also verifies nftables and the TUN owner.
+            val rules = JSONArray(runCommand(listOf("ip", "-j", family, "rule", "show")))
+            val tables = redirectMarkTables(rules)
+            val marked = prefixes.filter { (key, routesForFamily) ->
+                !key.first.startsWith("ozero", ignoreCase = true) &&
+                    routingNumber(key.second) in tables && coversDefault(routesForFamily, family)
+            }.keys
+            if (marked.isEmpty()) continue
+            val markedOwners = mutableSetOf<String>()
+            for (address in destinations) {
+                val lookup = JSONArray(
+                    runCommand(listOf("ip", "-j", family, "route", "get", address, "mark", "0x2023")),
+                )
+                require(lookup.length() > 0) { "Marked VPN route is unavailable" }
+                for (index in 0 until lookup.length()) {
+                    val row = lookup.getJSONObject(index)
+                    val device = row.getString("dev")
+                    val table = routingNumber(row.opt("table"))
+                    require(marked.any { it.first == device && routingNumber(it.second) == table }) {
+                        "Marked VPN route is ambiguous"
+                    }
+                    markedOwners += device
+                }
+            }
+            require(markedOwners.size == 1) { "Marked VPN route is ambiguous" }
+            owners += markedOwners.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
         }
+        require(owners.size <= 1) { "VPN route owner is ambiguous" }
         return owners
+    }
+
+    private fun routingNumber(value: Any?): Long? = when (value) {
+        is Int -> value.toLong().takeIf { it in 0..0xffffffffL }
+        is Long -> value.takeIf { it in 0..0xffffffffL }
+        is String -> when {
+            value.matches(Regex("0x[0-9a-fA-F]{1,8}")) -> value.substring(2).toLongOrNull(16)
+            value.matches(Regex("[0-9]{1,10}")) -> value.toLongOrNull()?.takeIf { it <= 0xffffffffL }
+            else -> null
+        }
+        else -> null
+    }
+
+    private fun redirectMarkTables(rules: JSONArray): Set<Long> {
+        val allowed = setOf("priority", "src", "dst", "fwmark", "fwmask", "table", "protocol")
+        val tables = mutableSetOf<Long>()
+        for (index in 0 until rules.length()) {
+            val rule = rules.optJSONObject(index) ?: continue
+            if (rule.keys().asSequence().any { it !in allowed }) continue
+            if (rule.optString("src", "all") != "all" || rule.optString("dst", "all") != "all") continue
+            if (routingNumber(rule.opt("fwmark")) != 0x2023L) continue
+            if (routingNumber(if (rule.has("fwmask")) rule.opt("fwmask") else 0xffffffffL) != 0xffffffffL) continue
+            val table = routingNumber(rule.opt("table")) ?: continue
+            if (table !in setOf(0L, 253L, 254L, 255L)) tables += table
+        }
+        return tables
     }
 
     internal fun windows(runCommand: (List<String>) -> String = ::command): Set<DesktopVpnRouteOwner> {

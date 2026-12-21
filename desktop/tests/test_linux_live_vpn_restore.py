@@ -28,6 +28,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
                     return links
                 if arguments[1:3] == ["route", "show"]:
                     return routes if arguments[0] == "-4" else []
+                if arguments[1:3] == ["rule", "show"]:
+                    return []
                 if arguments[1:3] == ["route", "get"]:
                     return [{"dev": "wg7" if arguments[3] == "1.1.1.1" else second_device}]
                 raise AssertionError(arguments)
@@ -66,6 +68,8 @@ class LiveVpnRestoreTest(unittest.TestCase):
                 return links
             if arguments[1:3] == ["route", "show"]:
                 return [{"dev": "wg7" if arguments[0] == "-4" else "tun8", "dst": "default"}]
+            if arguments[1:3] == ["rule", "show"]:
+                return []
             if arguments[1:3] == ["route", "get"]:
                 self.assertEqual(["uid", "1000"], arguments[4:])
                 probes.append(arguments[3])

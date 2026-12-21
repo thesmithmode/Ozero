@@ -1,0 +1,96 @@
+import importlib.machinery
+import importlib.util
+import json
+from pathlib import Path
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+
+HELPER_PATH = Path(__file__).resolve().parents[1] / "linux" / "ozero-net-helper"
+loader = importlib.machinery.SourceFileLoader("ozero_marked_tunnel", str(HELPER_PATH))
+spec = importlib.util.spec_from_loader(loader.name, loader)
+helper = importlib.util.module_from_spec(spec)
+loader.exec_module(helper)
+
+RULE = {"priority": 9001, "src": "all", "fwmark": "0x2023", "table": 2022}
+CHAIN = {"family": "inet", "table": "sing-box", "name": "output_udp_icmp", "type": "route", "hook": "output"}
+MARK = {"family": "inet", "table": "sing-box", "chain": "output_udp_icmp",
+        "expr": [{"mangle": {"key": {"meta": {"key": "mark"}}, "value": 8227}}]}
+
+
+class MarkedTunnelTest(unittest.TestCase):
+    def observe(self, rule=None, marked=None, entries=None, owners=None, ipv6=None):
+        if rule is None:
+            rule = RULE
+        if marked is None:
+            marked = [{"dev": "tun0", "table": 2022}]
+        if entries is None:
+            entries = [{"chain": CHAIN}, {"rule": MARK}]
+
+        def query(arguments):
+            if arguments == ["-d", "link", "show"]:
+                return [{"ifname": "tun0", "flags": ["UP"], "linkinfo": {"info_kind": "tun"}},
+                        {"ifname": "tun1", "flags": ["UP"], "linkinfo": {"info_kind": "tun"}}]
+            family = arguments[0]
+            if arguments[1:3] == ["route", "show"]:
+                if family == "-6":
+                    return ipv6 or []
+                return [{"dev": "tun0", "dst": "default", "table": 2022},
+                        {"dev": "tun1", "dst": "default", "table": 2024}]
+            if arguments[1:3] == ["rule", "show"]:
+                return [rule] if family == "-4" else []
+            if arguments[1:3] == ["route", "get"]:
+                if "mark" in arguments:
+                    self.assertEqual(["mark", "0x2023", "uid", "1000"], arguments[4:])
+                    return marked(arguments[3]) if callable(marked) else marked
+                return [{"dev": "eth0"}] if family == "-4" else [{"dev": "tun1"}]
+            raise AssertionError(arguments)
+
+        nft = SimpleNamespace(returncode=0, stdout=json.dumps({"nftables": entries}).encode())
+        with (
+            mock.patch.object(helper, "query_ip_json", side_effect=query),
+            mock.patch.object(helper, "run_nft", return_value=nft) as run_nft,
+            mock.patch.object(helper, "tunnel_fd_owners",
+                              return_value=owners if owners is not None else [(123, 0, "karingService", 42)]),
+        ):
+            result = helper.karing_preflight_route(1000)
+            return result, run_nft.call_count
+
+    def test_sing_tun_redirect_and_owner_are_both_required(self):
+        self.assertEqual(({"interface": "tun0", "owner": "karing"}, 1), self.observe())
+        for owners in ([], [(123, 1001, "karingService", 42)], [(123, 0, "other", 42)],
+                       [(123, 0, "karingService", 42), (124, 0, "other", 43)]):
+            with self.subTest(owners=owners):
+                self.assertEqual(({}, 1), self.observe(owners=owners))
+        with self.assertRaisesRegex(helper.HelperError, "redirect could not be verified"):
+            self.observe(entries=[{"chain": CHAIN}])
+        with self.assertRaisesRegex(helper.HelperError, "redirect could not be verified"):
+            self.observe(entries=[{"chain": dict(CHAIN, hook="forward")}, {"rule": MARK}])
+
+    def test_mark_rule_selectors_and_masks_must_match(self):
+        for change in ({"fwmark": "0x2024"}, {"fwmask": "0xff"}, {"src": "10.0.0.0/8"},
+                       {"dst": "192.0.2.0/24"}, {"iif": "eth0"}, {"table": 254}):
+            with self.subTest(change=change):
+                self.assertEqual(({}, 0), self.observe(rule=dict(RULE, **change)))
+
+    def test_marked_lookup_must_match_device_and_table(self):
+        for marked in ([{"dev": "tun0", "table": 2024}], [{"dev": "tun1", "table": 2022}],
+                       [{"dev": "tun0"}], []):
+            with self.subTest(marked=marked), self.assertRaises(helper.HelperError):
+                self.observe(marked=marked)
+        with self.assertRaisesRegex(helper.HelperError, "ambiguous"):
+            self.observe(rule=RULE, marked=lambda address: (
+                [{"dev": "tun0", "table": 2022}] if address == "1.1.1.1" else [{"dev": "eth0", "table": 2022}]
+            ))
+
+    def test_other_family_owner_blocks_handover(self):
+        with self.assertRaisesRegex(helper.HelperError, "owner is ambiguous"):
+            self.observe(ipv6=[{"dev": "tun1", "dst": "default", "table": 2024}])
+
+    def test_wrong_nft_mark_or_chain_cannot_confirm(self):
+        for mark in (dict(MARK, chain="output"), dict(MARK, expr=[
+            {"mangle": {"key": {"meta": {"key": "mark"}}, "value": 8228}}
+        ])):
+            with self.subTest(mark=mark), self.assertRaisesRegex(helper.HelperError, "redirect could not be verified"):
+                self.observe(entries=[{"chain": CHAIN}, {"rule": mark}])

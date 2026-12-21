@@ -164,6 +164,75 @@ def validate_route_network_state(
             return validate_route_network_state(interface_name)
 
 
+def routing_number(value):
+    if type(value) is int:
+        return value if 0 <= value <= 0xFFFFFFFF else None
+    if isinstance(value, str) and re.fullmatch(r"(?:0x[0-9a-fA-F]{1,8}|[0-9]{1,10})", value):
+        number = int(value, 16 if value.startswith("0x") else 10)
+        return number if number <= 0xFFFFFFFF else None
+    return None
+
+
+def redirect_mark_tables(rules):
+    if not isinstance(rules, list):
+        raise HelperError("The local routing rules could not be inspected")
+    tables = set()
+    allowed = {"priority", "src", "dst", "fwmark", "fwmask", "table", "protocol"}
+    for rule in rules:
+        if not isinstance(rule, dict) or set(rule) - allowed:
+            continue
+        if rule.get("src", "all") != "all" or rule.get("dst", "all") != "all":
+            continue
+        if routing_number(rule.get("fwmark")) != 0x2023:
+            continue
+        if routing_number(rule.get("fwmask", 0xFFFFFFFF)) != 0xFFFFFFFF:
+            continue
+        table = routing_number(rule.get("table"))
+        if table is not None and table not in {0, 253, 254, 255}:
+            tables.add(table)
+    return tables
+
+
+def singbox_redirect_mark_present():
+    result = run_nft(["-j", "list", "chain", "inet", "sing-box", "output_udp_icmp"],
+                     stage="The VPN redirect could not be inspected")
+    if result.returncode or len(result.stdout) > MAX_IP_OUTPUT_BYTES:
+        raise HelperError("The VPN redirect could not be inspected")
+    try:
+        entries = json.loads(result.stdout.decode("utf-8", "strict"))["nftables"]
+    except (UnicodeDecodeError, ValueError, KeyError, TypeError, RecursionError):
+        raise HelperError("The VPN redirect could not be inspected") from None
+    if not isinstance(entries, list):
+        raise HelperError("The VPN redirect could not be inspected")
+    chain = any(
+        isinstance(entry, dict) and isinstance(entry.get("chain"), dict)
+        and all(entry["chain"].get(key) == value for key, value in {
+            "family": "inet", "table": "sing-box", "name": "output_udp_icmp",
+            "type": "route", "hook": "output",
+        }.items())
+        for entry in entries
+    )
+    if not chain:
+        return False
+    for entry in entries:
+        rule = entry.get("rule") if isinstance(entry, dict) else None
+        if not isinstance(rule, dict) or (rule.get("family"), rule.get("table"), rule.get("chain")) != (
+            "inet", "sing-box", "output_udp_icmp"
+        ):
+            continue
+        expressions = rule.get("expr")
+        if not isinstance(expressions, list):
+            continue
+        if any(
+            isinstance(expression, dict) and isinstance(expression.get("mangle"), dict)
+            and expression["mangle"].get("key") == {"meta": {"key": "mark"}}
+            and routing_number(expression["mangle"].get("value")) == 0x2023
+            for expression in expressions
+        ):
+            return True
+    return False
+
+
 def selected_full_tunnel_devices(uid, exclude_ozero=False):
     links = query_ip_json(["-d", "link", "show"])
     if not isinstance(links, list):
@@ -215,6 +284,38 @@ def selected_full_tunnel_devices(uid, exclude_ozero=False):
         if len(selected) != 1:
             raise HelperError("The active tunnel route is ambiguous")
         candidates.update(eligible & selected)
+        # sing-tun can redirect local traffic in nftables before its marked
+        # policy lookup. An ordinary route get then still selects the uplink.
+        rules = query_ip_json(["-" + str(family), "rule", "show"])
+        marked_tables = redirect_mark_tables(rules)
+        marked_devices = {
+            device for (device, table), values in prefixes.items()
+            if routing_number(table) in marked_tables
+            and (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values)
+        }
+        if not marked_devices:
+            continue
+        marked_selected = set()
+        for destination in destinations:
+            lookup = query_ip_json([
+                "-" + str(family), "route", "get", destination, "mark", "0x2023", "uid", str(uid),
+            ])
+            if not isinstance(lookup, list) or not lookup or any(
+                not isinstance(row, dict) or not isinstance(row.get("dev"), str)
+                or routing_number(row.get("table")) not in marked_tables for row in lookup
+            ):
+                raise HelperError("The marked tunnel route could not be inspected")
+            for row in lookup:
+                table = str(routing_number(row["table"]))
+                values = prefixes.get((row["dev"], table), set())
+                if not (values & {"default", "0.0.0.0/0", "::/0"} or halves <= values):
+                    raise HelperError("The marked tunnel route is ambiguous")
+                marked_selected.add(row["dev"])
+        if len(marked_selected) != 1 or not marked_selected <= marked_devices:
+            raise HelperError("The marked tunnel route is ambiguous")
+        if not singbox_redirect_mark_present():
+            raise HelperError("The marked tunnel redirect could not be verified")
+        candidates.update(marked_selected)
     if len(candidates) > 1:
         raise HelperError("The active tunnel owner is ambiguous")
     return candidates
