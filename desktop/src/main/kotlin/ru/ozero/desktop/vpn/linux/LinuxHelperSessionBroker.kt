@@ -784,11 +784,12 @@ internal class LinuxHelperSessionBrokerClient(
             yieldingLeases.remove(leaseId)
             synchronized(stateLock) {
                 leaseState.stopped = true
-                leaseState.exitSignal.complete(0)
                 leases.remove(leaseId, leaseState)
             }
             notifyLeaseStopped(leaseId)
             stopFuture.complete(Unit)
+            // Completion can synchronously close another lease. Never run callbacks under stateLock.
+            leaseState.exitSignal.complete(0)
         } catch (stopFailure: Throwable) {
             synchronized(stateLock) {
                 if (leaseState.stopFuture === stopFuture) leaseState.stopFuture = null
