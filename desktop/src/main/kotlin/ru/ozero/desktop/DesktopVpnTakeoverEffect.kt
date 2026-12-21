@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberUpdatedState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.withContext
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -20,7 +21,6 @@ private fun DesktopAppState.verifiedConnectionOwner(): String? = when {
     warpConnectionSnapshot.state == DesktopWarpConnection.State.VERIFIED &&
         !warpConnectionSnapshot.operationPending -> "warp"
     fptnSnapshot.state == DesktopVpnController.State.VERIFIED && !fptnSnapshot.operationPending -> "fptn"
-    byeDpiState == DesktopVpnController.State.VERIFIED && !byeDpiOperationPending -> "byedpi"
     urNetworkSnapshot.state == UrnetworkDesktopConnection.State.VERIFIED -> "urnetwork"
     else -> null
 }
@@ -32,14 +32,20 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     LaunchedEffect(owner) {
         if (owner == null) return@LaunchedEffect
         val detector = DesktopVpnTakeoverDetector()
-        while (true) {
+        var yielded = false
+        DesktopVpnNetworkChanges.events().collect {
+            if (yielded) return@collect
             val snapshot = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
-            val takeover = detector.observe(snapshot)
-            if (takeover != null && currentOwner == owner && verifiedConnectionOwner() == owner) {
-                yieldToExternalVpn(owner)
-                return@LaunchedEffect
+            var takeover = detector.observe(snapshot)
+            if (takeover == null && detector.needsConfirmation) {
+                delay(2_000)
+                val confirmation = withContext(Dispatchers.IO) { DesktopVpnRoutes.snapshot() }
+                takeover = detector.observe(confirmation)
             }
-            delay(10_000)
+            if (takeover != null && currentOwner == owner && verifiedConnectionOwner() == owner) {
+                yielded = true
+                yieldToExternalVpn(owner)
+            }
         }
     }
 }

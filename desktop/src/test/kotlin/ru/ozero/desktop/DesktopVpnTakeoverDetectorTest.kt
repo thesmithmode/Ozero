@@ -32,6 +32,25 @@ class DesktopVpnTakeoverDetectorTest {
     }
 
     @Test
+    fun `confirmation is requested only for a newly selected owner`() {
+        val detector = DesktopVpnTakeoverDetector()
+        assertFalse(detector.needsConfirmation)
+        detector.observe(setOf(existing))
+        assertFalse(detector.needsConfirmation)
+        detector.observe(setOf(existing, incoming))
+        assertTrue(detector.needsConfirmation)
+        detector.observe(null)
+        assertFalse(detector.needsConfirmation)
+    }
+
+    @Test
+    fun `IPv6 default and split routes qualify independently of IPv4 routes`() {
+        assertTrue(DesktopVpnRoutes.coversDefault(setOf("::/0")))
+        assertTrue(DesktopVpnRoutes.coversDefault(setOf("::/1", "8000::/1")))
+        assertFalse(DesktopVpnRoutes.coversDefault(setOf("::/1", "2001:db8::/32")))
+    }
+
+    @Test
     fun `only default and paired split routes cover the internet`() {
         assertTrue(DesktopVpnRoutes.coversDefault(setOf("default")))
         assertTrue(DesktopVpnRoutes.coversDefault(setOf("0.0.0.0/0")))

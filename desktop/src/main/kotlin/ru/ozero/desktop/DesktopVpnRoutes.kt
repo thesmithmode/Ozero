@@ -23,7 +23,9 @@ internal object DesktopVpnRoutes {
 
     private fun linux(): Set<DesktopVpnRouteOwner> {
         val links = JSONArray(command(listOf("ip", "-j", "-d", "link", "show")))
-        val routes = JSONArray(command(listOf("ip", "-j", "route", "show", "table", "all")))
+        fun optionalRoutes(arguments: List<String>): JSONArray =
+            runCatching { JSONArray(command(arguments)) }.getOrElse { JSONArray() }
+        val routes = JSONArray(command(listOf("ip", "-j", "-4", "route", "show", "table", "all")))
         val routes6 = JSONArray(command(listOf("ip", "-j", "-6", "route", "show", "table", "all")))
         val tunnels = buildMap {
             for (index in 0 until links.length()) {
@@ -45,10 +47,13 @@ internal object DesktopVpnRoutes {
                 if (name in tunnels) prefixes.getOrPut(name) { mutableSetOf() }.add(route.optString("dst"))
             }
         }
-        val selected = listOf("1.1.1.1", "9.9.9.9").mapNotNull { address ->
-            val lookup = JSONArray(command(listOf("ip", "-j", "route", "get", address)))
+        val selected = listOf(
+            listOf("-4", "1.1.1.1"), listOf("-4", "9.9.9.9"),
+            listOf("-6", "2606:4700:4700::1111"), listOf("-6", "2620:fe::fe"),
+        ).flatMap { (family, address) ->
+            val lookup = optionalRoutes(listOf("ip", "-j", family, "route", "get", address))
             (0 until lookup.length()).mapNotNull { lookup.getJSONObject(it).optString("dev").ifBlank { null } }
-        }.flatten().toSet()
+        }.toSet()
         return prefixes.filterKeys { it in selected && !it.startsWith("ozero", ignoreCase = true) }
             .filterValues(::coversDefault).keys.map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }.toSet()
     }
@@ -63,15 +68,16 @@ internal object DesktopVpnRoutes {
                     ${'$'}adapters[[int]${'$'}_.ifIndex] = @{ name = ${'$'}_.Name; description = ${'$'}_.InterfaceDescription }
                 }
             }
+            ${'$'}selected = @('1.1.1.1', '9.9.9.9', '2606:4700:4700::1111', '2620:fe::fe') | ForEach-Object {
+                try {
+                    (Find-NetRoute -RemoteIPAddress ${'$'}_ -ErrorAction Stop | Where-Object { ${'$'}_.DestinationPrefix }).InterfaceIndex
+                } catch { }
+            }
             ${'$'}rows = @(Get-NetRoute -PolicyStore ActiveStore | ForEach-Object {
-                if (${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
+                if (${'$'}_.InterfaceIndex -in ${'$'}selected -and ${'$'}adapters.ContainsKey([int]${'$'}_.InterfaceIndex)) {
                     @{ name = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].name; description = ${'$'}adapters[[int]${'$'}_.InterfaceIndex].description; prefix = ${'$'}_.DestinationPrefix }
                 }
             })
-            ${'$'}selected = @('1.1.1.1', '9.9.9.9') | ForEach-Object {
-                (Find-NetRoute -RemoteIPAddress ${'$'}_ | Where-Object { ${'$'}_.InterfaceIndex -and ${'$'}_.DestinationPrefix }).InterfaceIndex
-            }
-            ${'$'}rows = @(${'$'}rows | Where-Object { ${'$'}_.name -in @(Get-NetAdapter -IncludeHidden | Where-Object { ${'$'}_.ifIndex -in ${'$'}selected } | Select-Object -ExpandProperty Name) })
             ConvertTo-Json -InputObject ${'$'}rows -Compress -Depth 4
         """.trimIndent()
         val rows = JSONArray(command(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script)))
@@ -94,6 +100,8 @@ internal object DesktopVpnRoutes {
 internal class DesktopVpnTakeoverDetector {
     private var baseline: Set<DesktopVpnRouteOwner>? = null
     private var previous: Set<DesktopVpnRouteOwner> = emptySet()
+
+    val needsConfirmation: Boolean get() = previous.isNotEmpty()
 
     fun observe(snapshot: Set<DesktopVpnRouteOwner>?): DesktopVpnRouteOwner? {
         if (snapshot == null) {
