@@ -29,6 +29,7 @@ import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopKillSwitchRow
 import ru.ozero.desktop.settings.desktopLanguageLabelKey
+import ru.ozero.desktop.settings.LocalDesktopLanguageTag
 import ru.ozero.desktop.settings.desktopString
 
 @Composable
@@ -189,7 +190,7 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
         telegramWss = EngineSettingsLink(
             "Telegram WSS",
             desktopString("tgwss_summary"),
-            note = desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss),
+            note = DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + ".",
         ) { onNavigate(SettingsDestination.TelegramWss) },
         opera = EngineSettingsLink(
             "Opera Proxy",
@@ -295,7 +296,7 @@ internal fun SettingsDestinationPage(
 ) {
     val message = when (destination) {
         SettingsDestination.GfVpn -> GfVpnDesktopRuntimeSupport.USER_NOTICE
-        SettingsDestination.TelegramWss -> DESKTOP_TGWSS_BLOCKER_UI
+        SettingsDestination.TelegramWss -> if (LocalDesktopLanguageTag.current == "ru") DESKTOP_TGWSS_BLOCKER_UI else desktopString("desktop_tg_unavailable")
         SettingsDestination.Urnetwork -> desktopUrnetworkRuntimeNotice(
             UrnetworkDesktopHostAdapter.isSupportedPlatform(),
         )
