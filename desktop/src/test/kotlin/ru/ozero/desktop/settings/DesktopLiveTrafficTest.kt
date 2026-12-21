@@ -1,5 +1,6 @@
 package ru.ozero.desktop.settings
 
+import ru.ozero.app.ui.components.chartAxisLabels
 import ru.ozero.app.ui.components.chartNiceMax
 import ru.ozero.app.ui.components.chartTimeAgo
 import kotlin.test.Test
@@ -91,6 +92,34 @@ class DesktopLiveTrafficTest {
         assertTrue(bucketizeTimeAligned(emptyList(), 10, 60).isEmpty())
         val buckets = bucketizeTimeAligned(listOf(DesktopSpeedSample(60_000, 5f, 7f)), 60_000, 60)
         assertEquals(5f to 7f, buckets.last())
+    }
+
+    @Test
+    fun `invalid chart windows are empty and out-of-window data never leaks into current buckets`() {
+        val samples = listOf(
+            DesktopSpeedSample(20, 100f, 100f),
+            DesktopSpeedSample(110, 8f, 4f),
+            DesktopSpeedSample(115, 12f, 6f),
+            DesktopSpeedSample(140, 20f, 10f),
+        )
+        assertEquals(emptyList<Pair<Float, Float>>(), bucketizeTimeAligned(samples, 40, 0))
+        assertEquals(emptyList<Pair<Float, Float>>(), bucketizeTimeAligned(samples, 1, 2))
+        assertEquals(listOf(10f to 5f, 20f to 10f), bucketizeTimeAligned(samples, 60, 2))
+    }
+
+    @Test
+    fun `bandwidth scale labels descend to zero and omit invalid axes`() {
+        assertTrue(chartAxisLabels(0f, 3).isEmpty())
+        assertTrue(chartAxisLabels(5f, 0).isEmpty())
+        assertEquals(listOf(11L, 7L, 4L, 0L), chartAxisLabels(11f, 3))
+    }
+
+    @Test
+    fun `very long sessions retain hours and unavailable speeds show zero`() {
+        assertEquals("00:00", formatSessionDuration(-1))
+        assertEquals("25:01:01", formatSessionDuration(90_061_000))
+        assertEquals("0 B/s", formatTrafficSpeed(-1.0))
+        assertEquals("-1.0 KB", formatTrafficTotal(-1_024))
     }
 
     @Test

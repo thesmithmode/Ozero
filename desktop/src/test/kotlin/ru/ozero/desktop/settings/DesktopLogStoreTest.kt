@@ -257,6 +257,20 @@ class DesktopLogStoreTest {
     }
 
     @Test
+    fun `interrupted rotation remains readable before a new current log is created`() {
+        val log = directory.resolve("desktop.log")
+        val rotated = log.resolveSibling("desktop.log.1")
+        Files.writeString(rotated, "old-1\nold-2\n")
+        val store = DesktopLogStore(log, fixedClock())
+
+        assertEquals(listOf("old-2"), store.readRecent(limit = 1))
+        store.append(DesktopLogStore.Level.INFO, "Desktop", "fresh")
+        val recent = store.readRecent(limit = 2)
+        assertEquals("old-2", recent.first())
+        assertTrue(recent.last().endsWith("fresh"))
+    }
+
+    @Test
     fun `append rotates files at the size limit and keeps recent entries bounded`() {
         val logFile = directory.resolve("desktop.log")
         val store = DesktopLogStore(logFile, fixedClock())

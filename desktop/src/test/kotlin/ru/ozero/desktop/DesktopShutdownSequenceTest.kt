@@ -143,6 +143,30 @@ class DesktopShutdownSequenceTest {
     }
 
     @Test
+    fun `interruption during history finalization is returned to the caller after engines stop`() {
+        val events = mutableListOf<String>()
+        val sequence = DesktopShutdownSequence(
+            stopPolicy = { true },
+            stopEngines = listOf({
+                events += "engine"
+                true
+            }),
+            finishTrafficHistory = { stopped ->
+                events += "history:$stopped"
+                throw InterruptedException("history flush interrupted")
+            },
+        )
+
+        try {
+            assertFalse(sequence.stop())
+            assertTrue(Thread.currentThread().isInterrupted)
+            assertEquals(listOf("engine", "history:true"), events)
+        } finally {
+            Thread.interrupted()
+        }
+    }
+
+    @Test
     fun `traffic history exception makes shutdown incomplete after other cleanup succeeds`() {
         val events = mutableListOf<String>()
         val sequence = DesktopShutdownSequence(
