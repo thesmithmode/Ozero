@@ -101,6 +101,7 @@ internal suspend fun disconnectDesktopStartupOwner(
     expectedPolicyEngineId: String?,
     engineSwitch: DesktopEngineSwitch,
     owners: Map<String, DesktopEngineSwitch.Session>,
+    onOwnedCleanupComplete: () -> Unit = {},
 ): Boolean = DesktopEngineSessionVerifier.disconnectIfCurrentOwner(
     attemptedEngineId = engineId,
     activePolicyEngineId = runtime.snapshot().engineId,
@@ -116,5 +117,9 @@ internal suspend fun disconnectDesktopStartupOwner(
         "BYEDPI" -> engineId.takeIf { expectedPolicyEngineId == null }
         else -> null
     }
-    owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
+    val stopped = owner == null || engineSwitch.disconnectSessions(listOf(owners.getValue(owner)))
+    // disconnectSession checks the captured session under the runtime lock. A skipped
+    // owner or failed stop cannot establish that this startup was cleaned up.
+    if (stopped && session != null && runtime.currentPolicySession == null) onOwnedCleanupComplete()
+    stopped
 }

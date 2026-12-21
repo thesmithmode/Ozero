@@ -1,16 +1,18 @@
 package ru.ozero.desktop.vpn.core
 
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
 
 class KaringHandoverTest {
-    private val karing = DesktopVpnRouteOwner("tun0", "Karing Tunnel")
+    private val karing = DesktopVpnRouteOwner("tun0", "karing")
     private val conflict = DesktopEngineStartOutcome.Failed(
         cleanupComplete = true,
         message = "conflict",
@@ -205,7 +207,7 @@ class KaringHandoverTest {
         val commands = mutableListOf<Boolean>()
         val handover = KaringHandover(
             linuxPreflight = null,
-            snapshot = { if (polls++ < 4) setOf(karing) else emptySet() },
+            snapshot = { if (commands.lastOrNull() == true || polls++ < 4) setOf(karing) else emptySet() },
             send = {
                 commands += it
                 cancelled = cancelled || !it
@@ -225,7 +227,7 @@ class KaringHandoverTest {
         var cancelled = true
         val routes = ArrayDeque(listOf(setOf(karing), emptySet()))
         val handover = KaringHandover(
-            snapshot = { routes.removeFirst() },
+            snapshot = { if (commands.lastOrNull() == true) setOf(karing) else routes.removeFirst() },
             send = { connect ->
                 commands += connect
                 cancelled = cancelled || !connect
@@ -370,13 +372,15 @@ class KaringHandoverTest {
         val commands = mutableListOf<Boolean>()
         val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet(), emptySet()))
         val handover = KaringHandover(
-            snapshot = { routes.removeFirst() },
+            linuxPreflight = null,
+            snapshot = { if (commands.lastOrNull() == true) setOf(karing) else routes.removeFirst() },
             send = {
                 commands += it
                 true
             },
             windows = { false },
             pause = {},
+            restorePause = {},
         )
         var attempts = 0
         handover.start(true, true) {
@@ -411,7 +415,7 @@ class KaringHandoverTest {
         val commands = mutableListOf<Boolean>()
         val routes = ArrayDeque(listOf(setOf(karing), emptySet(), emptySet(), emptySet()))
         val handover = KaringHandover(
-            snapshot = { routes.removeFirst() },
+            snapshot = { if (commands.lastOrNull() == true) setOf(karing) else routes.removeFirst() },
             send = {
                 commands += it
                 true
@@ -425,6 +429,113 @@ class KaringHandoverTest {
         }
         assertEquals(KaringRestoreResult.SKIPPED, async { handover.finish(false, true) }.await())
         assertEquals(KaringRestoreResult.RESTORED, handover.finish(false, true))
+        assertEquals(listOf(false, true), commands)
+    }
+
+    @Test
+    fun `restore confirms only a verified Karing route without sending again`() = runBlocking {
+        val other = DesktopVpnRouteOwner("tun1", "other")
+        for (windows in listOf(false, true)) {
+            val route = if (windows) DesktopVpnRouteOwner("Karing TUN", "Karing Tunnel") else karing
+            val cases: List<Triple<List<Set<DesktopVpnRouteOwner>?>, Boolean, KaringRestoreResult>> = listOf(
+                Triple(listOf(emptySet(), setOf(route)), true, KaringRestoreResult.RESTORED),
+                Triple(listOf(setOf(other)), true, KaringRestoreResult.FAILED),
+                Triple(listOf(setOf(route, other)), true, KaringRestoreResult.FAILED),
+                Triple(listOf(null), true, KaringRestoreResult.FAILED),
+                Triple(listOf(setOf(route)), false, KaringRestoreResult.FAILED),
+                Triple(emptyList(), true, KaringRestoreResult.FAILED),
+            )
+            for ((observations, verified, expected) in cases) {
+                val commands = mutableListOf<Boolean>()
+                val afterConnect = ArrayDeque(observations)
+                var pauses = 0
+                val handover = KaringHandover(
+                    linuxPreflight = { if (commands.lastOrNull() == true && !verified) null else route },
+                    snapshot = {
+                        when (commands.lastOrNull()) {
+                            null -> setOf(route)
+                            false -> emptySet()
+                            true -> if (afterConnect.isEmpty()) emptySet() else afterConnect.removeFirst()
+                        }
+                    },
+                    send = {
+                        commands += it
+                        true
+                    },
+                    windows = { windows },
+                    windowsOwnerVerified = { commands.lastOrNull() != true || verified },
+                    pause = {},
+                    restorePause = { pauses++ },
+                )
+                assertEquals(
+                    DesktopEngineStartOutcome.Started,
+                    handover.start(true, true) { DesktopEngineStartOutcome.Started },
+                )
+                assertEquals(expected, handover.finish(false, true))
+                assertEquals(listOf(false, true), commands)
+                assertTrue(pauses <= 12)
+            }
+        }
+    }
+
+    @Test
+    fun `changed owner on the same interface prevents reconnect`() = runBlocking {
+        val commands = mutableListOf<Boolean>()
+        var cancelled = false
+        val handover = KaringHandover(
+            linuxPreflight = { if (cancelled) null else karing },
+            snapshot = { if (cancelled) setOf(karing.copy(displayName = "other")) else setOf(karing) },
+            send = {
+                commands += it
+                cancelled = true
+                true
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+        assertEquals(DesktopEngineStartOutcome.Cancelled, handover.start(true, true, { cancelled }) { conflict })
+        assertEquals(listOf(false), commands)
+    }
+
+    @Test
+    fun `another start cannot enter while restoration is being confirmed`() = runBlocking {
+        val observing = CompletableDeferred<Unit>()
+        val resume = CompletableDeferred<Unit>()
+        val commands = mutableListOf<Boolean>()
+        var restored = false
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { if (commands.isEmpty() || restored) setOf(karing) else emptySet() },
+            send = {
+                commands += it
+                true
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {
+                observing.complete(Unit)
+                resume.await()
+                restored = true
+            },
+        )
+        val first = async {
+            var attempts = 0
+            handover.start(true, true) {
+                if (attempts++ == 0) conflict else DesktopEngineStartOutcome.Started
+            }
+            handover.finish(false, true)
+        }
+        observing.await()
+        try {
+            assertEquals(
+                DesktopEngineStartOutcome.Rejected,
+                handover.start(true, true) { error("unexpected start") },
+            )
+        } finally {
+            resume.complete(Unit)
+        }
+        assertEquals(KaringRestoreResult.RESTORED, first.await())
         assertEquals(listOf(false, true), commands)
     }
 

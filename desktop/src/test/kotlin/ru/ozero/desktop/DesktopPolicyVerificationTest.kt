@@ -135,6 +135,29 @@ internal class DesktopPolicyVerificationTest : MainOrchestrationFixture() {
     }
 
     @Test
+    fun `cancelled probe records cleanup of its own session`() = runBlocking {
+        runtime().use { runtime ->
+            val current = start(runtime)
+            var cleaned = false
+            val result = finalizeDesktopPolicyStart(
+                runtime, "singbox", DesktopPolicyProbe { throw java.util.concurrent.CancellationException() },
+                advance = { _, _ -> error("cancelled activation") },
+                disconnect = { session ->
+                    assertSame(current, session)
+                    disconnectDesktopStartupOwner(
+                        runtime, session, "SINGBOX", "singbox", DesktopEngineSwitch(), emptyMap(),
+                    ) { cleaned = true }
+                },
+                onActive = { error("unexpected activation") },
+            )
+            assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+            assertTrue(cleaned)
+            assertNull(runtime.currentPolicySession)
+            assertEquals(1, events.count { it == "routes:close" })
+        }
+    }
+
+    @Test
     fun `clean profile Auto skips unaccepted URnetwork and never treats standalone ByeDPI as an external route`() {
         val preferences = DesktopUserPreferences()
         val readiness = DesktopEngineReadiness(warpSupported = true, byeDpiSupported = true, urNetworkSupported = true)

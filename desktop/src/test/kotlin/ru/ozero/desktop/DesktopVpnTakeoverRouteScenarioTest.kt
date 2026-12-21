@@ -65,10 +65,12 @@ class DesktopVpnTakeoverRouteScenarioTest {
         val captured = linux(routes) { """[{"dev":"wg0"}]""" }
         assertEquals(setOf(wireguard), captured)
         assertNull(detector.observe(captured))
-        val split = linux(routes) { address ->
-            if (address == "1.1.1.1") """[{"dev":"wg0"}]""" else """[{"dev":"eth0"}]"""
+        assertThrows(IllegalArgumentException::class.java) {
+            linux(routes) { address ->
+                if (address == "1.1.1.1") """[{"dev":"wg0"}]""" else """[{"dev":"eth0"}]"""
+            }
         }
-        assertNull(detector.observe(split))
+        assertNull(detector.observe(null))
         assertNull(detector.observe(captured))
         assertThrows(IllegalArgumentException::class.java) {
             linux(routes) { "[]" }

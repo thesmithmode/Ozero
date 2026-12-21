@@ -45,10 +45,19 @@ class DesktopVpnTakeoverDetectorTest {
     }
 
     @Test
-    fun `split defaults must select the tunnel for both IPv4 halves`() {
+    fun `split selection between a tunnel and physical route is unavailable`() {
         val routes = """[{"dst":"0.0.0.0/1","dev":"tun0"},{"dst":"128.0.0.0/1","dev":"tun0"}]"""
-        val owners = linuxSnapshot(routes, "[]") { address ->
-            if (address == "1.1.1.1") """[{"dev":"tun0"}]""" else """[{"dev":"eth0"}]"""
+        assertThrows(IllegalArgumentException::class.java) {
+            linuxSnapshot(routes, "[]") { address ->
+                if (address == "1.1.1.1") """[{"dev":"tun0"}]""" else """[{"dev":"eth0"}]"""
+            }
+        }
+    }
+
+    @Test
+    fun `physical selection remains clear when an inactive tunnel has a default`() {
+        val owners = linuxSnapshot("""[{"dst":"default","dev":"tun0"}]""", "[]") {
+            """[{"dev":"eth0"}]"""
         }
         assertTrue(owners.isEmpty())
     }
@@ -96,6 +105,7 @@ class DesktopVpnTakeoverDetectorTest {
     private fun windowsSnapshot(rows: String): Set<DesktopVpnRouteOwner> = DesktopVpnRoutes.windows { arguments ->
         assertEquals(listOf("powershell.exe", "-NoProfile", "-NonInteractive", "-Command"), arguments.take(4))
         assertTrue(arguments.last().contains("Find-NetRoute"))
+        assertTrue(arguments.last().contains("\$unique.Count -ne 1"))
         rows
     }
 

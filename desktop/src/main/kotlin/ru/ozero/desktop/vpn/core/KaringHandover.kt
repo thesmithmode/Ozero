@@ -16,6 +16,7 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import ru.ozero.desktop.DesktopVpnRouteOwner
 import ru.ozero.desktop.DesktopVpnRoutes
@@ -268,6 +269,8 @@ internal class KaringHandover(
     ) : this(null, snapshot, send, windows, pause = pause)
 
     private val owner = AtomicReference<Job?>(null)
+    // Reserve ownership while restoration is in progress, even after the caller claims it.
+    private val restoringOwner = Job()
 
     suspend fun start(
         consent: Boolean,
@@ -279,6 +282,7 @@ internal class KaringHandover(
         validateBeforeHandover: () -> String? = { null },
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
+        if (owner.get() != null) return DesktopEngineStartOutcome.Rejected
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
         val preflight = preparePreflight(consent, systemVpn, isCancelled)
         val initial = preflight ?: run {
@@ -450,30 +454,71 @@ internal class KaringHandover(
         cleanupComplete: Boolean,
         pendingDisconnect: String? = null,
     ): KaringRestoreResult {
-        if (!owner.compareAndSet(job, null)) return KaringRestoreResult.SKIPPED
-        if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
-        return withContext(NonCancellable + Dispatchers.IO) {
-            var observed = snapshot()
-            for (attempt in 0 until 12) {
-                if (pendingDisconnect == null ||
-                    observed?.singleOrNull()?.interfaceName?.equals(pendingDisconnect, true) != true
-                ) {
-                    break
-                }
-                restorePause()
-                observed = snapshot()
+        if (!owner.compareAndSet(job, restoringOwner)) return KaringRestoreResult.SKIPPED
+        try {
+            if (success || !cleanupComplete) return KaringRestoreResult.SKIPPED
+            return withContext(NonCancellable + Dispatchers.IO) {
+                // Cleanup must survive cancellation of the startup. Its own timeout still
+                // cancels suspended waits if route inspection or recovery takes too long.
+                withTimeoutOrNull(24_000) { restoreRoutes(pendingDisconnect) } ?: restoreFailed()
             }
-            val finalRoutes = observed
-            when {
-                finalRoutes == null || finalRoutes.isNotEmpty() -> KaringRestoreResult.SKIPPED
-                send(true) -> KaringRestoreResult.RESTORED
-                else -> {
-                    java.util.logging.Logger.getLogger("KaringHandover")
-                        .warning("Не удалось восстановить подключение Karing.")
-                    KaringRestoreResult.FAILED
-                }
-            }
+        } finally {
+            owner.compareAndSet(restoringOwner, null)
         }
+    }
+
+    private suspend fun restoreRoutes(pendingDisconnect: String?): KaringRestoreResult {
+        var observed = snapshot()
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+        var remaining = 12
+        while (remaining-- > 0) {
+            val route = observed?.singleOrNull() ?: break
+            if (pendingDisconnect == null || !route.interfaceName.equals(pendingDisconnect, true) ||
+                !isRestorableKaring(route) || System.nanoTime() >= deadline
+            ) break
+            restorePause()
+            observed = snapshot()
+        }
+        if (observed == null || observed.isNotEmpty()) return KaringRestoreResult.SKIPPED
+        if (!send(true)) return restoreFailed()
+
+        // The scheme handler acknowledges delivery only. Observe the route without
+        // sending another command, and stop if ownership becomes ambiguous.
+        val restoreDeadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+        repeat(13) { attempt ->
+            val routes = snapshot() ?: return restoreFailed()
+            if (routes.isNotEmpty()) {
+                val route = routes.singleOrNull()
+                return if (route != null && isRestorableKaring(route)) {
+                    KaringRestoreResult.RESTORED
+                } else {
+                    restoreFailed()
+                }
+            }
+            if (attempt == 12 || System.nanoTime() >= restoreDeadline) return restoreFailed()
+            restorePause()
+        }
+        return restoreFailed()
+    }
+
+    private fun restoreFailed(): KaringRestoreResult {
+        java.util.logging.Logger.getLogger("KaringHandover")
+            .warning("Не удалось подтвердить восстановление подключения Karing.")
+        return KaringRestoreResult.FAILED
+    }
+
+    private suspend fun isRestorableKaring(route: DesktopVpnRouteOwner): Boolean = try {
+        if (windows()) {
+            isVerifiedKaring(route)
+        } else if (linuxPreflight != null) {
+            route.interfaceName.equals(linuxPreflight.invoke()?.interfaceName, true)
+        } else {
+            isVerifiedKaring(route)
+        }
+    } catch (cancelled: CancellationException) {
+        throw cancelled
+    } catch (_: Exception) {
+        false
     }
 
     private fun preflightFailure(failure: Exception): DesktopEngineStartOutcome.Failed {

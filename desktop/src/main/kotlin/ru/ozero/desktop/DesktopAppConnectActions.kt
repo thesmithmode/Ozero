@@ -161,6 +161,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         return@connect started
                     }
 
+                    var ownedCleanupComplete = false
                     val finalized = finalizeDesktopPolicyStart(
                         runtime = policyRuntime,
                         expectedPolicyEngineId = expectedPolicyEngineId,
@@ -185,6 +186,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                                 expectedPolicyEngineId,
                                 engineSwitch,
                                 switchSessionsByOwner,
+                                onOwnedCleanupComplete = { ownedCleanupComplete = true },
                             )
                         },
                         onActive = active@{ result ->
@@ -243,7 +245,9 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             lookupJob.start()
                         },
                     )
-                    handoverCleanupComplete = (finalized as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
+                    handoverCleanupComplete =
+                        (finalized as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
+                        (finalized == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
                     if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
                     if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
                         recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)

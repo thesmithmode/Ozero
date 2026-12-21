@@ -63,9 +63,9 @@ internal object DesktopVpnRoutes {
                 require(devices.isNotEmpty())
                 devices
             }.toSet()
-            if (selected.size == 1) {
-                owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
-            }
+            // Divergent lookups leave the effective route owner unknown.
+            require(selected.size == 1) { "VPN route selection is ambiguous" }
+            owners += candidates.intersect(selected).map { DesktopVpnRouteOwner(it, tunnels.getValue(it)) }
         }
         return owners
     }
@@ -102,7 +102,8 @@ internal object DesktopVpnRoutes {
                     ${'$'}indices += ${'$'}found.InterfaceIndex
                 }
                 ${'$'}unique = @(${'$'}indices | Select-Object -Unique)
-                if (${'$'}unique.Count -eq 1) { ${'$'}selected[${'$'}family] = ${'$'}unique }
+                if (${'$'}unique.Count -ne 1) { throw 'VPN route selection is ambiguous' }
+                ${'$'}selected[${'$'}family] = ${'$'}unique
             }
             ${'$'}rows = @(${'$'}routes | ForEach-Object {
                 if (${'$'}_.InterfaceIndex -in ${'$'}selected[${'$'}_.AddressFamily.ToString()] -and

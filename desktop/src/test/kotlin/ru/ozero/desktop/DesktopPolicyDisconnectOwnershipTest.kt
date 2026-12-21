@@ -65,12 +65,23 @@ class DesktopPolicyDisconnectOwnershipTest {
             val stops = mutableListOf<String>()
             val owners = mapOf(id to owner(stops, id))
             val engineSwitch = DesktopEngineSwitch()
+            var cleaned = false
 
-            assertTrue(disconnectDesktopStartupOwner(runtime, session, "WARP", "other", engineSwitch, emptyMap()))
+            assertTrue(
+                disconnectDesktopStartupOwner(runtime, session, "WARP", "other", engineSwitch, emptyMap()) {
+                    cleaned = true
+                },
+            )
             assertSame(session, runtime.currentPolicySession)
             assertTrue(stops.isEmpty())
+            assertFalse(cleaned)
 
-            assertTrue(disconnectDesktopStartupOwner(runtime, session, id, id.lowercase(), engineSwitch, owners))
+            assertTrue(
+                disconnectDesktopStartupOwner(runtime, session, id, id.lowercase(), engineSwitch, owners) {
+                    cleaned = true
+                },
+            )
+            assertTrue(cleaned)
             assertEquals(DesktopVpnController.State.STOPPED, runtime.snapshot().state)
             assertEquals(listOf(id), stops)
             assertEquals(1, events.count { it == "routes:close" })
@@ -85,10 +96,35 @@ class DesktopPolicyDisconnectOwnershipTest {
             val owners = mapOf("FPTN" to owner(stops, "FPTN"))
             val engineSwitch = DesktopEngineSwitch()
 
-            assertFalse(disconnectDesktopStartupOwner(runtime, session, "FPTN", "fptn", engineSwitch, owners))
+            var cleaned = false
+            assertFalse(
+                disconnectDesktopStartupOwner(runtime, session, "FPTN", "fptn", engineSwitch, owners) {
+                    cleaned = true
+                },
+            )
+            assertFalse(cleaned)
             assertTrue(stops.isEmpty())
             assertEquals(DesktopVpnController.State.FAILED, runtime.snapshot().state)
             assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+        }
+    }
+
+    @Test
+    fun `stale session of the same engine cannot claim cleanup`() = runBlocking {
+        runtime().use { runtime ->
+            val stale = start(runtime, "singbox")
+            assertTrue(runtime.disconnectSession(stale).get(5, TimeUnit.SECONDS))
+            val current = start(runtime, "singbox")
+            var cleaned = false
+            assertFalse(
+                disconnectDesktopStartupOwner(
+                    runtime, stale, "SINGBOX", "singbox", DesktopEngineSwitch(), emptyMap(),
+                ) {
+                    cleaned = true
+                },
+            )
+            assertFalse(cleaned)
+            assertSame(current, runtime.currentPolicySession)
         }
     }
 
