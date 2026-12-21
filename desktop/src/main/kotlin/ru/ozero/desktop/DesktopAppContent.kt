@@ -162,6 +162,27 @@ private fun DesktopAppState.saveManualEngine(engineId: String?) = savePreference
     "Не удалось сохранить выбранный движок в настройках ПК.",
 )
 
+internal fun DesktopAppState.enableUrnetworkAuto(): Boolean {
+    val priority = userPreferences.engineAutoPriority
+    val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
+    val fallback = DesktopEngineOption.URNETWORK.name
+    val updated = userPreferences.copy(
+        manualEngineId = null,
+        urNetworkTermsAccepted = true,
+        engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
+            priority.toMutableList().apply { add(warpIndex + 1, fallback) }
+        } else {
+            priority
+        },
+    )
+    return runCatching { preferencesStore.save(updated) }
+        .onSuccess {
+            userPreferences = updated
+            profileSaveError = null
+        }
+        .isSuccess
+}
+
 internal fun DesktopAppState.selectManualEngine(
     engineId: String?,
     startSwitch: () -> Unit = { connectDesktopEngine() },
@@ -760,23 +781,7 @@ private fun DesktopAppState.AppSettingsAutoMode(modifier: Modifier) {
             !autoConnectPending &&
             activeEngineId == null
         ) {
-            {
-                val priority = userPreferences.engineAutoPriority
-                val warpIndex = priority.indexOf(DesktopEngineOption.WARP.name)
-                val fallback = DesktopEngineOption.URNETWORK.name
-                val updated = userPreferences.copy(
-                    manualEngineId = null,
-                    urNetworkTermsAccepted = true,
-                    engineAutoPriority = if (warpIndex >= 0 && fallback !in priority) {
-                        priority.toMutableList().apply { add(warpIndex + 1, fallback) }
-                    } else {
-                        priority
-                    },
-                )
-                runCatching { preferencesStore.save(updated) }
-                    .onSuccess { userPreferences = updated }
-                    .isSuccess
-            }
+            { enableUrnetworkAuto() }
         } else {
             null
         },
