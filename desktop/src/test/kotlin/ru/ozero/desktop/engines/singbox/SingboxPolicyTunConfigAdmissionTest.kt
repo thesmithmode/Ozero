@@ -505,6 +505,74 @@ class SingboxPolicyTunConfigAdmissionTest {
         }
     }
 
+    @Test
+    fun `admission rejects alternate direct egress and unprotected DNS interception`() {
+        val targets = listOf(
+            socks("masque", supportsIpv6 = true),
+            DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1")),
+        )
+        for (target in targets) {
+            for (ipv6Enabled in listOf(false, true)) {
+                val sources = listOf(
+                    SingboxPolicyTunConfig.build(
+                        DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList()),
+                        target,
+                        ipv6Enabled = ipv6Enabled,
+                    ),
+                    SingboxPolicyTunConfig.build(
+                        RoutingConfig(privateDirect = false),
+                        target,
+                        ipv6Enabled = ipv6Enabled,
+                    ),
+                )
+                for (source in sources) {
+                    SingboxPolicyTunConfig.parse(source, target, ipv6Enabled = ipv6Enabled)
+                    val original = JSONObject(source)
+                    val unsafe = listOf(
+                        mutate(original) { getJSONObject("route").remove("default_domain_resolver") },
+                        mutate(original) { getJSONObject("route").put("default_domain_resolver", "direct") },
+                        mutate(original) { getJSONObject("route").put("default_domain_resolver", "ozero-fakeip") },
+                        mutate(original) { getJSONArray("outbounds").getJSONObject(0).put("detour", "direct") },
+                        mutate(original) {
+                            getJSONArray("outbounds").put(JSONObject().put("type", "direct").put("tag", "alternate"))
+                            getJSONObject("route").put("final", "alternate")
+                        },
+                        mutate(original) {
+                            getJSONArray("outbounds").put(JSONObject().put("type", "direct").put("tag", "alternate"))
+                            getJSONObject("route").getJSONArray("rules").put(
+                                JSONObject().put("action", "route").put("outbound", "alternate"),
+                            )
+                        },
+                        mutate(original) {
+                            getJSONObject("route").getJSONArray("rules").put(
+                                0, JSONObject().put("action", "route").put("outbound", "direct"),
+                            )
+                        },
+                        mutate(original) {
+                            val rules = getJSONObject("route").getJSONArray("rules")
+                            val offset = if (rules.getJSONObject(0).optString("action") == "sniff") 1 else 0
+                            rules.getJSONObject(offset + 1).put("port", JSONArray().put(54))
+                        },
+                    )
+                    unsafe.forEach { config ->
+                        assertThrows(IllegalArgumentException::class.java) {
+                            SingboxPolicyTunConfig.parse(config, target, ipv6Enabled = ipv6Enabled)
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    @Test
+    fun `legacy builder rejects bridge without a protected DNS interface`() {
+        val bridge = DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1"))
+        val missingInterface = object : DesktopPolicyTunOutboundTarget by bridge {
+            override val interfaceName: String? = null
+        }
+        assertThrows(IllegalArgumentException::class.java) { build(missingInterface) }
+    }
+
     private fun build(
         active: DesktopPolicyTunOutboundTarget,
         available: List<DesktopPolicyTunOutboundTarget> = listOf(active),

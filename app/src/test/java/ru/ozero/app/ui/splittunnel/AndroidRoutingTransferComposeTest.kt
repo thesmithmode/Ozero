@@ -36,6 +36,27 @@ class AndroidRoutingTransferComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
 
     @Test
+    fun exportFailureDoesNotExposeJsonAndChangingPolicyAllowsRetry() {
+        val config = mutableStateOf(RoutingConfig(finalAction = RoutingGroupAction.engine("masterdns")))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, true) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Не удалось подготовить экспорт.").performScrollTo().assertExists()
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+        compose.runOnIdle { config.value = RoutingConfig() }
+        compose.onNodeWithText("Не удалось подготовить экспорт.").assertDoesNotExist()
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Скрыть экспорт").performScrollTo().assertExists()
+    }
+
+    @Test
     fun unsupportedDesktopPolicyIsExplainedWithoutReplacingAndroidSettings() {
         val initial = RoutingConfig()
         val desktop = RoutingConfig(

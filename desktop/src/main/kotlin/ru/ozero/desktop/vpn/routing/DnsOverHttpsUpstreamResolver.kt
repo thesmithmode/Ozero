@@ -52,7 +52,7 @@ internal class DnsOverHttpsUpstreamResolver(
                     } else {
                         this@DnsOverHttpsUpstreamResolver.lookupIpv4(hostname, cancellation)
                     }
-                )
+                    )
                     .toList()
                     .takeIf { it.isNotEmpty() }
                     ?: throw UnknownHostException("Secure upstream DNS returned no addresses")

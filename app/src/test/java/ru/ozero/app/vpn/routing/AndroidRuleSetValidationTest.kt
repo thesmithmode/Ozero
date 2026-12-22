@@ -1,7 +1,5 @@
 package ru.ozero.app.vpn.routing
 
-import io.mockk.every
-import io.mockk.mockk
 import java.io.File
 import java.io.IOException
 import java.io.RandomAccessFile
@@ -175,6 +173,30 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `matcher verifies leaf positions across multiple bitmap words`() {
+        val bits = LongArray(3)
+        for (index in 0..130) {
+            if (index % 2 == 1 || index == 130) {
+                bits[index / 64] = bits[index / 64] or (1L shl (index % 64))
+            }
+        }
+        val labels = ByteArray(65) { 97 }
+        val cases = listOf(
+            Triple(listOf(0L, 2L), bits.toList(), true),
+            Triple(listOf(0L, 1L), bits.toList(), false),
+            Triple(listOf(0L, 4L), bits.toList(), false),
+            Triple(listOf(0L, 2L), bits.dropLast(1), false),
+            Triple(listOf(0L, 2L), bits.toList() + 0L, false),
+        )
+        for ((leaves, bitmap, accepted) in cases) {
+            val payload = itemPayload(2, matcher(leaves, bitmap, labels))
+            file.writeBytes(testRuleSetBytes(2, payload))
+            assertTrue(isValidRuleSet(file) == accepted, "leaves=$leaves bitmap=$bitmap")
+            assertTrue(RuleSetValidationCache().isValid(file) == accepted, "leaves=$leaves bitmap=$bitmap")
+        }
+    }
+
+    @Test
     fun `rejects directories oversized files and symbolic links`() {
         assertFalse(isValidRuleSet(directory))
         RandomAccessFile(file, "rw").use { it.setLength(AndroidRuleSetStore.MAX_RULE_SET_BYTES.toLong() + 1) }
@@ -239,37 +261,46 @@ class AndroidRuleSetValidationTest {
 
     @Test
     fun `filesystem failures reject validation without propagating`() {
-        val denied = mockk<File>()
-        every { denied.isFile } throws SecurityException("denied")
+        val denied = object : File(directory, "denied") {
+            override fun isFile(): Boolean = throw SecurityException("denied")
+        }
         assertFalse(isValidRuleSet(denied))
         assertFalse(RuleSetValidationCache().isValid(denied))
 
-        val unresolved = mockk<File>()
-        every { unresolved.absoluteFile } throws IOException("unavailable")
-        assertFalse(isUnlinkedEntry(unresolved))
-        every { unresolved.absoluteFile } throws SecurityException("denied")
-        assertFalse(isUnlinkedEntry(unresolved))
+        for (failure in listOf(IOException("unavailable"), SecurityException("denied"))) {
+            val unresolved = object : File(directory, "unresolved") {
+                override fun getAbsoluteFile(): File = throw failure
+            }
+            assertFalse(isUnlinkedEntry(unresolved))
+        }
     }
 
     @Test
     fun `validation rejects a file that disappears or becomes inaccessible after metadata checks`() {
         val missing = File(directory, "removed.srs")
-        val candidate = mockk<File>()
-        every { candidate.isFile } returns true
-        every { candidate.absoluteFile } returns missing
-        every { candidate.length() } returns 16L
-        every { candidate.path } returns missing.path
+        var denyLength = false
+        val candidate = object : File(missing.path) {
+            override fun isFile(): Boolean = true
+            override fun getAbsoluteFile(): File = missing.absoluteFile
+            override fun length(): Long {
+                if (denyLength) throw SecurityException("access revoked")
+                return 16L
+            }
+        }
         assertFalse(isValidRuleSet(candidate))
         assertFalse(RuleSetValidationCache().isValid(candidate))
 
-        every { candidate.length() } throws SecurityException("access revoked")
+        denyLength = true
         assertFalse(isValidRuleSet(candidate))
         assertFalse(RuleSetValidationCache().isValid(candidate))
     }
 
     @Test
     fun `IPv6 address ranges compare every unsigned byte and reject reversed bounds`() {
-        val start = ByteArray(16).also { it[14] = 0x7f; it[15] = 0xff.toByte() }
+        val start = ByteArray(16).also {
+            it[14] = 0x7f
+            it[15] = 0xff.toByte()
+        }
         val end = ByteArray(16).also { it[14] = 0x80.toByte() }
         fun range(from: ByteArray, to: ByteArray): ByteArray =
             itemPayload(5, octets(1, 0, 0, 0, 0, 0, 0, 0, 1, 16) + from + octets(16) + to)

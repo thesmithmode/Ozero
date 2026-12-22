@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
@@ -11,11 +12,109 @@ import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.desktop.vpn.routing.RouteConfigurator
 import ru.ozero.desktop.vpn.routing.RoutePlan
 
 internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
+    @Test
+    fun `prepared target transfers ownership only while the attempt remains active`() {
+        val active = DesktopEngineSwitch.Cancellation("WARP")
+        var closed = 0
+        var starts = 0
+        val target = AutoCloseable { closed++ }
+        val expected = CompletableFuture.completedFuture<DesktopProxyConnection.StartOutcome>(
+            DesktopProxyConnection.StartOutcome.Started,
+        )
+        val result = startPreparedDesktopTarget(active, target) {
+            starts++
+            expected
+        }
+        assertEquals(DesktopEngineStartOutcome.Started, result.get(5, TimeUnit.SECONDS))
+        assertEquals(1, starts)
+        assertEquals(0, closed)
+
+        val cancelled = DesktopEngineSwitch.Cancellation("FPTN")
+        cancelled.cancel()
+        val outcome = startPreparedDesktopTarget(cancelled, target) {
+            starts++
+            expected
+        }.get(5, TimeUnit.SECONDS)
+        assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
+        assertEquals(1, starts)
+        assertEquals(1, closed)
+    }
+
+    @Test
+    fun `cancelled prepared target reports incomplete cleanup`() {
+        val cancelled = DesktopEngineSwitch.Cancellation("URNETWORK")
+        cancelled.cancel()
+        val result = startPreparedDesktopTarget(cancelled, AutoCloseable { throw IOException("still busy") }) {
+            error("Cancelled target must not start")
+        }.get(5, TimeUnit.SECONDS)
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+    }
+
+    @Test
+    fun `cancelled target with asynchronous cleanup remains pending`() {
+        val cancelled = DesktopEngineSwitch.Cancellation("FPTN")
+        cancelled.cancel()
+        var closed = false
+        val result = startPreparedDesktopTarget(
+            cancelled,
+            AutoCloseable { closed = true },
+            cleanupComplete = { false },
+        ) { error("Cancelled target must not start") }.get(5, TimeUnit.SECONDS)
+        assertTrue(closed)
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+    }
+
+    @Test
+    fun `rejected policy start cannot report complete while egress cleanup is pending`() {
+        val active = DesktopEngineSwitch.Cancellation("FPTN")
+        var closed = false
+        val result = startPreparedDesktopTarget(
+            active,
+            AutoCloseable { closed = true },
+            cleanupComplete = { false },
+        ) { CompletableFuture.completedFuture(DesktopProxyConnection.StartOutcome.Rejected) }
+            .get(5, TimeUnit.SECONDS)
+        assertTrue(closed)
+        assertTrue(result is DesktopEngineStartOutcome.Failed)
+        assertFalse((result as DesktopEngineStartOutcome.Failed).cleanupComplete)
+    }
+
+    @Test
+    fun `cancelled URnetwork attempt never prepares a tunnel`() {
+        var opens = 0
+        val host = UrnetworkDesktopHostAdapter(
+            storageDirectory = home.resolve("urnetwork-cancelled"),
+            appVersion = "desktop-test",
+            routeConfigurator = object : RouteConfigurator {
+                override fun activate(plan: RoutePlan): AutoCloseable = error("Routes must not be activated")
+            },
+            tunnelFactory = UrnetworkTunnelFactory {
+                opens++
+                throw IOException("Tunnel must not open")
+            },
+            endpointResolver = { error("Endpoint resolution must not run") },
+        )
+        val cancellation = DesktopEngineSwitch.Cancellation("URNETWORK")
+        cancellation.cancel()
+        DesktopAppTestFixture(home, urNetworkConnection = UrnetworkDesktopConnection(host)).use { fixture ->
+            val state = fixture.contentState()
+            state.userPreferences = state.userPreferences.copy(urNetworkTermsAccepted = true)
+            val outcome = state.startIdleDesktopEngineAttempt("URNETWORK", false, null, cancellation)
+                .get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopEngineStartOutcome.Cancelled, outcome)
+            assertEquals(0, opens)
+            assertNull(state.policyRuntime.currentPolicySession)
+        }
+    }
+
     @Test
     fun `failed URnetwork preparation leaves no policy or retained resources and can be retried`() {
         var opens = 0

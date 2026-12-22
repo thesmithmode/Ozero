@@ -58,8 +58,15 @@ internal object InstalledLinuxPolicyTunSmoke {
         check(files.markedNamespace.trim() == files.currentNamespace) {
             "The policy smoke is outside its isolated client network namespace"
         }
-        check(files.resolverLines.first() == "nameserver 127.0.0.53")
+        requireLabResolver(files.resolverLines)
         requireLabNetwork(dependencies, System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1")
+    }
+
+    internal fun requireLabResolver(lines: List<String>) {
+        check(lines.firstOrNull() == "nameserver 127.0.0.53")
+        check(lines.drop(1).none { it.trimStart().matches(Regex("nameserver(?:\\s.*)?")) }) {
+            "Unexpected additional lab DNS server"
+        }
     }
 
     internal fun requireLabNetwork(dependencies: RunDependencies, physicalDefault: Boolean = false) {

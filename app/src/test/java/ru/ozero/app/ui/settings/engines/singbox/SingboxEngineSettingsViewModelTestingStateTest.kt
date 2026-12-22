@@ -14,10 +14,48 @@ import org.junit.jupiter.api.Test
 import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
+import ru.ozero.singboxroom.entity.ProxyProfile
+import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class SingboxEngineSettingsViewModelTestingStateTest {
+
+    @Test
+    fun `completion ignores unknown duplicate and stale callbacks without clearing a group early`() {
+        var current = true
+        val state = MutableStateFlow(
+            SingboxSettingsUiState(isPinging = setOf(7L), pendingProfileIds = setOf(1L, 2L)),
+        )
+        val trackerClass = Class.forName("ru.ozero.app.ui.settings.engines.singbox.GroupProbeCompletionTracker")
+        val constructor = trackerClass.getDeclaredConstructor(
+            List::class.java,
+            MutableStateFlow::class.java,
+            Function0::class.java,
+        ).apply { isAccessible = true }
+        val isCurrent: () -> Boolean = { current }
+        val tracker = constructor.newInstance(
+            listOf(ProxyProfile(1L, 7L, "one", byteArrayOf(1), 0), ProxyProfile(2L, 7L, "two", byteArrayOf(2), 0)),
+            state,
+            isCurrent,
+        )
+        val complete = trackerClass.getDeclaredMethod("complete", Long::class.javaPrimitiveType)
+            .apply { isAccessible = true }
+
+        complete.invoke(tracker, 99L)
+        complete.invoke(tracker, 1L)
+        complete.invoke(tracker, 1L)
+        assertEquals(setOf(7L), state.value.isPinging)
+        assertEquals(setOf(2L), state.value.pendingProfileIds)
+        current = false
+        complete.invoke(tracker, 2L)
+        assertEquals(setOf(7L), state.value.isPinging)
+        assertEquals(setOf(2L), state.value.pendingProfileIds)
+        current = true
+        complete.invoke(tracker, 2L)
+        assertTrue(state.value.isPinging.isEmpty())
+        assertTrue(state.value.pendingProfileIds.isEmpty())
+    }
 
     @Test
     fun `overlapping testing callbacks keep spinner visible until all probes finish`() = runTest {

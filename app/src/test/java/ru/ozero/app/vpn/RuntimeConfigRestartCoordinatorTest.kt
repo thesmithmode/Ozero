@@ -42,6 +42,85 @@ import kotlin.test.assertTrue
 class RuntimeConfigRestartCoordinatorTest {
 
     @Test
+    fun `settings restart restores manual and auto connections in both traffic modes`() = runTest {
+        val selections = listOf(
+            EngineId.WARP to TrafficMode.TUN,
+            null to TrafficMode.TUN,
+            null to TrafficMode.PROXY,
+        )
+        for ((manual, mode) in selections) {
+            val initial = SettingsModel(
+                manualEngine = manual,
+                engineAutoPriority = listOf(EngineId.WARP),
+                trafficMode = mode,
+            )
+            val settings = MutableStateFlow(initial)
+            val actions = mutableListOf<String?>()
+            val controller = TunnelController()
+            controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
+            val coordinator = RuntimeConfigRestartCoordinator(
+                context = recordingContext(actions) {
+                    controller.setState(TunnelState.Disconnecting)
+                    launch { controller.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
+                },
+                observer = EngineRuntimeConfigRestartObserver(emptySet()),
+                tunnelController = controller,
+                settingsRepository = fakeSettingsRepository(settings),
+            )
+            coordinator.start(backgroundScope)
+            runCurrent()
+            settings.value = initial.copy(ipv6Enabled = !initial.ipv6Enabled)
+            runCurrent()
+            advanceTimeBy(4_001)
+            runCurrent()
+
+            assertEquals(listOf<String?>(OzeroVpnService.ACTION_RESTART_RUNTIME_CONFIG), actions)
+            assertIs<TunnelState.Connected>(controller.state.value)
+            assertFalse(coordinator.restartInProgress())
+            assertTrue(controller.switching.value == null)
+        }
+    }
+
+    @Test
+    fun `auto restart timeout clears switching and a later settings change can restart`() = runTest {
+        val initial = SettingsModel(manualEngine = null, engineAutoPriority = listOf(EngineId.WARP))
+        val settings = MutableStateFlow(initial)
+        val actions = mutableListOf<String?>()
+        val controller = TunnelController()
+        var reconnect = false
+        controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
+        val coordinator = RuntimeConfigRestartCoordinator(
+            context = recordingContext(actions) {
+                controller.setState(TunnelState.Disconnecting)
+                if (reconnect) launch { controller.setState(TunnelState.Connected(EngineId.WARP, 51820)) }
+            },
+            observer = EngineRuntimeConfigRestartObserver(emptySet()),
+            tunnelController = controller,
+            settingsRepository = fakeSettingsRepository(settings),
+        )
+        coordinator.start(backgroundScope)
+        runCurrent()
+        settings.value = initial.copy(ipv6Enabled = !initial.ipv6Enabled)
+        runCurrent()
+        advanceTimeBy(20_000)
+        runCurrent()
+        assertEquals(1, actions.size)
+        assertFalse(coordinator.restartInProgress())
+        assertTrue(controller.switching.value == null)
+
+        reconnect = true
+        controller.setState(TunnelState.Connected(EngineId.WARP, 51820))
+        settings.value = initial
+        runCurrent()
+        advanceTimeBy(4_001)
+        runCurrent()
+        assertEquals(2, actions.size)
+        assertIs<TunnelState.Connected>(controller.state.value)
+        assertFalse(coordinator.restartInProgress())
+        assertTrue(controller.switching.value == null)
+    }
+
+    @Test
     fun `start subscribes observer once and restarts connected engine on runtime change`() = runTest {
         val startServiceActions = mutableListOf<String?>()
         val changes = MutableStateFlow<Any?>("baseline")

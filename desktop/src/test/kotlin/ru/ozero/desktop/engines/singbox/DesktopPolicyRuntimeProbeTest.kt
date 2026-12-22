@@ -95,18 +95,24 @@ class DesktopPolicyRuntimeProbeTest {
             val current = runtime.startSession()
             var prepared = 0
 
-            assertNull(runtime.disconnectSessionForTakeover(previous) {
-                prepared += 1
-                true
-            })
-            assertNull(runtime.disconnectSessionForTakeover(current) {
-                prepared += 1
-                false
-            })
-            assertNull(runtime.disconnectSessionForTakeover(current) {
-                prepared += 1
-                error("preparation failed")
-            })
+            assertNull(
+                runtime.disconnectSessionForTakeover(previous) {
+                    prepared += 1
+                    true
+                },
+            )
+            assertNull(
+                runtime.disconnectSessionForTakeover(current) {
+                    prepared += 1
+                    false
+                },
+            )
+            assertNull(
+                runtime.disconnectSessionForTakeover(current) {
+                    prepared += 1
+                    error("preparation failed")
+                },
+            )
             assertEquals(2, prepared)
             assertSame(current, runtime.currentPolicySession)
 

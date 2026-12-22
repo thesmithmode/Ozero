@@ -667,6 +667,39 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         for job in (compile_job, package):
             self.assertIn("checkout_sha: ${{ inputs.desktop-ref || github.sha }}", job)
 
+        restore = compile_job.split("      - name: Restore Windows compilation entries\n", 1)[1]
+        restore = restore.split("      - name:", 1)[0]
+        previous = compile_job.split("      - name: Restore previous Windows compilation entries\n", 1)[1]
+        previous = previous.split("      - name:", 1)[0]
+        save = compile_job.split("      - name: Save Windows compilation entries\n", 1)[1]
+        save = save.split("      - name:", 1)[0]
+        for step in (restore, previous, save):
+            self.assertIn("github.event_name == 'push' && github.ref == 'refs/heads/PC'", step)
+            self.assertIn("steps.compile-toolchain.outputs.fingerprint != ''", step)
+            self.assertIn("oz-windows-compile/bundle/cache", step)
+            self.assertNotIn("restore-keys:", step)
+        self.assertIn("actions/cache/restore@v6", restore)
+        self.assertIn("actions/cache/restore@v6", previous)
+        self.assertIn("actions/cache/save@v6", save)
+        self.assertIn("${{ github.sha }}-${{ steps.compile-toolchain.outputs.fingerprint }}", restore)
+        self.assertIn("${{ steps.compile-toolchain.outputs.previous }}-${{ steps.compile-toolchain.outputs.fingerprint }}", previous)
+        self.assertIn("steps.compile-cache.outputs.cache-hit != 'true'", previous)
+        self.assertIn("github.event.before", compile_job)
+        self.assertIn("'^[0-9a-f]{40}$'", compile_job)
+        self.assertIn("('0' * 40)", compile_job)
+        self.assertIn("steps.compile-cache.outputs.cache-primary-key", save)
+        self.assertIn("steps.compile-package.outputs.saveable == 'true'", save)
+        self.assertIn("steps.compile-cache.outputs.cache-hit == 'true'", compile_job)
+        self.assertIn("steps.previous-compile-cache.outputs.cache-hit == 'true'", compile_job)
+        self.assertIn("Discard non-exact Windows compilation cache", compile_job)
+        self.assertIn("Discard non-exact previous compilation cache", compile_job)
+        self.assertIn("$size -le 48MB", compile_job)
+        self.assertIn("$_.Name -notin $oldNames", compile_job)
+        self.assertIn("$env:ImageVersion", compile_job)
+        self.assertIn("Get-FileHash -LiteralPath $release -Algorithm SHA256", compile_job)
+        self.assertLess(compile_job.index("Restore Windows compilation entries"), compile_job.index("Compile Windows test classes"))
+        self.assertLess(compile_job.index("Package compilation cache with its origin"), compile_job.index("Save Windows compilation entries"))
+
         script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("excludeTestsMatching('ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayLiveTest')", script)
         self.assertIn("if (!groups.containsKey(shard)) throw new GradleException", script)

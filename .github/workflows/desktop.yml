@@ -2515,6 +2515,66 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
         with:
           cache-read-only: true
+      - name: Fingerprint Windows compile toolchain
+        id: compile-toolchain
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC'
+        shell: pwsh
+        run: |
+          $release = Join-Path $env:JAVA_HOME 'release'
+          if (-not $env:ImageVersion -or -not $env:ImageOS -or -not (Test-Path -LiteralPath $release -PathType Leaf)) {
+            Write-Host 'Toolchain identity is incomplete; compilation cache will not be shared.'
+            exit 0
+          }
+          $jdk = (Get-FileHash -LiteralPath $release -Algorithm SHA256).Hash.ToLowerInvariant()
+          "fingerprint=$env:ImageOS-$env:ImageVersion-$jdk" >> $env:GITHUB_OUTPUT
+          $before = '${{ github.event.before }}'
+          if ($before -cmatch '^[0-9a-f]{40}$' -and $before -cne ('0' * 40)) {
+            "previous=$before" >> $env:GITHUB_OUTPUT
+          }
+      - name: Restore Windows compilation entries
+        id: compile-cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.compile-toolchain.outputs.fingerprint != ''
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/oz-windows-compile/bundle/cache
+          key: ozero-windows-compile-v1-${{ runner.os }}-${{ runner.arch }}-${{ github.sha }}-${{ steps.compile-toolchain.outputs.fingerprint }}
+      - name: Discard non-exact Windows compilation cache
+        if: steps.compile-cache.outcome == 'success' && steps.compile-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'oz-windows-compile/bundle/cache'
+          if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
+      - name: Restore previous Windows compilation entries
+        id: previous-compile-cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.compile-toolchain.outputs.fingerprint != '' && steps.compile-toolchain.outputs.previous != '' && steps.compile-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/restore@v6
+        with:
+          path: ${{ runner.temp }}/oz-windows-compile/bundle/cache
+          key: ozero-windows-compile-v1-${{ runner.os }}-${{ runner.arch }}-${{ steps.compile-toolchain.outputs.previous }}-${{ steps.compile-toolchain.outputs.fingerprint }}
+      - name: Install restored Windows compilation entries
+        if: steps.compile-cache.outputs.cache-hit == 'true' || steps.previous-compile-cache.outputs.cache-hit == 'true'
+        shell: pwsh
+        run: |
+          $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
+          $cache = Join-Path $root 'cache'
+          $restored = Join-Path $root 'bundle/cache'
+          $entries = @(Get-ChildItem -LiteralPath $restored -Force)
+          $invalid = @($entries | Where-Object { $_.PSIsContainer -or $_.Name -cnotmatch '^[0-9a-f]{32,64}$' -or $_.Length -le 0 })
+          $size = if ($invalid.Count -eq 0) { ($entries | Measure-Object -Property Length -Sum).Sum } else { 0 }
+          if ($entries.Count -gt 0 -and $size -le 48MB -and $invalid.Count -eq 0) {
+            New-Item -ItemType Directory -Force -Path $cache | Out-Null
+            $entries | Copy-Item -Destination $cache
+            $entries.Name | Set-Content -LiteralPath (Join-Path $root 'restored-entries.txt') -Encoding ascii
+          } else {
+            Write-Host 'Ignoring invalid or oversized Windows compilation cache.'
+          }
+          Remove-Item -LiteralPath $restored -Recurse -Force
+      - name: Discard non-exact previous compilation cache
+        if: steps.previous-compile-cache.outcome == 'success' && steps.previous-compile-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $cache = Join-Path $env:RUNNER_TEMP 'oz-windows-compile/bundle/cache'
+          if (Test-Path -LiteralPath $cache) { Remove-Item -LiteralPath $cache -Recurse -Force }
       - name: Compile Windows test classes into the shared build cache
         shell: pwsh
         run: |
@@ -2522,6 +2582,7 @@ jobs:
           bash .github/scripts/gradle-retry.sh cmd.exe /d /c gradlew.bat -p desktop compileTestKotlin compileTestJava --build-cache --no-daemon --init-script ../.github/scripts/windows-shared-cache.init.gradle --project-prop kotlin.compiler.execution.strategy=in-process --console=plain
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Package compilation cache with its origin
+        id: compile-package
         shell: pwsh
         run: |
           $root = Join-Path $env:RUNNER_TEMP 'oz-windows-compile'
@@ -2529,11 +2590,25 @@ jobs:
           $cache = Join-Path $bundle 'cache'
           New-Item -ItemType Directory -Force -Path $cache | Out-Null
           $entries = @(Get-ChildItem -LiteralPath (Join-Path $root 'cache') -File | Where-Object { $_.Name -match '^[0-9a-f]{32,64}$' })
+          $inherited = Join-Path $root 'restored-entries.txt'
+          if (($entries | Measure-Object -Property Length -Sum).Sum -gt 48MB -and (Test-Path -LiteralPath $inherited)) {
+            $oldNames = @(Get-Content -LiteralPath $inherited)
+            $entries = @($entries | Where-Object { $_.Name -notin $oldNames })
+          }
           if ($entries.Count -eq 0) { throw 'No Gradle compilation cache entries were produced.' }
           $entries | Copy-Item -Destination $cache
+          if (($entries | Measure-Object -Property Length -Sum).Sum -le 48MB) {
+            "saveable=true" >> $env:GITHUB_OUTPUT
+          }
           $sha = (git rev-parse HEAD).Trim()
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Set-Content -LiteralPath (Join-Path $bundle 'origin.txt') -Value "$env:GITHUB_RUN_ID $sha" -Encoding ascii
+      - name: Save Windows compilation entries
+        if: github.event_name == 'push' && github.ref == 'refs/heads/PC' && steps.compile-toolchain.outputs.fingerprint != '' && steps.compile-cache.outputs.cache-hit != 'true' && steps.compile-package.outputs.saveable == 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: ${{ runner.temp }}/oz-windows-compile/bundle/cache
+          key: ${{ steps.compile-cache.outputs.cache-primary-key }}
       - name: Upload Windows compilation cache
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:

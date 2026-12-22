@@ -218,16 +218,24 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             )
                         },
                     ) {
-                        if (cancellation.isCancelled) {
-                            DesktopEngineStartOutcome.Cancelled
+                        val start = if (cancellation.isCancelled) {
+                            null
+                        } else if (engineId == DesktopEngineOption.GFVPN.name) {
+                            startGfVpnEngine(effectiveConsent, cancellation)
                         } else {
-                            val start = if (engineId == DesktopEngineOption.GFVPN.name) {
-                                startGfVpnEngine(effectiveConsent, cancellation)
-                            } else {
-                                startIdleDesktopEngine(engineId, effectiveConsent, currentWarpProfile)
-                            }
-                            start.await()
+                            startIdleDesktopEngineAttempt(engineId, effectiveConsent, currentWarpProfile, cancellation)
+                                .also {
+                                    if (cancellation.isCancelled) {
+                                        when (engineId) {
+                                            DesktopEngineOption.WARP.name -> cancelWarpConnect()
+                                            DesktopEngineOption.FPTN.name -> fptnConnection.cancelConnect()
+                                            DesktopEngineOption.URNETWORK.name -> urNetworkConnection.cancelConnect()
+                                            else -> Unit
+                                        }
+                                    }
+                                }
                         }
+                        start?.await() ?: DesktopEngineStartOutcome.Cancelled
                     }
                     if (started != DesktopEngineStartOutcome.Started) {
                         handoverCleanupComplete =

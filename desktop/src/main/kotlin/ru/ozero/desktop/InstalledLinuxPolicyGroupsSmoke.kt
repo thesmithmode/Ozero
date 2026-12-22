@@ -61,7 +61,16 @@ internal object InstalledLinuxPolicyGroupsSmoke {
                     ).get(100, TimeUnit.SECONDS)
                     check(outcome == DesktopProxyConnection.StartOutcome.Started) { "Group TUN failed: $outcome" }
                     check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
-                    verifyGroups(dependencies, blockFirst)
+                    verifyGroups(
+                        object : GroupTraffic {
+                            override fun route(address: String, device: String) =
+                                InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, address, device)
+                            override fun query(host: String) = InstalledLinuxPolicyGroupsSmoke.query(host)
+                            override fun request(address: String, host: String) =
+                                InstalledLinuxPolicyGroupsSmoke.request(address, host)
+                        },
+                        blockFirst,
+                    )
                     check(runtime.disconnect().get(60, TimeUnit.SECONDS)) { "Group TUN cleanup failed" }
                     check(runtime.snapshot().state == DesktopVpnController.State.STOPPED)
                 }
@@ -109,43 +118,49 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         }
     }
 
-    private fun verifyGroups(dependencies: RunDependencies, blockFirst: Boolean) {
+    internal interface GroupTraffic {
+        fun route(address: String, device: String)
+        fun query(host: String): String
+        fun request(address: String, host: String = address): String
+    }
+
+    internal fun verifyGroups(traffic: GroupTraffic, blockFirst: Boolean) {
         val order = if (blockFirst) "block-first" else "auto-first"
         println("OZERO_POLICY_GROUP_ORDER_STARTED=$order")
         for (destination in listOf("203.0.113.7", "2001:db8::7", "203.0.113.8", "2001:db8::8", "1.1.1.1")) {
-            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, destination, TUN)
+            traffic.route(destination, TUN)
         }
-        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "192.0.2.2", "lab0")
-        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DIRECT_DNS, TUN)
-        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, DIRECT_IP, TUN)
+        traffic.route("192.0.2.2", "lab0")
+        traffic.route(DIRECT_DNS, TUN)
+        traffic.route(DIRECT_IP, TUN)
 
-        val overlap = query("overlap.ozero.test")
-        val direct = query("direct.ozero.test")
+        val overlap = traffic.query("overlap.ozero.test")
+        val direct = traffic.query("direct.ozero.test")
         check(direct == DIRECT_IP) { "Direct DNS did not return the controlled real address" }
-        check(request(direct, "direct.ozero.test") == "policy-direct")
+        check(traffic.request(direct, "direct.ozero.test") == "policy-direct")
         println("OZERO_POLICY_GROUP_DIRECT_OK=$order")
 
         if (blockFirst) {
             requireFakeIp(overlap)
-            val blocked = query("blocked.ozero.test")
+            val blocked = traffic.query("blocked.ozero.test")
             requireFakeIp(blocked)
-            unavailable(overlap, "overlap.ozero.test")
-            unavailable(blocked, "blocked.ozero.test")
-            unavailable("203.0.113.8")
-            unavailable("2001:db8::8")
-            val allowed = query("allowed.ozero.test")
+            unavailable(traffic, overlap, "overlap.ozero.test")
+            unavailable(traffic, blocked, "blocked.ozero.test")
+            unavailable(traffic, "203.0.113.8")
+            unavailable(traffic, "2001:db8::8")
+            val allowed = traffic.query("allowed.ozero.test")
             requireFakeIp(allowed)
-            check(request("203.0.113.7") == "policy-ipv4")
-            check(request("2001:db8::7") == "policy-ipv6")
-            check(request(allowed, "allowed.ozero.test") == "policy-allowed")
+            check(traffic.request("203.0.113.7") == "policy-ipv4")
+            check(traffic.request("2001:db8::7") == "policy-ipv6")
+            check(traffic.request(allowed, "allowed.ozero.test") == "policy-allowed")
         } else {
             requireFakeIp(overlap)
-            check(request("203.0.113.8") == "policy-ipv4-retry")
-            check(request("2001:db8::8") == "policy-ipv6-retry")
-            check(request(overlap, "overlap.ozero.test") == "policy-overlap")
+            check(traffic.request("203.0.113.8") == "policy-ipv4-retry")
+            check(traffic.request("2001:db8::8") == "policy-ipv6-retry")
+            check(traffic.request(overlap, "overlap.ozero.test") == "policy-overlap")
             // The peer closes its listener after the final marker. Routing must remain protected.
-            unavailable("203.0.113.7")
-            InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, "203.0.113.7", TUN)
+            unavailable(traffic, "203.0.113.7")
+            traffic.route("203.0.113.7", TUN)
         }
         println("OZERO_POLICY_GROUP_ORDER_OK=$order")
     }
@@ -177,7 +192,7 @@ internal object InstalledLinuxPolicyGroupsSmoke {
         readInstalledHttpMarker(socket.getInputStream())
     }
 
-    private fun unavailable(address: String, host: String = address) {
-        InstalledLinuxPolicyTunSmoke.requireUnavailable { request(address, host) }
+    private fun unavailable(traffic: GroupTraffic, address: String, host: String = address) {
+        InstalledLinuxPolicyTunSmoke.requireUnavailable { traffic.request(address, host) }
     }
 }

@@ -220,8 +220,10 @@ internal class UrnetworkDesktopHostAdapter(
                     } catch (failure: InterruptedException) {
                         Thread.currentThread().interrupt()
                         throw failure
+                    } catch (failure: CancellationException) {
+                        throw failure
                     } catch (failure: Exception) {
-                        if (Thread.currentThread().isInterrupted || failure is CancellationException) {
+                        if (Thread.currentThread().isInterrupted) {
                             throw failure
                         }
                         if (hostname in required) throw failure

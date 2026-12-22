@@ -219,6 +219,32 @@ class AndroidRuleSetStoreTest {
     }
 
     @Test
+    fun `catalog lookup rejects corruption and recovers only after valid replacement`() = runTest {
+        val catalog = checkNotNull(RuleSetCatalog.find("geoip:telegram"))
+        val alias = RemoteRuleSet("alias", catalog.url, RuleSetKind.IP)
+        val group = config.groups.single().copy(sources = RoutingGroupSources(ruleSets = listOf(catalog.id)))
+        val policy = config.copy(groups = listOf(group))
+        var good = true
+        val store = AndroidRuleSetStore(directory) { _, output, _ ->
+            output.writeBytes(if (good) testRuleSetBytes() else byteArrayOf(1, 2, 3))
+        }
+        assertEquals(null, store.catalogPath(catalog))
+        store.prepare(policy)
+        val cached = File(assertNotNull(store.catalogPath(catalog)))
+        assertEquals(cached.absolutePath, store.remotePath(alias))
+        cached.writeBytes(byteArrayOf(1, 2, 3))
+        assertEquals(null, store.catalogPath(catalog))
+        assertEquals(null, store.remotePath(alias))
+        good = false
+        assertFailsWith<IllegalStateException> { store.prepare(policy) }
+        assertEquals(null, store.catalogPath(catalog))
+        good = true
+        store.prepare(policy)
+        assertNotNull(store.catalogPath(catalog))
+        assertEquals(store.catalogPath(catalog), store.remotePath(alias))
+    }
+
+    @Test
     fun `corrupted cache is never used when replacement fails`() = runTest {
         var fail = false
         val store = AndroidRuleSetStore(directory) { _, file, _ ->

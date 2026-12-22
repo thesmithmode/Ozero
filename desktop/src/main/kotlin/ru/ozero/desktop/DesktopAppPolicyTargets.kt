@@ -239,8 +239,10 @@ internal fun DesktopAppState.startPolicyTargets(
     consentHandover: Boolean = false,
     ipv6Enabled: Boolean = false,
     dnsServerAddress: String = policyDnsServerAddress,
+    cancellation: DesktopEngineSwitch.Cancellation? = null,
+    cleanupComplete: () -> Boolean = { true },
 ): CompletableFuture<DesktopEngineStartOutcome> {
-    if (!routingEditor.valid) return rejectInvalidRouting(targets)
+    if (!routingEditor.valid) return rejectInvalidRouting(targets, cleanupComplete)
     val activeEngineId = targets.firstOrNull()?.engineId.orEmpty()
     val additional = try {
         configuredProxyTargetFactories(
@@ -252,28 +254,31 @@ internal fun DesktopAppState.startPolicyTargets(
         val cleaned = closeUnusedResources(targets)
         return CompletableFuture.completedFuture(
             DesktopEngineStartOutcome.Failed(
-                cleaned,
+                cleaned && cleanupComplete(),
                 failure.message ?: "Правила требуют target, который нельзя безопасно запустить.",
             ),
         )
     }
-    return policyRuntime.startTargets(
-        targets = targets,
-        bypassLan = bypassLan,
-        targetFactories = additional,
-        activeEngineId = activeEngineId,
-        consentHandover = consentHandover,
-        ipv6Enabled = ipv6Enabled,
-        dnsServerAddress = dnsServerAddress,
-    ).thenApply { result ->
-        result.toPolicyOutcome(targets, "Не удалось закрыть неиспользуемый egress target.")
+    return startPreparedDesktopTargets(cancellation, targets, cleanupComplete) {
+        policyRuntime.startTargets(
+            targets = targets,
+            bypassLan = bypassLan,
+            targetFactories = additional,
+            activeEngineId = activeEngineId,
+            consentHandover = consentHandover,
+            ipv6Enabled = ipv6Enabled,
+            dnsServerAddress = dnsServerAddress,
+        )
     }
 }
 
-private fun rejectInvalidRouting(resources: List<AutoCloseable>): CompletableFuture<DesktopEngineStartOutcome> =
+private fun rejectInvalidRouting(
+    resources: List<AutoCloseable>,
+    cleanupComplete: () -> Boolean = { true },
+): CompletableFuture<DesktopEngineStartOutcome> =
     CompletableFuture.completedFuture(
         DesktopEngineStartOutcome.Failed(
-            closeUnusedResources(resources),
+            closeUnusedResources(resources) && cleanupComplete(),
             "Исправьте ошибки правил маршрутизации перед подключением.",
         ),
     )

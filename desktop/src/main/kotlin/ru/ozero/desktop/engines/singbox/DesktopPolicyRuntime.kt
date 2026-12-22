@@ -70,9 +70,9 @@ internal class DesktopPolicyRuntime(
     private var startupCommitted = false
     private var disconnecting = false
     private var closed = false
-    private var inFlightOperation: CompletableFuture<*>? = null
+    private val operations = PolicyRuntimeOperations(lock)
     private var errorMessage: String? = null
-    private var diagnosticFailure: Throwable? = null
+    private val diagnostics = PolicyRuntimeDiagnostics(lock)
 
     @Volatile private var cancelStartRequested = false
 
@@ -102,7 +102,7 @@ internal class DesktopPolicyRuntime(
                 DesktopConnectionDiagnostics.sanitizeMessage(it, "The desktop routing policy failed.")
             },
             liveEngineIds = liveEngineIds.takeIf { state == SingboxPolicyTunRunner.State.Active }.orEmpty(),
-            diagnosticFailure = diagnosticFailure,
+            diagnosticFailure = diagnostics.failure,
             activeProxyEndpoint = activeProxyEndpoint.takeIf {
                 vpnState.isActive()
             },
@@ -272,7 +272,7 @@ internal class DesktopPolicyRuntime(
                 return outcome
             }
             operationPending = true
-            trackOperation(outcome)
+            operations.track(outcome)
             startupCommitted = false
             disconnecting = false
             engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
@@ -280,7 +280,7 @@ internal class DesktopPolicyRuntime(
             activeProxyEndpoint = null
             verified = false
             errorMessage = null
-            diagnosticFailure = null
+            diagnostics.clear()
             cancelStartRequested = false
         }
         executor.execute {
@@ -291,6 +291,9 @@ internal class DesktopPolicyRuntime(
             var targetOwnershipTransferred = false
             val startupOutcome = try {
                 createTargets(targetFactories, liveTargets) { cancelStartRequested }
+                require(liveTargets.first().engineId == engineId) {
+                    "The active routing engine does not match the first policy target."
+                }
                 val startedRunner = runnerFactory()
                 activeRunner = startedRunner
                 val routing = policyStore.loadConfig()
@@ -307,6 +310,11 @@ internal class DesktopPolicyRuntime(
                 )
                 targetOwnershipTransferred = true
                 val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
+                if (result == SingboxPolicyTunRunner.State.Active) {
+                    check(policyStore.loadConfig() == routing) {
+                        "The routing policy changed during connection startup."
+                    }
+                }
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
@@ -332,12 +340,12 @@ internal class DesktopPolicyRuntime(
                             failed?.failure ?: failed?.message?.let { IllegalStateException(it) },
                             "The desktop routing policy did not become active.",
                         )
-                        recordDiagnosticFailure(failed?.failure)
+                        diagnostics.record(failed?.failure)
                     }
                     startupCommitted = true
                 }
                 activeRunner?.let { unused ->
-                    if (!releaseRunner(unused, ::recordDiagnosticFailure)) {
+                    if (!releaseRunner(unused, diagnostics::record)) {
                         synchronized(lock) {
                             runner = unused
                             liveEngineIds = liveTargets.map(PolicyTunTarget::engineId)
@@ -391,7 +399,7 @@ internal class DesktopPolicyRuntime(
                 liveEngineIds = emptyList()
                 activeProxyEndpoint = null
                 errorMessage = null
-                diagnosticFailure = null
+                diagnostics.clear()
                 DesktopProxyConnection.StartOutcome.Cancelled
             }
         }
@@ -404,7 +412,7 @@ internal class DesktopPolicyRuntime(
             activeProxyEndpoint = null
             pendingTargets = retainedTargets
             errorMessage = message
-            recordDiagnosticFailure(failure)
+            diagnostics.record(failure)
             DesktopProxyConnection.StartOutcome.Failed(
                 message,
                 runner == null && pendingTargets.isEmpty(),
@@ -423,16 +431,6 @@ internal class DesktopPolicyRuntime(
         startupThread?.interrupt()
         LinuxHelperSessionBroker.cancelPendingStartsAsync(setOf("singbox-tun", "routes"))
         true
-    }
-
-    private fun recordDiagnosticFailure(failure: Throwable?) = synchronized(lock) {
-        if (failure == null) return@synchronized
-        val primary = diagnosticFailure
-        if (primary == null) {
-            diagnosticFailure = failure
-        } else {
-            addSuppressedFailure(primary, failure)
-        }
     }
 
     fun disconnect(): CompletableFuture<Boolean> = disconnectSession(null)
@@ -478,7 +476,7 @@ internal class DesktopPolicyRuntime(
             pendingProbe = policySession?.probe
             policySession = null
             operationPending = true
-            trackOperation(result)
+            operations.track(result)
             disconnecting = true
             verified = false
             errorMessage = null
@@ -501,7 +499,7 @@ internal class DesktopPolicyRuntime(
                 active?.close()
                 if (active == null || active.state() == SingboxPolicyTunRunner.State.Stopped) {
                     val remaining = synchronized(lock) { pendingTargets }
-                    val retainedTargets = closeUnownedTargets(remaining, ::recordDiagnosticFailure)
+                    val retainedTargets = closeUnownedTargets(remaining, diagnostics::record)
                     synchronized(lock) {
                         runner = null
                         pendingTargets = retainedTargets
@@ -521,7 +519,7 @@ internal class DesktopPolicyRuntime(
                             failed?.failure ?: failed?.message?.let { IllegalStateException(it) },
                             "Policy route cleanup failed; retry disconnect.",
                         )
-                        recordDiagnosticFailure(failed?.failure)
+                        diagnostics.record(failed?.failure)
                     }
                 }
             } catch (failure: Throwable) {
@@ -530,7 +528,7 @@ internal class DesktopPolicyRuntime(
                         failure,
                         "Policy route cleanup failed; retry disconnect.",
                     )
-                    recordDiagnosticFailure(failure)
+                    diagnostics.record(failure)
                 }
             } finally {
                 synchronized(lock) {
@@ -554,7 +552,7 @@ internal class DesktopPolicyRuntime(
         if (alreadyClosed) return@synchronized true
         val stopped = try {
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
-            val pending = synchronized(lock) { inFlightOperation }
+            val pending = operations.current()
             if (pending != null && !pending.isDone) {
                 cancelConnect()
                 pending.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
@@ -579,14 +577,37 @@ internal class DesktopPolicyRuntime(
     override fun close() {
         stopAndClose()
     }
+}
 
-    // Called while holding lock, before the operation can complete.
-    private fun trackOperation(operation: CompletableFuture<*>) {
-        inFlightOperation = operation
+private class PolicyRuntimeOperations(private val lock: Any) {
+    private var inFlight: CompletableFuture<*>? = null
+
+    fun current(): CompletableFuture<*>? = synchronized(lock) { inFlight }
+
+    fun track(operation: CompletableFuture<*>) = synchronized(lock) {
+        inFlight = operation
         operation.whenComplete { _, _ ->
             synchronized(lock) {
-                if (inFlightOperation === operation) inFlightOperation = null
+                if (inFlight === operation) inFlight = null
             }
+        }
+        Unit
+    }
+}
+
+private class PolicyRuntimeDiagnostics(private val lock: Any) {
+    var failure: Throwable? = null
+        private set
+
+    fun clear() = synchronized(lock) { failure = null }
+
+    fun record(failure: Throwable?) = synchronized(lock) {
+        if (failure == null) return@synchronized
+        val primary = this.failure
+        if (primary == null) {
+            this.failure = failure
+        } else {
+            addSuppressedFailure(primary, failure)
         }
     }
 }

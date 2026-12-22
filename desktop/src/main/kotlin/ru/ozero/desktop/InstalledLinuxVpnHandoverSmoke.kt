@@ -74,7 +74,7 @@ internal object InstalledLinuxVpnHandoverSmoke {
         val files = dependencies.labFiles
         check(files.markerOwner == "root" && !files.markerWritable)
         check(files.markedNamespace.trim() == files.currentNamespace)
-        check(files.resolverLines.firstOrNull() == "nameserver 127.0.0.53")
+        InstalledLinuxPolicyTunSmoke.requireLabResolver(files.resolverLines)
         val links = dependencies.ip("-o", "link", "show")
         check(links.exitCode == 0)
         val names = links.stdout.lineSequence().filter(String::isNotBlank).map {

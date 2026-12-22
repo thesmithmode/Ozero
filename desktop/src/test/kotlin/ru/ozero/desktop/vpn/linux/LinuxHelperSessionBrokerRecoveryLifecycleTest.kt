@@ -9,9 +9,52 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperSessionBrokerRecoveryLifecycleTest {
+    @ParameterizedTest
+    @ValueSource(booleans = [false, true])
+    fun `orphan recovery retains the yield decision across a failed stop`(yielded: Boolean) {
+        val registry = LinuxHelperLeaseRecoveryRegistry()
+        val leaseId = uuid()
+        val originalProcess = FakeBrokerProcess()
+        val replacementProcess = FakeBrokerProcess(stopFailureCount = 1)
+        val original = LinuxHelperSessionBrokerClient(
+            launchBroker = { originalProcess },
+            expectedUid = { 1000L },
+            onLeaseYielded = { registry.yielded(it) },
+            onBrokerFailure = { registry.brokerFailed(it) },
+        )
+        val replacement = LinuxHelperSessionBrokerClient(
+            launchBroker = { replacementProcess },
+            expectedUid = { 1000L },
+        )
+        try {
+            registry.track(leaseId)
+            val lease = original.start(leaseId, JSONObject().put("mode", "routes"))
+            if (yielded) original.markYieldForActiveLeases()
+            originalProcess.send(JSONObject().put("event", "invalid"))
+            assertThrows(ExecutionException::class.java) { lease.exitSignal.get(2, TimeUnit.SECONDS) }
+            assertThrows(LinuxHelperBrokerException::class.java) {
+                registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
+            }
+            assertEquals(yielded, registry.isYielding(leaseId))
+            registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
+            val requests = replacementProcess.requests()
+            assertEquals(listOf(leaseId, leaseId), requests.map { it.getString("leaseId") })
+            assertTrue(requests.all {
+                if (yielded) it.getJSONObject("payload").getBoolean("yieldToOtherVpn") else it.isNull("payload")
+            })
+            assertEquals(false, registry.isYielding(leaseId))
+        } finally {
+            originalProcess.destroy()
+            runCatching { original.close() }
+            replacement.close()
+        }
+    }
+
     @Test
     fun `explicit orphan recovery clears stale leases before a new lease`() {
         val registry = LinuxHelperLeaseRecoveryRegistry()

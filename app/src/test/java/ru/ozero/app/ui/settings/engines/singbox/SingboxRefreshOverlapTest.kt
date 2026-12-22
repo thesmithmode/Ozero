@@ -100,6 +100,26 @@ class SingboxRefreshOverlapTest {
     }
 
     @Test
+    fun builtinTlsFailureDoesNotBlockCustomConsentAndFailedRetryDoesNotPromptAgain() = runTest(dispatcher) {
+        val builtin = first.copy(isBuiltin = true)
+        coEvery { groups.getAll() } returns listOf(builtin, second)
+        coEvery { groups.getById(first.id) } returns builtin
+        coEvery { updater.refresh(any(), false) } returns Result.failure(IOException(certificate))
+        coEvery { updater.refresh(second, true) } throws IOException("retry failed")
+
+        model.onRefresh()
+        advanceUntilIdle()
+        assertEquals(second.id, state.pendingInsecureRefreshGroupId)
+        assertEquals(certificate, state.groupRefreshErrors[first.id])
+        model.onConfirmInsecureRefresh(true)
+        advanceUntilIdle()
+
+        assertNull(state.pendingInsecureRefreshGroupId)
+        assertEquals("retry failed", state.groupRefreshErrors[second.id])
+        coVerify(exactly = 0) { updater.refresh(builtin, true) }
+    }
+
+    @Test
     fun reopeningEmptyGroupDoesNotDuplicateRefreshOrResurrectAnExpiredTlsPrompt() = runTest(dispatcher) {
         for (throwOnCompletion in listOf(false, true)) {
             val resume = CompletableDeferred<Unit>()

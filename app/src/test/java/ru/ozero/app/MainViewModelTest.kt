@@ -883,6 +883,33 @@ class MainViewModelTest {
     }
 
     @Test
+    fun ipInfoRecoversAfterTemporaryStrategyFailures() = runTest {
+        var attempts = 0
+        val recoveringWarp = FakeEnginePlugin(
+            id = EngineId.WARP,
+            route = { IpProbeRoute.Default },
+            strategy = {
+                attempts++
+                if (attempts < 3) ExitNodeStrategy.Unavailable("temporarily unavailable")
+                else ExitNodeStrategy.DirectHttp
+            },
+        )
+        val vm = newViewModel(plugins = setOf(recoveringWarp))
+        backgroundScope.launch { vm.ipInfo.collect {} }
+        tunnelController.onProbing(EngineId.WARP)
+        tunnelController.onConnecting(EngineId.WARP)
+        tunnelController.onEngineStarted(EngineId.WARP, 0)
+        runCurrent()
+        advanceTimeBy(4_000)
+        runCurrent()
+
+        assertIs<IpInfoState.Loaded>(vm.ipInfo.value)
+        assertEquals(3, attempts)
+        assertEquals(1, ipInfoProvider.fetchCalls)
+        assertEquals(0, ipInfoProvider.fetchViaCalls)
+    }
+
+    @Test
     fun ipInfoNotRefetchedOnSameSession() = runTest {
         val directWarp = FakeEnginePlugin(EngineId.WARP, route = { IpProbeRoute.Default })
         val vm = newViewModel(plugins = setOf(byedpiPlugin, directWarp, urnetworkPlugin))

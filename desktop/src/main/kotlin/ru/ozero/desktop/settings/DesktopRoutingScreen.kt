@@ -25,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -50,6 +49,8 @@ import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
 import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.RoutingRulePreviewCard
+import ru.ozero.shared.routing.RoutingRulePreviewLabels
 import ru.ozero.shared.routing.RoutingTransferDialog
 import ru.ozero.shared.routing.canApplyRoutingImport
 import ru.ozero.shared.routing.routingGroupSourceSummary
@@ -155,29 +156,11 @@ internal fun DesktopRoutingScreen(
         ).padding(16.dp).testTag(DESKTOP_SPLIT_TUNNEL_SCROLL_TAG),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-        DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
-        Text(
-            desktopString("desktop_route_title"),
-            style = MaterialTheme.typography.headlineSmall,
-            modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
-        )
-        state.error?.takeUnless { it == editingError || it == importError }
-            ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        RoutingScreenHeader(state.error, error, editingError, importError, selectedMode, onModeChange)
         DefaultRouteCard(state, availableEngineIds)
         SectionCard(desktopString("desktop_route_groups")) {
-            Text(
-                desktopString("desktop_route_groups_hint"),
-                style = MaterialTheme.typography.bodySmall,
-                color = OzeroDesktopPalette.Text2,
-            )
             val groups = state.config.groups
-            if (groups.isEmpty()) {
-                Text(
-                    desktopString("desktop_route_empty"),
-                    color = OzeroDesktopPalette.Text2,
-                )
-            }
+            RoutingGroupsHeading(groups.isEmpty())
             RoutingGroupList(groups) { item ->
                 val group = item.group
                 GroupRow(
@@ -257,6 +240,38 @@ internal fun DesktopRoutingScreen(
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
+    }
+}
+
+@Composable
+private fun RoutingScreenHeader(
+    stateError: String?,
+    error: String?,
+    editingError: String?,
+    importError: String?,
+    selectedMode: DesktopSplitTunnelMode,
+    onModeChange: (DesktopSplitTunnelMode) -> Unit,
+) {
+    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+    DesktopSplitTunnelModeSelector(selectedMode, onModeChange)
+    Text(
+        desktopString("desktop_route_title"),
+        style = MaterialTheme.typography.headlineSmall,
+        modifier = Modifier.testTag(DesktopRoutingScreenTags.SCREEN),
+    )
+    stateError?.takeUnless { it == editingError || it == importError }
+        ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+}
+
+@Composable
+private fun RoutingGroupsHeading(isEmpty: Boolean) {
+    Text(
+        desktopString("desktop_route_groups_hint"),
+        style = MaterialTheme.typography.bodySmall,
+        color = OzeroDesktopPalette.Text2,
+    )
+    if (isEmpty) {
+        Text(desktopString("desktop_route_empty"), color = OzeroDesktopPalette.Text2)
     }
 }
 
@@ -488,42 +503,23 @@ private fun RoutingCheckAndRuleSets(
     zone: ZoneId,
 ) {
     var ruleSetRevision by remember { mutableStateOf(0) }
-    CheckCard(config, checker, ruleSetRevision)
+    RoutingRulePreviewCard(
+        config = config,
+        preview = { current, value ->
+            runCatching { desktopRoutingPreviewMessage(current, value, checker) }
+                .getOrElse { it.message ?: "Не удалось проверить." }
+        },
+        previewKey = checker to ruleSetRevision,
+        labels = RoutingRulePreviewLabels(
+            title = "Проверить домен или процесс",
+            description = "Проверка условий и порядка групп для домена или процесса. " +
+                "Без DNS-запросов и подключения к сайту. Фактический маршрут зависит от движка и соединения.",
+            input = "Домен, имя процесса или путь",
+            inputTag = DesktopRoutingScreenTags.CHECK_INPUT,
+            resultTag = DesktopRoutingScreenTags.CHECK_RESULT,
+        ),
+    )
     RuleSetsCard(config, ruleSets, zone) { ruleSetRevision++ }
-}
-
-@Composable
-private fun CheckCard(config: RoutingConfig, checker: DesktopRoutingChecker, ruleSetRevision: Int) {
-    var input by remember { mutableStateOf("") }
-    SectionCard("Проверить домен или процесс") {
-        OutlinedTextField(
-            value = input,
-            onValueChange = { input = it },
-            label = { Text("Домен, имя процесса или путь") },
-            singleLine = true,
-            modifier = Modifier.fillMaxWidth().testTag(DesktopRoutingScreenTags.CHECK_INPUT),
-        )
-        key(input, config, checker, ruleSetRevision) {
-            val scope = rememberCoroutineScope()
-            var result by remember { mutableStateOf<String?>(null) }
-            var busy by remember { mutableStateOf(false) }
-            Button(
-                enabled = !busy && input.isNotBlank(),
-                onClick = {
-                    busy = true
-                    val value = input
-                    scope.launch {
-                        result = withContext(Dispatchers.IO) {
-                            runCatching { desktopRoutingPreviewMessage(config, value, checker) }
-                                .getOrElse { it.message ?: "Не удалось проверить." }
-                        }
-                        busy = false
-                    }
-                },
-            ) { Text("Проверить") }
-            result?.let { Text(it, modifier = Modifier.testTag(DesktopRoutingScreenTags.CHECK_RESULT)) }
-        }
-    }
 }
 
 @Composable

@@ -333,6 +333,12 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
         compose.runOnIdle {
             assertEquals(1, requests.size)
+            state.value = state.value.copy(error = "Предыдущая ошибка")
+        }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(saving = false, error = null) }
+        compose.onNodeWithTag("routing_group_editor").assertDoesNotExist()
+        compose.runOnIdle {
             state.value = state.value.copy(saving = false, error = "Не удалось сохранить правила.")
         }
         compose.onNodeWithTag("routing_group_editor").assertExists()
@@ -541,5 +547,72 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.runOnIdle { editable.value = true }
         compose.onNodeWithText("Сбросить сохранённые правила").performClick()
         compose.runOnIdle { assertEquals(1, resets) }
+    }
+
+    @Test
+    fun presetConfirmationDoesNotOverwritePolicyThatBecomesUnavailableOrLocked() {
+        val original = RoutingConfig(dnsProvider = DnsProvider.QUAD9)
+        val state = mutableStateOf(AndroidRoutingPolicyState(config = original, loaded = true))
+        var writes = 0
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    state.value,
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { writes++ },
+                    onReset = {},
+                )
+            }
+        }
+        compose.onNodeWithText("Россия").performScrollTo().performClick()
+        compose.runOnIdle { state.value = state.value.copy(config = null) }
+        compose.onNodeWithText("Заменить").performClick()
+        compose.onNodeWithText("Заменить группы правил?").assertDoesNotExist()
+        compose.runOnIdle { state.value = state.value.copy(config = original) }
+        compose.onNodeWithText("Россия").performScrollTo().performClick()
+        compose.runOnIdle { state.value = state.value.copy(saving = true) }
+        compose.onNodeWithText("Заменить").performClick()
+        compose.onNodeWithText("Заменить группы правил?").assertDoesNotExist()
+        compose.runOnIdle {
+            assertEquals(0, writes)
+            state.value = state.value.copy(config = null)
+        }
+        compose.onNodeWithText("Сбросить сохранённые правила").assertIsNotEnabled()
+    }
+
+    @Test
+    fun removingAnotherGroupPreservesDraftAndSwitchingFromNewGroupLoadsSelectedGroup() {
+        val first = RoutingGroup(
+            "first", "Первая", true, RoutingGroupAction.Direct,
+            RoutingGroupSources(domains = listOf("first.example")),
+        )
+        val second = first.copy(id = "second", name = "Вторая")
+        val config = mutableStateOf(RoutingConfig(groups = listOf(first, second)))
+        compose.setContent {
+            OzeroTheme {
+                AndroidRoutingPolicyScreen(
+                    AndroidRoutingPolicyState(config = config.value, loaded = true),
+                    apps = emptyList(),
+                    editable = true,
+                    onBack = {},
+                    onChange = { config.value = it },
+                    onReset = {},
+                )
+            }
+        }
+        val firstRow = hasAnyAncestor(hasTestTag("android_routing_group_first"))
+        val secondRow = hasAnyAncestor(hasTestTag("android_routing_group_second"))
+        compose.onNode(hasText("Редактировать") and firstRow).performScrollTo().performClick()
+        compose.onNodeWithText("Название группы").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Название группы").performTextInput("Черновик")
+        compose.onNode(hasText("Удалить") and secondRow).performScrollTo().performClick()
+        compose.onNode(hasText("Черновик") and hasSetTextAction()).performScrollTo().assertExists()
+        compose.runOnIdle { assertEquals(listOf(first), config.value.groups) }
+        compose.onNodeWithTag("android_routing_add").performScrollTo().performClick()
+        compose.onNode(hasText("Редактировать") and firstRow).performScrollTo().performClick()
+        compose.onNode(hasText("Первая") and hasSetTextAction()).performScrollTo().assertExists()
+        compose.onNodeWithText("Черновик").assertDoesNotExist()
     }
 }

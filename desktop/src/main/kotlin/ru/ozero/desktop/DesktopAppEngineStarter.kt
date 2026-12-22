@@ -8,6 +8,7 @@ import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
+import ru.ozero.desktop.engines.singbox.PolicyTunTarget
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
@@ -19,7 +20,9 @@ import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
+import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.shared.routingui.DnsProvider
@@ -103,25 +106,84 @@ internal fun DesktopAppState.karingPolicySetupFailure(engineId: String): String?
     configuredProxyTargetFactories(requiredPolicyEngineIds(engineId), setOf(engineId), userPreferences.ipv6Enabled)
 }.exceptionOrNull()?.let { it.message ?: "Не удалось проверить конфигурацию маршрутизации." }
 
-internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = {
-        engineId,
-        consentHandover,
-        warpProfileForAttempt
-    ->
+internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() = { engineId, consent, profile ->
+    startIdleDesktopEngineAttempt(engineId, consent, profile, null)
+}
+
+internal fun startPreparedDesktopTarget(
+    cancellation: DesktopEngineSwitch.Cancellation?,
+    target: AutoCloseable,
+    cleanupComplete: () -> Boolean = { true },
+    start: () -> CompletableFuture<DesktopProxyConnection.StartOutcome>,
+): CompletableFuture<DesktopEngineStartOutcome> =
+    startPreparedDesktopTargets(cancellation, listOf(target), cleanupComplete, start)
+
+internal fun startPreparedDesktopTargets(
+    cancellation: DesktopEngineSwitch.Cancellation?,
+    targets: List<AutoCloseable>,
+    cleanupComplete: () -> Boolean = { true },
+    start: () -> CompletableFuture<DesktopProxyConnection.StartOutcome>,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val registered = if (cancellation == null) start() else cancellation.whileActive(start)
+    if (registered != null) {
+        return registered.thenApply {
+            val outcome = it.toPolicyOutcome(targets, "Не удалось закрыть неиспользуемый egress target.")
+            if (outcome == DesktopEngineStartOutcome.Rejected && !cleanupComplete()) {
+                DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
+            } else {
+                outcome
+            }
+        }
+    }
+    return CompletableFuture.completedFuture(
+        if (closeUnusedResources(targets) && cleanupComplete()) {
+            DesktopEngineStartOutcome.Cancelled
+        } else {
+            DesktopEngineStartOutcome.Failed(false, "Не удалось очистить отменённое подключение.")
+        },
+    )
+}
+
+private fun DesktopAppState.startPreparedPolicyTarget(
+    cancellation: DesktopEngineSwitch.Cancellation?,
+    target: PolicyTunTarget,
+    consentHandover: Boolean,
+    ipv6Enabled: Boolean,
+    cleanupComplete: () -> Boolean = { true },
+): CompletableFuture<DesktopEngineStartOutcome> = startPolicyTargets(
+    targets = listOf(target),
+    bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+    consentHandover = consentHandover,
+    ipv6Enabled = ipv6Enabled,
+    cancellation = cancellation,
+    cleanupComplete = cleanupComplete,
+)
+
+internal fun DesktopAppState.startIdleDesktopEngineAttempt(
+    engineId: String,
+    consentHandover: Boolean,
+    warpProfileForAttempt: DesktopWarpProfileSlot?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
     val routingFailure = desktopRoutingSetupFailure(engineId)
-    if (routingFailure != null) {
+    return if (routingFailure != null) {
         failedBeforeStart(routingFailure)
     } else {
         when (engineId) {
             DesktopEngineOption.URNETWORK.name -> {
                 CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
-                    if (!userPreferences.urNetworkTermsAccepted) {
+                    val worker = Thread.currentThread()
+                    if (cancellation?.isCancelled == true) {
+                        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                    } else if (!userPreferences.urNetworkTermsAccepted) {
                         CompletableFuture.completedFuture(
                             DesktopEngineStartOutcome.Failed(
                                 true,
                                 URNETWORK_TERMS,
                             ),
                         )
+                    } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
+                        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
                     } else {
                         var prepared = false
                         try {
@@ -145,14 +207,15 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                             val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
                                 engineId = "urnetwork",
                                 target = target,
-                                owner = AutoCloseable { urNetworkConnection.disconnect() },
+                                owner = AutoCloseable {
+                                    try {
+                                        urNetworkConnection.disconnect()
+                                    } finally {
+                                        urNetworkSnapshot = urNetworkConnection.snapshot()
+                                    }
+                                },
                             )
-                            startPolicyTargets(
-                                listOf(policyTarget),
-                                userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                consentHandover,
-                                ipv6Enabled,
-                            )
+                            startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
                         } catch (failure: Throwable) {
                             val cleaned = if (prepared) {
                                 urNetworkConnection.stopAndClose()
@@ -161,11 +224,17 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                             }
                             urNetworkSnapshot = urNetworkConnection.snapshot()
                             CompletableFuture.completedFuture(
-                                DesktopEngineStartOutcome.Failed(
-                                    cleaned,
-                                    failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
-                                ),
+                                if (cancellation?.isCancelled == true && cleaned) {
+                                    DesktopEngineStartOutcome.Cancelled
+                                } else {
+                                    DesktopEngineStartOutcome.Failed(
+                                        cleaned,
+                                        failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                                    )
+                                },
                             )
+                        } finally {
+                            cancellation?.clearCancelCallback()
                         }
                     }
                 }.thenCompose { it }
@@ -203,11 +272,8 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                             )
                                         },
                                     )
-                                    startPolicyTargets(
-                                        listOf(policyTarget),
-                                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-                                        consentHandover,
-                                        userPreferences.ipv6Enabled,
+                                    startPreparedPolicyTarget(
+                                        cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
                                     )
                                 }
                             }
@@ -306,11 +372,14 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                         target = target,
                                         owner = AutoCloseable { fptnConnection.disconnect() },
                                     )
-                                    startPolicyTargets(
-                                        listOf(policyTarget),
-                                        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+                                    startPreparedPolicyTarget(
+                                        cancellation,
+                                        policyTarget,
                                         consentHandover,
                                         userPreferences.ipv6Enabled,
+                                        cleanupComplete = {
+                                            fptnConnection.snapshot().state == DesktopVpnController.State.STOPPED
+                                        },
                                     )
                                 }
                             }

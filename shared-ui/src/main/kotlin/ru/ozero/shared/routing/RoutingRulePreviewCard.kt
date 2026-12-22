@@ -11,6 +11,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -24,48 +25,60 @@ import kotlinx.coroutines.withContext
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroupSources
 
+data class RoutingRulePreviewLabels(
+    val title: String = "Проверить правило",
+    val description: String = "Проверка условий и порядка групп для домена. Без DNS-запросов и подключения к сайту. " +
+        "Фактический маршрут зависит от движка и соединения.",
+    val input: String = "Домен, например example.org",
+    val inputTag: String = "routing_rule_preview_domain",
+    val resultTag: String = "routing_rule_preview_result",
+)
+
 /** Local preview only. Rule-set matching, when available, uses already installed files. */
 @Composable
 fun RoutingRulePreviewCard(
     config: RoutingConfig,
     matchRuleSets: ((RoutingGroupSources, String) -> Boolean?)? = null,
+    preview: ((RoutingConfig, String) -> String)? = null,
+    previewKey: Any? = null,
+    labels: RoutingRulePreviewLabels = RoutingRulePreviewLabels(),
 ) {
     var input by remember { mutableStateOf("") }
-    var result by remember(config, input) { mutableStateOf<RoutingRulePreviewResult?>(null) }
-    var busy by remember(config, input) { mutableStateOf(false) }
-    val scope = rememberCoroutineScope()
     Card(Modifier.fillMaxWidth().testTag("routing_rule_preview")) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Text("Проверить правило", style = MaterialTheme.typography.titleMedium)
-            Text(
-                "Проверка условий и порядка групп для домена. Без DNS-запросов и подключения к сайту. " +
-                    "Фактический маршрут зависит от движка и соединения.",
-                style = MaterialTheme.typography.bodySmall,
-            )
+            Text(labels.title, style = MaterialTheme.typography.titleMedium)
+            Text(labels.description, style = MaterialTheme.typography.bodySmall)
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it },
-                label = { Text("Домен, например example.org") },
+                label = { Text(labels.input) },
                 singleLine = true,
-                modifier = Modifier.fillMaxWidth().testTag("routing_rule_preview_domain"),
+                modifier = Modifier.fillMaxWidth().testTag(labels.inputTag),
             )
-            Button(
-                enabled = input.isNotBlank() && !busy,
-                onClick = {
-                    val query = input
-                    busy = true
-                    scope.launch {
-                        try {
-                            result = withContext(Dispatchers.IO) {
-                                RoutingRulePreview.check(config, query, matchRuleSets)
+            key(config, input, previewKey) {
+                val scope = rememberCoroutineScope()
+                var result by remember { mutableStateOf<String?>(null) }
+                var busy by remember { mutableStateOf(false) }
+                Button(
+                    enabled = input.isNotBlank() && !busy,
+                    onClick = {
+                        val query = input
+                        busy = true
+                        scope.launch {
+                            try {
+                                result = withContext(Dispatchers.IO) {
+                                    preview?.invoke(config, query) ?: routingRulePreviewMessage(
+                                        RoutingRulePreview.check(config, query, matchRuleSets),
+                                    )
+                                }
+                            } finally {
+                                busy = false
                             }
-                        } finally {
-                            busy = false
                         }
-                    }
-                },
-            ) { Text("Проверить") }
-            result?.let { Text(routingRulePreviewMessage(it), Modifier.testTag("routing_rule_preview_result")) }
+                    },
+                ) { Text("Проверить") }
+                result?.let { Text(it, Modifier.testTag(labels.resultTag)) }
+            }
         }
     }
 }

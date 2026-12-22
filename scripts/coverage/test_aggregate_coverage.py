@@ -494,6 +494,47 @@ class AggregateTest(unittest.TestCase):
         self.assertEqual(set(lines), {("android/pkg/Foo.kt", 1), ("desktop/pkg/Foo.kt", 1)})
         self.assertEqual(sum(total for values in branches.values() for _, total in values), 4)
 
+    def test_inlined_compose_classes_and_source_lines_follow_their_owner(self):
+        reports = []
+        sources = {"pkg/Screen.kt": Path("shared-ui/src/commonMain/kotlin/Screen.kt")}
+        name = "pkg/ScreenKt$body$$inlined$items$default$2"
+        for platform, line in (("android", 176), ("desktop", 150)):
+            report = self.root / f"{platform}-original.xml"
+            report.write_text(f'<report><package name="pkg"><class name="{name}" sourcefilename="LazyDsl.kt">'
+                              f'<method name="invoke" desc="()V" line="{line}">'
+                              '<counter type="LINE" covered="1" missed="0"/></method>'
+                              '<counter type="LINE" covered="1" missed="0"/></class>'
+                              f'<sourcefile name="LazyDsl.kt"><line nr="{line}" ci="1" cb="1" mb="0"/>'
+                              '</sourcefile></package></report>')
+            reports.append(report)
+            self.assertEqual(coverage.shared_ui_classes([report], sources), {name})
+            shared = coverage.filter_jacoco_sources(report, sources, True, self.root / f"{platform}-shared.xml")
+            base = coverage.filter_jacoco_sources(report, sources, False, self.root / f"{platform}-base.xml")
+            self.assertIn("LazyDsl.kt", shared.read_text())
+            self.assertNotIn("LazyDsl.kt", base.read_text())
+            missing = []
+            coverage.verify_jacoco_reports([report], shared, missing)
+            self.assertFalse(missing)
+        missing = []
+        coverage.verify_jacoco_reports([reports[0]], reports[1], missing)
+        self.assertTrue(any("inconsistent" in issue for issue in missing))
+
+        # SourceFile names of inlined classes are library names; an owner
+        # recorded in a JaCoCo report takes precedence over that filename.
+        owner = Path("shared-ui/src/commonMain/kotlin/DifferentName.kt")
+        self.assertEqual(coverage.class_source(name, "LazyDsl.kt", {}, {"pkg/ScreenKt": owner}), owner)
+
+    def test_mixed_inline_source_owners_fail_closed(self):
+        report = self.root / "mixed.xml"
+        report.write_text('<report><package name="pkg">'
+                          '<class name="pkg/ScreenKt$$inlined$x" sourcefilename="LazyDsl.kt"/>'
+                          '<class name="pkg/OtherKt$$inlined$x" sourcefilename="LazyDsl.kt"/>'
+                          '<sourcefile name="LazyDsl.kt"><line nr="1" ci="1" cb="0" mb="0"/>'
+                          '</sourcefile></package></report>')
+        sources = {"pkg/Screen.kt": Path("shared-ui/Screen.kt"), "pkg/Other.kt": Path("desktop/Other.kt")}
+        with self.assertRaisesRegex(ValueError, "mixed platform ownership"):
+            coverage.filter_jacoco_sources(report, sources, True, self.root / "filtered.xml")
+
     def test_shared_routing_ui_uses_platform_reports_and_retains_all_branches(self):
         report = self.root / "routing.xml"
         report.write_text('<report><package name="pkg"><class name="pkg/Route" sourcefilename="Route.kt"/>'
@@ -551,6 +592,12 @@ class AggregateTest(unittest.TestCase):
         create_report.side_effect = report
         sources = {"pkg/Route.kt": Path("shared-routing-ui/src/commonMain/kotlin/Route.kt")}
         missing = []
+        coverage.verify_variant_methods({relative: paths[:2]}, sources, Path("cli"), Path("exec"), self.root, missing)
+        self.assertFalse(missing)
+        coverage.verify_variant_methods({relative: paths}, sources, Path("cli"), Path("exec"), self.root, missing)
+        self.assertTrue(any("inconsistent production methods" in issue for issue in missing))
+        sources = {"pkg/Route.kt": Path("shared-ui/src/commonMain/kotlin/Route.kt")}
+        missing.clear()
         coverage.verify_variant_methods({relative: paths[:2]}, sources, Path("cli"), Path("exec"), self.root, missing)
         self.assertFalse(missing)
         coverage.verify_variant_methods({relative: paths}, sources, Path("cli"), Path("exec"), self.root, missing)

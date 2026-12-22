@@ -10,6 +10,7 @@ import androidx.compose.ui.test.assertTextContains
 import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasContentDescription
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -38,6 +39,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetCatalog
 
 @OptIn(ExperimentalTestApi::class)
 class DesktopRoutingScreenTest {
@@ -256,6 +258,76 @@ class DesktopRoutingScreenTest {
         waitUntil(timeoutMillis = 5_000) {
             onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
         }
+    }
+
+    @Test
+    fun `preview respects missing lists and changed priority while retaining process checks`() = runComposeUiTest {
+        val lists = RoutingGroup(
+            "lists", "Списки", true, RoutingGroupAction.Auto,
+            RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+        )
+        val domain = RoutingGroup(
+            "domain", "Домен", true, RoutingGroupAction.Block,
+            RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val process = RoutingGroup(
+            "process", "Процесс", true, RoutingGroupAction.Block,
+            RoutingGroupSources(processNames = listOf("client.exe")),
+        )
+        store().saveConfig(RoutingConfig(groups = listOf(lists, domain, process), privateDirect = false))
+        val ruleStore = ruleSets()
+        show(
+            DesktopRoutingEditorState(store(), "Linux"),
+            ruleSets = ruleStore,
+            checker = DesktopRoutingChecker { config, value ->
+                if (value == "client.exe") {
+                    RoutingCheckResult(config.groups.first { it.id == "process" }, RoutingGroupAction.Block)
+                } else if (ruleStore.catalogPath(checkNotNull(RuleSetCatalog.find("geosite:telegram"))) != null) {
+                    RoutingCheckResult(config.groups.single(), RoutingGroupAction.Auto)
+                } else {
+                    RoutingCheckResult(null, RoutingGroupAction.Auto, listOf("geosite:telegram"))
+                }
+            },
+        )
+        val input = onNodeWithTag(DesktopRoutingScreenTags.CHECK_INPUT)
+        val result = onNodeWithTag(DesktopRoutingScreenTags.CHECK_RESULT)
+        input.performScrollTo().performTextInput("example.org")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        result.assertTextContains("Группа 1: Списки. Результат не определён")
+
+        onNodeWithText("Обновить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 10_000) {
+            onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()
+        }
+        result.assertDoesNotExist()
+        input.assertTextContains("example.org")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        result.assertTextContains("Группа «Списки» → Текущий движок\nПервое совпадение, приоритет 1")
+
+        onNode(
+            hasContentDescription("Повысить приоритет") and
+                hasAnyAncestor(hasTestTag(DesktopRoutingScreenTags.GROUP + domain.id)),
+        ).performScrollTo().performClick()
+        result.assertDoesNotExist()
+        input.assertTextContains("example.org")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        result.assertTextContains("Группа «Домен» → Блокировать\nПервое совпадение, приоритет 1")
+
+        input.performScrollTo().performTextReplacement("client.exe")
+        onNodeWithText("Проверить").performScrollTo().performClick()
+        waitUntil(timeoutMillis = 5_000) {
+            onAllNodesWithTag(DesktopRoutingScreenTags.CHECK_RESULT).fetchSemanticsNodes().isNotEmpty()
+        }
+        result.assertTextContains("Группа «Процесс» → Блокировать\nПервое совпадение, приоритет 3")
     }
 
     @Test

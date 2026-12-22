@@ -651,6 +651,7 @@ internal class LinuxHelperSessionBrokerClient(
     private val engineLogLogger: (DesktopLogStore.Level, String, String) -> Unit = { _, _, _ -> },
     private val recoverOrphanedLease: ((String, Long) -> Unit)? = null,
     private val onLeaseStopped: ((String) -> Unit)? = null,
+    private val onLeaseYielded: ((String) -> Unit)? = null,
     private val requestNanoTime: () -> Long = System::nanoTime,
     private val onBrokerFailure: ((Boolean) -> Unit)? = null,
 ) : AutoCloseable {
@@ -682,7 +683,9 @@ internal class LinuxHelperSessionBrokerClient(
     fun markYieldForActiveLeases() {
         synchronized(stateLock) {
             leases.forEach { (id, state) ->
-                if (!state.startPending && !state.stopped) yieldingLeases.add(id)
+                if (!state.startPending && !state.stopped && yieldingLeases.add(id)) {
+                    onLeaseYielded?.invoke(id)
+                }
             }
         }
     }
@@ -857,9 +860,14 @@ internal class LinuxHelperSessionBrokerClient(
         runCatching { onLeaseStopped?.invoke(leaseId) }
     }
 
-    internal fun stopOrphanedLease(leaseId: String, timeoutMillis: Long = defaultRequestTimeoutMillis) {
+    internal fun stopOrphanedLease(
+        leaseId: String,
+        timeoutMillis: Long = defaultRequestTimeoutMillis,
+        yieldToOtherVpn: Boolean = false,
+    ) {
         validateLinuxHelperLeaseId(leaseId)
-        request("stop", leaseId, null, timeoutMillis)
+        val payload = if (yieldToOtherVpn) JSONObject().put("yieldToOtherVpn", true) else null
+        request("stop", leaseId, payload, timeoutMillis)
     }
 
     fun cancelPendingStarts(modes: Set<String>, timeoutMillis: Long = defaultRequestTimeoutMillis): Boolean {
@@ -1607,6 +1615,7 @@ internal class LinuxHelperLeaseRecoveryRegistry {
     private val lock = Any()
     private val knownLeaseIds = linkedSetOf<String>()
     private val orphanedLeaseIds = linkedSetOf<String>()
+    private val yieldingLeaseIds = linkedSetOf<String>()
 
     fun track(leaseId: String) = synchronized(lock) {
         knownLeaseIds += leaseId
@@ -1619,7 +1628,14 @@ internal class LinuxHelperLeaseRecoveryRegistry {
     fun stopped(leaseId: String) = synchronized(lock) {
         knownLeaseIds.remove(leaseId)
         orphanedLeaseIds.remove(leaseId)
+        yieldingLeaseIds.remove(leaseId)
     }
+
+    fun yielded(leaseId: String) = synchronized(lock) {
+        if (leaseId in knownLeaseIds) yieldingLeaseIds.add(leaseId) else false
+    }
+
+    fun isYielding(leaseId: String): Boolean = synchronized(lock) { leaseId in yieldingLeaseIds }
 
     fun stop(
         leaseId: String,
@@ -1633,7 +1649,7 @@ internal class LinuxHelperLeaseRecoveryRegistry {
         if (active == null || orphaned) {
             if (!contains(leaseId)) return
             validateLinuxHelperLeaseId(leaseId)
-            (active ?: replacement()).stopOrphanedLease(leaseId, timeoutMillis)
+            (active ?: replacement()).stopOrphanedLease(leaseId, timeoutMillis, isYielding(leaseId))
         } else {
             active.stop(leaseId, timeoutMillis)
         }
@@ -1818,6 +1834,7 @@ internal object LinuxHelperSessionBroker {
                 stopOrphanedLease(leaseId, timeoutMillis)
             },
             onLeaseStopped = { leaseId -> recoveryRegistry.stopped(leaseId) },
+            onLeaseYielded = { leaseId -> recoveryRegistry.yielded(leaseId) },
             onBrokerFailure = { helperMayHaveOwnedLeases ->
                 recoveryRegistry.brokerFailed(helperMayHaveOwnedLeases)
                 discardClient(created)
@@ -1829,7 +1846,7 @@ internal object LinuxHelperSessionBroker {
     private fun stopOrphanedLease(leaseId: String, timeoutMillis: Long) {
         validateLinuxHelperLeaseId(leaseId)
         val replacement = getClient()
-        replacement.stopOrphanedLease(leaseId, timeoutMillis)
+        replacement.stopOrphanedLease(leaseId, timeoutMillis, recoveryRegistry.isYielding(leaseId))
         recoveryRegistry.stopped(leaseId)
     }
 

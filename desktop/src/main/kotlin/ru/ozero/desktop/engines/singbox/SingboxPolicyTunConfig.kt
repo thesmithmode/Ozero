@@ -198,6 +198,9 @@ internal class SingboxPolicyTunConfig private constructor(
             dnsServerAddress: String = RESOLVE_DNS_ADDRESS,
         ): String {
             require(isIpv4Literal(dnsServerAddress)) { "The policy DNS resolver must be an IPv4 address." }
+            require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
+                "The active bridge must provide its protected DNS interface."
+            }
             val targets = normalizeTargets(activeTarget, availableTargets)
             targets.forEach { target ->
                 require(target.upstreamHosts.isNotEmpty()) {
@@ -408,7 +411,13 @@ internal class SingboxPolicyTunConfig private constructor(
                 }
                 require(tags.putIfAbsent(tag, outbound) == null) { "sing-box outbound tags must be unique." }
                 val expectedTarget = expectedTargets[tag]
+                require(expectedTarget != null || tag == "direct" || tag == "block") {
+                    "Policy outbounds must belong to a selected engine or a reserved action."
+                }
                 if (expectedTarget != null) {
+                    require(!outbound.has("detour")) {
+                        "A policy engine outbound must not override its selected connection."
+                    }
                     if (expectedTarget.isBridge) {
                         require(type == "bridge" && outbound.optString("interface") == expectedTarget.interfaceName) {
                             "The engine bridge outbound does not match the selected target interface."
@@ -514,6 +523,10 @@ internal class SingboxPolicyTunConfig private constructor(
                     ?: throw IllegalArgumentException("The policy DNS server is invalid.")
             }
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            require(route.opt("default_domain_resolver") == realDnsTag) {
+                "The default domain resolver must use protected policy DNS."
+            }
+            requirePolicyDnsHijack(route.optJSONArray("rules"))
             require(serverObjects.count { it.optString("tag") == realDnsTag } == 1) {
                 "The policy configuration requires a protected real-DNS resolver."
             }
@@ -583,7 +596,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     resolveServer.optString("bind_interface") == activeBridgeInterface &&
                     !resolveServer.has("detour")
             } else {
-                resolveServer.optString("detour") == "engine"
+                !target.isBridge && resolveServer.optString("detour") == "engine"
             }
             require(protectedResolver) {
                 "Real-DNS resolution must use the active protected engine, never physical direct egress."
@@ -866,4 +879,20 @@ private fun validatePolicyResolveRules(rules: JSONArray, realDnsTag: String) {
             }
         }
     }
+}
+
+private fun requirePolicyDnsHijack(rules: JSONArray?) {
+    require(rules != null) { "Policy DNS interception rules are required." }
+    val first = rules.optJSONObject(0)
+    val offset = if (first?.optString("action") == "sniff" && first.length() == 1) 1 else 0
+    val protocol = rules.optJSONObject(offset)
+    val port = rules.optJSONObject(offset + 1)
+    val protocols = protocol?.optJSONArray("protocol")
+    val ports = port?.optJSONArray("port")
+    require(
+        protocol?.length() == 2 && protocol.optString("action") == "hijack-dns" &&
+            protocols?.length() == 1 && protocols.optString(0) == "dns" &&
+            port?.length() == 2 && port.optString("action") == "hijack-dns" &&
+            ports?.length() == 1 && (ports.opt(0) as? Number)?.exactSingboxInt() == 53,
+    ) { "Policy DNS interception must precede all routing rules." }
 }

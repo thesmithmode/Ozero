@@ -56,7 +56,7 @@ class GfVpnV2Catalog(
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (failure: Exception) {
+            } catch (_: Exception) {
                 checkRefreshCancelled()
                 val label = if (source == BACKEND) "get_config" else "Подписка ${index + 1}"
                 errors += "$label: не удалось загрузить серверы"

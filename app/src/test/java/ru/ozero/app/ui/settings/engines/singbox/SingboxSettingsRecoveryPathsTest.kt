@@ -12,19 +12,22 @@ import io.mockk.coVerifyOrder
 import io.mockk.coVerifySequence
 import io.mockk.every
 import io.mockk.mockk
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.advanceUntilIdle
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.test.setMain
 import org.junit.jupiter.api.AfterEach
 import org.junit.jupiter.api.BeforeEach
@@ -34,6 +37,7 @@ import ru.ozero.singboxroom.dao.ProxyChainDao
 import ru.ozero.singboxroom.dao.ProxyProfileDao
 import ru.ozero.singboxroom.dao.SubscriptionGroupDao
 import ru.ozero.singboxroom.entity.ProxyChainStep
+import ru.ozero.singboxroom.entity.ProxyProfile
 import ru.ozero.singboxroom.entity.SubscriptionGroup
 import ru.ozero.singboxsubscription.RawUpdater
 import kotlin.test.assertEquals
@@ -48,6 +52,7 @@ class SingboxSettingsRecoveryPathsTest {
     private val profiles = mockk<ProxyProfileDao>()
     private val chain = mockk<ProxyChainDao>(relaxUnitFun = true)
     private val updater = mockk<RawUpdater>()
+    private val probe = mockk<SingboxProbeService>()
     private val dnsKey = stringSetPreferencesKey("singbox_dns_servers")
     private val store = object : DataStore<Preferences> {
         override val data = MutableStateFlow<Preferences>(emptyPreferences())
@@ -64,7 +69,7 @@ class SingboxSettingsRecoveryPathsTest {
         every { chain.getAllFlow() } returns flowOf(emptyList())
         coEvery { groups.getById(group.id) } returns group
         coEvery { profiles.getByGroupIdLimited(group.id, any()) } returns emptyList()
-        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, mockk(), mockk())
+        vm = SingboxEngineSettingsViewModel(mockk(), store, groups, profiles, chain, updater, mockk(), probe)
         vm.viewModelScope.launch { vm.state.collect() }
     }
 
@@ -173,6 +178,35 @@ class SingboxSettingsRecoveryPathsTest {
         advanceUntilIdle()
         assertTrue(vm.state.value.groupRefreshErrors.isEmpty())
         coVerify(exactly = 0) { updater.refresh(any(), true) }
+    }
+
+    @Test
+    fun lateProbeCallbacksAfterCancellationCannotRestoreProgress() = runTest(dispatcher) {
+        val profile = ProxyProfile(4L, group.id, "server", byteArrayOf(1), 0)
+        val release = CompletableDeferred<Unit>()
+        coEvery { profiles.getByGroupId(group.id) } returns listOf(profile)
+        coEvery { probe.probeAndAutoSelect(any(), any(), any(), false) } coAnswers {
+            val testing = arg<(Long, Boolean) -> Unit>(1)
+            val complete = arg<(Long) -> Unit>(2)
+            testing(profile.id, true)
+            withContext(NonCancellable) {
+                release.await()
+                testing(profile.id, true)
+                complete(profile.id)
+            }
+        }
+
+        vm.onPing(group.id)
+        runCurrent()
+        assertEquals(setOf(group.id), vm.state.value.isPinging)
+        assertEquals(setOf(profile.id), vm.state.value.testingProfileIds)
+        vm.onCancel(ping = true)
+        release.complete(Unit)
+        advanceUntilIdle()
+
+        assertTrue(vm.state.value.isPinging.isEmpty())
+        assertTrue(vm.state.value.testingProfileIds.isEmpty())
+        assertTrue(vm.state.value.pendingProfileIds.isEmpty())
     }
 
     @Test
