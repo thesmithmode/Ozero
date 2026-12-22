@@ -8,12 +8,47 @@ import java.net.Socket
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.core.SocksCredentials
 
 class InstalledLinuxGfVpnTransportTest {
+    @Test
+    fun `peer permits only marker and readiness destinations`() {
+        val outbound = InstalledLinuxGfVpnSmoke.peerOutbound(12345)
+        assertEquals("freedom", outbound.getString("protocol"))
+        val rules = outbound.getJSONObject("settings").getJSONArray("finalRules")
+        assertEquals(3, rules.length())
+        val allow = rules.getJSONObject(0)
+        assertEquals("allow", allow.getString("action"))
+        assertEquals("tcp", allow.getString("network"))
+        assertEquals("127.0.0.1/32", allow.getJSONArray("ip").getString(0))
+        assertEquals(1, allow.getJSONArray("ip").length())
+        assertEquals(12345, allow.getInt("port"))
+        val readiness = rules.getJSONObject(1)
+        assertEquals("allow", readiness.getString("action"))
+        assertEquals("tcp", readiness.getString("network"))
+        assertEquals(443, readiness.getInt("port"))
+        val addresses = readiness.getJSONArray("ip")
+        assertEquals(2, addresses.length())
+        assertEquals("1.1.1.1/32", addresses.getString(0))
+        assertEquals("8.8.8.8/32", addresses.getString(1))
+        val deny = rules.getJSONObject(2)
+        assertEquals("block", deny.getString("action"))
+        assertFalse(deny.has("ip") || deny.has("port") || deny.has("network"))
+    }
+
+    @Test
+    fun `peer rejects invalid destination ports`() {
+        for (port in listOf(0, -1, 65536)) {
+            assertThrows(IllegalArgumentException::class.java) {
+                InstalledLinuxGfVpnSmoke.peerOutbound(port)
+            }
+        }
+    }
+
     @Test
     fun `marker request uses authenticated SOCKS and reaches the controlled endpoint`() {
         InstalledLinuxGfVpnSmoke.MarkerEndpoint().use { endpoint ->

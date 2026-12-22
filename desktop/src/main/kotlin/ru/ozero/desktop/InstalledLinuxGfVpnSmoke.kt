@@ -43,8 +43,8 @@ internal object InstalledLinuxGfVpnSmoke {
             )
             try {
                 progress.stage = "peer-setup"
-                val peer = Peer(workspace)
                 MarkerEndpoint().use { endpoint ->
+                    val peer = Peer(workspace, endpoint.port)
                     val ports = RealPorts(peer, endpoint, GfVpnV2Runtime.bundled().createEngine())
                     InstalledLinuxGfVpnScenario(ports) { progress.stage = it }.runScenarios()
                 }
@@ -176,7 +176,27 @@ internal object InstalledLinuxGfVpnSmoke {
         override fun close() = server.close()
     }
 
-    private class Peer(private val workspace: Path) {
+    internal fun peerOutbound(markerPort: Int): JSONObject {
+        require(markerPort in 1..65535)
+        val allowMarker = JSONObject()
+            .put("action", "allow")
+            .put("network", "tcp")
+            .put("ip", JSONArray().put("$HOST/32"))
+            .put("port", markerPort)
+        // GfVpnTrafficProbe uses these numeric HTTPS endpoints before publishing the session.
+        val allowReadiness = JSONObject()
+            .put("action", "allow")
+            .put("network", "tcp")
+            .put("ip", JSONArray().put("1.1.1.1/32").put("8.8.8.8/32"))
+            .put("port", 443)
+        // Xray v26.11.9 calls these finalRules. Deny every other destination.
+        val denyOther = JSONObject().put("action", "block")
+        val rules = JSONArray().put(allowMarker).put(allowReadiness).put(denyOther)
+        return JSONObject().put("protocol", "freedom")
+            .put("settings", JSONObject().put("finalRules", rules))
+    }
+
+    private class Peer(private val workspace: Path, markerPort: Int) {
         val id = UUID.randomUUID().toString()
         val port = ServerSocket(0, 1, InetAddress.getByName(HOST)).use { it.localPort }
         private var process: Process? = null
@@ -199,7 +219,7 @@ internal object InstalledLinuxGfVpnSmoke {
                 .put("port", port)
                 .put("protocol", "vless")
                 .put("settings", settings)
-            val outbound = JSONObject().put("protocol", "freedom")
+            val outbound = peerOutbound(markerPort)
             Files.writeString(
                 config,
                 JSONObject().put("log", JSONObject().put("loglevel", "none"))

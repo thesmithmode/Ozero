@@ -94,6 +94,33 @@ def verify_restored(namespace, baseline, resources, dns_before, leases_before):
         raise RuntimeError("Installed helper lease state changed")
 
 
+def failure_reason(error):
+    # Only fixed labels reach the public job log. Never print child output or paths.
+    message = str(error)
+    reasons = {
+        "Expected the installed app to refuse": "unexpected-success",
+        "Installed app did not capture": "diagnostic-missing",
+        "Installed helper did not report": "policy-diagnostic-missing",
+        "Expected ROUTING_POLICY_UNVERIFIED helper refusal": "typed-code-lost",
+        "Installed app did not report the explicit": "typed-code-missing",
+        "Installed app did not persist": "policy-log-missing",
+        "Installed app refusal did not identify": "ipv6-detail-missing",
+        "Policy refusal stage had unexpected": "unexpected-policy-log",
+        "IPv4 or IPv6 routing policy was not restored": "routing-not-restored",
+        "Namespace interfaces or listeners were not restored": "resources-not-restored",
+        "System resolver configuration changed": "resolver-changed",
+        "Installed helper lease state changed": "lease-state-changed",
+        "Installed launcher timed out": "launcher-timeout",
+        "Privileged setup command": "ip-command-failed",
+        "Installed VPN lifecycle did not complete": "lifecycle-incomplete",
+        "Unexpected installed application errors": "unexpected-app-log",
+        "Missing repeated lifecycle evidence": "lifecycle-evidence-missing",
+        "Namespace processes remained": "processes-remain",
+        "Installed managed-handover route query failed": "route-query-failed",
+    }
+    return next((reason for prefix, reason in reasons.items() if message.startswith(prefix)), "other")
+
+
 def run_phase(namespace, launcher, owner, home, fixture, steps):
     command = replay.launcher_command(namespace, launcher, home, owner.pw_name)
     status, output, timeout = replay.run_capture(command, timeout=180)
@@ -125,7 +152,7 @@ def run_phase(namespace, launcher, owner, home, fixture, steps):
     steps.append({"name": "helper-exit-verified", "status": "passed"})
 
 
-def exercise(launcher, owner, root, fixture, steps, retry_steps=None):
+def exercise(launcher, owner, root, fixture, steps, retry_steps, progress):
     home = root / "home"
     home.mkdir(mode=0o700)
     (home / "tmp").mkdir(mode=0o700)
@@ -134,31 +161,45 @@ def exercise(launcher, owner, root, fixture, steps, retry_steps=None):
         os.chown(home / "tmp", owner.pw_uid, owner.pw_gid)
     dns_before = resolver_snapshot()
     leases_before = replay.lease_snapshot()
+    progress["phase"] = "namespace-setup"
     namespace = replay.create_namespace()
     try:
+        progress["phase"] = "loopback-setup"
         replay.setup_loopback_namespace(namespace)
+        progress["phase"] = "baseline-snapshot"
         clean = replay.routing_policy_snapshot(namespace)
         clean_resources = namespace_resources(namespace)
         if fixture:
+            progress["phase"] = "policy-fixture"
             replay.install_policy_fixture(namespace, fixture)
+        progress["phase"] = "policy-snapshot"
         baseline = replay.routing_policy_snapshot(namespace)
         resources = namespace_resources(namespace)
+        progress["phase"] = "installed-refusal" if fixture else "installed-lifecycle"
         run_phase(namespace, launcher, owner, home, fixture, steps)
+        progress["phase"] = "restore-check"
         verify_restored(namespace, baseline, resources, dns_before, leases_before)
         steps.append({"name": "routing-interfaces-ports-processes-restored", "status": "passed"})
         steps.append({"name": "resolver-and-leases-restored", "status": "passed"})
         if fixture:
+            progress["phase"] = "fixture-removal"
             remove_policy_fixture(namespace, fixture)
             verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
             steps.append({"name": "fixture-removed", "status": "passed"})
             logs = home / "state" / "ozero" / "logs"
             if logs.exists():
                 logs.rename(home / "refusal-logs")
+            progress["phase"] = "retry-lifecycle"
             run_phase(namespace, launcher, owner, home, None, retry_steps)
+            progress["phase"] = "retry-restore"
             verify_restored(namespace, clean, clean_resources, dns_before, leases_before)
             retry_steps.append({"name": "same-namespace-home-restored", "status": "passed"})
     finally:
-        replay.cleanup_namespace(namespace)
+        try:
+            replay.cleanup_namespace(namespace)
+        except Exception:
+            progress["phase"] = "namespace-cleanup"
+            raise
 
 
 def main():
@@ -193,14 +234,21 @@ def main():
             retry = {"name": retry_name, "engine": "sing-box", "status": "failed", "steps": []} if retry_name else None
             stage = root / str(index)
             stage.mkdir(mode=0o755)
+            progress = {"phase": "preflight"}
             try:
-                exercise(launcher, owner, stage, fixture, result["steps"], retry["steps"] if retry else None)
+                exercise(launcher, owner, stage, fixture, result["steps"], retry["steps"] if retry else None, progress)
                 result["status"] = "passed"
                 if retry:
                     retry["status"] = "passed"
             except Exception as error:
-                result["steps"].append({"name": "scenario-failure", "status": "failed",
-                                        "type": type(error).__name__})
+                failure = {"name": "scenario-failure", "status": "failed",
+                           "phase": progress["phase"], "reason": failure_reason(error)}
+                if retry and progress["phase"] in ("retry-lifecycle", "retry-restore"):
+                    result["status"] = "passed"
+                    retry["steps"].append(failure)
+                else:
+                    result["steps"].append(failure)
+                print(name + ": " + failure["phase"] + "/" + failure["reason"], flush=True)
             scenarios.append(result)
             if retry:
                 scenarios.append(retry)
