@@ -95,6 +95,39 @@ class DesktopMasqueAdapterReadinessMatrixTest {
         assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
     }
 
+    @Test
+    fun `a revision changed during a successful probe invalidates readiness`() {
+        val process = FakeProcess()
+        var replaceRevision = false
+        val desktopAdapter = adapter(runtime(process, writeMarker = true, probe = {
+            if (replaceRevision) {
+                val revision = Files.list(privateRoot()).use { paths ->
+                    paths.findFirst().orElseThrow().resolve("ready.revision")
+                }
+                Files.writeString(revision, "b".repeat(32))
+            }
+            true
+        }))
+        desktopAdapter.start(profile(), MasqueTransport.H2, true)
+        replaceRevision = true
+        assertFalse(desktopAdapter.isReady())
+        replaceRevision = false
+        assertTrue(desktopAdapter.isReady())
+        desktopAdapter.stop()
+    }
+
+    @Test
+    fun `missing production hook fails before creating a workspace`() {
+        val binary = Files.createFile(directory.resolve("usque"))
+        binary.toFile().setExecutable(true)
+        val desktopAdapter = DesktopMasqueAdapter(binary, privateRoot().resolve("runtime"))
+        val failure = assertThrows(MasqueException::class.java) {
+            desktopAdapter.start(profile(), MasqueTransport.H2, false)
+        }
+        assertEquals("MASQUE readiness hook is missing or not executable", failure.message)
+        assertFalse(Files.exists(privateRoot().resolve("runtime")))
+    }
+
     private fun adapter(runtime: DesktopMasqueRuntime): DesktopMasqueAdapter {
         val binary = Files.createFile(directory.resolve("usque"))
         binary.toFile().setExecutable(true)
@@ -117,7 +150,7 @@ class DesktopMasqueAdapterReadinessMatrixTest {
         var now = 0L
         return DesktopMasqueRuntime(
             launch = { _, _, marker ->
-                if (writeMarker) Files.writeString(marker, "ready")
+                if (writeMarker) publishTestMasqueReady(marker)
                 process
             },
             allocateLoopbackPort = { 43_124 },

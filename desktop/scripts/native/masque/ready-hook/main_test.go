@@ -70,7 +70,7 @@ func TestRejectedReadyEvents(t *testing.T) {
 	}
 }
 
-func TestEveryHookPublishesNewRevisionWithoutChangingReadyOnDisconnect(t *testing.T) {
+func TestEveryHookPublishesNewRevisionAndDisconnectRemovesReady(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "ready")
 	t.Setenv("OZERO_MASQUE_READY_FILE", marker)
 	var previous string
@@ -82,7 +82,11 @@ func TestEveryHookPublishesNewRevisionWithoutChangingReadyOnDisconnect(t *testin
 			t.Fatalf("event %s: revision %q, err %v", event, revision, err)
 		}
 		previous = string(revision)
-		if ready, err := os.ReadFile(marker); err != nil || string(ready) != "ready" {
+		ready, err := os.ReadFile(marker)
+		if event == "disconnect" && !os.IsNotExist(err) {
+			t.Fatalf("event %s: expected missing marker, got %q, err %v", event, ready, err)
+		}
+		if event == "connect" && (err != nil || string(ready) != "ready") {
 			t.Fatalf("event %s: ready %q, err %v", event, ready, err)
 		}
 	}

@@ -34,6 +34,8 @@ class DesktopMasqueAdapterLifecycleTest {
         }
         val valid = "0123456789abcdef".repeat(2)
         Files.writeString(revision, valid)
+        assertEquals(null, readMasqueRevision(marker))
+        Files.writeString(marker, "ready")
         assertEquals(valid, readMasqueRevision(marker))
         Files.delete(revision)
         Files.createDirectory(revision)
@@ -54,7 +56,7 @@ class DesktopMasqueAdapterLifecycleTest {
         var index = 0
         val runtime = DesktopMasqueRuntime(
             launch = { _, _, marker ->
-                Files.writeString(marker, "ready")
+                publishTestMasqueReady(marker)
                 children[index++]
             },
             allocateLoopbackPort = { 43_124 },
@@ -362,7 +364,7 @@ class DesktopMasqueAdapterLifecycleTest {
                 commands += command
                 if ("--http2" !in command) throw IOException("test launch failure")
                 assertEquals(1, Files.list(privateRoot()).use { it.count() })
-                Files.writeString(marker, "ready")
+                publishTestMasqueReady(marker)
                 h2
             },
             allocateLoopbackPort = { 43_124 },
@@ -414,7 +416,7 @@ class DesktopMasqueAdapterLifecycleTest {
             launch = { command, _, readyMarker ->
                 commands += command
                 val process = processes[launchIndex]
-                if (launchIndex == 1) Files.writeString(readyMarker, "ready")
+                if (launchIndex == 1) publishTestMasqueReady(readyMarker)
                 launchIndex++
                 process
             },
@@ -465,7 +467,7 @@ class DesktopMasqueAdapterLifecycleTest {
             nanoTime = { now },
             sleep = { millis ->
                 now += millis * 1_000_000L
-                if (now - h2Started >= 7_000_000_000L) marker?.let { Files.writeString(it, "ready") }
+                if (now - h2Started >= 7_000_000_000L) marker?.let { publishTestMasqueReady(it) }
             },
             readinessProbe = { true },
         )
@@ -525,7 +527,7 @@ class DesktopMasqueAdapterLifecycleTest {
             launch = { command, _, readyMarker ->
                 commands += command
                 val process = processes[launchIndex]
-                if (launchIndex == 1) Files.writeString(readyMarker, "ready")
+                if (launchIndex == 1) publishTestMasqueReady(readyMarker)
                 launchIndex++
                 process
             },
@@ -580,7 +582,7 @@ class DesktopMasqueAdapterLifecycleTest {
         var launchIndex = 0
         val runtime = DesktopMasqueRuntime(
             launch = { _, _, readyMarker ->
-                Files.writeString(readyMarker, "ready")
+                publishTestMasqueReady(readyMarker)
                 processes[launchIndex++]
             },
             allocateLoopbackPort = { 43_124 },
@@ -671,7 +673,7 @@ class DesktopMasqueAdapterLifecycleTest {
         launch = { command, workspace, readyFile ->
             if (launchFailure) throw IOException("test launch failure")
             onLaunch(command)
-            if (ready) Files.writeString(readyFile, "ready")
+            if (ready) publishTestMasqueReady(readyFile)
             process
         },
         allocateLoopbackPort = { 43124 },

@@ -16,7 +16,10 @@ func main() {
 	if marker == "" {
 		os.Exit(1)
 	}
-	// Every hook invalidates the previous proof, including a late connect hook.
+	// Invalidate the previous proof before publishing any new revision.
+	if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+		os.Exit(1)
+	}
 	// Publish by rename so readers never observe a partially written revision.
 	revision := marker + ".revision"
 	if err := publishRevision(revision); err != nil {

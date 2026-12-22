@@ -683,7 +683,7 @@ jobs:
           next_revision="$(sudo cat "$marker.revision")"
           [[ "$next_revision" =~ ^[0-9a-f]{32}$ && "$next_revision" != "$revision" ]]
           test "$(sudo stat -c '%a' "$marker.revision")" = 600
-          test "$(sudo cat "$marker")" = ready
+          test ! -e "$marker"
       - name: Stage sing-box Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'singbox'
         run: python desktop/scripts/native/singbox/stage.py --target linux-x86_64

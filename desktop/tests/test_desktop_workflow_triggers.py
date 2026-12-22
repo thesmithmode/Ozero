@@ -307,6 +307,11 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("Config not loaded. Please register first.", workflow)
         self.assertIn('sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
         self.assertIn('sudo unshare -n env USQUE_EVENT=disconnect OZERO_MASQUE_READY_FILE="$marker" "$hook"', workflow)
+        connect = 'sudo unshare -n env USQUE_EVENT=connect OZERO_MASQUE_READY_FILE="$marker" "$hook"'
+        disconnect = 'sudo unshare -n env USQUE_EVENT=disconnect OZERO_MASQUE_READY_FILE="$marker" "$hook"'
+        hook_check = workflow[workflow.index(connect):workflow.index(disconnect)]
+        self.assertIn('test "$(sudo cat "$marker")" = ready', hook_check)
+        self.assertIn('test ! -e "$marker"', workflow[workflow.index(disconnect):])
         self.assertIn('sudo rm -f "$marker" "$marker.revision"', workflow)
         self.assertIn('[[ "$next_revision" =~ ^[0-9a-f]{32}$ && "$next_revision" != "$revision" ]]', workflow)
         for job in ("linux-routing-smokes", "linux-functional-smokes", "linux-deb-build"):

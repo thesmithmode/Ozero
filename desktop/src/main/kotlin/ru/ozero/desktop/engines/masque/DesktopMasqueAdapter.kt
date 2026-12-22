@@ -29,14 +29,18 @@ import java.util.concurrent.atomic.AtomicReference
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.SSLSocketFactory
 
-/** Missing, malformed or unreadable revisions cannot establish a current proof. */
+/** A disconnected session or an invalid revision cannot establish a current proof. */
 internal fun readMasqueRevision(readyMarker: Path): String? {
     val revision = readyMarker.resolveSibling("${readyMarker.fileName}.revision")
     return try {
-        if (!Files.isRegularFile(revision, LinkOption.NOFOLLOW_LINKS)) return null
+        if (!Files.isRegularFile(readyMarker, LinkOption.NOFOLLOW_LINKS) ||
+            !Files.isRegularFile(revision, LinkOption.NOFOLLOW_LINKS)
+        ) return null
         Files.newInputStream(revision, LinkOption.NOFOLLOW_LINKS).use { input ->
             val bytes = input.readNBytes(33)
-            bytes.toString(Charsets.US_ASCII).takeIf { it.matches(MASQUE_REVISION) }
+            bytes.toString(Charsets.US_ASCII).takeIf {
+                it.matches(MASQUE_REVISION) && Files.isRegularFile(readyMarker, LinkOption.NOFOLLOW_LINKS)
+            }
         }
     } catch (_: IOException) {
         null
@@ -158,6 +162,9 @@ class DesktopMasqueAdapter internal constructor(
         ipv6Enabled: Boolean = false,
     ): MasqueSocksSession {
         ensureAvailable()
+        if (!runtime.readyHookAvailable(binary.resolveSibling(readyHookName()))) {
+            throw MasqueException("MASQUE readiness hook is missing or not executable")
+        }
         val profile = MasqueProfile.parse(profileJson)
         stopLocked()
 
@@ -194,8 +201,7 @@ class DesktopMasqueAdapter internal constructor(
         if (cleanup.pending) return false
         val session = active ?: return false
         return session.process.isAlive &&
-            Files.isRegularFile(session.readyMarker) &&
-            runtime.readinessProbe(session.port) &&
+            hasCurrentProof(session.readyMarker, session.port) &&
             session.process.isAlive
     }
 
@@ -253,13 +259,18 @@ class DesktopMasqueAdapter internal constructor(
         val deadline = runtime.nanoTime() + timeoutMs * 1_000_000
         while (runtime.nanoTime() < deadline && child.isAlive) {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            if (Files.isRegularFile(marker) && runtime.readinessProbe(port) && child.isAlive) {
+            if (hasCurrentProof(marker, port) && child.isAlive) {
                 if (Thread.currentThread().isInterrupted) throw InterruptedException()
                 return true
             }
             runtime.sleep(POLL_INTERVAL_MS)
         }
         return false
+    }
+
+    private fun hasCurrentProof(marker: Path, port: Int): Boolean {
+        val revision = readMasqueRevision(marker) ?: return false
+        return runtime.readinessProbe(port) && readMasqueRevision(marker) == revision
     }
 
     private fun buildCommand(
@@ -416,6 +427,7 @@ internal class DesktopMasqueRuntime(
     val nanoTime: () -> Long,
     val sleep: (Long) -> Unit,
     val readinessProbe: (Int) -> Boolean,
+    val readyHookAvailable: (Path) -> Boolean = { true },
 ) {
     companion object {
         fun system(readinessProbe: (Int) -> Boolean): DesktopMasqueRuntime = DesktopMasqueRuntime(
@@ -438,6 +450,11 @@ internal class DesktopMasqueRuntime(
             nanoTime = System::nanoTime,
             sleep = Thread::sleep,
             readinessProbe = readinessProbe,
+            readyHookAvailable = { hook ->
+                Files.isRegularFile(hook) &&
+                    (System.getProperty("os.name").orEmpty().startsWith("Windows", ignoreCase = true) ||
+                        Files.isExecutable(hook))
+            },
         )
 
         private val PROXY_ENVIRONMENT = setOf("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY")
@@ -546,9 +563,9 @@ private fun probeTlsThroughSocks(port: Int): Boolean =
                 tls.sslParameters = tls.sslParameters.apply { endpointIdentificationAlgorithm = "HTTPS" }
                 tls.soTimeout = 2_000
                 tls.startHandshake()
+                verifyMasqueHttpExchange(tls.inputStream, tls.outputStream)
             }
         }
-        true
     } catch (_: IOException) {
         false
     }

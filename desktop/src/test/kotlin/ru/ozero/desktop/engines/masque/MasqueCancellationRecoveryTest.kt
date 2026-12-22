@@ -56,7 +56,7 @@ class MasqueCancellationRecoveryTest {
         val runtime = DesktopMasqueRuntime(
             launch = { _, workspace, readyFile ->
                 workspaces.add(workspace)
-                if (marker) Files.writeString(readyFile, "ready")
+                if (marker) publishTestMasqueReady(readyFile)
                 launch().also(children::add)
             },
             allocateLoopbackPort = { 43821 },
