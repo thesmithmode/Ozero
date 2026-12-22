@@ -1,25 +1,15 @@
 package ru.ozero.app.ui.settings.engines
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -27,7 +17,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
@@ -36,9 +25,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.ozero.app.R
+import ru.ozero.app.ui.settings.SettingsDropdown
+import ru.ozero.app.ui.settings.SettingsOptionCard
+import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.enginegfvpn.GfVpnBundledSdk
 import ru.ozero.enginescore.EngineId
 import ru.ozero.enginescore.settings.GfVpnOptions
@@ -165,25 +155,25 @@ private fun GfVpnAdvancedOptions(
         "V2H" to "V2Ray HTTP", "V2W" to "V2Ray WebSocket", "VKT" to "VK-TURN",
         "WT" to "WebTunnel", "XRXH" to "XRay XHTTP",
     )
-    GfVpnChoice(
+    SettingsDropdown(
         stringResource(R.string.gfvpn_transport),
         effective.transport,
         transports,
         enabled && options.serverSelection != "whitelist-ru",
     ) { value -> update { it.copy(transport = value) } }
-    GfVpnChoice(
+    SettingsDropdown(
         stringResource(R.string.gfvpn_connections),
         effective.simultaneousConnections.toString(),
         listOf("0" to auto) + (1..4).map { it.toString() to it.toString() },
         enabled && !options.managedConcurrency,
     ) { value -> update { it.copy(simultaneousConnections = value.toInt()) } }
-    GfVpnChoice(
+    SettingsDropdown(
         stringResource(R.string.gfvpn_attempts),
         effective.maxConcurrentAttempts.toString(),
         listOf("0" to auto) + (1..10).map { it.toString() to it.toString() },
         enabled && !options.managedConcurrency,
     ) { value -> update { it.copy(maxConcurrentAttempts = value.toInt()) } }
-    GfVpnChoice(
+    SettingsDropdown(
         stringResource(R.string.gfvpn_rotation),
         effective.rotation,
         listOf(
@@ -195,54 +185,16 @@ private fun GfVpnAdvancedOptions(
     ) { value -> update { it.copy(rotation = value) } }
     if (options.managedConcurrency) Text(stringResource(R.string.gfvpn_managed_options))
     HorizontalDivider()
-    GfVpnToggle(stringResource(R.string.gfvpn_update_config), options.autoUpdate, enabled) { value ->
+    SettingsToggle(stringResource(R.string.gfvpn_update_config), options.autoUpdate, enabled) { value ->
         update { it.copy(autoUpdate = value) }
     }
-    GfVpnToggle(stringResource(R.string.gfvpn_cached_nodes), options.cachedNodes, enabled) { value ->
+    SettingsToggle(stringResource(R.string.gfvpn_cached_nodes), options.cachedNodes, enabled) { value ->
         update { it.copy(cachedNodes = value) }
     }
-    GfVpnToggle(stringResource(R.string.gfvpn_bypass_local), options.bypassLocalServices, enabled) { value ->
+    SettingsToggle(stringResource(R.string.gfvpn_bypass_local), options.bypassLocalServices, enabled) { value ->
         update { it.copy(bypassLocalServices = value) }
     }
     Text(stringResource(R.string.gfvpn_bypass_local_summary), style = MaterialTheme.typography.bodySmall)
-}
-
-@Composable
-private fun GfVpnToggle(label: String, checked: Boolean, enabled: Boolean, onChange: (Boolean) -> Unit) {
-    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Text(label, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
-    }
-}
-
-@Composable
-private fun GfVpnChoice(
-    label: String,
-    selected: String,
-    choices: List<Pair<String, String>>,
-    enabled: Boolean,
-    onSelect: (String) -> Unit,
-) {
-    var expanded by remember { mutableStateOf(false) }
-    Column(modifier = Modifier.fillMaxWidth()) {
-        Text(label, style = MaterialTheme.typography.titleSmall)
-        Box {
-            OutlinedButton(onClick = { expanded = true }, enabled = enabled) {
-                Text(choices.firstOrNull { it.first == selected }?.second.orEmpty())
-            }
-            DropdownMenu(expanded = expanded && enabled, onDismissRequest = { expanded = false }) {
-                choices.forEach { (value, title) ->
-                    DropdownMenuItem(
-                        text = { Text(title) },
-                        onClick = {
-                            expanded = false
-                            onSelect(value)
-                        },
-                    )
-                }
-            }
-        }
-    }
 }
 
 @Composable
@@ -257,44 +209,18 @@ private fun GfVpnServerModes(
         "reliability" to stringResource(R.string.gfvpn_reliability),
         "whitelist-ru" to stringResource(R.string.gfvpn_whitelist),
     )
-    val shape = RoundedCornerShape(14.dp)
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         serverModes.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 row.forEach { (value, label) ->
-                    val selected = options.serverSelection == value
-                    val container = if (selected) {
-                        MaterialTheme.colorScheme.secondaryContainer
-                    } else {
-                        MaterialTheme.colorScheme.surface
-                    }
-                    val outline = if (selected) {
-                        MaterialTheme.colorScheme.primary
-                    } else {
-                        MaterialTheme.colorScheme.outlineVariant
-                    }
-                    Row(
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 56.dp)
-                            .clip(shape)
-                            .background(container)
-                            .border(1.dp, outline, shape)
-                            .clickable(enabled = enabled) { update { it.copy(serverSelection = value) } }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(
-                            label,
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) {
-                                MaterialTheme.colorScheme.onSecondaryContainer
-                            } else {
-                                MaterialTheme.colorScheme.onSurface
-                            },
-                        )
-                    }
+                    SettingsOptionCard(
+                        label = label,
+                        selected = options.serverSelection == value,
+                        enabled = enabled,
+                        onClick = { update { it.copy(serverSelection = value) } },
+                        modifier = Modifier.weight(1f),
+                        compact = true,
+                    )
                 }
             }
         }
@@ -344,52 +270,20 @@ private fun GfVpnServerSelectionList(
             item.name
         }
         val label = stringResource(R.string.gfvpn_country_entry, item.flag, title, item.groups.size)
-        GfVpnCountryRow(
+        SettingsOptionCard(
             label = label,
             selected = selected,
             enabled = enabled,
             onClick = { update { it.copy(serverSelection = item.code) } },
         )
         if (selected) {
-            GfVpnChoice(
+            SettingsDropdown(
                 label = stringResource(R.string.gfvpn_server),
                 selected = options.serverSelection,
                 choices = listOf(item.code to stringResource(R.string.gfvpn_any_server)) +
                     item.groups.map { it to it },
                 enabled = enabled,
                 onSelect = { value -> update { it.copy(serverSelection = value) } },
-            )
-        }
-    }
-}
-
-@Composable
-private fun GfVpnCountryRow(
-    label: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    val shape = RoundedCornerShape(14.dp)
-    val container = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
-    val outline = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(container)
-            .border(1.dp, outline, shape)
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
-        Text(label, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-        if (selected) {
-            Icon(
-                Icons.Filled.Check,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.primary,
             )
         }
     }

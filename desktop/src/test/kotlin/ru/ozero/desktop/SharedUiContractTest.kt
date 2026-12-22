@@ -4,6 +4,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.runComposeUiTest
 import org.junit.jupiter.api.Test
 import ru.ozero.app.ui.SharedHomeControlsChecks
+import ru.ozero.app.ui.SharedSettingsChoicesChecks
 import ru.ozero.app.ui.SharedUiChecks
 
 @OptIn(ExperimentalTestApi::class)
@@ -15,6 +16,12 @@ class SharedUiContractTest {
     @Test
     fun homeControlsAtPhoneWidth() = runComposeUiTest {
         SharedHomeControlsChecks(this) { setContent(it) }.controlsAtPhoneWidth()
+    }
+
+    @Test
+    fun settingsChoices() = runComposeUiTest {
+        SharedSettingsChoicesChecks(this) { setContent(it) }
+            .choices { action -> runOnIdle { action() } }
     }
 
     @Test

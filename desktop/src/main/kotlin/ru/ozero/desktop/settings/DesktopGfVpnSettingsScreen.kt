@@ -7,27 +7,24 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
+import ru.ozero.app.ui.settings.SettingsOptionCard
+import ru.ozero.app.ui.settings.SettingsToggle
 import ru.ozero.desktop.desktopSurfaceOutlinedButtonColors
 import ru.ozero.desktop.engines.gfvpn.GfVpnNode
 import ru.ozero.desktop.engines.gfvpn.GfVpnNodeSelector
@@ -232,10 +229,7 @@ private fun DesktopGfVpnConnectionCard(
                 ) { Text(presentation.label) }
                 null -> OutlinedButton(onClick = {}, enabled = false) { Text(presentation.label) }
             }
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text("Использовать в Auto-режиме", modifier = Modifier.weight(1f))
-                Switch(checked = autoEnabled, onCheckedChange = onAutoEnabled, enabled = editingEnabled)
-            }
+            SettingsToggle("Использовать в Auto-режиме", autoEnabled, editingEnabled, onAutoEnabled)
         }
     }
 }
@@ -262,15 +256,13 @@ private fun DesktopGfVpnServerList(
             node.key to node.label + " · " + node.protocol.scheme + latency
         }
     options.forEach { (key, label) ->
-        Row(
-            modifier = Modifier.fillMaxWidth()
-                .testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key)
-                .selectable(selected = selection == key, enabled = enabled, role = Role.RadioButton) { onSelect(key) },
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            RadioButton(selected = selection == key, onClick = null, enabled = enabled)
-            Text(label, modifier = Modifier.padding(start = 8.dp))
-        }
+        SettingsOptionCard(
+            label = label,
+            selected = selection == key,
+            enabled = enabled,
+            onClick = { onSelect(key) },
+            modifier = Modifier.testTag(DESKTOP_GFVPN_NODE_TEST_TAG_PREFIX + key),
+        )
     }
     OutlinedButton(onClick = onMeasure, enabled = enabled, colors = desktopSurfaceOutlinedButtonColors()) {
         Text("Проверить задержку")

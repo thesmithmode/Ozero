@@ -27,6 +27,10 @@ class SharedUiContractTest {
     fun homeControlsAtPhoneWidth() = SharedHomeControlsChecks(rule) { rule.setContent(it) }.controlsAtPhoneWidth()
 
     @Test
+    fun settingsChoices() = SharedSettingsChoicesChecks(rule) { rule.setContent(it) }
+        .choices { action -> rule.runOnIdle { action() } }
+
+    @Test
     fun neutralAndDisabledDisc() = SharedHomeControlsChecks(rule) { rule.setContent(it) }
         .neutralAndDisabledDisc { action -> rule.runOnIdle { action() } }
 
