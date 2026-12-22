@@ -357,6 +357,9 @@ class MasterDnsDesktopAdapter(
                 runCatching { child.destroyForcibly() }
                 Thread.currentThread().interrupt()
                 throw IllegalStateException("MasterDNS process cleanup interrupted", interrupted)
+            } catch (failure: IllegalStateException) {
+                // Some process handles cannot wait after the child has already exited.
+                if (child.isAlive) throw failure
             }
         }
         check(!child.isAlive) { "MasterDNS process did not stop" }
