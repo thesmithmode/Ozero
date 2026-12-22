@@ -301,8 +301,11 @@ internal class KaringHandover(
             return initial
         }
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
+        if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+        // Setup validation may take time. Verify the current owner after it, immediately
+        // before sending the disconnect to the scheme handler.
         return validateConflict(failure)
-            ?: validateBeforeHandover()?.let { DesktopEngineStartOutcome.Failed(true, it) }
             ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
     }
 

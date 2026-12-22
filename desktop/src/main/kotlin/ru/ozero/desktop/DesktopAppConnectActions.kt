@@ -16,8 +16,10 @@ import kotlinx.coroutines.future.await
 import kotlinx.coroutines.future.future
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopLogStore
@@ -135,6 +137,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 )
                 var handoverSucceeded = false
                 var handoverCleanupComplete = false
+                var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
                 try {
                     val started = startWithKaringHandover(
                         consentHandover,
@@ -155,6 +158,13 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         if (warpCancellation?.get() == true) {
                             DesktopEngineStartOutcome.Cancelled
                         } else {
+                            // Capture after any handover and before installing Ozero routes.
+                            // A failed inspection must not make a later VPN part of the baseline.
+                            if (systemVpn) {
+                                takeoverRoutes = withTimeoutOrNull(3_000) {
+                                    runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
+                                }.orEmpty()
+                            }
                             startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                         }
                     }
@@ -162,6 +172,12 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         handoverCleanupComplete =
                             (started as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
                         return@connect started
+                    }
+                    if (systemVpn) {
+                        val session = if (expectedPolicyEngineId != null) policyRuntime.currentPolicySession else null
+                        val owner = session?.let { "policy:${it.engineId}" }
+                            ?: "byedpi".takeIf { engineId == DesktopEngineOption.BYEDPI.name }
+                        if (owner != null) takeoverBaseline.set(DesktopTakeoverBaseline(owner, session, takeoverRoutes))
                     }
 
                     var ownedCleanupComplete = false

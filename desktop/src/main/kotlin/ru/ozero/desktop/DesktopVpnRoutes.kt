@@ -241,8 +241,8 @@ internal object DesktopVpnRoutes {
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
 
-internal class DesktopVpnTakeoverDetector {
-    private var baseline: Set<DesktopVpnRouteOwner>? = null
+internal class DesktopVpnTakeoverDetector(initialBaseline: Set<DesktopVpnRouteOwner>? = null) {
+    private var baseline: Set<DesktopVpnRouteOwner>? = initialBaseline
     private var previous: Set<DesktopVpnRouteOwner> = emptySet()
     private var missing: Set<DesktopVpnRouteOwner> = emptySet()
 

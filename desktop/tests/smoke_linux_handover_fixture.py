@@ -186,6 +186,9 @@ def supervisor(executable):
                             competitor.connect()
                         elif command == b"disconnect\n":
                             competitor.disconnect()
+                        elif command == b"idle\n":
+                            require(competitor.process is None and not competitor.rule and not competitor.table,
+                                    "Fixture is still active")
                         else:
                             raise RuntimeError("Unknown fixture command")
                         client.sendall(b"ok\n")

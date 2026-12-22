@@ -12,6 +12,38 @@ class DesktopVpnTakeoverMonitorTest {
     private val third = DesktopVpnRouteOwner("tun3", "Third VPN")
 
     @Test
+    fun `first observation after startup confirms a replacement against the saved baseline`() = runBlocking {
+        var yields = 0
+        var pauses = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { setOf(second) },
+            pause = { pauses++ },
+            isCurrentOwner = { true },
+            onTakeover = { yields++ },
+            baseline = setOf(first),
+        )
+        monitor.onNetworkChange()
+        assertEquals(1, yields)
+        assertEquals(1, pauses)
+    }
+
+    @Test
+    fun `failed startup inspection does not absorb the first later owner`() = runBlocking {
+        val snapshots = ArrayDeque<Set<DesktopVpnRouteOwner>?>(listOf(null, setOf(first), setOf(first)))
+        var yields = 0
+        val monitor = DesktopVpnTakeoverMonitor(
+            snapshot = { snapshots.removeFirst() },
+            pause = {},
+            isCurrentOwner = { true },
+            onTakeover = { yields++ },
+            baseline = emptySet(),
+        )
+        monitor.onNetworkChange()
+        monitor.onNetworkChange()
+        assertEquals(1, yields)
+    }
+
+    @Test
     fun `confirmed takeover yields only once`() = runBlocking {
         val snapshots = ArrayDeque(listOf(emptySet(), setOf(first), setOf(first)))
         var pauses = 0

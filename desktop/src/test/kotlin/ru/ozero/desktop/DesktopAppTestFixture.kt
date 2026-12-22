@@ -106,6 +106,7 @@ internal class DesktopAppTestFixture(
         navigationState,
         initialOnboarding = false,
     ).apply {
+        takeoverRouteSnapshot = { emptySet() }
         karingHandover = offlineKaringHandover()
         ui = DesktopAppUiOverrides(
             chooseWarpProfileFile = { warpProfileFile },

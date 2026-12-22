@@ -57,6 +57,7 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
             DesktopPolicyRuntime(policy) { error("Unexpected policy start") }, policy, DesktopLogStore(),
             DesktopAppNavigationState(), false, ByeDpiDesktopCapabilities(false, false, false, "Offline"),
         ).apply {
+            takeoverRouteSnapshot = { emptySet() }
             coroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         }
     }

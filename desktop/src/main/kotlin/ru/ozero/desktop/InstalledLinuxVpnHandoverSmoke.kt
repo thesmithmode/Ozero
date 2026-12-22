@@ -203,6 +203,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private val tunnel = RoutePlan.SINGBOX_LINUX_INTERFACE
     private var running = false
     private var restoreNeeded = false
+    private var takeoverBaseline: Set<DesktopVpnRouteOwner> = emptySet()
 
     suspend fun runScenarios() {
         try {
@@ -243,6 +244,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
                     handover = ports.handover,
                 ) {
                     engineInvoked = true
+                    takeoverBaseline = ports.snapshot().orEmpty()
                     ports.connect()
                 }
             } catch (failure: Exception) {
@@ -338,8 +340,8 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
                 check(ports.stopped())
                 yielded = true
             },
+            baseline = takeoverBaseline,
         )
-        monitor.onNetworkChange()
         check(ports.send(true))
         repeat(20) {
             if (!yielded) {

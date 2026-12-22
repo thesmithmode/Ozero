@@ -87,6 +87,8 @@ internal class DesktopAppState(
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
 ) {
     var karingHandover = defaultKaringHandover
+    val takeoverBaseline = AtomicReference<DesktopTakeoverBaseline?>(null)
+    var takeoverRouteSnapshot: () -> Set<DesktopVpnRouteOwner>? = DesktopVpnRoutes::snapshot
     private val uiState = mutableStateOf<DesktopAppUiOverrides?>(null)
     var ui: DesktopAppUiOverrides
         get() = checkNotNull(uiState.value)

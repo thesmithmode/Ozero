@@ -18,6 +18,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 import zipfile
 
@@ -42,6 +43,8 @@ HELPER_CODES = ("ROUTE_CONFLICT", "ROUTING_POLICY_UNVERIFIED", "RESOLVER_ACCESS_
                 "SYSTEM_DIRECTORY_UNAVAILABLE", "SYSTEM_COMPONENT_UNTRUSTED", "SYSTEM_COMPONENT_UNAVAILABLE",
                 "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
                 "START_CANCELLED", "DEPENDENCY_MISSING")
+CLEANUP_CODES = ("fixture-idle", "dns-journal", "dns-state", "tun", "foreign-tun", "reserved-policy",
+                 "policy-baseline", "routes-v4", "routes-v6", "leases", "resolver-alive", "resolver-forwarded")
 
 
 def report_diagnostics(output):
@@ -56,6 +59,8 @@ def report_diagnostics(output):
         elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_DETAIL" and fields[1] in APP_DETAILS:
             print(" ".join(fields), flush=True)
         elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_CODE" and fields[1] in HELPER_CODES:
+            print(" ".join(fields), flush=True)
+        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_CLEANUP" and fields[1] in CLEANUP_CODES:
             print(" ".join(fields), flush=True)
 
 
@@ -152,6 +157,28 @@ def control(command):
         require(client.recv(32) == b"ok\n", "Fixture control failed")
 
 
+def wait_fixture_idle():
+    # URI delivery is asynchronous. Wait for the fixture's own disconnect to finish.
+    deadline = time.monotonic() + 10
+    while True:
+        try:
+            control("idle")
+            return
+        except RuntimeError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(0.1)
+
+
+def cleanup_check(code, check):
+    require(code in CLEANUP_CODES, "Unknown cleanup check")
+    try:
+        check()
+    except Exception:
+        print("OZERO_HANDOVER_CLEANUP " + code, flush=True)
+        raise
+
+
 def exercise(uid):
     user = pwd.getpwuid(uid)
     with phase("topology"):
@@ -242,22 +269,29 @@ def exercise(uid):
         with phase("application"):
             require(process.returncode == 0 and observed == list(STAGES[:-1]), "Installed handover smoke failed")
         with phase("cleanup"):
-            journal = lab.deb.read_dns_calls(calls)
+            cleanup_check("fixture-idle", wait_fixture_idle)
             expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
                         ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
-            operations = [op for op in journal if len(op) >= 2 and op[1] == policy.TUN]
-            require(operations == expected * 2 and not state.exists(), "DNS settings were not restored")
-            lab.deb.assert_interface_absent(client, policy.TUN)
-            lab.deb.assert_interface_absent(client, "foreign0")
-            lab.deb.assert_network_state(client, clean=True)
-            require(lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored")
+            def check_journal():
+                operations = [op for op in lab.deb.read_dns_calls(calls) if len(op) >= 2 and op[1] == policy.TUN]
+                require(operations == expected * 2, "DNS journal did not match")
+            cleanup_check("dns-journal", check_journal)
+            cleanup_check("dns-state", lambda: require(not state.exists(), "DNS state survived"))
+            cleanup_check("tun", lambda: lab.deb.assert_interface_absent(client, policy.TUN))
+            cleanup_check("foreign-tun", lambda: lab.deb.assert_interface_absent(client, "foreign0"))
+            cleanup_check("reserved-policy", lambda: lab.deb.assert_network_state(client, clean=True))
+            cleanup_check("policy-baseline", lambda: require(
+                lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored"))
             for family, baseline_routes in routes.items():
-                current_routes = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
-                require(current_routes == baseline_routes, "Routes were not restored")
-            require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")), "A helper lease survived")
-            require(resolver.poll() is None, "Resolver fixture stopped unexpectedly")
-            require(select.select([resolver.stdout], [], [], 5)[0]
-                    and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the lab resolver")
+                def check_routes():
+                    current = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
+                    require(current == baseline_routes, "Routes were not restored")
+                cleanup_check("routes-v4" if family == "-4" else "routes-v6", check_routes)
+            cleanup_check("leases", lambda: require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")),
+                                                    "A helper lease survived"))
+            cleanup_check("resolver-alive", lambda: require(resolver.poll() is None, "Resolver stopped"))
+            cleanup_check("resolver-forwarded", lambda: require(select.select([resolver.stdout], [], [], 5)[0]
+                          and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the lab resolver"))
     print("OZERO_HANDOVER_STAGE final-cleanup", flush=True)
 
 

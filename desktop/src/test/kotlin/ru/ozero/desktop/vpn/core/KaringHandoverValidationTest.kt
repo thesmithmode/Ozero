@@ -28,7 +28,7 @@ class KaringHandoverValidationTest {
             },
         ) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Failed(true, "invalid setup"), result)
-        assertEquals(listOf("verify", "verify", "validate"), events)
+        assertEquals(listOf("verify", "validate"), events)
     }
 
     @Test
@@ -50,6 +50,46 @@ class KaringHandoverValidationTest {
         ) { error("Unexpected startup") }
         assertEquals(DesktopEngineStartOutcome.Failed(true, "invalid setup"), result)
         assertEquals(listOf("validate"), events)
+    }
+
+    @Test
+    fun `owner replaced during setup validation is never disconnected`() = runBlocking {
+        var owner = route
+        val handover = KaringHandover(
+            linuxPreflight = { owner },
+            snapshot = { setOf(owner) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+        val result = handover.start(
+            true, true,
+            validateBeforeHandover = {
+                owner = DesktopVpnRouteOwner("tun1", "Other")
+                null
+            },
+        ) { error("Unexpected startup") }
+        assertEquals("tun0", (result as DesktopEngineStartOutcome.Failed).conflictInterface)
+        assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
+    }
+
+    @Test
+    fun `cancellation during setup validation prevents dispatch`() = runBlocking {
+        var cancelled = false
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { setOf(route) },
+            send = { error("Unexpected command") },
+            windows = { false },
+        )
+        val result = handover.start(
+            true, true,
+            isCancelled = { cancelled },
+            validateBeforeHandover = {
+                cancelled = true
+                null
+            },
+        ) { error("Unexpected startup") }
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
     }
 
     @Test
