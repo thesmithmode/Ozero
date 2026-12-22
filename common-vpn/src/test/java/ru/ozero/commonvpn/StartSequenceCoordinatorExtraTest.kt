@@ -519,7 +519,7 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
-    fun `tun killswitch startup ignores lockdown establish failure and still starts engine`() = runTest {
+    fun `tun killswitch startup aborts when lockdown establish throws`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2135,
@@ -546,12 +546,14 @@ class StartSequenceCoordinatorExtraTest {
 
         fixture.coordinator.run()
 
-        assertEquals(1, engine.startedConfigs.size)
-        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
+        assertEquals(null, fixture.state.tunFdRef.get())
+        verify(exactly = 0) { regularBuilder.establish() }
     }
 
     @Test
-    fun `tun killswitch startup ignores null lockdown fd and still starts final tun`() = runTest {
+    fun `tun killswitch startup aborts when lockdown returns null`() = runTest {
         val engine = FakeEnginePlugin(
             id = EngineId.BYEDPI,
             socksPort = 2136,
@@ -583,8 +585,62 @@ class StartSequenceCoordinatorExtraTest {
 
         assertEquals(listOf(true), fixture.killswitchValues)
         assertEquals(null, fixture.state.lockdownStartupFdRef.get())
-        assertEquals(finalFd, fixture.state.tunFdRef.get())
-        assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
+        assertEquals(null, fixture.state.tunFdRef.get())
+        assertEquals(0, engine.startedConfigs.size)
+        assertTrue(fixture.stopRequested.get())
+        verify(exactly = 0) { finalBuilder.establish() }
+    }
+
+    @Test
+    fun `startup retains an existing lockdown without establishing another`() = runTest {
+        val fixture = startFixture(
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, killswitchEnabled = true),
+        )
+        val held = mockk<ParcelFileDescriptor>(relaxed = true)
+        fixture.state.lockdownStartupFdRef.set(held)
+
+        fixture.coordinator.run()
+
+        assertEquals(held, fixture.state.lockdownStartupFdRef.get())
+        verify(exactly = 0) { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), false) }
+        verify(exactly = 0) { held.close() }
+    }
+
+    @Test
+    fun `startup closes newly established lockdown if stopping raced establish`() = runTest {
+        val fixture = startFixture(
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, killswitchEnabled = true),
+        )
+        val fd = mockk<ParcelFileDescriptor>(relaxed = true)
+        val builder = mockk<VpnService.Builder> {
+            every { establish() } answers {
+                fixture.state.stopping.set(true)
+                fd
+            }
+        }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), false) } returns builder
+
+        fixture.coordinator.run()
+
+        assertEquals(null, fixture.state.lockdownStartupFdRef.get())
+        verify(exactly = 1) { fd.close() }
+        assertFalse(fixture.stopRequested.get())
+    }
+
+    @Test
+    fun `startup propagates cancellation during lockdown establishment`() = runTest {
+        val fixture = startFixture(
+            settings = SettingsModel(trafficMode = TrafficMode.TUN, killswitchEnabled = true),
+        )
+        val builder = mockk<VpnService.Builder> {
+            every { establish() } throws CancellationException("cancel startup")
+        }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), false) } returns builder
+
+        assertFailsWith<CancellationException> { fixture.coordinator.run() }
+
+        assertEquals(null, fixture.state.lockdownStartupFdRef.get())
+        assertFalse(fixture.stopRequested.get())
     }
 
     @Test
@@ -1280,7 +1336,7 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
-    fun `killswitch lockdown builder exception still falls through to no engine stop`() = runTest {
+    fun `killswitch lockdown builder exception requests stop`() = runTest {
         val fixture = startFixture(
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,

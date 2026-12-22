@@ -3,7 +3,10 @@ package ru.ozero.commonvpn
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.ozero.commonvpn.split.LanRoutes
 import ru.ozero.commonvpn.split.SplitTunnelConfig
@@ -91,7 +94,15 @@ class StartSequenceCoordinator(
         val trafficMode = effectiveSettings.trafficMode
         val killswitch = effectiveSettings.killswitchEnabled
         killswitchSetter(trafficMode == TrafficMode.TUN && killswitch)
-        establishStartupLockdown(effectiveSettings, trafficMode, killswitch)
+        if (!establishStartupLockdown(effectiveSettings, trafficMode, killswitch)) {
+            if (!state.stopping.get()) {
+                PersistentLoggers.error(TAG, "Startup protection unavailable; startup aborted")
+                stopVpnRequest()
+            }
+            return
+        }
+        currentCoroutineContext().ensureActive()
+        if (state.stopping.get()) return
 
         val manualEngine = effectiveSettings.manualEngine
         val picks = resolveEnginePicks(effectiveSettings, trafficMode, manualEngine)
@@ -107,24 +118,34 @@ class StartSequenceCoordinator(
         settings: SettingsModel,
         trafficMode: TrafficMode,
         killswitch: Boolean,
-    ) {
-        if (trafficMode == TrafficMode.TUN && killswitch) {
-            runCatching {
-                deps.tunBuilderHelper.buildTunBuilder(
-                    splitConfig = SplitTunnelConfig(),
-                    ipv6Enabled = settings.ipv6Enabled,
-                    customDnsServers = settings.customDnsServers,
-                    applyUnderlying = false,
-                ).establish()
-            }
-                .onSuccess { fd ->
-                    if (fd != null) {
-                        state.lockdownStartupFdRef.set(fd)
-                        PersistentLoggers.info(TAG, "instant lockdown TUN — engine pick pending")
-                    }
-                }
-                .onFailure { PersistentLoggers.error(TAG, "lockdown startup TUN failed: ${it.message}") }
+    ): Boolean {
+        if (trafficMode != TrafficMode.TUN || !killswitch) return true
+        if (state.lockdownStartupFdRef.get() != null) return true
+        currentCoroutineContext().ensureActive()
+        val fd = try {
+            deps.tunBuilderHelper.buildTunBuilder(
+                splitConfig = SplitTunnelConfig(),
+                ipv6Enabled = settings.ipv6Enabled,
+                customDnsServers = settings.customDnsServers,
+                applyUnderlying = false,
+            ).establish()
+        } catch (cancelled: CancellationException) {
+            throw cancelled
+        } catch (_: Exception) {
+            null
+        } ?: return false
+        if (!state.lockdownStartupFdRef.compareAndSet(null, fd)) {
+            runCatching { fd.close() }
+            return false
         }
+        val active = currentCoroutineContext().isActive
+        if (state.stopping.get() || !active) {
+            if (state.lockdownStartupFdRef.compareAndSet(fd, null)) runCatching { fd.close() }
+            currentCoroutineContext().ensureActive()
+            return false
+        }
+        PersistentLoggers.info(TAG, "instant lockdown TUN — engine pick pending")
+        return true
     }
 
     private suspend fun resolveEnginePicks(

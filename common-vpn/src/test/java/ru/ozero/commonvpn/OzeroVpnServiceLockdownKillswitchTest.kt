@@ -256,7 +256,7 @@ class OzeroVpnServiceLockdownKillswitchTest {
         val pickIdx = runBody.indexOf("val picks = resolveEnginePicks(")
         val lockdownBody = startSequenceSource.substringAfter("private suspend fun establishStartupLockdown(")
             .substringBefore("private suspend fun resolveEnginePicks(")
-        assertTrue(lockdownBody.contains("lockdownStartupFdRef.set"), "Lockdown fd must be retained")
+        assertTrue(lockdownBody.contains("lockdownStartupFdRef.compareAndSet"), "Lockdown fd must be retained")
         assertTrue(lockdownIdx >= 0, "lockdownStartupFdRef.set не найден в run. Body:\n$runBody")
         assertTrue(pickIdx >= 0, "val autoPicks не найден в run. Body:\n$runBody")
         assertTrue(

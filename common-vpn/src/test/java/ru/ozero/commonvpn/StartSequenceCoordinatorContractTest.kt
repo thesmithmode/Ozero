@@ -157,7 +157,7 @@ class StartSequenceCoordinatorContractTest {
             .substringBefore("private suspend fun resolveEnginePicks(")
         assertTrue(
             lockdown.contains("if (trafficMode == TrafficMode.TUN && killswitch)") &&
-                lockdown.contains("state.lockdownStartupFdRef.set(fd)"),
+                lockdown.contains("state.lockdownStartupFdRef.compareAndSet(null, fd)"),
             "Killswitch ветка обязана сохранять lockdownStartupFdRef.",
         )
     }
