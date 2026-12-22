@@ -256,9 +256,36 @@ class InstalledLinuxVpnHandoverSmokeTest {
         dependencies.code = 1
         rejected()
         dependencies.code = 0
-        dependencies.links += "\n4: eth0: <UP>"
-        rejected()
-        dependencies.links = "invalid"
-        rejected()
+        for (links in listOf(
+            "", "invalid", "1: lo: <UP>\n2: lab0: <UP>",
+            "1: lo: <UP>\n2: lab0: <UP>\n3: foreign0: <UP>\n4: eth0: <UP>",
+            "1: lo: <UP>\n2: lab0: <UP>\n3: foreign0: <UP>\n4: foreign0: <UP>",
+            "1: lo: <UP>\nmalformed\n3: foreign0: <UP>",
+        )) {
+            dependencies.links = links
+            rejected()
+        }
+    }
+
+    @Test
+    fun `private lab guard rejects platform before reading filesystem or inspecting links`() {
+        val dependencies = Dependencies()
+        val inaccessible = object : InstalledLinuxVpnLifecycleSmoke.RunDependencies by dependencies {
+            override val labFiles: InstalledLinuxPolicyTunSmoke.LabFiles get() = error("Unexpected file access")
+            override fun ip(vararg arguments: String): InstalledLinuxVpnLifecycleSmoke.CommandResult =
+                error("Unexpected network inspection")
+        }
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, null)
+        }
+        dependencies.osName = "Windows"
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, "1")
+        }
+        dependencies.osName = "Linux"
+        dependencies.helperAvailable = false
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxVpnHandoverSmoke.requirePrivateLab(inaccessible, "1")
+        }
     }
 }

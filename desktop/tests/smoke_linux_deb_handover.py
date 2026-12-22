@@ -30,9 +30,21 @@ LAUNCHER = "/opt/ozero/bin/Ozero"
 STAGES = ("competitor-active", "handover", "traffic-dns-split", "stop-restore",
           "rollback", "takeover", "final-cleanup")
 PHASES = ("isolation", "scripts", "topology", "bundle", "handler", "resolver-setup",
-          "addresses", "peer", "supervisor", "resolver", "competitor-start", "application", "cleanup")
+          "addresses", "peer", "supervisor", "resolver", "competitor-start", "competitor-preflight",
+          "application", "cleanup")
 ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "unexpected")
 APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover")
+
+
+def report_diagnostics(output):
+    # Forward only known identifiers across both process boundaries.
+    for line in output.splitlines():
+        fields = line.split()
+        if (len(fields) == 3 and fields[0] == "OZERO_HANDOVER_ERROR"
+                and fields[1] in PHASES and fields[2] in ERROR_CODES):
+            print(" ".join(fields), flush=True)
+        elif len(fields) == 2 and fields[0] == "OZERO_HANDOVER_APP_ERROR" and fields[1] in APP_ERRORS:
+            print(" ".join(fields), flush=True)
 
 
 @contextmanager
@@ -175,29 +187,38 @@ def exercise(uid):
         with phase("competitor-start"):
             control("connect")
         stack.callback(control, "disconnect")
+        with phase("competitor-preflight"):
+            verified = lab.command(
+                *lab.netns(client), *RUN, "-c",
+                'import json,runpy,sys; print(json.dumps(runpy.run_path(sys.argv[1])'
+                '["karing_preflight_route"](int(sys.argv[2]))))',
+                lab.deb.HELPER, str(uid),
+            )
+            require(json.loads(verified) == {"interface": "foreign0", "owner": "karing"},
+                    "Fixture is not the verified tunnel owner")
         environment = {
             "PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8",
             "HOME": str(ROOT / "home"), "XDG_DATA_HOME": str(ROOT / "data"),
             "XDG_CONFIG_HOME": str(ROOT / "config"), "XDG_RUNTIME_DIR": str(ROOT / "session"),
             "OZERO_INSTALLED_POLICY_LAB": "1",
         }
-        process = subprocess.Popen(
-            [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--",
-             "/usr/bin/env", "-i", *[f"{key}={value}" for key, value in environment.items()],
-             "/usr/bin/xvfb-run", "-a", LAUNCHER, "--linux-installed-vpn-handover-smoke"],
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True,
-        )
-        try:
-            output, _ = process.communicate(timeout=360)
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGTERM)
-            process.communicate(timeout=70)
-            raise RuntimeError("Installed handover smoke timed out")
+        with phase("application"):
+            process = subprocess.Popen(
+                [*lab.netns(client), "/usr/sbin/runuser", "-u", user.pw_name, "--",
+                 "/usr/bin/env", "-i", *[f"{key}={value}" for key, value in environment.items()],
+                 "/usr/bin/xvfb-run", "-a", LAUNCHER, "--linux-installed-vpn-handover-smoke"],
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True,
+            )
+            try:
+                output, _ = process.communicate(timeout=360)
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGTERM)
+                process.communicate(timeout=70)
+                raise RuntimeError("Installed handover smoke timed out")
         lines = output.splitlines()
-        for line in lines:
-            fields = line.split()
-            if len(fields) == 2 and fields[0] == "OZERO_HANDOVER_APP_ERROR" and fields[1] in APP_ERRORS:
-                print(" ".join(fields), flush=True)
+        report_diagnostics(output)
+        if process.returncode != 0 and not any(line.startswith("OZERO_HANDOVER_") for line in lines):
+            print("OZERO_HANDOVER_ERROR application process", flush=True)
         observed = [line.removeprefix("OZERO_HANDOVER_STAGE ") for line in lines
                     if line.startswith("OZERO_HANDOVER_STAGE ")]
         require(observed == list(STAGES[:len(observed)]), "Invalid stage sequence")
@@ -233,7 +254,8 @@ def isolated(uid, descriptors):
         for line in Path("/proc/self/mountinfo").read_text().splitlines():
             tags = line.split(" - ", 1)[0].split()[6:]
             require(not any(tag.startswith("shared:") for tag in tags), "Mount propagation is not private")
-        lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=1777,nosuid,nodev", "tmpfs", "/run")
+        # The installed helper requires a root-owned, non-writable /run.
+        lab.command("/usr/bin/mount", "-n", "-t", "tmpfs", "-o", "mode=0755,nosuid,nodev", "tmpfs", "/run")
     with phase("scripts"):
         scripts = Path("/run/ozero-handover-scripts")
         scripts.mkdir()
@@ -278,11 +300,7 @@ def main():
                 env={"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C.UTF-8", "HOME": "/"},
             )
             output, _ = process.communicate()
-            for line in output.splitlines():
-                fields = line.split()
-                if (len(fields) == 3 and fields[0] == "OZERO_HANDOVER_ERROR"
-                        and fields[1] in PHASES and fields[2] in ERROR_CODES):
-                    print(" ".join(fields), flush=True)
+            report_diagnostics(output)
             if process.returncode != 0 and not output.strip():
                 print("OZERO_HANDOVER_ERROR isolation process", flush=True)
             observed = [line.removeprefix("OZERO_HANDOVER_STAGE ") for line in output.splitlines()

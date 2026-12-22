@@ -41,6 +41,10 @@ internal object InstalledLinuxVpnHandoverSmoke {
     fun run(): Unit = runBlocking {
         val dependencies = InstalledLinuxVpnLifecycleSmoke.RealRunDependencies()
         handoverStep("guard") { requirePrivateLab(dependencies) }
+        handoverStep("runtime") { runWithBroker(dependencies) }
+    }
+
+    private suspend fun runWithBroker(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
         val helper = AtomicReference<Process?>()
         val uid = currentLinuxUid()
         val broker = LinuxHelperSessionBroker.createClient(
@@ -54,7 +58,7 @@ internal object InstalledLinuxVpnHandoverSmoke {
             },
         )
         LinuxHelperSessionBroker.installClientForPackageSmoke(broker).use {
-            broker.use { handoverStep("runtime") { runWithBundle(dependencies) } }
+            broker.use { runWithBundle(dependencies) }
         }
         check(helper.get()?.waitFor(10, TimeUnit.SECONDS) == true)
     }
@@ -73,8 +77,8 @@ internal object InstalledLinuxVpnHandoverSmoke {
         check(links.exitCode == 0)
         val names = links.stdout.lineSequence().filter(String::isNotBlank).map {
             Regex("^\\d+: ([^:@]+)").find(it)?.groupValues?.get(1) ?: error("Invalid lab link")
-        }.toSet()
-        check(names == setOf("lo", "lab0", FOREIGN)) { "Unexpected lab interfaces" }
+        }.toList()
+        check(names.size == 3 && names.toSet() == setOf("lo", "lab0", FOREIGN)) { "Unexpected lab interfaces" }
     }
 
     private suspend fun runWithBundle(dependencies: InstalledLinuxVpnLifecycleSmoke.RunDependencies) {
