@@ -22,6 +22,13 @@ class StartSequenceCoordinatorContractTest {
         f.readText()
     }
 
+    private val tunSource by lazy {
+        val moduleRoot = File(System.getProperty("user.dir") ?: ".")
+        val f = File(moduleRoot, "src/main/java/ru/ozero/commonvpn/StartTunEstablisher.kt")
+        assertTrue(f.exists(), "StartTunEstablisher.kt не найден: $f")
+        f.readText()
+    }
+
     @Test
     fun `companion exposes timeout константы`() {
         assertEquals(1_500L, StartSequenceCoordinator.SETTINGS_READ_TIMEOUT_MS)
@@ -221,8 +228,9 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `establishTunForEngine использует excludeSelf = true`() {
-        val body = source.substringAfter("private suspend fun establishTunForEngine(")
+        val body = tunSource.substringAfter("suspend fun establishTunForEngine(")
             .substringBefore("private fun captureTunIfaceName(")
+        assertTrue(body.contains("TunBuilderConfigurator(packageName)"))
         assertTrue(
             body.contains("excludeSelf = true"),
             "establishTunForEngine обязан использовать excludeSelf=true для всех движков.",
@@ -231,7 +239,7 @@ class StartSequenceCoordinatorContractTest {
 
     @Test
     fun `establishTunForEngine routes failure через watchdog and only stops on non-killswitch path`() {
-        val body = source.substringAfter("private suspend fun establishTunForEngine(")
+        val body = tunSource.substringAfter("suspend fun establishTunForEngine(")
             .substringBefore("private fun captureTunIfaceName(")
         assertTrue(
             body.contains("handleEngineFailure(engineId, \"VPN slot"),

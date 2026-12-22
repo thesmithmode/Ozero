@@ -302,6 +302,59 @@ class TunBuilderHelperCoverageTest {
     }
 
     @Test
+    fun `ipv6 only DNS cannot configure a tunnel without an IPv6 address`() {
+        val builder = builder()
+
+        assertFailsWith<IllegalStateException> {
+            helper(builder).applyEngineTunSpec(
+                spec = baseSpec(
+                    dnsServers = listOf("2606:4700:4700::1111"),
+                    allowFamilyV6 = true,
+                ),
+                ipv6Enabled = true,
+            )
+        }
+
+        verify(exactly = 0) { builder.addDnsServer(any<String>()) }
+        verify(exactly = 0) { builder.addRoute(any<String>(), any()) }
+    }
+
+    @Test
+    fun `disabled IPv6 cannot provide DNS even when the engine supplies an IPv6 address`() {
+        val builder = builder()
+
+        assertFailsWith<IllegalStateException> {
+            helper(builder).applyEngineTunSpec(
+                spec = baseSpec(
+                    dnsServers = listOf("2606:4700:4700::1111"),
+                    allowFamilyV6 = true,
+                    ipv6Address = "fd00::2",
+                ),
+                ipv6Enabled = false,
+            )
+        }
+
+        verify(exactly = 0) { builder.addDnsServer(any<String>()) }
+        verify(exactly = 0) { builder.addAddress("fd00::2", any()) }
+    }
+
+    @Test
+    fun `required routes reject missing addresses and malformed prefixes`() {
+        for (cidr in listOf("/24", "8.8.8.0/nope")) {
+            val builder = builder()
+
+            assertFailsWith<IllegalArgumentException>(cidr) {
+                helper(builder).applyEngineTunSpec(
+                    spec = baseSpec(routeAllV4 = false, routeCidrsV4 = listOf(cidr)),
+                    ipv6Enabled = false,
+                )
+            }
+
+            verify(exactly = 0) { builder.addRoute(any<String>(), any()) }
+        }
+    }
+
+    @Test
     fun `buildTunBuilder applies base byedpi address session fallback dns and split config`() {
         val builder = builder()
 
