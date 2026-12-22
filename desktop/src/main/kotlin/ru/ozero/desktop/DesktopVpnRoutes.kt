@@ -241,6 +241,10 @@ internal object DesktopVpnRoutes {
         coversDefault(prefixes, "-4") || coversDefault(prefixes, "-6")
 }
 
+/** Ozero's own interface can never be an external route baseline. */
+internal fun desktopTakeoverBaseline(routes: Set<DesktopVpnRouteOwner>?): Set<DesktopVpnRouteOwner> =
+    routes.orEmpty().filterNot { it.interfaceName.startsWith("ozero", ignoreCase = true) }.toSet()
+
 internal class DesktopVpnTakeoverDetector(initialBaseline: Set<DesktopVpnRouteOwner>? = null) {
     private var baseline: Set<DesktopVpnRouteOwner>? = initialBaseline
     private var previous: Set<DesktopVpnRouteOwner> = emptySet()

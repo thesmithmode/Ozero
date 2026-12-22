@@ -283,6 +283,7 @@ internal class KaringHandover(
         onRestoreFailed: () -> Unit = {},
         onWaiting: () -> Boolean = { true },
         onStarting: () -> Unit = {},
+        onHandoverReleased: () -> Unit = {},
         validateBeforeHandover: () -> String? = { null },
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
@@ -306,7 +307,7 @@ internal class KaringHandover(
         // Setup validation may take time. Verify the current owner after it, immediately
         // before sending the disconnect to the scheme handler.
         return validateConflict(failure)
-            ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, start)
+            ?: performHandover(failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, start)
     }
 
     private suspend fun preparePreflight(
@@ -383,6 +384,7 @@ internal class KaringHandover(
         isCancelled: () -> Boolean,
         onRestoreFailed: () -> Unit,
         onStarting: () -> Unit,
+        onHandoverReleased: () -> Unit,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val job = currentCoroutineContext()[Job] ?: return failure
@@ -399,7 +401,7 @@ internal class KaringHandover(
             if (!progress.dispatched) {
                 return failure.copy(message = "Не удалось отправить команду отключения Karing.")
             }
-            return awaitDisconnectAndRetry(failure, progress, isCancelled, onStarting, start)
+            return awaitDisconnectAndRetry(failure, progress, isCancelled, onStarting, onHandoverReleased, start)
         } finally {
             releaseHandover(job, progress, failure, onRestoreFailed)
         }
@@ -410,6 +412,7 @@ internal class KaringHandover(
         progress: HandoverProgress,
         isCancelled: () -> Boolean,
         onStarting: () -> Unit,
+        onHandoverReleased: () -> Unit,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         var emptyObservations = 0
@@ -422,6 +425,7 @@ internal class KaringHandover(
             emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
             if (emptyObservations >= 2) {
                 currentCoroutineContext().ensureActive()
+                onHandoverReleased()
                 onStarting()
                 if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
                 progress.retryInvoked = true
@@ -579,6 +583,7 @@ internal suspend fun startWithKaringHandover(
     isCancelled: () -> Boolean = { false },
     onRestoreFailed: () -> Unit = {},
     handover: KaringHandover = defaultKaringHandover,
+    onHandoverReleased: () -> Unit = {},
     validateBeforeHandover: () -> String? = { null },
     start: suspend () -> DesktopEngineStartOutcome,
 ): DesktopEngineStartOutcome {
@@ -591,6 +596,7 @@ internal suspend fun startWithKaringHandover(
             onRestoreFailed = onRestoreFailed,
             onWaiting = { karingCancellation.register(attempt) },
             onStarting = { karingCancellation.release(attempt) },
+            onHandoverReleased = onHandoverReleased,
             validateBeforeHandover = validateBeforeHandover,
             start = start,
         )

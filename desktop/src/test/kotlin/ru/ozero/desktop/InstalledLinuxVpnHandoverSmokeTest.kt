@@ -1,5 +1,6 @@
 package ru.ozero.desktop
 
+import java.io.IOException
 import java.util.Collections
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.runBlocking
@@ -44,9 +45,12 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var replaceDuringTakeover = false
         var badTunnelTraffic = false
         var replaceAfterStop = false
+        var replaceBeforeStart = false
+        var unknownBeforeStart = false
         private var preflights = 0
         private var connects = 0
         private var stops = 0
+        private var emptyBeforeStart = 0
         val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override val handover = KaringHandover(
@@ -85,10 +89,13 @@ class InstalledLinuxVpnHandoverSmokeTest {
 
         override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
-        override fun snapshot(): Set<DesktopVpnRouteOwner>? = if (unknownAfterStop && stops > 0) {
-            null
-        } else {
-            owner?.let { setOf(it) } ?: emptySet()
+        override fun snapshot(): Set<DesktopVpnRouteOwner>? {
+            if (owner == null && !active && preflights >= 2 && !events.contains("start")) {
+                emptyBeforeStart++
+                if (emptyBeforeStart == 3 && unknownBeforeStart) return null
+                if (emptyBeforeStart == 3 && replaceBeforeStart) owner = DesktopVpnRouteOwner("other0", "Other")
+            }
+            return if (unknownAfterStop && stops > 0) null else owner?.let { setOf(it) } ?: emptySet()
         }
 
         override fun send(connect: Boolean): Boolean {
@@ -234,6 +241,50 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertEquals(1, ports.events.count { it == "foreign-start" })
         assertEquals("foreign0", ports.owner?.interfaceName)
         assertFalse(ports.active)
+    }
+
+    @Test
+    fun `unknown or replaced owner after release never starts over another VPN`() {
+        for (ports in listOf(
+            Ports().apply { replaceBeforeStart = true },
+            Ports().apply { unknownBeforeStart = true },
+        )) {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertFalse(ports.events.contains("start"))
+            assertFalse(ports.events.contains("foreign-start"))
+            assertFalse(ports.events.contains("stop"))
+        }
+    }
+
+    @Test
+    fun `IPv6 check requires both missing route and failed actual request`() {
+        verifyInstalledHandoverIpv6Blocked(2) { throw IOException("No route") }
+        assertThrows(IllegalStateException::class.java) {
+            verifyInstalledHandoverIpv6Blocked(0) { error("Request must not run") }
+        }
+        assertThrows(IllegalStateException::class.java) { verifyInstalledHandoverIpv6Blocked(2) { "escaped" } }
+        assertThrows(IllegalArgumentException::class.java) {
+            verifyInstalledHandoverIpv6Blocked(2) { throw IllegalArgumentException("Invalid request") }
+        }
+    }
+
+    @Test
+    fun `startup diagnostics distinguish dispatch timeout verification and cleanup failures`() {
+        val cases = listOf(
+            DesktopEngineStartOutcome.Failed(true, "Не удалось отправить команду отключения Karing.") to
+                "start-dispatch-failed",
+            DesktopEngineStartOutcome.Failed(true, "Не удалось подтвердить отключение VPN Karing.") to
+                "start-disconnect-timeout",
+            DesktopEngineStartOutcome.Failed(true, "failed", "ROUTING_POLICY_UNVERIFIED") to
+                "start-route-unverified",
+            DesktopEngineStartOutcome.Failed(false, "failed") to "start-cleanup-unconfirmed",
+            DesktopEngineStartOutcome.Failed(true, "failed") to "start-engine-failed",
+        )
+        for ((outcome, detail) in cases) assertEquals(detail, handoverStartDetail(outcome, true))
+        assertEquals("start-before-engine", handoverStartDetail(DesktopEngineStartOutcome.Cancelled, false))
+        assertEquals("start-engine-failed", handoverStartDetail(DesktopEngineStartOutcome.Rejected, true))
     }
 
     @Test

@@ -4,9 +4,102 @@ import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.DesktopVpnRouteOwner
+import ru.ozero.desktop.DesktopVpnTakeoverDetector
+import ru.ozero.desktop.desktopTakeoverBaseline
 
 class KaringHandoverValidationTest {
     private val route = DesktopVpnRouteOwner("tun0", "Karing")
+
+    @Test
+    fun `released handover cannot adopt an early external owner as baseline`() = runBlocking {
+        var routes = setOf(route)
+        var baseline = desktopTakeoverBaseline(routes)
+        val incoming = DesktopVpnRouteOwner("tun1", "Other")
+        val events = mutableListOf<String>()
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { routes },
+            send = {
+                events += "disconnect"
+                routes = emptySet()
+                true
+            },
+            windows = { false },
+            pause = {},
+        )
+        val result = handover.start(
+            true, true,
+            onHandoverReleased = {
+                events += "released"
+                baseline = emptySet()
+            },
+            onStarting = { events += "starting" },
+        ) {
+            routes = setOf(incoming)
+            DesktopEngineStartOutcome.Started
+        }
+        assertEquals(DesktopEngineStartOutcome.Started, result)
+        assertEquals(listOf("disconnect", "released", "starting"), events)
+        val detector = DesktopVpnTakeoverDetector(baseline)
+        assertEquals(null, detector.observe(routes))
+        assertEquals(incoming, detector.observe(routes))
+        handover.finish(true, true)
+    }
+
+    @Test
+    fun `baseline excludes own interface and preserves independent routes`() {
+        val own = DesktopVpnRouteOwner("Ozero0", "Ozero")
+        assertEquals(setOf(route), desktopTakeoverBaseline(setOf(route, own)))
+        assertEquals(emptySet<DesktopVpnRouteOwner>(), desktopTakeoverBaseline(null))
+    }
+
+    @Test
+    fun `cancellation after release restores without starting the tunnel`() = runBlocking {
+        var routes = setOf(route)
+        var cancelled = false
+        val commands = mutableListOf<Boolean>()
+        val handover = KaringHandover(
+            linuxPreflight = { route },
+            snapshot = { routes },
+            send = { connect ->
+                commands += connect
+                routes = if (connect) setOf(route) else emptySet()
+                true
+            },
+            windows = { false },
+            pause = {},
+            restorePause = {},
+        )
+        val result = handover.start(
+            true, true,
+            isCancelled = { cancelled },
+            onHandoverReleased = { cancelled = true },
+        ) { error("Unexpected startup") }
+        assertEquals(DesktopEngineStartOutcome.Cancelled, result)
+        assertEquals(listOf(false, true), commands)
+        assertEquals(setOf(route), routes)
+    }
+
+    @Test
+    fun `Windows owner lost during validation is never sent a disconnect`() = runBlocking {
+        var verified = true
+        val windowsRoute = DesktopVpnRouteOwner("Karing", "Karing")
+        val handover = KaringHandover(
+            linuxPreflight = null,
+            snapshot = { setOf(windowsRoute) },
+            send = { error("Unexpected command") },
+            windows = { true },
+            windowsOwnerVerified = { verified },
+        )
+        val result = handover.start(
+            true, true,
+            validateBeforeHandover = {
+                verified = false
+                null
+            },
+        ) { error("Unexpected startup") }
+        assertEquals("Karing", (result as DesktopEngineStartOutcome.Failed).conflictInterface)
+    }
 
     @Test
     fun `Linux rejects invalid setup before disconnecting verified Karing`() = runBlocking {

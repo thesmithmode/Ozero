@@ -158,14 +158,9 @@ internal object InstalledLinuxVpnHandoverSmoke {
         }
 
         override fun verifyIpv6Blocked() {
-            check(dependencies.ip("-6", "route", "get", IPV6_PEER).exitCode != 0)
-            val blocked = try {
+            verifyInstalledHandoverIpv6Blocked(dependencies.ip("-6", "route", "get", IPV6_PEER).exitCode) {
                 request(IPV6_PEER)
-                false
-            } catch (_: IOException) {
-                true
             }
-            check(blocked) { "IPv6 traffic escaped the disabled tunnel" }
         }
 
         override fun stage(name: String) {
@@ -243,8 +238,10 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
                     consent = true, systemVpn = true, engineId = "singbox",
                     handover = ports.handover,
                 ) {
+                    // A route that appeared after release belongs to another VPN.
+                    takeoverBaseline = checkNotNull(ports.snapshot()) { "Route inspection unavailable" }
+                    check(takeoverBaseline.isEmpty()) { "External VPN appeared before startup" }
                     engineInvoked = true
-                    takeoverBaseline = ports.snapshot().orEmpty()
                     ports.connect()
                 }
             } catch (failure: Exception) {
@@ -260,18 +257,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             }
             cleanupComplete = (result as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true
             if (!success) {
-                val detail = when {
-                    result is DesktopEngineStartOutcome.Failed &&
-                        result.message == "Не удалось отправить команду отключения Karing." -> "start-dispatch-failed"
-                    result is DesktopEngineStartOutcome.Failed &&
-                        result.message == "Не удалось подтвердить отключение VPN Karing." -> "start-disconnect-timeout"
-                    result is DesktopEngineStartOutcome.Failed &&
-                        result.errorCode == "ROUTING_POLICY_UNVERIFIED" -> "start-route-unverified"
-                    result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete ->
-                        "start-cleanup-unconfirmed"
-                    engineInvoked -> "start-engine-failed"
-                    else -> "start-before-engine"
-                }
+                val detail = handoverStartDetail(result, engineInvoked)
                 println("OZERO_HANDOVER_DETAIL $detail")
                 val code = (result as? DesktopEngineStartOutcome.Failed)?.errorCode
                 if (code != null && code in HANDOVER_HELPER_CODES) println("OZERO_HANDOVER_CODE $code")
@@ -394,6 +380,29 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             awaitOwner(foreign)
         }
     }
+}
+
+internal fun verifyInstalledHandoverIpv6Blocked(routeExit: Int, request: () -> String) {
+    check(routeExit != 0) { "IPv6 route remains available" }
+    val blocked = try {
+        request()
+        false
+    } catch (_: IOException) {
+        true
+    }
+    check(blocked) { "IPv6 traffic escaped the disabled tunnel" }
+}
+
+internal fun handoverStartDetail(result: DesktopEngineStartOutcome, engineInvoked: Boolean): String = when {
+    result is DesktopEngineStartOutcome.Failed &&
+        result.message == "Не удалось отправить команду отключения Karing." -> "start-dispatch-failed"
+    result is DesktopEngineStartOutcome.Failed &&
+        result.message == "Не удалось подтвердить отключение VPN Karing." -> "start-disconnect-timeout"
+    result is DesktopEngineStartOutcome.Failed &&
+        result.errorCode == "ROUTING_POLICY_UNVERIFIED" -> "start-route-unverified"
+    result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete -> "start-cleanup-unconfirmed"
+    engineInvoked -> "start-engine-failed"
+    else -> "start-before-engine"
 }
 
 private val HANDOVER_HELPER_CODES = setOf(

@@ -33,6 +33,13 @@ import ru.ozero.desktop.vpn.core.cancelKaringHandover
 import ru.ozero.desktop.vpn.core.KaringRestoreResult
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
 
+internal fun desktopHandoverCleanupComplete(
+    outcome: DesktopEngineStartOutcome,
+    ownedCleanupComplete: Boolean,
+): Boolean =
+    (outcome as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
+        (outcome == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
+
 internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStarter get() = attempt@{
         engineId,
         consentHandover
@@ -139,11 +146,19 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                 var handoverCleanupComplete = false
                 var takeoverRoutes: Set<DesktopVpnRouteOwner> = emptySet()
                 try {
+                    // Capture before handover so a VPN arriving during handover cannot become baseline.
+                    if (systemVpn) {
+                        val observed = withTimeoutOrNull(3_000) {
+                            runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
+                        }
+                        takeoverRoutes = desktopTakeoverBaseline(observed)
+                    }
                     val started = startWithKaringHandover(
                         consentHandover,
                         systemVpn = systemVpn,
                         engineId = engineId,
                         handover = karingHandover,
+                        onHandoverReleased = { takeoverRoutes = emptySet() },
                         isCancelled = { warpCancellation?.get() == true },
                         validateBeforeHandover = {
                             karingStartupSetupFailure(engineId)
@@ -158,13 +173,6 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                         if (warpCancellation?.get() == true) {
                             DesktopEngineStartOutcome.Cancelled
                         } else {
-                            // Capture after any handover and before installing Ozero routes.
-                            // A failed inspection must not make a later VPN part of the baseline.
-                            if (systemVpn) {
-                                takeoverRoutes = withTimeoutOrNull(3_000) {
-                                    runInterruptible(Dispatchers.IO) { takeoverRouteSnapshot() }
-                                }.orEmpty()
-                            }
                             startIdleDesktopEngine(engineId, consentHandover, currentWarpProfile).await()
                         }
                     }
@@ -264,9 +272,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                             lookupJob.start()
                         },
                     )
-                    handoverCleanupComplete =
-                        (finalized as? DesktopEngineStartOutcome.Failed)?.cleanupComplete == true ||
-                        (finalized == DesktopEngineStartOutcome.Cancelled && ownedCleanupComplete)
+                    handoverCleanupComplete = desktopHandoverCleanupComplete(finalized, ownedCleanupComplete)
                     if (finalized == DesktopEngineStartOutcome.Cancelled) return@connect finalized
                     if (finalized is DesktopEngineStartOutcome.Failed && finalized.errorCode == "EGRESS_UNREACHABLE") {
                         recordDesktopEvent(DesktopLogStore.Level.WARN, engineId, finalized.message)
