@@ -76,6 +76,20 @@ class EngineContractCiReportTest(unittest.TestCase):
         del results[shared[0]]
         self.assertEqual(engine_ci.engine_results(results)["MASTERDNS"]["status"], "not-run")
 
+    def test_masque_readiness_and_recovery_require_their_own_results(self):
+        names = engine_ci.ENGINES["MASQUE"]["classes"]
+        required = {
+            "DesktopMasqueAdapterReadinessMatrixTest",
+            "DesktopMasquePolicyProofTest",
+            "MasqueCancellationRecoveryTest",
+            "MasqueTrafficProofTest",
+        }
+        self.assertTrue(required.issubset({name.rsplit(".", 1)[-1] for name in names}))
+        results = {name: {"tests": 1, "failures": 0, "errors": 0, "skipped": 0} for name in names}
+        missing = next(name for name in names if name.endswith(".MasqueTrafficProofTest"))
+        del results[missing]
+        self.assertEqual(engine_ci.engine_results(results)["MASQUE"]["status"], "not-run")
+
     def test_gfvpn_uses_desktop_controller_and_policy_contracts_without_claiming_traffic(self):
         spec = engine_ci.ENGINES["GFVPN"]
         self.assertIn("ru.ozero.desktop.settings.DesktopGfVpnControllerTest", spec["classes"])

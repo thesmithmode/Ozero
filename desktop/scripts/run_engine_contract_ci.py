@@ -34,7 +34,11 @@ ENGINES = {
         "coverage": "offline adapter lifecycle and registration contracts",
         "classes": (
             "ru.ozero.desktop.engines.masque.DesktopMasqueAdapterLifecycleTest",
+            "ru.ozero.desktop.engines.masque.DesktopMasqueAdapterReadinessMatrixTest",
             "ru.ozero.desktop.engines.masque.DesktopMasqueAdapterRegistrationTest",
+            "ru.ozero.desktop.engines.masque.DesktopMasquePolicyProofTest",
+            "ru.ozero.desktop.engines.masque.MasqueCancellationRecoveryTest",
+            "ru.ozero.desktop.engines.masque.MasqueTrafficProofTest",
         ),
     },
     "WARP": {
