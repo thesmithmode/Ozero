@@ -59,17 +59,27 @@ internal object InstalledLinuxPolicyTunSmoke {
             "The policy smoke is outside its isolated client network namespace"
         }
         check(files.resolverLines.first() == "nameserver 127.0.0.53")
-        requireLabNetwork(dependencies)
+        requireLabNetwork(dependencies, System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1")
     }
 
-    internal fun requireLabNetwork(dependencies: RunDependencies) {
+    internal fun requireLabNetwork(dependencies: RunDependencies, physicalDefault: Boolean = false) {
         validateLinks(dependencies.output("-o", "link", "show"))
         check(dependencies.output("-4", "-o", "addr", "show", "dev", "lab0").contains("inet 192.0.2.1/30 "))
         requireRoute(dependencies, PEER, "lab0")
-        for (destination in listOf(IPV4, IPV6, DNS)) {
-            check(dependencies.ip("route", "get", destination).exitCode != 0) {
-                "Unexpected pre-existing route to $destination"
+        val default = dependencies.output("-4", "route", "show", "default")
+        if (physicalDefault) {
+            check(default == "default via 192.0.2.2 dev lab0") { "Unexpected policy lab default route" }
+            for (destination in listOf(IPV4, DNS)) requireRoute(dependencies, destination, "lab0")
+        } else {
+            check(default.isBlank()) { "Unexpected policy lab default route" }
+            for (destination in listOf(IPV4, DNS)) {
+                check(dependencies.ip("route", "get", destination).exitCode != 0) {
+                    "Unexpected pre-existing route to $destination"
+                }
             }
+        }
+        check(dependencies.ip("-6", "route", "get", IPV6).exitCode != 0) {
+            "Unexpected pre-existing IPv6 route"
         }
     }
 
@@ -95,6 +105,10 @@ internal object InstalledLinuxPolicyTunSmoke {
     }
 
     fun exercise(dependencies: RunDependencies) {
+        if (System.getenv("OZERO_INSTALLED_POLICY_GROUPS") == "1") {
+            InstalledLinuxPolicyGroupsSmoke.exercise(dependencies)
+            return
+        }
         BundledSingboxRuntime.extract().use { bundle ->
             val store = createLabPolicyStore(bundle.runtimeDirectory.resolve("lab-policy.json"))
             DesktopPolicyRuntime(store).use { runtime ->
