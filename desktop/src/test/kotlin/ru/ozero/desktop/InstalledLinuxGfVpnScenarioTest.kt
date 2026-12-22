@@ -1,0 +1,153 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+
+class InstalledLinuxGfVpnScenarioTest {
+    private enum class Fault {
+        NONE, PEER_START, ENGINE_START, WRONG_MARKER, MISSING_HIT, DIRECT_BYPASS,
+        LEAK_THEN_FAIL, RESTART, RECOVERY, ENGINE_STOP,
+    }
+
+    private class Ports(private val fault: Fault = Fault.NONE) : InstalledLinuxGfVpnPorts {
+        override val marker = "marker"
+        val calls = mutableListOf<String>()
+        var peerUp = false
+        var engineUp = false
+        var closed = false
+        private var peerStarts = 0
+        private var count = 0
+
+        override fun startPeer() {
+            calls += "peer-start"
+            peerStarts++
+            check(fault != Fault.PEER_START)
+            check(fault != Fault.RESTART || peerStarts == 1)
+            check(!peerUp)
+            peerUp = true
+        }
+
+        override fun stopPeer() {
+            calls += "peer-stop"
+            check(peerUp)
+            peerUp = false
+        }
+
+        override fun startEngine() {
+            calls += "engine-start"
+            check(peerUp && !engineUp)
+            check(fault != Fault.ENGINE_START)
+            engineUp = true
+        }
+
+        override fun stopEngine() {
+            calls += "engine-stop"
+            check(engineUp)
+            check(fault != Fault.ENGINE_STOP)
+            engineUp = false
+        }
+
+        override fun request(): String {
+            calls += "request"
+            check(engineUp)
+            if (!peerUp) {
+                if (fault == Fault.DIRECT_BYPASS || fault == Fault.LEAK_THEN_FAIL) count++
+                if (fault == Fault.DIRECT_BYPASS) return marker
+                throw IOException("Peer unavailable")
+            }
+            if (fault == Fault.RECOVERY && peerStarts > 1) throw IOException("Recovery failed")
+            if (fault != Fault.MISSING_HIT) count++
+            return if (fault == Fault.WRONG_MARKER) "wrong" else marker
+        }
+
+        override fun hits(): Int = count
+
+        override fun close() {
+            calls += "close"
+            peerUp = false
+            engineUp = false
+            closed = true
+        }
+    }
+
+    @Test
+    fun `two engine cycles include peer loss recovery and cleanup`() {
+        val ports = Ports()
+        val stages = mutableListOf<String>()
+        InstalledLinuxGfVpnScenario(ports) { stages.add(it) }.runScenarios()
+        assertEquals(
+            listOf(
+                "peer-start", "engine-start", "request", "peer-stop", "request", "peer-start",
+                "request", "engine-stop", "engine-start", "request", "engine-stop", "close",
+            ),
+            ports.calls,
+        )
+        assertEquals(3, ports.hits())
+        assertTrue("peer-loss" in stages && "peer-restart" in stages)
+        assertTrue(ports.closed)
+        assertFalse(ports.engineUp || ports.peerUp)
+    }
+
+    @Test
+    fun `failed startup still closes owned resources`() {
+        for (fault in listOf(Fault.PEER_START, Fault.ENGINE_START)) {
+            val ports = Ports(fault)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+            }
+            assertTrue(ports.closed)
+            assertFalse(ports.engineUp || ports.peerUp)
+        }
+    }
+
+    @Test
+    fun `incorrect marker or missing destination evidence fails and stops engine`() {
+        for (fault in listOf(Fault.WRONG_MARKER, Fault.MISSING_HIT)) {
+            val ports = Ports(fault)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+            }
+            assertEquals(listOf("engine-stop", "close"), ports.calls.takeLast(2))
+            assertTrue(ports.closed)
+        }
+    }
+
+    @Test
+    fun `peer loss rejects successful bypass and failed requests that reached destination`() {
+        for (fault in listOf(Fault.DIRECT_BYPASS, Fault.LEAK_THEN_FAIL)) {
+            val ports = Ports(fault)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+            }
+            assertTrue(ports.closed)
+            assertFalse("peer-start" in ports.calls.drop(1))
+        }
+    }
+
+    @Test
+    fun `failed peer restart or traffic recovery fails with engine cleanup`() {
+        for (fault in listOf(Fault.RESTART, Fault.RECOVERY)) {
+            val ports = Ports(fault)
+            assertThrows(Exception::class.java) {
+                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+            }
+            assertEquals(listOf("engine-stop", "close"), ports.calls.takeLast(2))
+            assertTrue(ports.closed)
+        }
+    }
+
+    @Test
+    fun `stop failure is reported and final cleanup still runs`() {
+        val ports = Ports(Fault.ENGINE_STOP)
+        val stages = mutableListOf<String>()
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxGfVpnScenario(ports) { stages.add(it) }.runScenarios()
+        }
+        assertEquals("engine-stop", stages.last())
+        assertTrue(ports.closed)
+    }
+}

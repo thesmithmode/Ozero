@@ -36,12 +36,25 @@ class LiveReadyContractTest(unittest.TestCase):
 
         with patch.object(live, "exercise_byedpi", side_effect=ValueError("private")), \
                 patch.object(live, "exercise_singbox", side_effect=singbox) as second, \
+                patch.object(live, "exercise_gfvpn") as third, \
                 redirect_stdout(StringIO()) as output:
-            scenarios = live.run_scenarios(1000)
+            scenarios = live.run_scenarios(1000, "/installed/Ozero")
         second.assert_called_once()
-        self.assertEqual([s["status"] for s in scenarios], ["failed", "passed"])
+        third.assert_called_once()
+        self.assertEqual([s["status"] for s in scenarios], ["failed", "passed", "passed"])
         self.assertEqual(scenarios[1]["cycles"], 2)
         self.assertNotIn("private", output.getvalue())
+
+    def test_gfvpn_failure_does_not_claim_public_or_completed_traffic(self):
+        with patch.object(live, "exercise_byedpi"), \
+                patch.object(live, "exercise_singbox"), \
+                patch.object(live, "exercise_gfvpn", side_effect=live.SmokeFailure("gfvpn-smoke")), \
+                redirect_stdout(StringIO()) as output:
+            scenarios = live.run_scenarios(1000, "/installed/Ozero")
+        self.assertEqual(scenarios[2], {
+            "engine": "gfvpn", "level": "installed-vless-tcp-peer", "status": "failed", "cycles": 0,
+        })
+        self.assertIn("controlled VLESS/TCP peer: failed stage=gfvpn-smoke", output.getvalue())
 
     def test_native_stop_requires_graceful_exit_and_no_listener(self):
         process = Mock(pid=123, returncode=0)

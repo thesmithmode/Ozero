@@ -87,8 +87,10 @@ jobs:
 
       - name: Exercise installed live traffic
         if: always() && !cancelled() && steps.install.outcome == 'success'
+        env:
+          LAUNCHER: ${{ steps.install.outputs.launcher }}
         run: |
-          sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" -I -B desktop/tests/smoke_linux_deb_live.py --sha "$GITHUB_SHA" --output "$RUNNER_TEMP/acceptance-private/live.json" 2> "$RUNNER_TEMP/acceptance-private/live.stderr"
+          sudo --preserve-env=GITHUB_ACTIONS "$(command -v python)" -I -B desktop/tests/smoke_linux_deb_live.py --sha "$GITHUB_SHA" --launcher "$LAUNCHER" --output "$RUNNER_TEMP/acceptance-private/live.json" 2> "$RUNNER_TEMP/acceptance-private/live.stderr"
 
       - name: Exercise independent VPN handover
         if: always() && !cancelled() && steps.install.outcome == 'success'

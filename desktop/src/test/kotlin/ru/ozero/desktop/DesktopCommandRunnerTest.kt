@@ -125,4 +125,23 @@ internal class DesktopCommandRunnerTest : MainOrchestrationFixture() {
             assertEquals(1, invoked)
         }
     }
+
+    @Test
+    fun `installed gfVPN smoke reports its result through the exit code`() {
+        for (success in listOf(false, true)) {
+            var invoked = 0
+            val runner = DesktopCommandRunner(
+                linuxGfVpn = {
+                    invoked++
+                    success
+                },
+                exit = { throw Exit(it) },
+            )
+            val exit = assertThrows(Exit::class.java) {
+                runner.run(DesktopCliCommand.LINUX_INSTALLED_GFVPN_SMOKE)
+            }
+            assertEquals(if (success) 0 else 1, exit.code)
+            assertEquals(1, invoked)
+        }
+    }
 }

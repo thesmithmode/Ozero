@@ -36,7 +36,8 @@ def local_result():
 def live_result():
     return {"schemaVersion": 1, "sha": SHA, "scenarios": [
         {"engine": "byedpi", "level": "installed-helper-native", "status": "passed"},
-        {"engine": "sing-box", "level": "installed-native-socks", "status": "passed", "cycles": 2}]}
+        {"engine": "sing-box", "level": "installed-native-socks", "status": "passed", "cycles": 2},
+        {"engine": "gfvpn", "level": "installed-vless-tcp-peer", "status": "passed", "cycles": 2}]}
 
 
 def handover_result():
@@ -72,6 +73,9 @@ class InstalledDebReportTest(unittest.TestCase):
         self.assertEqual(result["engines"]["SINGBOX"]["localTraffic"], "passed")
         self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "passed")
         self.assertEqual(result["engines"]["BYEDPI"]["liveTraffic"], "passed")
+        self.assertEqual(result["engines"]["GFVPN"]["installation"], "passed")
+        self.assertEqual(result["engines"]["GFVPN"]["controlledTraffic"], "passed")
+        self.assertEqual(result["engines"]["GFVPN"]["liveTraffic"], "not-run")
         self.assertEqual(result["engines"]["AUTO"]["installation"], "not-run")
         self.assertEqual(result["handover"], {"fixture": "passed", "karing": "not-run"})
         self.assertNotIn("private-token", json.dumps(result) + report.markdown(result))
@@ -138,6 +142,26 @@ class InstalledDebReportTest(unittest.TestCase):
         self.assertFalse(result["evidenceValid"])
         self.assertEqual(result["engines"]["BYEDPI"]["liveTraffic"], "failed")
         self.assertEqual(result["engines"]["SINGBOX"]["liveTraffic"], "passed")
+
+    def test_gfvpn_requires_controlled_peer_and_two_completed_cycles(self):
+        for change in ({"level": "installed-native-socks"}, {"cycles": 1}, {"cycles": True},
+                       {"engine": "sing-box"}, {"status": "not-run"}):
+            with self.subTest(change=change):
+                self.complete()
+                live = live_result()
+                live["scenarios"][2].update(change)
+                self.write("live.json", live)
+                self.assertFalse(self.aggregate()["evidenceValid"])
+        self.complete()
+        live = live_result()
+        live["scenarios"][2]["status"] = "failed"
+        live["scenarios"][2]["cycles"] = 0
+        self.write("live.json", live)
+        result = self.aggregate()
+        self.assertFalse(result["evidenceValid"])
+        self.assertEqual(result["engines"]["GFVPN"]["controlledTraffic"], "failed")
+        self.assertEqual(result["engines"]["GFVPN"]["liveTraffic"], "not-run")
+        self.assertEqual(result["engines"]["GFVPN"]["installation"], "not-run")
 
     def test_handover_requires_all_stages_and_distinguishes_fixture(self):
         for status in ("unsupported", "failed", "not-run"):

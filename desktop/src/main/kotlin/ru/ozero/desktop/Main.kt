@@ -101,6 +101,7 @@ internal class DesktopCommandRunner(
     private val linuxPackage: () -> Unit = { DesktopLinuxPackageSmoke.run(installedPackageSmoke = true) },
     private val linuxVpn: () -> Unit = { InstalledLinuxVpnLifecycleSmoke.run() },
     private val linuxHandover: () -> Unit = { InstalledLinuxVpnHandoverSmoke.run() },
+    private val linuxGfVpn: () -> Boolean = { InstalledLinuxGfVpnSmoke.run() },
     private val windowsPackage: ((String) -> Unit) -> Unit = { DesktopWindowsPackageSmoke.run(it) },
     private val service: () -> Unit = { ru.ozero.desktop.vpn.windows.service.WindowsNetworkServiceHost.run() },
     private val health: (java.util.UUID, (String) -> Unit) -> Unit = { id, report ->
@@ -117,6 +118,11 @@ internal class DesktopCommandRunner(
                 exit(0)
             }
             DesktopCliCommand.LINUX_INSTALLED_VPN_SMOKE -> runLinuxVpn()
+            DesktopCliCommand.LINUX_INSTALLED_GFVPN_SMOKE -> {
+                val success = linuxGfVpn()
+                System.out.flush()
+                exit(if (success) 0 else 1)
+            }
             DesktopCliCommand.LINUX_INSTALLED_VPN_HANDOVER_SMOKE -> {
                 try {
                     linuxHandover()
@@ -208,6 +214,7 @@ internal enum class DesktopCliCommand(val argument: String) {
     LINUX_BYE_DPI_UI_SMOKE("--linux-bye-dpi-ui-smoke"),
     LINUX_PACKAGE_SMOKE("--linux-package-smoke"),
     LINUX_INSTALLED_VPN_SMOKE("--linux-installed-vpn-smoke"),
+    LINUX_INSTALLED_GFVPN_SMOKE("--linux-installed-gfvpn-smoke"),
     LINUX_INSTALLED_VPN_HANDOVER_SMOKE("--linux-installed-vpn-handover-smoke"),
     WINDOWS_PACKAGE_SMOKE("--windows-package-smoke"),
     WINDOWS_NETWORK_SERVICE("--windows-network-service"),

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify external HTTPS through installed ByeDPI and sing-box runtimes.
+"""Verify installed native HTTPS and controlled gfVPN VLESS traffic.
 
 Run only on an ephemeral GitHub Actions runner with sudo. No routes, DNS
 settings or profiles are changed. This checks the helper/native path, not UI.
@@ -14,6 +14,7 @@ from pathlib import Path
 import pwd
 import re
 import runpy
+import signal
 import socket
 import ssl
 import stat
@@ -41,6 +42,9 @@ FAILURE_STAGES = frozenset({
     "stop-lease", "broker-cleanup", "native-profile", "native-start",
     "native-listener", "native-exit", "native-port-busy", "native-timeout",
     "native-https", "native-stop", "native-cleanup",
+    "gfvpn-package", "gfvpn-smoke", "gfvpn-timeout",
+    "gfvpn-preflight", "gfvpn-peer-setup", "gfvpn-peer-start", "gfvpn-engine-start",
+    "gfvpn-traffic", "gfvpn-peer-loss", "gfvpn-peer-restart", "gfvpn-engine-stop",
 })
 
 
@@ -298,12 +302,12 @@ def stop_singbox(helper, process, ticks, port, require_running=True):
     try:
         if running:
             process.terminate()
-        try:
-            process.wait(timeout=5)
-        except subprocess.TimeoutExpired:
-            forced = True
-            process.kill()
-            process.wait(timeout=5)
+            try:
+                process.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                forced = True
+                process.kill()
+                process.wait(timeout=5)
     finally:
         if process.poll() is None:
             process.kill()
@@ -368,15 +372,65 @@ def exercise_singbox(uid, progress):
         progress["cycles"] += 1
 
 
-def run_scenarios(uid):
+def exercise_gfvpn(uid, launcher, progress):
+    with stage("gfvpn-package"):
+        _, package = installed_runtime_helper()
+        launcher = str(launcher)
+        metadata = os.lstat(launcher)
+        require(os.path.isabs(launcher) and stat.S_ISREG(metadata.st_mode)
+                and metadata.st_uid == 0 and not metadata.st_mode & 0o022
+                and os.access(launcher, os.X_OK) and package_owner(launcher) == package)
+        account = pwd.getpwuid(uid)
+        require(account.pw_uid == uid and account.pw_gid > 0)
+    with stage("gfvpn-smoke"):
+        with tempfile.TemporaryDirectory(prefix="ozero-gfvpn-live-") as directory:
+            os.chown(directory, uid, account.pw_gid)
+            # Keep child output private. Only the exact success marker is accepted.
+            with tempfile.TemporaryFile() as output:
+                process = subprocess.Popen(
+                    [launcher, "--linux-installed-gfvpn-smoke"], cwd=directory,
+                    stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.DEVNULL,
+                    start_new_session=True, user=uid, group=account.pw_gid, extra_groups=[],
+                    env={"PATH": "/usr/bin:/bin", "HOME": directory, "LC_ALL": "C"},
+                )
+                try:
+                    result = process.wait(timeout=180)
+                except subprocess.TimeoutExpired:
+                    os.killpg(process.pid, signal.SIGTERM)
+                    try:
+                        process.wait(timeout=5)
+                    except subprocess.TimeoutExpired:
+                        os.killpg(process.pid, signal.SIGKILL)
+                        process.wait(timeout=5)
+                    raise SmokeFailure("gfvpn-timeout") from None
+                output.seek(0)
+                lines = output.read(8193)
+                require(len(lines) <= 8192)
+                if result != 0:
+                    for line in lines.splitlines():
+                        match = re.fullmatch(rb"OZERO_INSTALLED_GFVPN_FAILED stage=([a-z-]+)", line)
+                        if match:
+                            name = "gfvpn-" + match.group(1).decode("ascii")
+                            if name in FAILURE_STAGES:
+                                raise SmokeFailure(name)
+                    raise SmokeFailure("gfvpn-smoke")
+                require(b"OZERO_INSTALLED_GFVPN_VLESS_OK" in lines.splitlines())
+    progress["cycles"] = 2
+
+
+def run_scenarios(uid, launcher):
     progress = {"cycles": 0}
+    gf_progress = {"cycles": 0}
     scenarios = [
         {"engine": "byedpi", "level": "installed-helper-native", "status": "failed"},
         {"engine": "sing-box", "level": "installed-native-socks", "status": "failed",
          "cycles": 0},
+        {"engine": "gfvpn", "level": "installed-vless-tcp-peer", "status": "failed",
+         "cycles": 0},
     ]
     for scenario, exercise in zip(scenarios, (
         lambda: exercise_byedpi(uid), lambda: exercise_singbox(uid, progress),
+        lambda: exercise_gfvpn(uid, launcher, gf_progress),
     )):
         failure_stage = "internal"
         try:
@@ -390,7 +444,10 @@ def run_scenarios(uid):
             pass
         if scenario["engine"] == "sing-box":
             scenario["cycles"] = progress["cycles"]
-        print("Installed " + scenario["engine"] + " external HTTPS: " + scenario["status"]
+        if scenario["engine"] == "gfvpn":
+            scenario["cycles"] = gf_progress["cycles"]
+        traffic = " controlled VLESS/TCP peer" if scenario["engine"] == "gfvpn" else " external HTTPS"
+        print("Installed " + scenario["engine"] + traffic + ": " + scenario["status"]
               + ("" if scenario["status"] == "passed" else " stage=" + failure_stage))
     return scenarios
 
@@ -398,6 +455,7 @@ def run_scenarios(uid):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--sha", required=True)
+    parser.add_argument("--launcher", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
@@ -412,10 +470,12 @@ def main():
             {"engine": "byedpi", "level": "installed-helper-native", "status": "failed"},
             {"engine": "sing-box", "level": "installed-native-socks", "status": "failed",
              "cycles": 0},
+            {"engine": "gfvpn", "level": "installed-vless-tcp-peer", "status": "failed",
+             "cycles": 0},
         ]
         print("Installed live traffic: failed stage=preflight")
     else:
-        scenarios = run_scenarios(int(raw_uid))
+        scenarios = run_scenarios(int(raw_uid), args.launcher)
     report = {"schemaVersion": 1, "sha": args.sha, "scenarios": scenarios}
     args.output.write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
     return 0 if all(s["status"] == "passed" for s in scenarios) else 1

@@ -572,8 +572,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             self.assertIn("if: needs.windows-test-compile.result == 'success'", step)
         self.assertIn("$cacheArgs = @('--no-build-cache')", package)
         self.assertIn("$cacheArgs = @('--build-cache', '--init-script'", package)
+        self.assertIn("if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')", compile_job)
+        self.assertIn("(github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')) &&", package)
         for job in (compile_job, package):
-            self.assertIn("if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')", job)
             self.assertIn("checkout_sha: ${{ inputs.desktop-ref || github.sha }}", job)
 
         script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()

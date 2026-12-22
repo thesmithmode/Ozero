@@ -9,7 +9,7 @@ from pathlib import Path
 
 ENGINES = ("BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX",
            "MASTERDNS", "URNETWORK", "GFVPN", "TGWSS", "AUTO")
-FIELDS = ("installation", "localTraffic", "liveTraffic")
+FIELDS = ("installation", "localTraffic", "controlledTraffic", "liveTraffic")
 MAX_BYTES = 1024 * 1024
 LOCAL_STEPS = (
     "installed-client", "ipv4-marker-response-verified", "ipv6-marker-response-verified",
@@ -112,10 +112,11 @@ def aggregate(directory, sha, require_live=False, require_handover=False):
         try:
             live = read_evidence(live_path, sha)
             scenarios = live.get("scenarios")
-            if not isinstance(scenarios, list) or len(scenarios) != 2:
+            if not isinstance(scenarios, list) or len(scenarios) != 3:
                 raise ValueError("invalid live scenarios")
             levels = {"byedpi": ("BYEDPI", "installed-helper-native"),
-                      "sing-box": ("SINGBOX", "installed-native-socks")}
+                      "sing-box": ("SINGBOX", "installed-native-socks"),
+                      "gfvpn": ("GFVPN", "installed-vless-tcp-peer")}
             statuses = {}
             for scenario in scenarios:
                 if not isinstance(scenario, dict):
@@ -127,14 +128,19 @@ def aggregate(directory, sha, require_live=False, require_handover=False):
                 status = scenario.get("status")
                 if scenario.get("level") != level or status not in ("passed", "failed"):
                     raise ValueError("invalid live evidence")
-                if engine == "sing-box":
+                if engine in ("sing-box", "gfvpn"):
                     cycles = scenario.get("cycles")
                     if (type(cycles) is not int or not 0 <= cycles <= 2
                             or (status == "passed" and cycles != 2)):
-                        raise ValueError("invalid sing-box cycles")
+                        raise ValueError("invalid native cycles")
                 statuses[engine] = (row, status)
-            for row, status in statuses.values():
-                rows[row]["liveTraffic"] = status
+            for engine, (row, status) in statuses.items():
+                if engine == "gfvpn":
+                    rows[row]["controlledTraffic"] = status
+                    if status == "passed":
+                        rows[row]["installation"] = "passed"
+                else:
+                    rows[row]["liveTraffic"] = status
                 if status != "passed":
                     invalid = True
         except errors:
@@ -168,13 +174,15 @@ def aggregate(directory, sha, require_live=False, require_handover=False):
 def markdown(report):
     lines = ["## Installed Linux DEB", "", f"SHA: `{report['sha']}`", "",
              "Evidence valid: " + ("yes" if report["evidenceValid"] else "no"), "",
-             "| Engine | Installed client | Local traffic | External traffic |",
-             "| --- | --- | --- | --- |"]
+             "| Engine | Installed client | Local policy traffic | Controlled peer | External HTTPS |",
+             "| --- | --- | --- | --- | --- |"]
     for engine, row in report["engines"].items():
         lines.append("| " + " | ".join((engine, *(row[field] for field in FIELDS))) + " |")
     lines.extend(("", "Local acceptance: " + report["localAcceptance"] + ".",
                   "External BYEDPI: installed helper/native HTTPS. "
                   "External SINGBOX: installed native SOCKS HTTPS, two starts and stops.",
+                  "Controlled GFVPN: installed client, local VLESS/TCP peer, two starts and stops "
+                  "and peer loss/recovery. No public GFVPN traffic is claimed.",
                   "Not-run means no verified installed evidence for that field.",
                   "VPN handover (bidirectional): fixture " + report["handover"]["fixture"]
                   + ", real Karing " + report["handover"]["karing"] + "."))
