@@ -35,15 +35,15 @@ class StartSequenceCoordinatorDecisionCoverageTest {
     @Test
     fun `resolve target prefers manual then priority then first plugin then null`() {
         val first = DecisionPlugin(EngineId.WARP, manualConfig = EngineConfig.WarpProxy(2080))
-        val second = DecisionPlugin(EngineId.MASTERDNS, manualConfig = masterDnsConfig())
+        val second = DecisionPlugin(EngineId.FPTN, manualConfig = EngineConfig.Fptn(token = "test"))
         val coordinator = coordinator(first, second)
 
         assertEquals(EngineId.BYEDPI, coordinator.resolveTarget(EngineId.BYEDPI, SettingsModel()))
         assertEquals(
-            EngineId.MASTERDNS,
+            EngineId.FPTN,
             coordinator.resolveTarget(
                 null,
-                SettingsModel(engineAutoPriority = listOf(EngineId.MASTERDNS, EngineId.WARP)),
+                SettingsModel(engineAutoPriority = listOf(EngineId.FPTN, EngineId.WARP)),
             ),
         )
         assertEquals(EngineId.WARP, coordinator.resolveTarget(null, SettingsModel(engineAutoPriority = emptyList())))
@@ -77,7 +77,7 @@ class StartSequenceCoordinatorDecisionCoverageTest {
         assertTrue(coordinator.engineAllowed(EngineId.BYEDPI, TrafficMode.TUN))
         assertTrue(coordinator.engineAllowed(EngineId.WARP, TrafficMode.PROXY))
         assertFalse(coordinator.engineAllowed(EngineId.BYEDPI, TrafficMode.PROXY))
-        assertFalse(coordinator.engineAllowed(EngineId.MASTERDNS, TrafficMode.PROXY))
+        assertFalse(coordinator.engineAllowed(EngineId.FPTN, TrafficMode.PROXY))
     }
 
     @Test
@@ -104,8 +104,8 @@ class StartSequenceCoordinatorDecisionCoverageTest {
             capabilities = proxyCapabilities(providesStandalone = true),
         )
         val noConfig = DecisionPlugin(
-            EngineId.MASTERDNS,
-            manualConfig = masterDnsConfig(),
+            EngineId.FPTN,
+            manualConfig = EngineConfig.Fptn(token = "test"),
             proxyConfig = null,
             capabilities = proxyCapabilities(providesStandalone = true),
         )
@@ -120,7 +120,7 @@ class StartSequenceCoordinatorDecisionCoverageTest {
         val candidates = coordinator.autoCandidates(
             SettingsModel(
                 trafficMode = TrafficMode.PROXY,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS, EngineId.WARP),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN, EngineId.WARP),
             ),
             TrafficMode.PROXY,
         )
@@ -228,7 +228,7 @@ class StartSequenceCoordinatorDecisionCoverageTest {
 
             assertFalse(coordinator.engineNeedsCustomTun(EngineId.BYEDPI))
             assertTrue(coordinator.engineNeedsCustomTun(EngineId.WARP))
-            assertFalse(coordinator.engineNeedsCustomTun(EngineId.MASTERDNS))
+            assertFalse(coordinator.engineNeedsCustomTun(EngineId.FPTN))
         }
 
     @Test
@@ -409,12 +409,6 @@ class StartSequenceCoordinatorDecisionCoverageTest {
             supportsUpstreamSocks = false,
             providesLocalSocks = true,
             providesLocalSocksWithoutUpstream = providesStandalone,
-        )
-
-        fun masterDnsConfig(): EngineConfig = EngineConfig.MasterDns(
-            configToml = "server_addr='127.0.0.1'",
-            resolvers = emptyList(),
-            socksPort = 2082,
         )
     }
 }

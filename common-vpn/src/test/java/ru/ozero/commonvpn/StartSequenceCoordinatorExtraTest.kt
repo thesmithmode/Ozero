@@ -95,7 +95,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val succeeding = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2130,
             capabilities = standaloneProxyCapabilities(),
         )
@@ -105,7 +105,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -127,7 +127,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val accepted = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             preflightResult = EnginePreflight.Result.Ok,
             socksPort = 2131,
             capabilities = standaloneProxyCapabilities(),
@@ -138,7 +138,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -159,7 +159,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val accepted = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             preflightResult = EnginePreflight.Result.Ok,
             socksPort = 2132,
             capabilities = standaloneProxyCapabilities(),
@@ -170,7 +170,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -191,7 +191,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val accepted = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             preflightResult = EnginePreflight.Result.Ok,
             socksPort = 2133,
             capabilities = standaloneProxyCapabilities(),
@@ -202,7 +202,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -244,7 +244,7 @@ class StartSequenceCoordinatorExtraTest {
     @Test
     fun `manual proxy start failure reports runtime reason without health or stats`() = runTest {
         val engine = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             startResult = StartResult.Failure("native missing"),
             capabilities = standaloneProxyCapabilities(),
         )
@@ -252,14 +252,14 @@ class StartSequenceCoordinatorExtraTest {
             engine,
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
-                manualEngine = EngineId.MASTERDNS,
+                manualEngine = EngineId.FPTN,
             ),
         )
 
         fixture.coordinator.run()
 
         assertEquals(1, engine.startedConfigs.size)
-        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.MASTERDNS, "native missing") }
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.FPTN, "native missing") }
         verify(exactly = 0) { fixture.statsLogger.start() }
     }
 
@@ -591,7 +591,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2137,
             capabilities = standaloneProxyCapabilities(),
         )
@@ -601,7 +601,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -623,7 +623,7 @@ class StartSequenceCoordinatorExtraTest {
             readyResult = EnginePlugin.ReadyResult.Timeout("slow proxy"),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2139,
             capabilities = standaloneProxyCapabilities(),
         )
@@ -633,7 +633,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -654,7 +654,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2141,
             capabilities = tunnelCapabilities(),
         )
@@ -664,7 +664,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         val firstFd = mockk<ParcelFileDescriptor>(relaxed = true) {
@@ -1476,7 +1476,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2155,
             capabilities = tunnelCapabilities(),
         )
@@ -1486,7 +1486,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         fixture.establishedTunFd()
@@ -1508,7 +1508,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2158,
             capabilities = tunnelCapabilities(),
         )
@@ -1518,7 +1518,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         fixture.establishedTunFd()
@@ -1540,7 +1540,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2157,
             capabilities = tunnelCapabilities(),
         )
@@ -1550,7 +1550,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         val nullBuilder = mockTunBuilder(null)
@@ -1817,7 +1817,7 @@ class StartSequenceCoordinatorExtraTest {
             readyResult = EnginePlugin.ReadyResult.Timeout("slow tun"),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2159,
             capabilities = tunnelCapabilities(),
         )
@@ -1827,7 +1827,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         val firstFd = mockk<ParcelFileDescriptor>(relaxed = true) {
@@ -1857,7 +1857,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2164,
             capabilities = standaloneProxyCapabilities(),
         )
@@ -1867,7 +1867,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -1877,7 +1877,7 @@ class StartSequenceCoordinatorExtraTest {
         assertEquals(1, second.startedConfigs.size)
         val state = fixture.tunnelController.state.value
         assertIs<TunnelState.Connected>(state)
-        assertEquals(EngineId.MASTERDNS, state.engineId)
+        assertEquals(EngineId.FPTN, state.engineId)
     }
 
     @Test
@@ -1888,7 +1888,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2166,
             capabilities = tunnelCapabilities(),
         )
@@ -1898,7 +1898,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         val firstFd = mockk<ParcelFileDescriptor>(relaxed = true) {
@@ -1924,7 +1924,7 @@ class StartSequenceCoordinatorExtraTest {
         assertEquals(1, second.startedConfigs.size)
         val state = fixture.tunnelController.state.value
         assertIs<TunnelState.Connected>(state)
-        assertEquals(EngineId.MASTERDNS, state.engineId)
+        assertEquals(EngineId.FPTN, state.engineId)
         verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(EngineId.BYEDPI, any()) }
     }
 
@@ -1956,7 +1956,7 @@ class StartSequenceCoordinatorExtraTest {
     @Test
     fun `manual proxy health monitor throws but watcher and stats still start`() = runTest {
         val engine = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2168,
             capabilities = standaloneProxyCapabilities(),
         )
@@ -1964,7 +1964,7 @@ class StartSequenceCoordinatorExtraTest {
             engine,
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
-                manualEngine = EngineId.MASTERDNS,
+                manualEngine = EngineId.FPTN,
             ),
         )
         coEvery { fixture.healthMonitor.start(any()) } throws IllegalStateException("health down")
@@ -1972,7 +1972,7 @@ class StartSequenceCoordinatorExtraTest {
         fixture.coordinator.run()
 
         assertIs<TunnelState.Connected>(fixture.tunnelController.state.value)
-        verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.MASTERDNS) }
+        verify(exactly = 1) { fixture.engineWatchdog.startHealthKillswitchWatcher(EngineId.FPTN) }
         verify(exactly = 1) { fixture.statsLogger.start() }
     }
 
@@ -2011,7 +2011,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = standaloneProxyCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             startResult = StartResult.Failure("final failed"),
             capabilities = standaloneProxyCapabilities(),
         )
@@ -2021,7 +2021,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.PROXY,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.WARP, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN),
             ),
         )
 
@@ -2031,7 +2031,7 @@ class StartSequenceCoordinatorExtraTest {
         assertEquals(1, second.startedConfigs.size)
         assertTrue(fixture.stopRequested.get())
         verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(EngineId.WARP, any()) }
-        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.MASTERDNS, "final failed") }
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.FPTN, "final failed") }
     }
 
     @Test
@@ -2042,7 +2042,7 @@ class StartSequenceCoordinatorExtraTest {
             capabilities = tunnelCapabilities(),
         )
         val second = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2171,
             capabilities = tunnelCapabilities(),
         )
@@ -2052,7 +2052,7 @@ class StartSequenceCoordinatorExtraTest {
             settings = SettingsModel(
                 trafficMode = TrafficMode.TUN,
                 manualEngine = null,
-                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.MASTERDNS),
+                engineAutoPriority = listOf(EngineId.BYEDPI, EngineId.FPTN),
             ),
         )
         val firstFd = mockk<ParcelFileDescriptor>(relaxed = true) {
@@ -2075,7 +2075,7 @@ class StartSequenceCoordinatorExtraTest {
         assertEquals(1, second.stopCalls)
         assertTrue(fixture.stopRequested.get())
         verify(exactly = 0) { fixture.engineWatchdog.handleEngineFailure(EngineId.BYEDPI, any()) }
-        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.MASTERDNS, "tunnel code=8") }
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.FPTN, "tunnel code=8") }
     }
 
     @Test
@@ -2387,11 +2387,6 @@ class StartSequenceCoordinatorExtraTest {
             EngineId.BYEDPI -> EngineConfig.ByeDpi(socksPort = socksPort)
             EngineId.WARP -> EngineConfig.WarpProxy(socksPort = socksPort)
             EngineId.URNETWORK -> EngineConfig.Urnetwork(jwtToken = "test", socksPort = socksPort)
-            EngineId.MASTERDNS -> EngineConfig.MasterDns(
-                configToml = "server_addr='127.0.0.1'",
-                resolvers = emptyList(),
-                socksPort = socksPort,
-            )
             EngineId.SINGBOX -> EngineConfig.Singbox(
                 beanBlob = byteArrayOf(1),
                 protocolType = 1,

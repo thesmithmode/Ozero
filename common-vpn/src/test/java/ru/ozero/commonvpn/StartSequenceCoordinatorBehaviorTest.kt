@@ -198,21 +198,21 @@ class StartSequenceCoordinatorBehaviorTest {
     @Test
     fun `proxy awaitReady timeout stops chain and reports engine failure`() = runTest {
         val engine = FakeEnginePlugin(
-            id = EngineId.MASTERDNS,
+            id = EngineId.FPTN,
             socksPort = 2090,
             readyResult = EnginePlugin.ReadyResult.Timeout("probe timeout"),
             capabilities = standaloneProxyCapabilities(),
         )
         val fixture = startFixture(
             engine,
-            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.MASTERDNS),
+            settings = SettingsModel(trafficMode = TrafficMode.PROXY, manualEngine = EngineId.FPTN),
         )
 
         fixture.coordinator.run()
 
         assertEquals(1, engine.startedConfigs.size)
         assertEquals(1, engine.stopCalls)
-        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.MASTERDNS, "proxy awaitReady fail") }
+        verify(exactly = 1) { fixture.engineWatchdog.handleEngineFailure(EngineId.FPTN, "proxy awaitReady fail") }
         coVerify(exactly = 0) { fixture.healthMonitor.start(any()) }
         verify(exactly = 0) { fixture.statsLogger.start() }
     }
@@ -1611,11 +1611,6 @@ class StartSequenceCoordinatorBehaviorTest {
             EngineId.BYEDPI -> EngineConfig.ByeDpi(socksPort = socksPort)
             EngineId.WARP -> EngineConfig.WarpProxy(socksPort = socksPort)
             EngineId.URNETWORK -> EngineConfig.Urnetwork(jwtToken = "test", socksPort = socksPort)
-            EngineId.MASTERDNS -> EngineConfig.MasterDns(
-                configToml = "server_addr='127.0.0.1'",
-                resolvers = emptyList(),
-                socksPort = socksPort,
-            )
             EngineId.SINGBOX -> EngineConfig.Singbox(
                 beanBlob = byteArrayOf(1),
                 protocolType = 1,
