@@ -134,8 +134,14 @@ internal val DesktopAppState.disconnectByeDpi: () -> Unit get() = {
     cancelDesktopIpMetadataLookup()
     val disconnect = policyRuntime.disconnectIfOwnedBy("byedpi-singbox")
     if (disconnect != null) {
-        disconnect.whenComplete { _, _ ->
-            SwingUtilities.invokeLater { byeDpiState = DesktopVpnController.State.STOPPED }
+        disconnect.whenComplete { stopped, failure ->
+            SwingUtilities.invokeLater {
+                val snapshot = policyRuntime.snapshot()
+                byeDpiState = if (snapshot.engineId == "byedpi-singbox") snapshot.state else byeDpiRuntime.state
+                if (stopped != true || failure != null) {
+                    byeDpiFailure = "Не удалось остановить ByeDPI. Повторите отключение."
+                }
+            }
         }
     } else if (!byeDpiOperationPending) {
         byeDpiOperationPending = true
@@ -267,8 +273,18 @@ internal val DesktopAppState.masterDnsOperationPending get() = masterDnsSessionA
     proxyConnectionSnapshot.operationPending
 
 internal val DesktopAppState.disconnectMasterDns: () -> Unit get() = {
-    cancelDesktopIpMetadataLookup()
-    policyRuntime.disconnect()
+    val disconnect = policyRuntime.disconnectIfOwnedBy(DesktopProxyEngineFactory.MASTER_DNS_ID)
+    if (disconnect != null) {
+        masterDnsError = null
+        cancelDesktopIpMetadataLookup()
+        disconnect.whenComplete { stopped, failure ->
+            if (stopped != true || failure != null) {
+                SwingUtilities.invokeLater {
+                    masterDnsError = "Не удалось остановить MasterDNS. Повторите отключение."
+                }
+            }
+        }
+    }
 }
 
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)

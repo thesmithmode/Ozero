@@ -410,21 +410,29 @@ private fun DesktopAppState.startConfiguredSingbox(
         return failedBeforeStart(it.message ?: SINGBOX_SETUP)
     }
     if (userPreferences.desktopProxyChainEnabled) return startConfiguredByeDpiChain(composed, consentHandover)
-    return runCatching {
-        val runtime = BundledSingboxRuntime.extract()
-        val ownedEngine = OwnedSingboxProxyEngine(runtime, composed)
-        connectPolicyProxyEngine(
-            ownedEngine,
-            composed.sourceJson,
-            composed.upstreamHosts,
-            userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
-            "singbox",
-            consentHandover,
-            userPreferences.ipv6Enabled,
-        )
-    }.getOrElse {
-        failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
+    val runtime = runCatching { BundledSingboxRuntime.extract() }.getOrElse {
+        return failedBeforeStart(it.message ?: "Не удалось подготовить sing-box runtime.")
     }
+    val ownedEngine = try {
+        OwnedSingboxProxyEngine(runtime, composed)
+    } catch (failure: Throwable) {
+        return CompletableFuture.completedFuture(
+            DesktopEngineStartOutcome.Failed(
+                closeUnusedResources(listOf(runtime)),
+                failure.message ?: "Не удалось подготовить sing-box runtime.",
+            ),
+        )
+    }
+    // Once handed to the policy runtime, a thrown start has unknown cleanup status.
+    return connectPolicyProxyEngine(
+        ownedEngine,
+        composed.sourceJson,
+        composed.upstreamHosts,
+        userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN,
+        "singbox",
+        consentHandover,
+        userPreferences.ipv6Enabled,
+    )
 }
 
 internal val DesktopAppState.activeEngineId get() = when {

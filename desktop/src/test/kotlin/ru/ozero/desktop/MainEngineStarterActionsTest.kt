@@ -14,6 +14,7 @@ import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
@@ -31,25 +32,33 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         return result.message
     }
 
+    @ParameterizedTest
+    @EnumSource(DesktopEngineOption::class)
+    fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
+        val expected = when (engine) {
+            DesktopEngineOption.URNETWORK -> "Подтвердите условия URnetwork перед Auto-подключением."
+            DesktopEngineOption.WARP -> "Импортируйте профиль WARP перед подключением."
+            DesktopEngineOption.SINGBOX -> "Импортируйте профиль sing-box в настройках движка."
+            DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
+            DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
+            DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
+            DesktopEngineOption.MASTERDNS -> "Добавьте конфигурацию MasterDNS перед подключением."
+            DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
+            DesktopEngineOption.TGWSS -> "Для этого движка на ПК ещё не подключён runtime."
+            DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {
+                DesktopGfVpnController.MISSING_NODES_MESSAGE
+            } else {
+                GfVpnV2Runtime.UNSUPPORTED_MESSAGE
+            }
+        }
+        assertEquals(expected, failure(engine.name))
+        assertNull(desktop.activeEngineId)
+    }
+
     @Test
-    fun `missing credentials and unsupported engines stop before creating any session`() {
-        assertEquals("Подтвердите условия URnetwork перед Auto-подключением.", failure("URNETWORK"))
-        assertEquals("Импортируйте профиль WARP перед подключением.", failure("WARP"))
-        assertEquals("Импортируйте профиль sing-box в настройках движка.", failure("SINGBOX"))
-        assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", failure("FPTN"))
-        assertEquals("Закрепите сервер Opera перед подключением.", failure("OPERA"))
-        assertEquals("Зарегистрируйте MASQUE-профиль перед подключением.", failure("MASQUE"))
-        assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", failure("MASTERDNS"))
+    fun `MasterDNS requires both configuration and resolvers`() {
         desktop.masterDnsConfig = DesktopMasterDnsConfig("[client]")
         assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", failure("MASTERDNS"))
-        assertEquals("Для этого движка на ПК ещё не подключён runtime.", failure("TGWSS"))
-        val reason = if (desktop.gfVpnController.supported) {
-            DesktopGfVpnController.MISSING_NODES_MESSAGE
-        } else {
-            GfVpnV2Runtime.UNSUPPORTED_MESSAGE
-        }
-        assertEquals(reason, failure("GFVPN"))
-        assertNull(desktop.activeEngineId)
     }
 
     @Test

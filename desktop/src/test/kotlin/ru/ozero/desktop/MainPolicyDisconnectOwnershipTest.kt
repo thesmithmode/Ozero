@@ -20,7 +20,39 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["fptn", "byedpi-singbox"])
+    @ValueSource(strings = ["byedpi-singbox", "masterdns"])
+    fun `failed cleanup remains visible and can be retried`(owner: String) {
+        val events = CopyOnWriteArrayList<String>()
+        val policy = DesktopRoutingPolicyStore()
+        val runtime = DesktopPolicyRuntime(policy) { desktopPolicyRuntimeFakeRunner(home.resolve("runner"), events) }
+        val target = DesktopPolicyRuntimeTestTarget(owner, 24001, events, failFirstClose = true)
+        DesktopAppTestFixture(home, policy, policyRuntime = runtime).use { fixture ->
+            val state = fixture.contentState()
+            val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
+            assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
+            assertTrue(runtime.markVerified())
+            if (owner == "byedpi-singbox") state.disconnectByeDpi() else state.disconnectMasterDns()
+            runBlocking {
+                withTimeout(5_000) {
+                    fun hasFailure() = if (owner == "byedpi-singbox") {
+                        state.byeDpiFailure != null
+                    } else {
+                        state.masterDnsError != null
+                    }
+                    while (!hasFailure()) {
+                        delay(10)
+                    }
+                }
+            }
+            assertEquals(State.FAILED, runtime.snapshot().state)
+            if (owner == "byedpi-singbox") assertEquals(State.FAILED, state.byeDpiState)
+            assertTrue(runtime.disconnect().get(5, TimeUnit.SECONDS))
+            assertEquals(2, target.closeCount.get())
+        }
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = ["fptn", "byedpi-singbox", "masterdns"])
     fun `settings disconnect acts on its live owner and leaves a replacement engine alone`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
         val policy = DesktopRoutingPolicyStore()
@@ -36,7 +68,11 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
             val state = fixture.contentState()
             fun disconnect() = runBlocking {
                 state.coroutineScope = this
-                if (owner == "fptn") state.disconnectFptn() else state.disconnectByeDpi()
+                when (owner) {
+                    "fptn" -> state.disconnectFptn()
+                    "byedpi-singbox" -> state.disconnectByeDpi()
+                    else -> state.disconnectMasterDns()
+                }
             }
 
             val first = start(owner)

@@ -18,12 +18,15 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
+import org.junit.jupiter.params.provider.CsvSource
+import org.junit.jupiter.params.provider.EnumSource
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -46,10 +49,28 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
         }
 
     @ParameterizedTest
-    @ValueSource(strings = ["SINGBOX", "BYEDPI", "FPTN", "URNETWORK", "WARP", "OPERA"])
-    fun `idle cancellation leaves every engine stopped`(id: String) {
-        assertFalse(desktop.cancelEngineStart(id))
+    @EnumSource(DesktopEngineOption::class)
+    fun `idle cancellation leaves every engine stopped`(engine: DesktopEngineOption) {
+        assertFalse(desktop.cancelEngineStart(engine.name))
         assertNull(desktop.activeEngineId)
+    }
+
+    @ParameterizedTest
+    @CsvSource("false,false,false", "true,false,true", "false,true,true", "true,true,true")
+    fun `cancellation signals both prepared egress and policy`(first: Boolean, second: Boolean, expected: Boolean) {
+        val calls = mutableListOf<String>()
+        val accepted = cancelDesktopStarts(
+            {
+                calls += "egress"
+                first
+            },
+            {
+                calls += "policy"
+                second
+            },
+        )
+        assertEquals(expected, accepted)
+        assertEquals(listOf("egress", "policy"), calls)
     }
 
     @Test

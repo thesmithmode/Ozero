@@ -543,14 +543,23 @@ internal fun DesktopAppState.cancelEngineStart(engineId: String): Boolean {
     val engineCancelled = when (engineId) {
         DesktopEngineOption.WARP.name -> cancelWarpConnect()
         DesktopEngineOption.FPTN.name ->
-            fptnConnection.cancelConnect() || policyRuntime.cancelConnect()
+            cancelDesktopStarts(fptnConnection::cancelConnect, policyRuntime::cancelConnect)
         DesktopEngineOption.BYEDPI.name ->
-            policyRuntime.cancelConnect() || byeDpiRuntime.cancelConnect()
+            cancelDesktopStarts(policyRuntime::cancelConnect, byeDpiRuntime::cancelConnect)
         DesktopEngineOption.URNETWORK.name ->
-            policyRuntime.cancelConnect() || urNetworkConnection.cancelConnect()
+            cancelDesktopStarts(policyRuntime::cancelConnect, urNetworkConnection::cancelConnect)
         DesktopEngineOption.SINGBOX.name ->
-            policyRuntime.cancelConnect() || connection.cancelConnect()
+            cancelDesktopStarts(policyRuntime::cancelConnect, connection::cancelConnect)
         else -> policyRuntime.cancelConnect()
     }
     return handoverCancelled || engineCancelled
+}
+
+// A prepared egress and its policy can both still be starting. Always signal both owners.
+internal fun cancelDesktopStarts(vararg cancel: () -> Boolean): Boolean {
+    var accepted = false
+    for (cancelStart in cancel) {
+        if (cancelStart()) accepted = true
+    }
+    return accepted
 }
