@@ -52,6 +52,7 @@ import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
+import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -188,6 +189,9 @@ internal fun DesktopRoutingScreen(
         state.error?.takeUnless { it == editingError || it == importError }
             ?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         DefaultRouteCard(state, availableEngineIds)
+        RoutingRulePreviewCard(state.config) { sources, domain ->
+            previewRoutingRuleSets(checker, sources, domain)
+        }
         SectionCard(desktopString("desktop_route_groups")) {
             Text(
                 desktopString("desktop_route_groups_hint"),

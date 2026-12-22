@@ -47,6 +47,7 @@ import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
+import ru.ozero.shared.routing.RoutingRulePreviewCard
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupActionKind
@@ -115,6 +116,7 @@ internal fun AndroidRoutingPolicyScreen(
                 Button(onClick = onReset, enabled = editable && !state.saving) { Text("Сбросить сохранённые правила") }
             } else {
                 AndroidRoutingDefaults(config, enabled, onChange)
+                RoutingRulePreviewCard(config)
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     TextButton(onClick = { preset = "russia" }, enabled = enabled) { Text("Россия") }
                     TextButton(onClick = { preset = "full" }, enabled = enabled) { Text("Весь трафик через VPN") }
