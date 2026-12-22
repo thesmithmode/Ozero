@@ -1,6 +1,7 @@
 package ru.ozero.desktop
 
 import java.io.IOException
+import java.io.UncheckedIOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.InetAddress
@@ -111,20 +112,26 @@ internal object InstalledLinuxIpv6BlockSmoke {
         }
     }
 
-    private fun udpRequest(): Boolean = DatagramSocket().use { socket ->
-        socket.soTimeout = 2_000
-        val challenge = "ipv6-udp-witness".toByteArray(StandardCharsets.US_ASCII)
-        val address = InetAddress.getByName(IPV6)
-        try {
+    private fun udpRequest(): Boolean = udpProbe {
+        DatagramSocket().use { socket ->
+            socket.soTimeout = 2_000
+            val challenge = "ipv6-udp-witness".toByteArray(StandardCharsets.US_ASCII)
+            val address = InetAddress.getByName(IPV6)
             socket.connect(address, UDP_PORT)
             socket.send(DatagramPacket(challenge, challenge.size))
             val reply = DatagramPacket(ByteArray(128), 128)
             socket.receive(reply)
             check(reply.data.copyOf(reply.length).contentEquals(challenge)) { "Invalid IPv6 UDP witness" }
             true
-        } catch (_: IOException) {
-            false
         }
+    }
+
+    internal fun udpProbe(probe: () -> Boolean): Boolean = try {
+        probe()
+    } catch (_: IOException) {
+        false
+    } catch (_: UncheckedIOException) {
+        false
     }
 
     private fun request(address: String, port: Int): String = Socket(Proxy.NO_PROXY).use { socket ->

@@ -68,7 +68,7 @@ internal object InstalledLinuxPolicyTunSmoke {
         requireRoute(dependencies, PEER, "lab0")
         val default = dependencies.output("-4", "route", "show", "default")
         if (physicalDefault) {
-            check(default == "default via 192.0.2.2 dev lab0") { "Unexpected policy lab default route" }
+            check(default.trim() == "default via 192.0.2.2 dev lab0") { "Unexpected policy lab default route" }
             for (destination in listOf(IPV4, DNS)) requireRoute(dependencies, destination, "lab0")
         } else {
             check(default.isBlank()) { "Unexpected policy lab default route" }

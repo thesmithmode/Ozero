@@ -1,6 +1,8 @@
 package ru.ozero.desktop
 
+import java.io.UncheckedIOException
 import java.net.ConnectException
+import java.net.NoRouteToHostException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 import org.junit.jupiter.api.Assertions.assertEquals
@@ -19,6 +21,15 @@ class InstalledLinuxPolicySessionTest {
     private val dns = SingboxPolicyTunConfig.RESOLVE_DNS_ADDRESS
     private val fakeIp = "198.18.0.2"
 
+    @Test
+    fun `UDP no route is blocked even when wrapped by DatagramSocket connect`() {
+        assertTrue(!InstalledLinuxIpv6BlockSmoke.udpProbe { throw NoRouteToHostException() })
+        assertTrue(!InstalledLinuxIpv6BlockSmoke.udpProbe { throw UncheckedIOException(NoRouteToHostException()) })
+        assertTrue(InstalledLinuxIpv6BlockSmoke.udpProbe { true })
+        assertThrows(IllegalStateException::class.java) {
+            InstalledLinuxIpv6BlockSmoke.udpProbe { error("invalid witness") }
+        }
+    }
     @Test
     fun `preflight requires the lab subnet and rejects pre-existing routes to every test destination`() {
         val lab = Lab()
