@@ -66,11 +66,15 @@ internal abstract class SingboxPolicyTunRunnerTestFixture {
             {"type": "block", "tag": "block"}
           ],
           "dns": {
+            "strategy": "ipv4_only",
             "servers": [
               {"type": "fakeip", "tag": "ozero-fakeip"},
               {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1", "server_port": 53, "detour": "engine"}
             ],
-            "rules": [{"action": "route", "server": "ozero-fakeip"}],
+            "rules": [
+              {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"},
+              {"action": "route", "server": "ozero-fakeip"}
+            ],
             "final": "ozero-engine-dns"
           },
           "route": {"find_process": true, "auto_detect_interface": true, "final": "engine", "rules": []}
