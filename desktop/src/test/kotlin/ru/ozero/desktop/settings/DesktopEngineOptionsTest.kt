@@ -12,14 +12,14 @@ class DesktopEngineOptionsTest {
                 "BYEDPI", "URNETWORK", "WARP", "SINGBOX",
                 "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN",
             ),
-            DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }.map { it.name },
+            DesktopEngineOption.entries.map { it.name },
         )
         assertEquals(
             listOf(
                 "ByeDPI", "URnetwork", "WARP", "Sing-box",
                 "FPTN", "Opera Proxy", "Telegram WSS", "WARP 2 (MASQUE)", "gfVPN",
             ),
-            DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }.map { it.displayName },
+            DesktopEngineOption.entries.map { it.displayName },
         )
     }
 
@@ -48,13 +48,13 @@ class DesktopEngineOptionsTest {
             listOf("WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        assertEquals(prioritized + DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS || it in prioritized }, ordered)
+        assertEquals(prioritized + DesktopEngineOption.entries.filterNot { it in prioritized }, ordered)
     }
 
     @Test
     fun `no Auto priority still shows the manual engine catalog`() {
         val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }, ordered)
+        assertEquals(DesktopEngineOption.entries, ordered)
     }
 }

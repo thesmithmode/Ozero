@@ -62,8 +62,6 @@ import ru.ozero.app.ui.settings.engines.ByeDpiSettingsUiState
 import ru.ozero.app.ui.settings.engines.FptnEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.FptnSettingsUiState
 import ru.ozero.app.ui.settings.engines.GfVpnSettingsViewModel
-import ru.ozero.app.ui.settings.engines.MasterDnsSettingsState
-import ru.ozero.app.ui.settings.engines.MasterDnsSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationItem
 import ru.ozero.app.ui.settings.engines.UrnetworkLocationsViewModel
@@ -283,41 +281,6 @@ class RootNavigationScreensFlowTest {
     }
 
     @Test
-    fun realNavigationRestoresDeploymentDraftAndBackStackBeforeOpeningSelectedEngine() {
-        registerExpertSettings()
-        val dns = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        every { dns.state } returns MutableStateFlow(MasterDnsSettingsState())
-        register(dns)
-        val fptn = mockk<FptnEngineSettingsViewModel>(relaxed = true)
-        every { fptn.uiState } returns MutableStateFlow(FptnSettingsUiState())
-        register(fptn)
-        val main = idleMain()
-        var connects = 0
-        val restoration = StateRestorationTester(rule)
-        restoration.setContent {
-            CompositionLocalProvider(LocalViewModelStoreOwner provides owner) {
-                OzeroTheme { RootNavigation(main) { connects++ } }
-            }
-        }
-        rule.onNodeWithTag("power_disc").performClick()
-        rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "settings").performClick()
-        scroll(hasTestTag("settings_masterdns_row"))
-        rule.onNodeWithTag("settings_masterdns_row").performScrollTo().performClick()
-        val host = rule.onNodeWithText(rule.activity.getString(R.string.masterdns_deploy_host_label))
-        host.performTextReplacement("draft.example")
-        restoration.emulateSavedInstanceStateRestore()
-        host.assertTextContains("draft.example")
-        back()
-        rule.onNodeWithTag(SettingsTestTags.BACK).assertExists().performClick()
-        rule.onNodeWithTag(BOTTOM_DOCK_TAB_TEST_TAG_PREFIX + "servers").performClick()
-        rule.onNodeWithTag("fptn_token_field").assertExists()
-        back()
-        rule.onNodeWithTag("power_disc").assertExists()
-        rule.runOnIdle { assertEquals(1, connects) }
-        verify(exactly = 0) { dns.onDeployClick(any(), any(), any(), any()) }
-    }
-
-    @Test
     fun settingsShortcutsOpenTheirOwnTopLevelDestination() {
         registerExpertSettings()
         render(TopScreen.Settings)
@@ -329,7 +292,6 @@ class RootNavigationScreensFlowTest {
             "settings_warp_row" to TopScreen.WarpEngineSettings,
             "settings_masque_row" to TopScreen.MasqueSettings,
             "settings_singbox_row" to TopScreen.SingboxSettings,
-            "settings_masterdns_row" to TopScreen.MasterDnsSettings,
             "settings_fptn_row" to TopScreen.FptnSettings,
             "settings_tgwss_row" to TopScreen.TelegramWssSettings,
             "settings_opera_row" to TopScreen.OperaSettings,

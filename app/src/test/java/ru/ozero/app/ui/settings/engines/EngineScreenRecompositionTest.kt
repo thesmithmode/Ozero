@@ -40,7 +40,6 @@ import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.singbox.SingboxEngineSettingsViewModel
 import ru.ozero.app.ui.settings.engines.singbox.SingboxSettingsUiState
 import ru.ozero.app.ui.theme.OzeroTheme
-import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginewarp.DnsPresets
 import ru.ozero.enginewarp.EndpointPresets
@@ -252,37 +251,6 @@ class EngineScreenRecompositionTest {
         verify(exactly = 1) { next.model.onSaveEdit() }
         verify(exactly = 0) { first.model.onEditCancel() }
         verify(exactly = 1) { next.model.onEditCancel() }
-    }
-
-    @Test
-    fun masterDnsReplacingTheControllerRetargetsResetAndSystemBack() {
-        val first = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val next = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val error = MasterDnsSettingsState(deployState = MasterDnsDeployState.Error("connection_failed"))
-        every { first.state } returns MutableStateFlow(error)
-        every { next.state } returns MutableStateFlow(error.copy(deployState = MasterDnsDeployState.Removed))
-        val owner = mutableStateOf(first)
-        val exits = mutableListOf<MasterDnsSettingsViewModel>()
-        rule.setContent {
-            val current = owner.value
-            OzeroTheme { MasterDnsSettingsScreen({ exits += current }, current) }
-        }
-        text(R.string.masterdns_deploy_retry_button).assertExists()
-        update { owner.value = next }
-        text(R.string.masterdns_deploy_state_removed).assertExists()
-        text(R.string.masterdns_deploy_retry_button).performClick()
-        update { rule.activity.onBackPressedDispatcher.onBackPressed() }
-        verify(exactly = 1) { next.onDeployReset() }
-        verify(exactly = 0) { first.onDeployReset() }
-        assertEquals(listOf(next), exits)
-    }
-
-    private class SingboxOwner(initial: SingboxSettingsUiState) {
-        val state = MutableStateFlow(initial)
-        val model = mockk<SingboxEngineSettingsViewModel>(relaxed = true)
-        init {
-            every { model.state } returns state
-        }
     }
 
     private fun profile(id: Long, name: String, group: Long = 1) =

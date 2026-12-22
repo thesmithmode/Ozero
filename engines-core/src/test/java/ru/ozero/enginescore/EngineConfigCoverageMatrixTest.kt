@@ -15,7 +15,6 @@ class EngineConfigCoverageMatrixTest {
             EngineConfig.Urnetwork(jwtToken = "secret-jwt") to EngineId.URNETWORK,
             EngineConfig.Warp to EngineId.WARP,
             EngineConfig.WarpProxy() to EngineId.WARP,
-            EngineConfig.MasterDns(configToml = "secret-config", resolvers = listOf("1.1.1.1")) to EngineId.MASTERDNS,
             EngineConfig.Singbox(beanBlob = byteArrayOf(1), protocolType = 1) to EngineId.SINGBOX,
             EngineConfig.Opera() to EngineId.OPERA,
             EngineConfig.TelegramWss() to EngineId.TGWSS,
@@ -94,14 +93,12 @@ class EngineConfigCoverageMatrixTest {
     fun `sensitive engine configuration strings are redacted in diagnostics`() {
         val configs = listOf(
             EngineConfig.Urnetwork(jwtToken = "secret-urnetwork-token"),
-            EngineConfig.MasterDns(configToml = "secret-masterdns-config", resolvers = listOf("1.1.1.1")),
             EngineConfig.Singbox(beanBlob = "secret-singbox-payload".toByteArray(), protocolType = 1),
             EngineConfig.Masque(profileJson = "secret-masque-profile", transport = "quic"),
             EngineConfig.Fptn(token = "secret-fptn-token"),
         )
         val secrets = listOf(
             "secret-urnetwork-token",
-            "secret-masterdns-config",
             "secret-singbox-payload",
             "secret-masque-profile",
             "secret-fptn-token",

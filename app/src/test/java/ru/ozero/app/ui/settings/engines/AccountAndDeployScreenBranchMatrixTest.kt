@@ -40,7 +40,6 @@ import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnServer
 import ru.ozero.enginefptn.FptnTokenData
 import ru.ozero.enginemasque.MasqueTransport
-import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34], application = Application::class, qualifiers = "w400dp-h900dp")
@@ -158,95 +157,6 @@ class AccountAndDeployScreenBranchMatrixTest {
         composeRule.waitForIdle()
         composeRule.onNodeWithText("HTTP/2").performClick()
         verify { viewModel.selectTransport(MasqueTransport.H2) }
-    }
-
-    @Test
-    fun `MasterDNS deploy state matrix exercises idle progress success removed errors and conflict actions`() {
-        val stateFlow = MutableStateFlow(MasterDnsSettingsState(serverIp = "vpn.example"))
-        val viewModel = mockk<MasterDnsSettingsViewModel>(relaxed = true) {
-            every { state } returns stateFlow
-        }
-        composeRule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = viewModel) } }
-
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_button)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_button)).performClick()
-        verify { viewModel.onDeployClick("vpn.example", 22, "root", any()) }
-
-        val progress = listOf(
-            MasterDnsDeployState.Connecting to R.string.masterdns_deploy_state_connecting,
-            MasterDnsDeployState.CheckingPreflight to R.string.masterdns_deploy_state_preflight,
-            MasterDnsDeployState.InstallingDocker to R.string.masterdns_deploy_state_installing_docker,
-            MasterDnsDeployState.BuildingImage to R.string.masterdns_deploy_state_building_image,
-            MasterDnsDeployState.StartingContainer to R.string.masterdns_deploy_state_starting_container,
-            MasterDnsDeployState.ExtractingKey to R.string.masterdns_deploy_state_extracting_key,
-            MasterDnsDeployState.Removing to R.string.masterdns_deploy_state_removing,
-        )
-        progress.forEach { (deployState, labelId) ->
-            composeRule.runOnIdle {
-                stateFlow.value =
-                    MasterDnsSettingsState(serverIp = "vpn.example", deployState = deployState)
-            }
-            composeRule.waitForIdle()
-            composeRule.onNodeWithText(composeRule.appString(labelId)).assertIsDisplayed()
-            composeRule.onAllNodesWithText(composeRule.appString(R.string.masterdns_deploy_button)).assertCountEquals(0)
-        }
-
-        composeRule.runOnIdle {
-            stateFlow.value =
-                MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Done("config"))
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_state_done)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_remove_button)).performClick()
-        verify { viewModel.onUndeployClick("vpn.example", 22, "root", any()) }
-
-        composeRule.runOnIdle {
-            stateFlow.value =
-                MasterDnsSettingsState(serverIp = "vpn.example", deployState = MasterDnsDeployState.Removed)
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_state_removed)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_retry_button)).performClick()
-        verify { viewModel.onDeployReset() }
-
-        composeRule.runOnIdle {
-            stateFlow.value =
-                MasterDnsSettingsState(
-                    serverIp = "vpn.example",
-                    deployState = MasterDnsDeployState.PortBusy("udp", "0.0.0.0:53", "dnsmasq"),
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText("dnsmasq", substring = true).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_retry_button)).performClick()
-        verify(atLeast = 2) { viewModel.onDeployReset() }
-
-        composeRule.runOnIdle {
-            stateFlow.value =
-                MasterDnsSettingsState(
-                    serverIp = "vpn.example",
-                    deployState = MasterDnsDeployState.Error("auth_failed"),
-                )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_error_auth)).assertIsDisplayed()
-        composeRule.onNodeWithText(composeRule.appString(R.string.masterdns_deploy_retry_button)).performClick()
-        verify(atLeast = 3) { viewModel.onDeployReset() }
-
-        composeRule.runOnIdle {
-            stateFlow.value = MasterDnsSettingsState(
-                serverIp = "vpn.example",
-                deployState = MasterDnsDeployState.AmneziaDnsConflict("udp", "0.0.0.0:53"),
-            )
-        }
-        composeRule.waitForIdle()
-        composeRule.onNodeWithText(
-            composeRule.appString(R.string.masterdns_amnezia_dns_conflict_text),
-        ).assertIsDisplayed()
-        composeRule.onNodeWithText(
-            composeRule.appString(R.string.masterdns_amnezia_dns_conflict_remove_continue),
-        ).performClick()
-        verify { viewModel.onAmneziaDnsRemoveAndContinue() }
     }
 
     private fun androidx.compose.ui.test.junit4.ComposeContentTestRule.appString(id: Int): String =

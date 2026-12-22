@@ -17,6 +17,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import ru.ozero.commonvpn.OzeroVpnService
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
 import ru.ozero.enginescore.settings.TrafficMode
@@ -37,7 +38,8 @@ class BootReceiver : BroadcastReceiver() {
         CoroutineScope(coroutineDispatcher + (coroutineExceptionHandler ?: EmptyCoroutineContext)).launch {
             try {
                 if (!isAutoStartEnabled(context)) return@launch
-                if (currentTrafficMode() == TrafficMode.TUN && VpnService.prepare(context) != null) {
+                val trafficMode = currentTrafficMode() ?: return@launch
+                if (trafficMode == TrafficMode.TUN && VpnService.prepare(context) != null) {
                     Log.w(TAG, "auto-start пропущен: VpnService.prepare не выдан (нужен повторный grant в UI)")
                     return@launch
                 }
@@ -55,8 +57,11 @@ class BootReceiver : BroadcastReceiver() {
 
     private fun isAutoStartEnabled(context: Context): Boolean = prefs(context).getBoolean(KEY_AUTO_START, false)
 
-    private suspend fun currentTrafficMode(): TrafficMode {
-        val raw = settingsDataStore.data.first()[SettingsKeys.TRAFFIC_MODE]
+    private suspend fun currentTrafficMode(): TrafficMode? {
+        val settings = settingsDataStore.data.first()
+        if (LegacyEngineMigration.isRemoved(settings[SettingsKeys.MANUAL_ENGINE])) return null
+        if (settings[SettingsKeys.AUTO_START] == false) return null
+        val raw = settings[SettingsKeys.TRAFFIC_MODE]
         return raw
             ?.let { runCatching { TrafficMode.valueOf(it) }.getOrNull() }
             ?: SettingsModel.DEFAULT_TRAFFIC_MODE

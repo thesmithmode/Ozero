@@ -16,6 +16,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.app.settings.BootReceiverAutoStartGateway
+import ru.ozero.app.settings.LegacyEnginePreferencesMigration
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsRepository
 import ru.ozero.app.settings.SettingsRepositoryImpl
@@ -36,6 +37,7 @@ object SettingsDataStoreModule {
     ): DataStore<Preferences> =
         PreferenceDataStoreFactory.create(
             scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
+            migrations = listOf(LegacyEnginePreferencesMigration),
             produceFile = { context.preferencesDataStoreFile(SettingsKeys.DATASTORE_NAME) },
         )
 }

@@ -112,6 +112,47 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `removed engine selection disables autostart and leaves network settings intact`() = runTest {
+        dataStore.edit { prefs ->
+            prefs[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+            prefs[SettingsKeys.AUTO_START] = true
+            prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = "MASTERDNS,WARP,FPTN"
+            prefs[SettingsKeys.IPV6_ENABLED] = true
+            prefs[SettingsKeys.CUSTOM_DNS_SERVERS] = "1.1.1.1"
+        }
+
+        val current = repository.settings.first()
+        assertNull(current.manualEngine)
+        assertFalse(current.autoStart)
+        assertTrue(current.ipv6Enabled)
+        assertEquals(listOf("1.1.1.1"), current.customDnsServers)
+        assertEquals(listOf(EngineId.WARP, EngineId.FPTN), current.engineAutoPriority.take(2))
+        assertTrue(autoStartGateway.invocations.isEmpty())
+
+        repository.setAutoStart(true)
+        assertTrue(repository.settings.first().autoStart)
+        assertNull(dataStore.data.first()[SettingsKeys.MANUAL_ENGINE])
+    }
+
+    @Test
+    fun `legacy preference migration is idempotent and disables automatic connection`() = runTest {
+        dataStore.edit {
+            it[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+            it[SettingsKeys.AUTO_START] = true
+            it[SettingsKeys.ENGINE_AUTO_PRIORITY] = "MASTERDNS,WARP,FPTN"
+            it[SettingsKeys.IPV6_ENABLED] = true
+        }
+        val original = dataStore.data.first()
+        assertTrue(LegacyEnginePreferencesMigration.shouldMigrate(original))
+        val migrated = LegacyEnginePreferencesMigration.migrate(original)
+        assertNull(migrated[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(false, migrated[SettingsKeys.AUTO_START])
+        assertEquals("WARP,FPTN", migrated[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertEquals(true, migrated[SettingsKeys.IPV6_ENABLED])
+        assertFalse(LegacyEnginePreferencesMigration.shouldMigrate(migrated))
+    }
+
+    @Test
     fun `setTrafficMode persists PROXY and round-trips back to TUN`() = runTest {
         repository.setTrafficMode(TrafficMode.PROXY)
         assertEquals(TrafficMode.PROXY, repository.settings.first().trafficMode)
@@ -242,7 +283,7 @@ class SettingsRepositoryTest {
         assertEquals(
             listOf(
                 EngineId.WARP, EngineId.URNETWORK, EngineId.BYEDPI,
-                EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN,
+                EngineId.SINGBOX, EngineId.FPTN,
                 EngineId.MASQUE, EngineId.GFVPN,
             ),
             current.engineAutoPriority,
@@ -255,7 +296,7 @@ class SettingsRepositoryTest {
         assertEquals(
             listOf(
                 EngineId.WARP, EngineId.URNETWORK, EngineId.BYEDPI,
-                EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN,
+                EngineId.SINGBOX, EngineId.FPTN,
                 EngineId.MASQUE, EngineId.GFVPN,
             ),
             repository.settings.first().engineAutoPriority,
@@ -272,7 +313,7 @@ class SettingsRepositoryTest {
         assertEquals(
             listOf(
                 EngineId.BYEDPI, EngineId.FPTN, EngineId.WARP,
-                EngineId.URNETWORK, EngineId.MASTERDNS, EngineId.SINGBOX,
+                EngineId.URNETWORK, EngineId.SINGBOX,
                 EngineId.MASQUE, EngineId.GFVPN,
             ),
             repository.settings.first().engineAutoPriority,
@@ -327,7 +368,7 @@ class SettingsRepositoryTest {
         assertEquals(
             listOf(
                 EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
-                EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN,
+                EngineId.SINGBOX, EngineId.FPTN,
                 EngineId.MASQUE, EngineId.GFVPN,
             ),
             repository.settings.first().engineAutoPriority,

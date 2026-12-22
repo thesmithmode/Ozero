@@ -672,7 +672,6 @@ internal fun probingLabelRes(engineId: EngineId?, isReconnecting: Boolean): Int 
         EngineId.MASQUE -> R.string.main_status_connecting
         EngineId.BYEDPI -> R.string.main_status_connecting
         EngineId.URNETWORK -> R.string.main_status_probing
-        EngineId.MASTERDNS -> R.string.main_status_probing
         EngineId.FPTN -> R.string.main_status_probing
         EngineId.SINGBOX -> R.string.main_status_connecting
         EngineId.TGWSS -> R.string.main_status_connecting

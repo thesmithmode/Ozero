@@ -112,7 +112,6 @@ class CoreModelCoverageTest {
         assertEquals(singbox, sameSingbox)
         assertEquals(singbox.hashCode(), sameSingbox.hashCode())
         assertContains(EngineConfig.Urnetwork(jwtToken = "jwt").toString(), "jwtToken=***")
-        assertContains(EngineConfig.MasterDns("secret", listOf("1.1.1.1")).toString(), "configToml=***")
         assertContains(EngineConfig.Fptn(token = "secret").toString(), "token=***")
         assertContains(singbox.toString(), "blobSize=2")
         assertContains(singbox.toString(), "proxyMode=true")

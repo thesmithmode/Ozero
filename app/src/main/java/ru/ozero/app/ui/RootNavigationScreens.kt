@@ -14,7 +14,6 @@ import ru.ozero.app.ui.settings.SettingsScreen
 import ru.ozero.app.ui.settings.engines.ByeDpiEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.FptnEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.MasqueSettingsScreen
-import ru.ozero.app.ui.settings.engines.MasterDnsSettingsScreen
 import ru.ozero.app.ui.settings.engines.OperaEngineSettingsScreen
 import ru.ozero.app.ui.settings.engines.TelegramWssSettingsScreen
 import ru.ozero.app.ui.settings.engines.UrnetworkEngineSettingsScreen
@@ -51,7 +50,6 @@ internal fun RootNavigationScreens(
             onOpenUrnetworkSettings = { destination.open(TopScreen.UrnetworkEngineSettings) },
             onOpenWarpSettings = { destination.open(TopScreen.WarpEngineSettings) },
             onOpenMasqueSettings = { destination.open(TopScreen.MasqueSettings) },
-            onOpenMasterDnsSettings = { destination.open(TopScreen.MasterDnsSettings) },
             onOpenFptnSettings = { destination.open(TopScreen.FptnSettings) },
             onOpenSingboxSettings = { destination.open(TopScreen.SingboxSettings) },
             onOpenTelegramWssSettings = { destination.open(TopScreen.TelegramWssSettings) },
@@ -80,7 +78,6 @@ internal fun RootNavigationScreens(
         TopScreen.UrnetworkSharedTraffic -> UrnetworkSharedTrafficScreen(onBack = destination.onBack)
         TopScreen.WarpEngineSettings -> WarpEngineSettingsScreen(onBack = destination.onBack)
         TopScreen.MasqueSettings -> MasqueSettingsScreen(onBack = destination.onBack)
-        TopScreen.MasterDnsSettings -> MasterDnsSettingsScreen(onBack = destination.onBack)
         TopScreen.FptnSettings -> FptnEngineSettingsScreen(onBack = destination.onBack)
         TopScreen.OperaSettings -> OperaEngineSettingsScreen(onBack = destination.onBack)
         TopScreen.GfVpnSettings -> ru.ozero.app.ui.settings.engines.GfVpnSettingsScreen(

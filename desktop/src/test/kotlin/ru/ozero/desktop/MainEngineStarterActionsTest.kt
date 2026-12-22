@@ -32,7 +32,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @EnumSource(DesktopEngineOption::class, names = ["MASTERDNS"], mode = EnumSource.Mode.EXCLUDE)
+    @EnumSource(DesktopEngineOption::class)
     fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
         val expected = when (engine) {
             DesktopEngineOption.URNETWORK -> "Подтвердите условия URnetwork перед Auto-подключением."
@@ -41,7 +41,6 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
             DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
-            DesktopEngineOption.MASTERDNS -> error("Removed engine")
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
             DesktopEngineOption.TGWSS -> "Для этого движка на ПК ещё не подключён runtime."
             DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {

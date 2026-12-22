@@ -384,6 +384,43 @@ class AppBackupManagerTest {
     }
 
     @Test
+    fun `legacy removed engine backup cannot enable autostart and preserves DNS settings`() = runTest {
+        ozeroDs.edit {
+            it[SettingsKeys.MANUAL_ENGINE] = "WARP"
+            it[SettingsKeys.AUTO_START] = true
+        }
+        val settings = makeMinimalBackup().settings.copy(
+            manualEngine = "MASTERDNS",
+            autoStart = true,
+            engineAutoPriority = "MASTERDNS,WARP,FPTN",
+            ipv6Enabled = true,
+            customDnsServers = "1.1.1.1",
+        )
+        manager.import(makeMinimalBackup().copy(settings = settings))
+
+        val prefs = ozeroDs.data.first()
+        assertNull(prefs[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(false, prefs[SettingsKeys.AUTO_START])
+        assertEquals("WARP,FPTN", prefs[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertEquals(true, prefs[SettingsKeys.IPV6_ENABLED])
+        assertEquals("1.1.1.1", prefs[SettingsKeys.CUSTOM_DNS_SERVERS])
+    }
+
+    @Test
+    fun `export removes obsolete engine selection and priority`() = runTest {
+        ozeroDs.edit {
+            it[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+            it[SettingsKeys.AUTO_START] = true
+            it[SettingsKeys.ENGINE_AUTO_PRIORITY] = "MASTERDNS,WARP"
+        }
+
+        val settings = manager.export(setOf(BackupCategory.GENERAL_SETTINGS)).settings
+        assertNull(settings.manualEngine)
+        assertEquals(false, settings.autoStart)
+        assertEquals("WARP", settings.engineAutoPriority)
+    }
+
+    @Test
     fun `import — null настройки не перезаписывают DataStore`() = runTest {
         ozeroDs.edit { it[SettingsKeys.SPLIT_MODE] = "existing" }
         manager.import(makeMinimalBackup())

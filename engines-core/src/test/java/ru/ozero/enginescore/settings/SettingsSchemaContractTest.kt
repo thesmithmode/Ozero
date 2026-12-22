@@ -75,7 +75,6 @@ class SettingsSchemaContractTest {
                 ru.ozero.enginescore.EngineId.WARP,
                 ru.ozero.enginescore.EngineId.URNETWORK,
                 ru.ozero.enginescore.EngineId.BYEDPI,
-                ru.ozero.enginescore.EngineId.MASTERDNS,
                 ru.ozero.enginescore.EngineId.SINGBOX,
                 ru.ozero.enginescore.EngineId.FPTN,
                 ru.ozero.enginescore.EngineId.MASQUE,

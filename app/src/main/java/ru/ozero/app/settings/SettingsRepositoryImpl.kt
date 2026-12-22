@@ -12,6 +12,7 @@ import ru.ozero.enginescore.settings.AutoStartGateway
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.GfVpnOptions
 import ru.ozero.enginescore.settings.HostsMode
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginescore.settings.OperaServerAddress
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginescore.settings.SettingsModel
@@ -46,7 +47,12 @@ class SettingsRepositoryImpl @Inject constructor(
     }
 
     override suspend fun setAutoStart(enabled: Boolean) {
-        dataStore.edit { it[SettingsKeys.AUTO_START] = enabled }
+        dataStore.edit { prefs ->
+            if (enabled && LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])) {
+                prefs.remove(SettingsKeys.MANUAL_ENGINE)
+            }
+            prefs[SettingsKeys.AUTO_START] = enabled
+        }
         autoStartGateway.setAutoStart(enabled)
     }
 
@@ -227,7 +233,8 @@ class SettingsRepositoryImpl @Inject constructor(
     private fun Preferences.toSettingsModel(): SettingsModel = SettingsModel(
         splitMode = readSplitMode(),
         ipv6Enabled = this[SettingsKeys.IPV6_ENABLED] ?: SettingsModel.DEFAULT_IPV6_ENABLED,
-        autoStart = this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START,
+        autoStart = !LegacyEngineMigration.isRemoved(this[SettingsKeys.MANUAL_ENGINE]) &&
+            (this[SettingsKeys.AUTO_START] ?: SettingsModel.DEFAULT_AUTO_START),
         trafficMode = readTrafficMode(),
         manualEngine = readManualEngine(),
         operaRegion = this[SettingsKeys.OPERA_REGION]?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",

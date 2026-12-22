@@ -14,7 +14,7 @@ class MtgExtractNativeLibsSentinelTest {
             source.contains("jniLibs.useLegacyPackaging = true"),
             "ozero.android.application.gradle.kts должен содержать " +
                 "jniLibs.useLegacyPackaging = true. " +
-                "subprocess-движки (masterdns: libmdnsvpn.so) запускаются через ProcessBuilder — " +
+                "subprocess-движки запускаются через ProcessBuilder — " +
                 "без extractNativeLibs=true .so не извлекается на диск → binary.exists() = false.",
         )
     }

@@ -16,7 +16,6 @@ internal fun engineParamsTarget(engineId: EngineId?): TopScreen = when (engineId
     EngineId.MASQUE -> TopScreen.MasqueSettings
     EngineId.URNETWORK -> TopScreen.UrnetworkEngineSettings
     EngineId.BYEDPI -> TopScreen.ByeDpiEngineSettings
-    EngineId.MASTERDNS -> TopScreen.MasterDnsSettings
     EngineId.FPTN -> TopScreen.FptnSettings
     EngineId.SINGBOX -> TopScreen.SingboxSettings
     EngineId.TGWSS -> TopScreen.TelegramWssSettings
@@ -26,7 +25,10 @@ internal fun engineParamsTarget(engineId: EngineId?): TopScreen = when (engineId
 
 internal val screenHistorySaver = listSaver<List<TopScreen>, String>(
     save = { screens -> screens.map { it.name } },
-    restore = { names -> names.map(TopScreen::valueOf) },
+    restore = { names ->
+        names.mapNotNull { name -> TopScreen.entries.firstOrNull { it.name == name } }
+            .ifEmpty { listOf(TopScreen.Main) }
+    },
 )
 
 internal data class RootNavigationDestination(
@@ -87,7 +89,6 @@ private fun destinationActions(
             TopScreen.UrnetworkEngineSettings,
             TopScreen.WarpEngineSettings,
             TopScreen.MasqueSettings,
-            TopScreen.MasterDnsSettings,
             TopScreen.FptnSettings,
             TopScreen.SingboxSettings,
             TopScreen.TelegramWssSettings,

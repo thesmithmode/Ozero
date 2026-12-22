@@ -67,7 +67,7 @@ class ChainOrchestratorProxyChainTest {
     fun `three step chain - each step gets correct upstream`() = runTest {
         val a = FakePlugin(EngineId.BYEDPI, listOf(StartResult.Success(socksPort = 100)))
         val b = FakePlugin(
-            EngineId.MASTERDNS,
+            EngineId.URNETWORK,
             listOf(StartResult.Success(socksPort = 200)),
             supportsUpstreamSocks = true,
         )
@@ -80,7 +80,7 @@ class ChainOrchestratorProxyChainTest {
         val r = orch.start(
             listOf(
                 ChainStep(EngineId.BYEDPI, EngineConfig.ByeDpi(socksPort = 100)),
-                ChainStep(EngineId.MASTERDNS, EngineConfig.MasterDns("", emptyList(), 200)),
+                ChainStep(EngineId.URNETWORK, EngineConfig.Urnetwork(jwtToken = "", socksPort = 200)),
                 ChainStep(EngineId.SINGBOX, EngineConfig.Singbox(ByteArray(0), 0)),
             ),
         )

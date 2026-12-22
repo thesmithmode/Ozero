@@ -35,7 +35,6 @@ internal val DESKTOP_REMOVED_ENGINE_IDS = setOf("MASTERDNS", "masterdns")
 internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
     val enginesById = DesktopEngineOption.entries.associateBy { it.name }
     return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries)
-        .filterNot { it == DesktopEngineOption.MASTERDNS }
         .distinct()
 }
 

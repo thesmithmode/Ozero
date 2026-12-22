@@ -15,7 +15,6 @@ internal fun EngineSettingsList(
     urnetwork: EngineSettingsLink,
     warp: EngineSettingsLink,
     masque: EngineSettingsLink,
-    masterDns: EngineSettingsLink? = null,
     fptn: EngineSettingsLink,
     singbox: EngineSettingsLink,
     telegramWss: EngineSettingsLink,
@@ -26,7 +25,6 @@ internal fun EngineSettingsList(
     EngineLink("settings_urnetwork_row", urnetwork)
     EngineLink("settings_warp_row", warp)
     EngineLink("settings_masque_row", masque)
-    masterDns?.let { EngineLink("settings_masterdns_row", it) }
     EngineLink("settings_fptn_row", fptn)
     EngineLink("settings_singbox_row", singbox)
     EngineLink("settings_tgwss_row", telegramWss)

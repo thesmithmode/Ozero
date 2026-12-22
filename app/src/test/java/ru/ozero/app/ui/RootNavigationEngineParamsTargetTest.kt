@@ -16,7 +16,6 @@ class RootNavigationEngineParamsTargetTest {
         assertEquals(TopScreen.MasqueSettings, target(EngineId.MASQUE))
         assertEquals(TopScreen.UrnetworkEngineSettings, target(EngineId.URNETWORK))
         assertEquals(TopScreen.ByeDpiEngineSettings, target(EngineId.BYEDPI))
-        assertEquals(TopScreen.MasterDnsSettings, target(EngineId.MASTERDNS))
         assertEquals(TopScreen.FptnSettings, target(EngineId.FPTN))
         assertEquals(TopScreen.SingboxSettings, target(EngineId.SINGBOX))
         assertEquals(TopScreen.TelegramWssSettings, target(EngineId.TGWSS))
@@ -37,6 +36,15 @@ class RootNavigationEngineParamsTargetTest {
         val restored = screenHistorySaver.restore(checkNotNull(saved))
 
         assertEquals(screens, restored)
+    }
+
+    @Test
+    fun `restoring removed engine screen retains valid navigation history`() {
+        assertEquals(
+            listOf(TopScreen.Main, TopScreen.Settings),
+            screenHistorySaver.restore(listOf("Main", "Settings", "MasterDnsSettings")),
+        )
+        assertEquals(listOf(TopScreen.Main), screenHistorySaver.restore(listOf("MasterDnsSettings")))
     }
 
     @Suppress("UNCHECKED_CAST")

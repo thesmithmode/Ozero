@@ -17,7 +17,6 @@ enum class TopScreen {
     AutoModeSettings,
     Language,
     UrnetworkSharedTraffic,
-    MasterDnsSettings,
     FptnSettings,
     SingboxSettings,
     SingboxAdvancedSettings,

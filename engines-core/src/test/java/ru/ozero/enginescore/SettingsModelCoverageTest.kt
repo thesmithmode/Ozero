@@ -29,7 +29,6 @@ class SettingsModelCoverageTest {
                 EngineId.WARP,
                 EngineId.URNETWORK,
                 EngineId.BYEDPI,
-                EngineId.MASTERDNS,
                 EngineId.SINGBOX,
                 EngineId.FPTN,
                 EngineId.MASQUE, EngineId.GFVPN,

@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.first
 import ru.ozero.corestorage.dao.AppSplitRuleDao
 import ru.ozero.corestorage.entity.AppSplitRule
 import ru.ozero.enginescore.settings.GfVpnOptions
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginescore.settings.OperaServerAddress
 import ru.ozero.enginescore.settings.SettingsKeys
 import ru.ozero.enginefptn.FptnConfigStore
@@ -77,10 +78,16 @@ class AppBackupManager(
             ) { prefs[SettingsKeys.IPV6_ENABLED] },
             autoStart = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.AUTO_START] },
+            ) {
+                if (LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])) {
+                    false
+                } else {
+                    prefs[SettingsKeys.AUTO_START]
+                }
+            },
             manualEngine = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.MANUAL_ENGINE] },
+            ) { prefs[SettingsKeys.MANUAL_ENGINE]?.takeUnless(LegacyEngineMigration::isRemoved) },
             bydpiWinningArgs = fromCategory(
                 BackupCategory.BYEDPI in categories,
             ) { prefs[SettingsKeys.BYDPI_WINNING_ARGS] },
@@ -125,7 +132,7 @@ class AppBackupManager(
             ) { prefs[SettingsKeys.OPERA_AUTO_ENABLED] },
             engineAutoPriority = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
-            ) { prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] },
+            ) { prefs[SettingsKeys.ENGINE_AUTO_PRIORITY]?.let(LegacyEngineMigration::cleanPriority) },
             trafficMode = fromCategory(
                 BackupCategory.GENERAL_SETTINGS in categories,
             ) { prefs[SettingsKeys.TRAFFIC_MODE] },
@@ -202,11 +209,25 @@ class AppBackupManager(
 
     private fun importGeneral(prefs: MutablePreferences, s: BackupSettings) {
         s.ipv6Enabled?.let { prefs[SettingsKeys.IPV6_ENABLED] = it }
-        s.autoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
-        s.manualEngine?.let { prefs[SettingsKeys.MANUAL_ENGINE] = it }
+        val removedSelection = LegacyEngineMigration.isRemoved(s.manualEngine)
+        val existingRemoved = LegacyEngineMigration.isRemoved(prefs[SettingsKeys.MANUAL_ENGINE])
+        if (removedSelection || (existingRemoved && s.manualEngine == null)) {
+            prefs.remove(SettingsKeys.MANUAL_ENGINE)
+            prefs[SettingsKeys.AUTO_START] = false
+        } else {
+            s.autoStart?.let { prefs[SettingsKeys.AUTO_START] = it }
+            s.manualEngine?.let { prefs[SettingsKeys.MANUAL_ENGINE] = it }
+        }
         s.uiLocaleTag?.let { prefs[SettingsKeys.UI_LOCALE_TAG] = it }
         s.appMode?.let { prefs[SettingsKeys.APP_MODE] = it }
-        s.engineAutoPriority?.let { prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = it }
+        s.engineAutoPriority?.let { priority ->
+            val cleaned = LegacyEngineMigration.cleanPriority(priority)
+            if (cleaned == null) {
+                prefs.remove(SettingsKeys.ENGINE_AUTO_PRIORITY)
+            } else {
+                prefs[SettingsKeys.ENGINE_AUTO_PRIORITY] = cleaned
+            }
+        }
         s.trafficMode?.let { prefs[SettingsKeys.TRAFFIC_MODE] = it }
         s.operaRegion?.takeIf { it in setOf("EU", "AS", "AM") }?.let { prefs[SettingsKeys.OPERA_REGION] = it }
         s.operaSelection?.takeIf { it in setOf("first", "random", "fastest") }

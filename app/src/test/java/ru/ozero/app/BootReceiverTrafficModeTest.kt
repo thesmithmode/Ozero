@@ -8,6 +8,7 @@ import android.os.Looper
 import androidx.core.content.ContextCompat
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.preferencesOf
 import androidx.test.core.app.ApplicationProvider
 import dagger.hilt.internal.GeneratedComponentManager
@@ -89,6 +90,27 @@ class BootReceiverTrafficModeTest {
             ShadowVpnService.setPrepareResult(null)
             shadowApplication.clearStartedServices()
         }
+    }
+
+    @Test
+    fun `legacy removed engine prevents boot even if the boot flag is set`() = runTest {
+        val app = ApplicationProvider.getApplicationContext<Application>()
+        val shadowApplication = shadowOf(app)
+        shadowApplication.clearStartedServices()
+        val dataStore = FakePreferencesDataStore("TUN")
+        dataStore.edit {
+            it[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+            it[SettingsKeys.AUTO_START] = true
+        }
+        val receiver = BootReceiver().apply {
+            settingsDataStore = dataStore
+            coroutineDispatcher = StandardTestDispatcher(testScheduler)
+        }
+        BootReceiver.setAutoStart(app, true)
+        sendBroadcastTo(receiver, app, Intent(Intent.ACTION_BOOT_COMPLETED))
+        advanceUntilIdle()
+
+        assertTrue(shadowApplication.getAllStartedServices().isEmpty())
     }
 
     @Test

@@ -319,7 +319,7 @@ class MainScreenRecoveryComposeTest {
     fun compactDockRoutesFollowProbingAndSwitchingAcrossRecreation() {
         scale.value = 1.25f
         val probing = initial.copy(
-            tunnelState = TunnelState.Probing(EngineId.MASTERDNS),
+            tunnelState = TunnelState.Probing(EngineId.FPTN),
             powerState = PowerDiscState.Connecting,
             isConnected = false,
         )
@@ -331,13 +331,13 @@ class MainScreenRecoveryComposeTest {
         update(probing.copy(tunnelState = TunnelState.Connecting(EngineId.SINGBOX)))
         text(R.string.main_status_connecting).assertIsDisplayed()
         tag(MainScreenTestTags.IP_CARD).assertIsDisplayed()
-        update(probing.copy(switching = SwitchingTransition(EngineId.MASTERDNS, EngineId.OPERA)))
+        update(probing.copy(switching = SwitchingTransition(EngineId.FPTN, EngineId.OPERA)))
         tester.emulateSavedInstanceStateRestore()
         text(R.string.main_status_switching).assertIsDisplayed()
         dock("servers").performClick()
         dock("split_tunnel").performClick()
         dock("settings").performClick()
-        assertEquals(listOf("settings:MASTERDNS", "settings:OPERA", "split", "settings"), events)
+        assertEquals(listOf("settings:FPTN", "settings:OPERA", "split", "settings"), events)
     }
 
     @Test
@@ -350,7 +350,7 @@ class MainScreenRecoveryComposeTest {
             update(probing.copy(tunnelState = TunnelState.Probing(engine)))
             val expected = when (engine) {
                 EngineId.WARP -> R.string.main_status_probing_warp
-                EngineId.MASTERDNS, EngineId.FPTN, EngineId.URNETWORK -> R.string.main_status_probing
+                EngineId.FPTN, EngineId.URNETWORK -> R.string.main_status_probing
                 else -> R.string.main_status_connecting
             }
             text(expected).assertIsDisplayed()

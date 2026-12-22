@@ -183,7 +183,7 @@ class SettingsPersistenceComposeTest {
         row(SettingsTestTags.AUTO_MODE_OPEN_ROW).assertIsDisplayed()
         for (engine in listOf(
             EngineId.TGWSS, EngineId.MASQUE, EngineId.GFVPN, EngineId.SINGBOX,
-            EngineId.OPERA, EngineId.MASTERDNS, EngineId.WARP,
+            EngineId.OPERA, EngineId.WARP,
         )) {
             val id = SettingsTestTags.MANUAL_ENGINE_PREFIX + engine.name
             row(id).performClick()
@@ -272,7 +272,7 @@ class SettingsPersistenceComposeTest {
         up(EngineId.WARP).assertIsEnabled()
         val expected = listOf(
             EngineId.GFVPN, EngineId.WARP, EngineId.BYEDPI, EngineId.URNETWORK,
-            EngineId.MASTERDNS, EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE
+            EngineId.SINGBOX, EngineId.FPTN, EngineId.MASQUE
         )
         assertEquals(expected.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         assertEquals(EngineId.TGWSS.name, store.data.value[SettingsKeys.MANUAL_ENGINE])

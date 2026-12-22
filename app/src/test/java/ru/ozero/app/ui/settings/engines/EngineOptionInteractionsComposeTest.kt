@@ -42,7 +42,6 @@ import ru.ozero.app.ui.settings.engines.singbox.SortOrder
 import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.app.urnetwork.UrnetworkBalanceState
 import ru.ozero.enginemasque.MasqueTransport
-import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 import ru.ozero.engineopera.OperaProxyServer
 import ru.ozero.engineopera.OperaServerSelection
 import ru.ozero.enginescore.EngineId
@@ -178,38 +177,6 @@ class EngineOptionInteractionsComposeTest {
         rule.onNodeWithText("HTTP/3").assertIsSelected()
         text(R.string.masque_auto).performClick()
         verify(exactly = 1) { model.selectTransport(MasqueTransport.AUTO) }
-    }
-
-    @Test
-    fun masterDnsDeploymentLocksCredentialsWhileAllowingIndependentResolverAndConfigEdits() {
-        val model = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val state = MutableStateFlow(MasterDnsSettingsState(deployState = MasterDnsDeployState.BuildingImage))
-        every { model.state } returns state
-        rule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
-        val credentials = listOf(
-            R.string.masterdns_deploy_host_label,
-            R.string.masterdns_deploy_port_label,
-            R.string.masterdns_deploy_login_label,
-            R.string.masterdns_deploy_password_label,
-        )
-        credentials.forEach { text(it).assertIsNotEnabled() }
-        val fields = rule.onAllNodes(hasSetTextAction())
-        val config = "[client]\nport = 5353"
-        val resolvers = "192.0.2.1\n192.0.2.2"
-        text(R.string.masterdns_config_toml).performScrollTo().performTextReplacement(config)
-        text(R.string.masterdns_resolvers).performScrollTo().performTextReplacement(resolvers)
-        verify(exactly = 1) { model.onConfigTomlChange(config) }
-        verify(exactly = 1) { model.onResolversChange(resolvers) }
-        rule.runOnIdle {
-            state.value = state.value.copy(
-                configToml = config,
-                resolversText = resolvers,
-                deployState = MasterDnsDeployState.Idle,
-            )
-        }
-        credentials.forEach { text(it).assertIsEnabled() }
-        fields[4].assertTextContains(config)
-        fields[5].assertTextContains(resolvers)
     }
 
     @Test

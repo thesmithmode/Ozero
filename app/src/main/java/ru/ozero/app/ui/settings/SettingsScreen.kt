@@ -57,7 +57,6 @@ fun SettingsScreen(
     onOpenBackup: () -> Unit = {},
     onOpenAutoModeSettings: () -> Unit = {},
     onOpenLanguage: () -> Unit = {},
-    onOpenMasterDnsSettings: () -> Unit = {},
     onOpenFptnSettings: () -> Unit = {},
     onOpenSingboxSettings: () -> Unit = {},
     onOpenOperaSettings: () -> Unit = {},
@@ -83,7 +82,6 @@ fun SettingsScreen(
             onOpenBackup = onOpenBackup,
             onOpenAutoModeSettings = onOpenAutoModeSettings,
             onOpenLanguage = onOpenLanguage,
-            onOpenMasterDnsSettings = onOpenMasterDnsSettings,
             onOpenFptnSettings = onOpenFptnSettings,
             onOpenSingboxSettings = onOpenSingboxSettings,
             onOpenTelegramWssSettings = onOpenTelegramWssSettings,
@@ -211,11 +209,6 @@ private fun ContentBody(
                     stringResource(R.string.masque_title),
                     stringResource(R.string.masque_summary),
                     onOpen = nav.onOpenMasqueSettings,
-                ),
-                masterDns = EngineSettingsLink(
-                    stringResource(R.string.settings_masterdns_title),
-                    stringResource(R.string.settings_masterdns_summary),
-                    onOpen = nav.onOpenMasterDnsSettings,
                 ),
                 fptn = EngineSettingsLink(
                     stringResource(R.string.settings_fptn_title),

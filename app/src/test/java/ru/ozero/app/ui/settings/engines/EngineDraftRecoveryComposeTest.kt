@@ -40,7 +40,6 @@ import ru.ozero.app.ui.theme.OzeroTheme
 import ru.ozero.enginefptn.FptnBypassMethod
 import ru.ozero.enginefptn.FptnConfig
 import ru.ozero.enginefptn.FptnToken
-import ru.ozero.enginemasterdns.deploy.MasterDnsDeployState
 import ru.ozero.enginescore.settings.ByeDpiUiSettings
 import ru.ozero.enginescore.settings.ByeDpiUiSettings.DesyncMethod
 import java.io.IOException
@@ -80,26 +79,6 @@ class EngineDraftRecoveryComposeTest {
         tag("fptn_server_Sample").assertDoesNotExist()
         text(R.string.fptn_no_token).assertExists()
         verify(exactly = 0) { model.onAutoSelect() }
-    }
-
-    @Test
-    fun removalRequiresNonblankLoginAndFallsBackToDefaultPort() {
-        val model = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val done = MasterDnsSettingsState(serverIp = "node.example", deployState = MasterDnsDeployState.Done("config"))
-        every { model.state } returns MutableStateFlow(done)
-        rule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
-        val fields = rule.onAllNodes(hasSetTextAction())
-        val remove = text(R.string.masterdns_remove_button)
-        fields[2].performTextReplacement("   ")
-        remove.assertIsNotEnabled()
-        fields[1].performTextReplacement("")
-        fields[2].performTextReplacement("operator")
-        fields[3].performTextReplacement("sample")
-        remove.assertIsEnabled().performScrollTo().performClick()
-        verify(exactly = 1) {
-            model.onUndeployClick("node.example", 22, "operator", match { it.contentEquals("sample".toCharArray()) })
-        }
-        fields[3].assertTextContains("")
     }
 
     @Test
@@ -247,89 +226,6 @@ class EngineDraftRecoveryComposeTest {
         verify(exactly = 1) { model.onSniDomainChange(FptnConfig.DEFAULT_SNI_DOMAIN) }
         click("fptn_close")
         tag("fptn_sni_field").assertDoesNotExist()
-    }
-
-    @Test
-    fun deploymentRestoresServerFieldsAndClearsPasswordAfterSubmission() {
-        val model = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val flow = MutableStateFlow(MasterDnsSettingsState(serverPort = 2222))
-        every { model.state } returns flow
-        val restoration = StateRestorationTester(rule)
-        restoration.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
-        val fields = rule.onAllNodes(hasSetTextAction())
-        text(R.string.masterdns_deploy_button).assertIsNotEnabled()
-        fields[0].performTextReplacement("node.example")
-        fields[1].performTextReplacement("")
-        fields[2].performTextReplacement("operator")
-        restoration.emulateSavedInstanceStateRestore()
-        fields[0].assertTextContains("node.example")
-        fields[2].assertTextContains("operator")
-        fields[3].performTextReplacement("sample")
-        text(R.string.masterdns_deploy_button).performClick()
-        verify(exactly = 1) {
-            model.onDeployClick("node.example", 22, "operator", match { it.contentEquals("sample".toCharArray()) })
-        }
-        fields[3].assertTextContains("")
-        flow.value = flow.value.copy(
-            deployState = MasterDnsDeployState.Connecting,
-            deployLog = (1..13).map { "line $it" },
-        )
-        listOf(
-            R.string.masterdns_deploy_host_label,
-            R.string.masterdns_deploy_port_label,
-            R.string.masterdns_deploy_login_label,
-            R.string.masterdns_deploy_password_label,
-        ).forEach { text(it).assertIsNotEnabled() }
-        rule.onNodeWithText("line 3").assertDoesNotExist()
-        (4..13).forEach { rule.onNodeWithText("line $it").assertExists() }
-        flow.value = flow.value.copy(deployState = MasterDnsDeployState.AmneziaDnsConflict("udp", "0.0.0.0:53"))
-        text(R.string.masterdns_amnezia_dns_conflict_cancel).performClick()
-        verify(exactly = 1) { model.onAmneziaDnsConflictCancel() }
-        verify(exactly = 0) { model.onAmneziaDnsRemoveAndContinue() }
-    }
-
-    @Test
-    fun deploymentFailureMessagesAreReplacedAndRetryResetsError() {
-        val model = mockk<MasterDnsSettingsViewModel>(relaxed = true)
-        val flow = MutableStateFlow(MasterDnsSettingsState(serverIp = "node.example"))
-        every { model.state } returns flow
-        every { model.onDeployReset() } answers { flow.value = MasterDnsSettingsState(serverIp = "node.example") }
-        rule.setContent { OzeroTheme { MasterDnsSettingsScreen(onBack = {}, viewModel = model) } }
-        val failures = mapOf(
-            "insufficient_resources" to R.string.masterdns_deploy_error_resources,
-            "docker_install_failed" to R.string.masterdns_deploy_error_docker,
-            "dpkg_locked" to R.string.masterdns_deploy_error_dpkg_locked,
-            "build_failed" to R.string.masterdns_deploy_error_build,
-            "run_failed" to R.string.masterdns_deploy_error_run,
-            "key_extraction_failed" to R.string.masterdns_deploy_error_key,
-            "amnezia_dns_cancelled" to R.string.masterdns_deploy_error_amnezia_dns_cancelled,
-            "amnezia_dns_remove_failed" to R.string.masterdns_deploy_error_amnezia_dns_remove_failed,
-            "sudo_not_installed" to R.string.masterdns_deploy_error_sudo_not_installed,
-            "sudo_pwd_required" to R.string.masterdns_deploy_error_sudo_pwd_required,
-            "sudo_not_allowed" to R.string.masterdns_deploy_error_sudo_not_allowed,
-            "sudo_no_home" to R.string.masterdns_deploy_error_sudo_no_home,
-            "sudo_not_in_group" to R.string.masterdns_deploy_error_sudo_not_in_group,
-            "build_failed/bin_missing|details" to R.string.masterdns_deploy_error_build_bin_missing,
-            "connection_failed" to R.string.masterdns_deploy_error_connection,
-            "remove_failed" to R.string.masterdns_deploy_error_remove,
-            "unexpected_error" to R.string.masterdns_deploy_error_unexpected,
-        )
-        failures.forEach { (code, resource) ->
-            flow.value = flow.value.copy(deployState = MasterDnsDeployState.Error(code))
-            text(resource).assertExists()
-        }
-        flow.value = flow.value.copy(deployState = MasterDnsDeployState.Error("port_53_busy|udp 53"))
-        rule.onNodeWithText(
-            rule.activity.getString(R.string.masterdns_deploy_error_port_busy_details, "udp 53"),
-        ).assertExists()
-        flow.value = flow.value.copy(deployState = MasterDnsDeployState.Error("unknown code"))
-        rule.onNodeWithText(
-            rule.activity.getString(R.string.masterdns_deploy_error_generic, "unknown code"),
-        ).assertExists()
-        text(R.string.masterdns_deploy_retry_button).performClick()
-        text(R.string.masterdns_deploy_retry_button).assertDoesNotExist()
-        text(R.string.masterdns_deploy_button).assertIsEnabled()
-        verify(exactly = 1) { model.onDeployReset() }
     }
 
     @Test
