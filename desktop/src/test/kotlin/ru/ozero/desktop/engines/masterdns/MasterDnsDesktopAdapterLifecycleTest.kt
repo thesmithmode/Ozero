@@ -866,6 +866,7 @@ internal class MasterDnsDesktopAdapterContractTest : MasterDnsReadinessContract(
             EXTRA = "a/b\c!"
             listen_ip = "0.0.0.0"
             LISTEN_PORT = 9
+            PROTOCOL_TYPE = "TCP"
             LOCAL_DNS_ENABLED = true
             OZERO_READINESS_HOST = "invalid"
         """.trimIndent()
@@ -888,10 +889,12 @@ internal class MasterDnsDesktopAdapterContractTest : MasterDnsReadinessContract(
         assertTrue(toml.contains("EXTRA = \"a/b\\c!\""))
         assertFalse(toml.contains("0.0.0.0"))
         assertFalse(toml.contains("LISTEN_PORT = 9"))
+        assertFalse(toml.contains("PROTOCOL_TYPE = \"TCP\""))
         assertFalse(toml.contains("LOCAL_DNS_ENABLED = true"))
         assertFalse(toml.contains("OZERO_READINESS_HOST"))
         assertTrue(toml.contains("LISTEN_IP = \"127.0.0.1\""))
         assertTrue(toml.contains("LISTEN_PORT = 18000"))
+        assertTrue(toml.contains("PROTOCOL_TYPE = \"SOCKS5\""))
         assertTrue(toml.contains("LOCAL_DNS_ENABLED = false"))
         assertEquals("1.1.1.1\n2001:4860:4860::8888\n", writtenResolvers)
 

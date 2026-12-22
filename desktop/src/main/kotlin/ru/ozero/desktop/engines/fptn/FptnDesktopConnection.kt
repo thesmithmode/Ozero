@@ -665,10 +665,22 @@ class FptnDesktopConnection private constructor(
 
     private fun stopProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {
         if (!process.isAlive) return
-        controlInput.write(0)
-        controlInput.flush()
-        controlInput.close()
-        if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+        try {
+            controlInput.write(0)
+            controlInput.flush()
+            controlInput.close()
+        } catch (failure: IOException) {
+            // The child may have exited between the liveness check and the write.
+            if (process.isAlive) throw failure
+            return
+        }
+        val stopped = try {
+            process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        } catch (failure: IllegalStateException) {
+            if (process.isAlive) throw failure
+            true
+        }
+        if (!stopped && process.isAlive) {
             throw IllegalStateException("FPTN host runner did not stop cleanly")
         }
     }

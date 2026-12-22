@@ -67,6 +67,7 @@ class DesktopWarpConnection internal constructor(
             val peerHandshakeConfirmed: Boolean = false,
             val onExit: CompletionStage<Int>? = null,
             val routedSocksAllowed: Boolean = false,
+            val routedSocksIpv4Only: Boolean = false,
         ) : StartupOutcome
 
         data class Failed(
@@ -125,6 +126,9 @@ class DesktopWarpConnection internal constructor(
 
     @Volatile
     private var routedSocksAllowed = false
+
+    @Volatile
+    private var routedSocksIpv4Only = false
 
     @Volatile
     private var routedSocksServer: WarpRoutedSocksServer? = null
@@ -251,6 +255,7 @@ class DesktopWarpConnection internal constructor(
             WarpRoutedSocksServer(
                 ::isTelegramWssLeaseActive,
                 warpTargetSocketConnector = targetConnector,
+                ipv4Only = routedSocksIpv4Only,
             ).also { routedSocksServer = it }
         }
         server.start().applyToTelegramEngineConfig(baseJson)
@@ -448,6 +453,7 @@ class DesktopWarpConnection internal constructor(
         if (!ownsConnect(sessionGeneration)) return@synchronized previous
         session = outcome.session
         routedSocksAllowed = outcome.routedSocksAllowed
+        routedSocksIpv4Only = outcome.routedSocksIpv4Only
         peerHandshakeConfirmed = outcome.peerHandshakeConfirmed
         if (egressOnly) {
             val interfaceName = outcome.interfaceName
@@ -568,13 +574,11 @@ class DesktopWarpConnection internal constructor(
                 peerHandshakeConfirmed = linuxSession?.peerHandshakeConfirmed ?: false,
                 onExit = linuxSession?.onExit,
                 routedSocksAllowed = if (linux) {
-                    !egressOnly &&
-                        !bypassLan &&
-                        resolved.routePlan.tunnelRoutes.containsAll(FULL_TUNNEL_ROUTE_SET) &&
-                        resolved.routePlan.addresses.any { it.contains(':') }
+                    shouldEnableLinuxWarpSocks(resolved.routePlan)
                 } else {
                     shouldEnableWindowsWarpSocks(resolved.routePlan)
                 },
+                routedSocksIpv4Only = linux && !egressOnly && !hasFullWarpIpv6Route(resolved.routePlan),
             )
         } catch (failure: Throwable) {
             StartupOutcome.Failed(
@@ -862,9 +866,17 @@ class DesktopWarpConnection internal constructor(
         const val STOP_WAIT_SECONDS = 5L
         private const val STOP_TIMEOUT_SECONDS = 20L
         const val TRAFFIC_SAMPLE_INTERVAL_SECONDS = 1L
-        val FULL_TUNNEL_ROUTE_SET = setOf("0.0.0.0/1", "128.0.0.0/1", "::/1", "8000::/1")
     }
 }
+
+private fun hasFullWarpIpv6Route(routePlan: RoutePlan): Boolean =
+    routePlan.addresses.any { ':' in it } && routePlan.tunnelRoutes.containsAll(listOf("::/1", "8000::/1"))
+
+internal fun shouldEnableLinuxWarpSocks(routePlan: RoutePlan): Boolean =
+    !routePlan.egressOnly &&
+        !routePlan.bypassLan &&
+        routePlan.addresses.any { ':' !in it } &&
+        WindowsRouteSafety.isFullIPv4Tunnel(routePlan)
 
 internal fun shouldEnableWindowsWarpSocks(routePlan: RoutePlan): Boolean =
     !routePlan.egressOnly &&

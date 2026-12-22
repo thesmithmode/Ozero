@@ -72,6 +72,7 @@ internal class WarpRoutedSocksServer(
     private val hostnameResolver: (String) -> Array<InetAddress> = DnsOverHttpsUpstreamResolver()::lookup,
     private val warpTargetSocketConnector: WarpTargetSocketConnector? = null,
     private val destinationAllowed: (InetAddress) -> Boolean = ::isPublicUnicast,
+    private val ipv4Only: Boolean = false,
 ) : Closeable {
     private val closed = AtomicBoolean(false)
     private val clients = ConcurrentHashMap.newKeySet<Socket>()
@@ -547,7 +548,8 @@ internal class WarpRoutedSocksServer(
             } else {
                 hostnameResolver(host).toList()
             }
-            addresses.filter(destinationAllowed).map { InetSocketAddress(it, port) }
+            addresses.filter { (!ipv4Only || it is Inet4Address) && destinationAllowed(it) }
+                .map { InetSocketAddress(it, port) }
         } catch (failure: Exception) {
             DesktopApplicationExceptionLogging.recordCaught("WARP SOCKS", "Resolve SOCKS destination", failure)
             emptyList()

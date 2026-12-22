@@ -415,7 +415,7 @@ class MasterDnsDesktopAdapter(
         const val LOOPBACK_HOST = "127.0.0.1"
         val PORT_RANGE = 1..65535
         val OVERRIDDEN_KEYS = setOf(
-            "LISTEN_IP", "LISTEN_PORT", "LOCAL_DNS_ENABLED",
+            "LISTEN_IP", "LISTEN_PORT", "PROTOCOL_TYPE", "LOCAL_DNS_ENABLED",
             "OZERO_READINESS_HOST", "OZERO_READINESS_PORT", "OZERO_READINESS_TIMEOUT_MS",
             "OZERO_READINESS_POLL_INTERVAL_MS", "OZERO_READINESS_CONNECT_TIMEOUT_MS",
         )
@@ -429,6 +429,7 @@ class MasterDnsDesktopAdapter(
                 append(preserved)
                 append("\n\nLISTEN_IP = \"127.0.0.1\"\n")
                 append("LISTEN_PORT = ${config.socksPort}\n")
+                append("PROTOCOL_TYPE = \"SOCKS5\"\n")
                 append("LOCAL_DNS_ENABLED = false\n")
             }
         }

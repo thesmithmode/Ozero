@@ -30,6 +30,14 @@ class DesktopMasqueProfileParserTest {
     }
 
     @Test
+    fun `registered profile preserves optional license and rejects non-string licenses`() {
+        val registered = baseProfile().put("license", "test-license").toString()
+        assertEquals(registered, MasqueProfile.parse(registered).exportJson())
+        val invalid = baseProfile().put("license", 123).toString()
+        assertThrows(IllegalArgumentException::class.java) { MasqueProfile.parse(invalid) }
+    }
+
+    @Test
     fun `profile parser rejects incomplete and unsupported field combinations`() {
         val invalidProfiles = buildList {
             listOf("private_key", "endpoint_pub_key", "endpoint_v4", "ipv4", "ipv6", "id", "access_token")

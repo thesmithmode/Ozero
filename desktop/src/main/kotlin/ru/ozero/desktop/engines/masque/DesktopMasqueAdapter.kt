@@ -499,7 +499,7 @@ class MasqueProfile private constructor(internal val json: String) {
             "id",
             "access_token",
         )
-        private val OPTIONAL = setOf("endpoint_v6", "endpoint_h2_v4", "endpoint_h2_v6")
+        private val OPTIONAL = setOf("endpoint_v6", "endpoint_h2_v4", "endpoint_h2_v6", "license")
         private val IPV6_CHARS = Regex("[0-9a-fA-F:.]+")
 
         fun parse(json: String): MasqueProfile {
@@ -516,7 +516,7 @@ class MasqueProfile private constructor(internal val json: String) {
                 "Unknown MASQUE profile fields"
             }
             require(OPTIONAL.all { !fields.has(it) || fields.opt(it) is String }) {
-                "Invalid MASQUE endpoint type"
+                "Invalid MASQUE optional field type"
             }
             require(isIpv4(fields.getString("endpoint_v4")) && isIpv4(fields.getString("ipv4"))) {
                 "Invalid MASQUE IPv4 address"

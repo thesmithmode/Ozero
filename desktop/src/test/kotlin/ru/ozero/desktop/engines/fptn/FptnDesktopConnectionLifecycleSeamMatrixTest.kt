@@ -113,6 +113,25 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `child exiting during stop still releases the route and tunnel`() {
+        val fixture = FakeRunnerFixture(exitDuringControlWrite = true)
+        val connection = connection(fixture)
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            awaitState(connection, DesktopVpnController.State.STOPPED)
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+            assertFalse(Files.exists(fixture.workspace))
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `unexpected process exit cleans its resources and records exit reason`() {
         val fixture = FakeRunnerFixture()
         val connection = connection(fixture)
@@ -227,6 +246,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     private class FakeRunnerFixture(
         failRouteCloseCount: Int = 0,
         includeEgressTarget: Boolean = false,
+        exitDuringControlWrite: Boolean = false,
     ) {
         var linkPresent = true
         val process = FakeProcess()
@@ -237,7 +257,16 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
         val session = FptnRunnerSession(
             process = process,
             eventReader = BufferedReader(StringReader("")),
-            controlInput = controlBytes,
+            controlInput = if (exitDuringControlWrite) {
+                object : OutputStream() {
+                    override fun write(value: Int) {
+                        process.exit(0)
+                        throw IOException("Child closed stdin")
+                    }
+                }
+            } else {
+                controlBytes
+            },
             routeLease = AutoCloseable {
                 if (routeCloseCount.incrementAndGet() <= failRouteCloseCount) error("synthetic route cleanup failure")
             },
