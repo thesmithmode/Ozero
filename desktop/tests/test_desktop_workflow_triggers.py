@@ -209,6 +209,9 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("test -s shared-routing-ui/build/jacoco/jvmTest.exec", package)
         self.assertIn("test -d desktop/build/classes/kotlin/main", package)
         self.assertIn("test -d shared-routing-ui/build/classes/kotlin/jvm/main", package)
+        self.assertIn('if [[ "${{ steps.desktop-coverage.outcome }}" == success ]]', package)
+        self.assertIn("paths=(desktop/build/jacoco/linux-origin.txt)", package)
+        self.assertIn("desktop/build/test-results/test", package)
         self.assertIn("!cancelled() && steps.linux-jacoco-package.outcome == 'success'", upload)
         self.assertIn("if-no-files-found: error", upload)
         self.assertIn("needs: [desktop-coverage-scope, desktop-kotlin-tests, windows-tests]", coverage)
@@ -554,6 +557,24 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("name: desktop-windows-test-compile", compile_job)
         self.assertIn("Windows compilation cache origin mismatch", desktop)
         self.assertIn("Windows compilation cache", desktop)
+        package = job_block(".github/workflows/desktop.yml", "windows-package")
+        self.assertIn("needs: [native-windows, native-windows-fptn, windows-test-compile]", package)
+        self.assertIn("name: desktop-windows-test-compile", package)
+        self.assertIn("Windows compilation cache origin mismatch", package)
+        self.assertIn("needs.native-windows.result == 'success'", package)
+        self.assertIn("needs.native-windows-fptn.result == 'success'", package)
+        self.assertIn("needs.windows-test-compile.result == 'failure'", package)
+        self.assertIn("always() && !cancelled()", package)
+        download = package.split("      - name: Download Windows compilation cache\n", 1)[1]
+        download, restore = download.split("      - name: Verify and restore Windows compilation cache\n", 1)
+        restore = restore.split("      - name: Download Windows native runtimes\n", 1)[0]
+        for step in (download, restore):
+            self.assertIn("if: needs.windows-test-compile.result == 'success'", step)
+        self.assertIn("$cacheArgs = @('--no-build-cache')", package)
+        self.assertIn("$cacheArgs = @('--build-cache', '--init-script'", package)
+        for job in (compile_job, package):
+            self.assertIn("if: github.event_name != 'push' || !startsWith(github.ref, 'refs/tags/deb-build/')", job)
+            self.assertIn("checkout_sha: ${{ inputs.desktop-ref || github.sha }}", job)
 
         script = (REPOSITORY_ROOT / ".github/scripts/windows-coverage.init.gradle").read_text()
         self.assertIn("if (!groups.containsKey(shard)) throw new GradleException", script)
@@ -594,7 +615,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("excludeTestsMatching(pattern)", shard_script)
         self.assertIn("remainderIndex", shard_script)
 
-        self.assertIn("needs: [native-windows, native-windows-fptn]", package)
+        self.assertIn("needs: [native-windows, native-windows-fptn, windows-test-compile]", package)
         linux_package = job_block(workflow, "linux-deb-build")
         self.assertIn("needs: [native-artifact-reuse, native-linux-test-runtimes, native-linux, native-linux-fptn]", linux_package)
         self.assertIn("pattern: native-linux-*", linux_package)

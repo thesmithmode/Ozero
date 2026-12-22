@@ -1,10 +1,13 @@
 import importlib.util
 import io
+import json
 import tarfile
 import tempfile
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
+from contextlib import redirect_stdout
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -59,6 +62,20 @@ class EngineContractCiReportTest(unittest.TestCase):
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
 
+    def test_masterdns_shared_source_requires_each_selected_class_and_junit_result(self):
+        names = engine_ci.ENGINES["MASTERDNS"]["classes"]
+        shared = [name for name in names if name in engine_ci.SHARED_TEST_SOURCES]
+        self.assertEqual(len(shared), 2)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir, *engine_ci.SHARED_TEST_SOURCES[shared[0]].split(".")).with_suffix(".kt")
+            source.parent.mkdir(parents=True)
+            source.write_text(f"internal class {shared[0].rsplit('.', 1)[-1]}\n", encoding="utf-8")
+            self.assertEqual(engine_ci.selected_test_file(Path(temp_dir), shared[0]), source)
+            self.assertIsNone(engine_ci.selected_test_file(Path(temp_dir), shared[1]))
+        results = {name: {"tests": 1, "failures": 0, "errors": 0, "skipped": 0} for name in names}
+        del results[shared[0]]
+        self.assertEqual(engine_ci.engine_results(results)["MASTERDNS"]["status"], "not-run")
+
     def test_gfvpn_uses_desktop_controller_and_policy_contracts_without_claiming_traffic(self):
         spec = engine_ci.ENGINES["GFVPN"]
         self.assertIn("ru.ozero.desktop.settings.DesktopGfVpnControllerTest", spec["classes"])
@@ -93,6 +110,33 @@ class EngineContractCiReportTest(unittest.TestCase):
             Path(temp_dir, "TEST-invalid.xml").write_text("<testsuite>", encoding="utf-8")
             with self.assertRaises(ET.ParseError):
                 engine_ci.collect_test_results(temp_dir)
+
+    def test_incomplete_run_reports_each_engine_but_fails_aggregate(self):
+        sha = "a" * 40
+        names = {name for spec in engine_ci.ENGINES.values() for name in spec["classes"]}
+        cases = "".join(f'<testcase classname="{name}" name="ok" />' for name in sorted(names))
+        files = {
+            "desktop/build/jacoco/linux-origin.txt": f"123 {sha}\n".encode(),
+            "desktop/build/test-results/test/TEST-contract.xml": f"<testsuite>{cases}</testsuite>".encode(),
+        }
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            archive = root / "linux.tar"
+            with tarfile.open(archive, "w") as tar:
+                for name, data in files.items():
+                    member = tarfile.TarInfo(name)
+                    member.size = len(data)
+                    tar.addfile(member, io.BytesIO(data))
+            with (
+                patch.dict(engine_ci.os.environ, {"GITHUB_RUN_ID": "123", "GITHUB_SHA": sha}),
+                patch.object(engine_ci, "selected_test_files", return_value={}),
+                redirect_stdout(io.StringIO()),
+            ):
+                result = engine_ci.main(["--archive", str(archive), "--output-dir", str(root / "report")])
+            report = json.loads((root / "report/results.json").read_text(encoding="utf-8"))
+        self.assertEqual(result, 1)
+        self.assertIsNotNone(report["artifact_error"])
+        self.assertTrue(all(item["status"] == "passed" for item in report["engines"].values()))
 
 
 if __name__ == "__main__":

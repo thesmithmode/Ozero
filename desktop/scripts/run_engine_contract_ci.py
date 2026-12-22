@@ -59,6 +59,8 @@ ENGINES = {
         "coverage": "offline adapter lifecycle and proxy environment",
         "classes": (
             "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
+            "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterRecoveryTest",
+            "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterContractTest",
             "ru.ozero.desktop.engines.masterdns.MasterDnsProxyEnvironmentTest",
         ),
     },
@@ -87,15 +89,33 @@ ENGINES = {
     },
 }
 
+# These top-level JUnit classes share fixtures with the lifecycle test.
+SHARED_TEST_SOURCES = {
+    "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterRecoveryTest":
+        "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
+    "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterContractTest":
+        "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
+}
+
+
+def selected_test_file(root, class_name):
+    source_name = SHARED_TEST_SOURCES.get(class_name, class_name)
+    path = root.joinpath(*source_name.split(".")).with_suffix(".kt")
+    if source_name != class_name and path.is_file():
+        simple_name = class_name.rsplit(".", 1)[-1]
+        declaration = rf"^\s*(?:internal\s+|private\s+)?class\s+{re.escape(simple_name)}\b"
+        if not re.search(declaration, path.read_text(encoding="utf-8"), re.MULTILINE):
+            return None
+    return path if path.is_file() else None
+
 
 def selected_test_files(root=TEST_ROOT):
     selected = {}
     for engine_id, spec in ENGINES.items():
         missing = []
         for class_name in spec["classes"]:
-            class_file = root.joinpath(*class_name.split(".")).with_suffix(".kt")
-            if not class_file.is_file():
-                missing.append(str(class_file))
+            if selected_test_file(root, class_name) is None:
+                missing.append(class_name)
         selected[engine_id] = missing
     return selected
 
@@ -243,7 +263,7 @@ def main(argv=None):
             for report in result_dir.glob("TEST-*.xml"):
                 (diagnostics / report.name).write_text(sanitize_log(report.read_text(encoding="utf-8")), encoding="utf-8")
             if not completed:
-                artifact_error = "Linux test invocation did not complete successfully"
+                artifact_error = "Linux test and lint invocation did not complete successfully"
         except (ValueError, OSError, tarfile.TarError, ET.ParseError, UnicodeError) as error:
             artifact_error = sanitize_log(str(error))
             test_results = {}
