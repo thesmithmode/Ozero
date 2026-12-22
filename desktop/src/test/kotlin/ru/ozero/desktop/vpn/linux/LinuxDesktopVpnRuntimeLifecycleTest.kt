@@ -217,22 +217,21 @@ class LinuxDesktopVpnRuntimeLifecycleTest {
             },
             runtimeIdentityProvider = ::linuxRuntimeIdentity,
         )
-        val process = object : HevProcessHandle {
-            private val exit = CompletableFuture<Int>()
-            override val onExit = exit
-            override fun isAlive(): Boolean = !exit.isDone
-            override fun awaitExit(timeoutMillis: Long): Boolean = false
-            override fun exitCodeOrNull(): Int? = null
-            override fun close() {
-                events += "hev-close"
-                exit.complete(0)
-            }
-        }
         val runtime = LinuxDesktopVpnRuntime(
             controller = controller,
             privilegedProvider = HevPrivilegedProvider {
                 events += "hev-start"
-                process
+                object : HevProcessHandle {
+                    private val exit = CompletableFuture<Int>()
+                    override val onExit = exit
+                    override fun isAlive(): Boolean = !exit.isDone
+                    override fun awaitExit(timeoutMillis: Long): Boolean = false
+                    override fun exitCodeOrNull(): Int? = null
+                    override fun close() {
+                        events += "hev-close"
+                        exit.complete(0)
+                    }
+                }
             },
             engineFactory = { if (closeableEngine) engine else object : DesktopProxyEngine by engine {} },
             afterControllerConnect = afterConnect,

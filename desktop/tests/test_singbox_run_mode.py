@@ -140,6 +140,23 @@ class SingboxRunValidationTest(unittest.TestCase):
         with self.assertRaises(self.helper.HelperError):
             self.helper.validate_singbox_run_request(run_request(config))
 
+    def test_ipv4_only_requires_exact_dns_guard(self):
+        for factory in (socks_config, bridge_config):
+            config = factory()
+            config["inbounds"][0]["address"] = ["10.89.0.1/30"]
+            config["dns"]["strategy"] = "ipv4_only"
+            config["dns"]["rules"].insert(0, {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"})
+            self.helper.validate_singbox_run_request(run_request(config))
+            for mutate in (
+                lambda c: c["dns"].pop("strategy"),
+                lambda c: c["dns"]["rules"].pop(0),
+                lambda c: c["dns"]["rules"][0].update(rcode="NXDOMAIN"),
+                lambda c: c["dns"]["rules"][0].update(domain=["example.org"]),
+            ):
+                invalid = copy.deepcopy(config)
+                mutate(invalid)
+                self.assert_rejected(invalid)
+
     def test_generated_socks_and_bridge_policies_are_accepted(self):
         socks = self.helper.validate_singbox_run_request(run_request(socks_config()))
         bridge = self.helper.validate_singbox_run_request(run_request(bridge_config()))

@@ -86,6 +86,42 @@ class RoutingV3ValidationTest(unittest.TestCase):
     def test_accepts_generated_v3_shape(self):
         self.assertIsNone(helper.validate_singbox_policy_config(v3_config()))
 
+    def test_ipv4_only_requires_exact_aaaa_guard_before_split_dns(self):
+        guard = {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"}
+        config = v3_config()
+        config["inbounds"][0]["address"] = ["10.89.0.1/30"]
+        config["dns"]["strategy"] = "ipv4_only"
+        config["dns"]["rules"].insert(0, guard)
+        helper.validate_singbox_policy_config(config)
+        for mutate in (
+            lambda c: c["dns"].pop("strategy"),
+            lambda c: c["dns"].update(strategy="prefer_ipv4"),
+            lambda c: c["dns"]["rules"].pop(0),
+            lambda c: c["dns"]["rules"][0].update(rcode="NXDOMAIN"),
+            lambda c: c["dns"]["rules"][0].update(domain=["example.org"]),
+            lambda c: c["inbounds"][0].update(address=["10.89.0.1/30", "fd89::1/126"]),
+        ):
+            invalid = copy.deepcopy(config)
+            mutate(invalid)
+            with self.assertRaises(helper.HelperError):
+                helper.validate_singbox_policy_config(invalid)
+
+    def test_ipv4_only_full_tunnel_accepts_only_guard_and_fakeip_route(self):
+        config = v3_config()
+        config["inbounds"][0]["address"] = ["10.89.0.1/30"]
+        del config["dns"]["servers"][2]
+        del config["dns"]["reverse_mapping"]
+        del config["outbounds"][1]["domain_resolver"]
+        config["dns"]["strategy"] = "ipv4_only"
+        config["dns"]["rules"] = [
+            {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"},
+            {"action": "route", "server": "ozero-fakeip"},
+        ]
+        helper.validate_singbox_policy_config(config)
+        config["dns"]["rules"].append({"action": "route", "server": "ozero-fakeip"})
+        with self.assertRaises(helper.HelperError):
+            helper.validate_singbox_policy_config(config)
+
     def test_full_tunnel_shape_without_direct_dns_still_requires_single_fakeip_rule(self):
         config = v3_config()
         del config["dns"]["servers"][2]

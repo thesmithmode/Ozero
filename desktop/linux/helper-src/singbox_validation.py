@@ -270,7 +270,16 @@ def validate_singbox_policy_config(config):
     dns_keys = {"servers", "rules", "final"}
     if isinstance(config["dns"], dict) and "reverse_mapping" in config["dns"]:
         dns_keys = dns_keys | {"reverse_mapping"}
+    ipv4_only = inbound["address"] == POLICY_TUN_IPV4_ADDRESSES
+    if ipv4_only:
+        dns_keys = dns_keys | {"strategy"}
     dns = require_exact_keys(config["dns"], dns_keys, "sing-box policy DNS is invalid")
+    dns_rules = dns["rules"]
+    if ipv4_only:
+        guard = {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"}
+        if dns["strategy"] != "ipv4_only" or not isinstance(dns_rules, list) or not dns_rules or dns_rules[0] != guard:
+            raise HelperError("sing-box IPv4-only DNS guard is invalid")
+        dns_rules = dns_rules[1:]
     servers = dns["servers"]
     if not isinstance(servers, list) or len(servers) not in {2, 3}:
         raise HelperError("sing-box policy DNS servers are invalid")
@@ -324,7 +333,7 @@ def validate_singbox_policy_config(config):
     if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
         raise HelperError("sing-box policy DNS default is invalid")
     if direct_dns_tag is None:
-        if dns["rules"] != [{"action": "route", "server": fakeip_tag}]:
+        if dns_rules != [{"action": "route", "server": fakeip_tag}]:
             raise HelperError("sing-box policy DNS rules are invalid")
     elif direct_dns_tag in {fakeip_tag, real_dns_tag}:
         raise HelperError("sing-box policy DNS tags are duplicated")
@@ -342,7 +351,7 @@ def validate_singbox_policy_config(config):
         raise HelperError("sing-box rule-set list is invalid")
     rule_set_tags = validate_singbox_rule_sets(route.get("rule_set", []))
     if direct_dns_tag is not None:
-        validate_singbox_dns_rules(dns["rules"], fakeip_tag, direct_dns_tag, rule_set_tags)
+        validate_singbox_dns_rules(dns_rules, fakeip_tag, direct_dns_tag, rule_set_tags)
     if route.get("find_process", False) not in {True, False} or route.get("auto_detect_interface", True) is not True:
         raise HelperError("sing-box policy route options are invalid")
     if route["default_domain_resolver"] != real_dns_tag or route["final"] not in outbound_types:
