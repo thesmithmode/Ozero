@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 ENGINES = ("BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX",
-           "MASTERDNS", "URNETWORK", "GFVPN", "TGWSS", "AUTO")
+           "URNETWORK", "GFVPN", "TGWSS", "AUTO")
 FIELDS = ("installation", "localTraffic", "controlledTraffic", "liveTraffic")
 MAX_BYTES = 1024 * 1024
 LOCAL_STEPS = (

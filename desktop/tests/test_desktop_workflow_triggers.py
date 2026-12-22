@@ -58,7 +58,7 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
 
         self.assertCountEqual(components(test_runtimes), ["hev", "singbox"])
         self.assertCountEqual(
-            components(other_runtimes), ["warp", "masque", "byedpi", "masterdns", "opera", "urnetwork-sdk"],
+            components(other_runtimes), ["warp", "masque", "byedpi", "opera", "urnetwork-sdk"],
         )
         self.assertIn("steps: &native-linux-steps", test_runtimes)
         self.assertIn("steps: *native-linux-steps", other_runtimes)
@@ -271,8 +271,8 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
         self.assertIn("needs.native-linux-test-runtimes.result == 'success'", linux_package)
         self.assertIn("needs: [native-windows, native-windows-fptn, windows-test-compile]", windows_tests)
         expected_runtime_patterns = {
-            "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
-            "linux-functional-smokes": "native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}",
+            "linux-routing-smokes": "native-linux-{hev,warp,singbox,byedpi,opera,masque}",
+            "linux-functional-smokes": "native-linux-{hev,warp,singbox,byedpi,opera,masque}",
             "windows-routing-smokes": "native-windows-{singbox,warp}",
             "windows-functional-smokes": "native-windows-{hev,warp,byedpi,singbox,tgwss-underlay}",
         }

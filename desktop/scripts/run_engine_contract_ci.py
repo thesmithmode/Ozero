@@ -59,15 +59,6 @@ ENGINES = {
             "ru.ozero.desktop.engines.singbox.SingboxDesktopProxyEngineTest",
         ),
     },
-    "MASTERDNS": {
-        "coverage": "offline adapter lifecycle and proxy environment",
-        "classes": (
-            "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
-            "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterRecoveryTest",
-            "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterContractTest",
-            "ru.ozero.desktop.engines.masterdns.MasterDnsProxyEnvironmentTest",
-        ),
-    },
     "URNETWORK": {
         "coverage": "offline connection and host adapter lifecycle",
         "classes": (
@@ -93,23 +84,8 @@ ENGINES = {
     },
 }
 
-# These top-level JUnit classes share fixtures with the lifecycle test.
-SHARED_TEST_SOURCES = {
-    "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterRecoveryTest":
-        "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
-    "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterContractTest":
-        "ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapterLifecycleTest",
-}
-
-
 def selected_test_file(root, class_name):
-    source_name = SHARED_TEST_SOURCES.get(class_name, class_name)
-    path = root.joinpath(*source_name.split(".")).with_suffix(".kt")
-    if source_name != class_name and path.is_file():
-        simple_name = class_name.rsplit(".", 1)[-1]
-        declaration = rf"^\s*(?:internal\s+|private\s+)?class\s+{re.escape(simple_name)}\b"
-        if not re.search(declaration, path.read_text(encoding="utf-8"), re.MULTILINE):
-            return None
+    path = root.joinpath(*class_name.split(".")).with_suffix(".kt")
     return path if path.is_file() else None
 
 

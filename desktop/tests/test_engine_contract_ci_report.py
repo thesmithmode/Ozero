@@ -18,10 +18,10 @@ SPEC.loader.exec_module(engine_ci)
 
 
 class EngineContractCiReportTest(unittest.TestCase):
-    def test_catalog_covers_ten_engine_ids_and_all_selections_exist(self):
+    def test_catalog_covers_all_engine_ids_and_selections_exist(self):
         self.assertEqual(
             set(engine_ci.ENGINES),
-            {"BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX", "MASTERDNS", "URNETWORK", "GFVPN", "TGWSS"},
+            {"BYEDPI", "FPTN", "MASQUE", "WARP", "OPERA", "SINGBOX", "URNETWORK", "GFVPN", "TGWSS"},
         )
         self.assertFalse(any(engine_ci.selected_test_files().values()))
         enum_source = (ROOT / "engines-core/src/main/java/ru/ozero/enginescore/EngineId.kt").read_text(encoding="utf-8")
@@ -61,20 +61,6 @@ class EngineContractCiReportTest(unittest.TestCase):
         outcomes = engine_ci.engine_results({}, {"SINGBOX": ["missing test source"]})
         self.assertEqual(outcomes["SINGBOX"]["status"], "missing-selection")
         self.assertEqual(outcomes["BYEDPI"]["status"], "not-run")
-
-    def test_masterdns_shared_source_requires_each_selected_class_and_junit_result(self):
-        names = engine_ci.ENGINES["MASTERDNS"]["classes"]
-        shared = [name for name in names if name in engine_ci.SHARED_TEST_SOURCES]
-        self.assertEqual(len(shared), 2)
-        with tempfile.TemporaryDirectory() as temp_dir:
-            source = Path(temp_dir, *engine_ci.SHARED_TEST_SOURCES[shared[0]].split(".")).with_suffix(".kt")
-            source.parent.mkdir(parents=True)
-            source.write_text(f"internal class {shared[0].rsplit('.', 1)[-1]}\n", encoding="utf-8")
-            self.assertEqual(engine_ci.selected_test_file(Path(temp_dir), shared[0]), source)
-            self.assertIsNone(engine_ci.selected_test_file(Path(temp_dir), shared[1]))
-        results = {name: {"tests": 1, "failures": 0, "errors": 0, "skipped": 0} for name in names}
-        del results[shared[0]]
-        self.assertEqual(engine_ci.engine_results(results)["MASTERDNS"]["status"], "not-run")
 
     def test_masque_readiness_and_recovery_require_their_own_results(self):
         names = engine_ci.ENGINES["MASQUE"]["classes"]

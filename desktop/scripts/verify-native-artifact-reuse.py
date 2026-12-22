@@ -23,7 +23,6 @@ EXPECTED_ARTIFACTS = {
     "native-linux-opera",
     "native-linux-singbox",
     "native-linux-fptn",
-    "native-linux-masterdns",
     "native-linux-hev",
     "native-linux-urnetwork-sdk",
 }

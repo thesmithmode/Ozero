@@ -691,9 +691,6 @@ jobs:
       - name: Stage ByeDPI Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'byedpi'
         run: python desktop/scripts/native/byedpi/stage.py --target linux-x86_64
-      - name: Stage MasterDnsVPN Linux runtime
-        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'masterdns'
-        run: python desktop/scripts/native/masterdns/stage.py --target linux-x86_64
       - name: Stage Opera Proxy Linux runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'opera'
         run: python desktop/scripts/native/opera/stage.py --target linux-x86_64
@@ -742,9 +739,6 @@ jobs:
           - component: byedpi
             toolchain: cc-make-ubuntu-22.04
             timeout: 30
-          - component: masterdns
-            toolchain: manifest-locked-ubuntu-22.04
-            timeout: 20
           - component: opera
             toolchain: manifest-locked-ubuntu-22.04
             timeout: 20
@@ -954,9 +948,6 @@ jobs:
           - component: byedpi
             toolchain: manifest-locked-windows-2022
             timeout: 20
-          - component: masterdns
-            toolchain: manifest-locked-windows-2022
-            timeout: 20
           - component: opera
             toolchain: manifest-locked-windows-2022
             timeout: 20
@@ -1060,9 +1051,6 @@ jobs:
       - name: Stage ByeDPI Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'byedpi'
         run: python desktop/scripts/native/byedpi/stage.py --target windows-x86_64
-      - name: Stage MasterDnsVPN Windows runtime
-        if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'masterdns'
-        run: python desktop/scripts/native/masterdns/stage.py --target windows-x86_64
       - name: Stage Opera Proxy Windows runtime
         if: steps.native-cache-validation.outputs.valid != 'true' && matrix.component == 'opera'
         run: python desktop/scripts/native/opera/stage.py --target windows-x86_64
@@ -1308,7 +1296,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          pattern: 'native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}'
+          pattern: 'native-linux-{hev,warp,singbox,byedpi,opera,masque}'
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Verify Linux executables and restore execute permissions
@@ -1321,7 +1309,6 @@ jobs:
             desktop/src/main/resources/native/warp/linux-x86_64/awg \
             desktop/src/main/resources/native/singbox/linux-x86_64/sing-box \
             desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi \
-            desktop/src/main/resources/native/masterdns/linux-x86_64/masterdnsvpn-client \
             desktop/src/main/resources/native/opera/linux-x86_64/opera-proxy \
             desktop/src/main/resources/native/masque/linux-x86_64/usque \
             desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready; do
@@ -1363,7 +1350,7 @@ jobs:
         uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
         timeout-minutes: 10
         with:
-          pattern: 'native-linux-{hev,warp,singbox,byedpi,masterdns,opera,masque}'
+          pattern: 'native-linux-{hev,warp,singbox,byedpi,opera,masque}'
           path: desktop/src/main/resources/native
           merge-multiple: true
       - name: Verify Linux executables and restore execute permissions
@@ -1376,7 +1363,6 @@ jobs:
             desktop/src/main/resources/native/warp/linux-x86_64/awg \
             desktop/src/main/resources/native/singbox/linux-x86_64/sing-box \
             desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi \
-            desktop/src/main/resources/native/masterdns/linux-x86_64/masterdnsvpn-client \
             desktop/src/main/resources/native/opera/linux-x86_64/opera-proxy \
             desktop/src/main/resources/native/masque/linux-x86_64/usque \
             desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready; do
@@ -1556,7 +1542,6 @@ jobs:
             desktop/src/main/resources/native/warp/linux-x86_64/awg \
             desktop/src/main/resources/native/singbox/linux-x86_64/sing-box \
             desktop/src/main/resources/native/byedpi/linux-x86_64/ciadpi \
-            desktop/src/main/resources/native/masterdns/linux-x86_64/masterdnsvpn-client \
             desktop/src/main/resources/native/opera/linux-x86_64/opera-proxy \
             desktop/src/main/resources/native/masque/linux-x86_64/usque \
             desktop/src/main/resources/native/masque/linux-x86_64/ozero-masque-ready \
