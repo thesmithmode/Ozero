@@ -29,22 +29,6 @@ class DesktopSettingsMigrationRecoveryTest {
     }
 
     @Test
-    fun `migration defers invalid documents until repaired and never republishes a removed target`() {
-        val legacy = write(".config/ozero/desktop/masterdns-config.json", "[]")
-        val paths = relocatedPaths()
-        for (invalid in listOf("[]".toByteArray(), "{} trailing".toByteArray(), byteArrayOf(0xc3.toByte()))) {
-            Files.write(legacy, invalid)
-            assertFalse(Files.exists(paths.masterDns()))
-            assertArrayEquals(invalid, Files.readAllBytes(legacy))
-        }
-        Files.writeString(legacy, """{"version":1,"configToml":"","resolvers":[]}""")
-        val target = paths.masterDns()
-        assertEquals(Files.readString(legacy), Files.readString(target))
-        Files.delete(target)
-        assertFalse(Files.exists(paths.masterDns()))
-    }
-
-    @Test
     fun `malformed property escapes can be repaired while logs migrate as opaque files`() {
         val legacy = write(".config/ozero/desktop/preferences.properties", "languageTag=\\uXYZ0")
         val paths = relocatedPaths()

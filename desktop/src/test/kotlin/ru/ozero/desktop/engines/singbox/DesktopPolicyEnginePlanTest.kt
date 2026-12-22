@@ -36,15 +36,14 @@ class DesktopPolicyEnginePlanTest {
                 byeDpiSingbox = true,
                 opera = true,
                 masque = true,
-                masterDns = true,
             ),
         )
 
-        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque", "masterdns"), configured)
+        assertEquals(listOf("singbox", "byedpi-singbox", "opera", "masque"), configured)
         assertEquals(
-            listOf("opera", "masque", "masterdns"),
+            listOf("opera", "masque"),
             DesktopPolicyEnginePlan.additionalTargetIds(
-                required = linkedSetOf("masterdns", "singbox", "masque", "opera"),
+                required = linkedSetOf("singbox", "masque", "opera"),
                 alreadyPrepared = setOf("singbox"),
                 configured = configured,
             ),
@@ -131,7 +130,6 @@ class DesktopPolicyEnginePlanTest {
             DesktopProxyTargetAvailability(byeDpiSingbox = true) to listOf("byedpi-singbox"),
             DesktopProxyTargetAvailability(opera = true) to listOf("opera"),
             DesktopProxyTargetAvailability(masque = true) to listOf("masque"),
-            DesktopProxyTargetAvailability(masterDns = true) to listOf("masterdns"),
         )
 
         cases.forEach { (availability, expected) ->

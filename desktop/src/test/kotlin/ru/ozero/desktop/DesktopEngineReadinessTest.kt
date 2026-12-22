@@ -38,12 +38,11 @@ class DesktopEngineReadinessTest {
             singboxConfigured = true,
             operaConfigured = true,
             masqueConfigured = true,
-            masterDnsConfigured = true,
             fptnConfigured = true,
             gfVpnSupported = true,
             gfVpnConfigured = true,
         )
-        listOf("SINGBOX", "OPERA", "MASQUE", "MASTERDNS", "FPTN", "GFVPN").forEach { id ->
+        listOf("SINGBOX", "OPERA", "MASQUE", "FPTN", "GFVPN").forEach { id ->
             assertEquals(true, configured.isAvailable(id), id)
             assertEquals(null, configured.setupMessage(id), id)
         }
@@ -61,7 +60,6 @@ class DesktopEngineReadinessTest {
             singboxConfigured = true,
             operaConfigured = true,
             masqueConfigured = true,
-            masterDnsConfigured = true,
             fptnConfigured = true,
             urNetworkSupported = true,
         )
@@ -83,7 +81,6 @@ class DesktopEngineReadinessTest {
             DesktopEngineOption.SINGBOX.name,
             DesktopEngineOption.OPERA.name,
             DesktopEngineOption.MASQUE.name,
-            DesktopEngineOption.MASTERDNS.name,
             DesktopEngineOption.FPTN.name,
         )
         DesktopEngineOption.entries.forEach { engine ->
@@ -108,7 +105,6 @@ class DesktopEngineReadinessTest {
             DesktopEngineOption.SINGBOX.name to "Импортируйте или выберите профиль Sing-box в его настройках.",
             DesktopEngineOption.OPERA.name to "Добавьте адрес сервера Opera Proxy в настройках движка.",
             DesktopEngineOption.MASQUE.name to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
-            DesktopEngineOption.MASTERDNS.name to "Настройте конфигурацию и резолверы MasterDNS.",
             DesktopEngineOption.FPTN.name to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
         val unconfigured = DesktopEngineReadiness()

@@ -23,7 +23,6 @@ class DesktopNetworkSettingsTest {
     @Test
     fun `IPv6 preference is unavailable for engines without IPv6 routing`() {
         listOf(
-            DesktopEngineOption.MASTERDNS,
             DesktopEngineOption.OPERA,
             DesktopEngineOption.TGWSS,
             DesktopEngineOption.GFVPN,
@@ -37,7 +36,6 @@ class DesktopNetworkSettingsTest {
 
         assertTrue(desktopIpv6EnabledForEngine(savedPreference, "MASQUE"))
         assertFalse(desktopIpv6EnabledForEngine(savedPreference, "OPERA"))
-        assertFalse(desktopIpv6EnabledForEngine(savedPreference, "masterdns"))
         assertFalse(desktopIpv6EnabledForEngine(preferenceEnabled = false, engineId = "MASQUE"))
         assertTrue(savedPreference)
     }

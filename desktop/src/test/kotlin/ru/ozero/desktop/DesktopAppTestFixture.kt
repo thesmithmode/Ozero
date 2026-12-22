@@ -117,7 +117,6 @@ internal class DesktopAppTestFixture(
         settingsScrollState = ScrollState(0)
         singboxSettingsScrollState = ScrollState(0)
         fptnSettingsScrollState = ScrollState(0)
-        masterDnsSettingsScrollState = ScrollState(0)
         gfVpnSettingsScrollState = ScrollState(0)
         warpSettingsScrollState = ScrollState(0)
         masqueSettingsScrollState = ScrollState(0)
@@ -133,7 +132,6 @@ internal class DesktopAppTestFixture(
         settingsScrollState: ScrollState? = null,
         singboxSettingsScrollState: ScrollState? = null,
         fptnSettingsScrollState: ScrollState? = null,
-        masterDnsSettingsScrollState: ScrollState? = null,
         trafficStatsListState: LazyListState? = null,
         splitTunnelScrollState: ScrollState? = null,
         operaSettingsScrollState: ScrollState? = null,
@@ -150,7 +148,6 @@ internal class DesktopAppTestFixture(
             homeScrollState = homeScrollState,
             singboxSettingsScrollState = singboxSettingsScrollState,
             fptnSettingsScrollState = fptnSettingsScrollState,
-            masterDnsSettingsScrollState = masterDnsSettingsScrollState,
             trafficStatsListState = trafficStatsListState,
             navigationState = navigationState,
             backupDialogLauncher = backupDialogLauncher,

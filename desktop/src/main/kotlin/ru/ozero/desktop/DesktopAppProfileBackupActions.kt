@@ -26,7 +26,6 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopBackupRollbackException
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopWarpProfileSlot
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.settings.editDesktopWarpProfile
@@ -247,8 +246,6 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
                     masqueProfileJson = masqueSettings.profile?.exportJson(),
                     masqueTransport = masqueSettings.transport.name,
                     fptnToken = fptnRawToken,
-                    masterDnsConfigToml = masterDnsConfig.configToml,
-                    masterDnsResolvers = masterDnsConfig.resolvers,
                     subscriptionGroups = subscriptionGroups,
                     byeDpiSettings = byeDpiSettings,
                 )
@@ -287,7 +284,6 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                 val originalProfiles = warpProfiles
                 val originalMasqueSettings = masqueSettings
                 val originalFptnToken = fptnRawToken
-                val originalMasterDnsConfig = masterDnsConfig
                 val originalSubscriptionGroups = subscriptionGroups
                 val originalUserPreferences = userPreferences
                 val onboardingImport = onboarding
@@ -309,10 +305,6 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                                     throw IllegalArgumentException("Backup FPTN token is invalid")
                             }
                         }
-                        val restoredMasterDnsConfig = DesktopMasterDnsConfig(
-                            backup.masterDnsConfigToml,
-                            backup.masterDnsResolvers,
-                        )
                         val selectedId = backup.preferences.selectedServerId
                             ?.takeIf {
                                 backup.preferences.lastEngineId == WARP_ENGINE_ID &&
@@ -362,9 +354,6 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                                     fptnTokenStore.save(backup.fptnToken)
                                 }
                             }
-                            if (BackupCategory.MASTER_DNS in backup.categories) {
-                                masterDnsConfigStore.save(restoredMasterDnsConfig)
-                            }
                             if (BackupCategory.CORE in backup.categories) {
                                 preferencesStore.save(preferences, onboardingPending = onboardingImport)
                             }
@@ -392,9 +381,6 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                                     }
                                 }
                             }
-                            if (BackupCategory.MASTER_DNS in backup.categories) {
-                                rollback { masterDnsConfigStore.save(originalMasterDnsConfig) }
-                            }
                             if (BackupCategory.CORE in backup.categories) {
                                 rollback {
                                     preferencesStore.save(originalUserPreferences, onboardingPending = onboardingImport)
@@ -415,16 +401,15 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                             Triple(
                                 restoredSingboxProfile,
                                 restoredMasqueSettings,
-                                restoredFptnToken to restoredMasterDnsConfig,
+                                restoredFptnToken,
                             ),
                         )
                     }
                     Arrays.fill(password, '\u0000')
                     withContext(NonCancellable + Dispatchers.Main) {
                         restored.onSuccess { (backup, preferences, restoredProfiles) ->
-                            val (restoredSingboxProfile, restoredMasqueSettings, restoredTokenAndDns) =
+                            val (restoredSingboxProfile, restoredMasqueSettings, restoredFptnToken) =
                                 restoredProfiles
-                            val (restoredFptnToken, restoredMasterDnsConfig) = restoredTokenAndDns
                             if (BackupCategory.CORE in backup.categories) {
                                 warpProfiles = backup.warpProfiles
                                 subscriptionGroups = backup.subscriptionGroups
@@ -448,10 +433,6 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                                 fptnImportError = null
                                 fptnConnectionError = null
                                 fptnServerPreferenceError = null
-                            }
-                            if (BackupCategory.MASTER_DNS in backup.categories) {
-                                masterDnsConfig = restoredMasterDnsConfig
-                                masterDnsError = null
                             }
                             if (BackupCategory.BYEDPI in backup.categories) {
                                 byeDpiSettings = backup.byeDpiSettings

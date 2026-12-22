@@ -82,11 +82,4 @@ class DesktopConnectionTransitionsTest {
         assertTrue(desktopConnectionTransition(second, second).events.isEmpty())
     }
 
-    @Test
-    fun `master dns errors are reported only for the session that owned master dns`() {
-        val masterDns = idle.copy(proxy = idle.proxy.copy(engineId = DesktopProxyEngineFactory.MASTER_DNS_ID))
-        val failed = masterDns.copy(proxy = masterDns.proxy.copy(errorMessage = "resolver down"))
-        assertEquals("resolver down", desktopConnectionTransition(masterDns, failed).masterDnsError)
-        assertNull(desktopConnectionTransition(idle, failed).masterDnsError)
-    }
 }

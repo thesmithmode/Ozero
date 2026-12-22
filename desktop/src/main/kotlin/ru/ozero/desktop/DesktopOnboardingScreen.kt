@@ -51,7 +51,6 @@ internal fun shouldShowDesktopOnboarding(
             paths.routingPolicy(),
             paths.masqueProfile(),
             paths.fptnToken(),
-            paths.masterDns(),
             paths.byeDpi(),
             paths.subscriptions(),
             paths.urNetwork(),

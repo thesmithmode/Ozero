@@ -229,7 +229,7 @@ class DesktopSplitTunnelScreenTest {
                         routingPolicy = policy.value,
                         routingMatchModes = emptyMap(),
                         availableEngineIds = listOf(
-                            "singbox", "opera", "masque", "masterdns", "warp", "fptn", "urnetwork",
+                            "singbox", "opera", "masque", "warp", "fptn", "urnetwork",
                             "byedpi-singbox", "custom-runtime", "warp",
                         ),
                         routingPolicyError = null,
@@ -244,7 +244,7 @@ class DesktopSplitTunnelScreenTest {
 
         onNodeWithText("Движок: Активный движок").performScrollTo().performClick()
         listOf(
-            "Sing-box", "Opera", "MASQUE", "MasterDNS", "WARP", "FPTN", "URnetwork",
+            "Sing-box", "Opera", "MASQUE", "WARP", "FPTN", "URnetwork",
             "ByeDPI → Sing-box", "custom-runtime",
         ).forEach { label -> onNodeWithText(label).assertExists() }
         onAllNodesWithText("WARP").assertCountEquals(1)

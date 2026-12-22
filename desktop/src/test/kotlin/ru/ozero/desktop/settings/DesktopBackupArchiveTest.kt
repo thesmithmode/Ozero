@@ -31,8 +31,6 @@ class DesktopBackupArchiveTest {
             masqueProfileJson = "masque-secret",
             masqueTransport = "H3",
             fptnToken = "fptn-secret",
-            masterDnsConfigToml = "dns-secret",
-            masterDnsResolvers = listOf("1.1.1.1"),
             subscriptionGroups = listOf(subscriptionGroup()),
             byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("private.example")),
         )
@@ -45,8 +43,6 @@ class DesktopBackupArchiveTest {
         assertEquals(source.subscriptionGroups, core.subscriptionGroups)
         assertNull(core.masqueProfileJson)
         assertEquals("AUTO", core.masqueTransport)
-        assertEquals("", core.masterDnsConfigToml)
-        assertTrue(core.masterDnsResolvers.isEmpty())
         assertEquals(DesktopByeDpiSettings(), core.byeDpiSettings)
 
         val masque = source.copy(categories = setOf(BackupCategory.MASQUE)).selectedData()
@@ -58,12 +54,10 @@ class DesktopBackupArchiveTest {
         assertNull(masque.singboxProfileJson)
         assertNull(masque.fptnToken)
 
-        val dnsAndDpi = source.copy(categories = setOf(BackupCategory.MASTER_DNS, BackupCategory.BYEDPI)).selectedData()
-        assertEquals(source.masterDnsConfigToml, dnsAndDpi.masterDnsConfigToml)
-        assertEquals(source.masterDnsResolvers, dnsAndDpi.masterDnsResolvers)
-        assertEquals(source.byeDpiSettings, dnsAndDpi.byeDpiSettings)
-        assertNull(dnsAndDpi.masqueProfileJson)
-        assertEquals("AUTO", dnsAndDpi.masqueTransport)
+        val masqueAndDpi = source.copy(categories = setOf(BackupCategory.MASQUE, BackupCategory.BYEDPI)).selectedData()
+        assertEquals(source.byeDpiSettings, masqueAndDpi.byeDpiSettings)
+        assertEquals(source.masqueProfileJson, masqueAndDpi.masqueProfileJson)
+        assertEquals("H3", masqueAndDpi.masqueTransport)
         assertEquals(source, source.selectedData())
         assertThrows(IllegalArgumentException::class.java) { source.copy(categories = emptySet()).selectedData() }
         listOf("singbox-secret", "masque-secret", "fptn-secret", "dns-secret").forEach {
@@ -79,14 +73,12 @@ class DesktopBackupArchiveTest {
             singboxProfileJson = "invalid unselected profile",
             masqueProfileJson = "invalid unselected profile",
             fptnToken = "invalid unselected token",
-            masterDnsConfigToml = MASTER_DNS_TOML,
-            masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
             byeDpiSettings = DesktopByeDpiSettings(
                 args = "-Kt,h -s2+h -An",
                 hostsMode = DesktopByeDpiHostsMode.BLACKLIST,
                 hosts = listOf("private.example"),
             ),
-            categories = setOf(BackupCategory.MASTER_DNS, BackupCategory.BYEDPI),
+            categories = setOf(BackupCategory.BYEDPI),
         )
         val password = "correct horse battery staple".toCharArray()
         val archive = DesktopBackupArchive.encrypt(source, password)
@@ -151,8 +143,6 @@ class DesktopBackupArchiveTest {
             masqueProfileJson = MASQUE_PROFILE_JSON,
             masqueTransport = "H3",
             fptnToken = FPTN_TOKEN,
-            masterDnsConfigToml = MASTER_DNS_TOML,
-            masterDnsResolvers = listOf("1.1.1.1", "8.8.8.8"),
             subscriptionGroups = listOf(subscription),
             byeDpiSettings = DesktopByeDpiSettings(
                 args = "-Kt,h -s2+h -An",
@@ -187,8 +177,6 @@ class DesktopBackupArchiveTest {
         assertEquals(data.masqueProfileJson, restored.masqueProfileJson)
         assertEquals(data.masqueTransport, restored.masqueTransport)
         assertEquals(data.fptnToken, restored.fptnToken)
-        assertEquals(data.masterDnsConfigToml, restored.masterDnsConfigToml)
-        assertEquals(data.masterDnsResolvers, restored.masterDnsResolvers)
         assertEquals(data.subscriptionGroups, restored.subscriptionGroups)
         assertEquals(data.byeDpiSettings, restored.byeDpiSettings)
         assertEquals(
@@ -462,12 +450,8 @@ class DesktopBackupArchiveTest {
         assertEquals(null, restoredV1.masqueProfileJson)
         assertEquals(null, restoredV2.masqueProfileJson)
         assertEquals(FPTN_TOKEN, restoredV3Fptn.fptnToken)
-        assertEquals("", restoredV3Fptn.masterDnsConfigToml)
-        assertEquals(MASTER_DNS_TOML, restoredV3MasterDns.masterDnsConfigToml)
-        assertEquals(listOf("1.1.1.1"), restoredV3MasterDns.masterDnsResolvers)
         assertNull(restoredV3MasterDns.fptnToken)
         assertEquals(FPTN_TOKEN, restoredV4.fptnToken)
-        assertEquals(MASTER_DNS_TOML, restoredV4.masterDnsConfigToml)
         assertTrue(restoredV1.subscriptionGroups.isEmpty())
         assertTrue(restoredV2.subscriptionGroups.isEmpty())
         assertTrue(restoredV3Fptn.subscriptionGroups.isEmpty())

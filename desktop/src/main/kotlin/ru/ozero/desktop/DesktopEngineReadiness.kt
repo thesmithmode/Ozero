@@ -10,7 +10,6 @@ internal data class DesktopEngineReadiness(
     val singboxConfigured: Boolean = false,
     val operaConfigured: Boolean = false,
     val masqueConfigured: Boolean = false,
-    val masterDnsConfigured: Boolean = false,
     val fptnConfigured: Boolean = false,
     val urNetworkSupported: Boolean = false,
     val gfVpnSupported: Boolean = false,
@@ -22,7 +21,6 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.SINGBOX.name -> singboxConfigured
         DesktopEngineOption.OPERA.name -> operaConfigured
         DesktopEngineOption.MASQUE.name -> masqueConfigured
-        DesktopEngineOption.MASTERDNS.name -> masterDnsConfigured
         DesktopEngineOption.FPTN.name -> fptnConfigured
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
         DesktopEngineOption.GFVPN.name -> gfVpnSupported && gfVpnConfigured
@@ -34,7 +32,7 @@ internal data class DesktopEngineReadiness(
         DesktopEngineOption.BYEDPI.name -> byeDpiSupported
         DesktopEngineOption.URNETWORK.name -> urNetworkSupported
         DesktopEngineOption.GFVPN.name -> gfVpnSupported
-        DesktopEngineOption.TGWSS.name -> false
+        DesktopEngineOption.TGWSS.name, DesktopEngineOption.MASTERDNS.name -> false
         else -> DesktopEngineOption.entries.any { it.name == engineId }
     }
 
@@ -57,7 +55,6 @@ internal data class DesktopEngineReadiness(
             DesktopEngineOption.SINGBOX.name -> "Импортируйте или выберите профиль Sing-box в его настройках."
             DesktopEngineOption.OPERA.name -> "Добавьте адрес сервера Opera Proxy в настройках движка."
             DesktopEngineOption.MASQUE.name -> "Добавьте профиль WARP 2 (MASQUE) в настройках движка."
-            DesktopEngineOption.MASTERDNS.name -> "Настройте конфигурацию и резолверы MasterDNS."
             DesktopEngineOption.FPTN.name -> "Импортируйте токен FPTN и выберите сервер в настройках движка."
             DesktopEngineOption.GFVPN.name -> "Добавьте ссылку на сервер или подписку в настройках gfVPN."
             else -> null

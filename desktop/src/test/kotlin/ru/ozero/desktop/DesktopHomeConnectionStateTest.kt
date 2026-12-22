@@ -48,7 +48,7 @@ class DesktopHomeConnectionStateTest {
         )
         val info = DesktopIpInfo("192.0.2.1", null, null, null)
         val evidence = LinuxPolicyProbeResult.Verified(info)
-        val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "OPERA", "MASTERDNS", "MASQUE", "GFVPN")
+        val engines = listOf("WARP", "FPTN", "URNETWORK", "SINGBOX", "OPERA", "MASQUE", "GFVPN")
         for (engine in engines) {
             val policyId = checkNotNull(DesktopEngineSessionVerifier.policyEngineIdForAttempt(engine))
             val session = DesktopPolicyRuntime.PolicySession(policy, policyId, "1.1.1.1")

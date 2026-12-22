@@ -11,7 +11,6 @@ import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Settings
 import ru.ozero.desktop.engines.warp.DesktopWarpRuntimeState
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -94,16 +93,14 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["gfvpn", "masterdns"])
+    @ValueSource(strings = ["gfvpn", "fptn"])
     fun `only the owning engine exposes the proxy transition`(id: String) {
         with(desktop) {
             val idle = proxyConnectionSnapshot.copy(engineId = id)
             fun verify(expected: State, pending: Boolean) {
                 val gfVpn = id == "gfvpn"
                 assertEquals(if (gfVpn) expected else State.STOPPED, gfVpnConnectionState)
-                assertEquals(if (gfVpn) State.STOPPED else expected, masterDnsConnectionState)
                 assertEquals(gfVpn && pending, gfVpnOperationPending)
-                assertEquals(!gfVpn && pending, masterDnsOperationPending)
             }
             proxyConnectionSnapshot = idle.copy(operationPending = true)
             verify(State.STARTING, true)
@@ -142,14 +139,8 @@ internal class MainEngineSettingsActionsTest : MainDesktopActionFixture() {
     }
 
     @Test
-    fun `readiness requires both DNS fields and waits for WARP support`() {
+    fun `readiness waits for WARP support`() {
         with(desktop) {
-            masterDnsConfig = DesktopMasterDnsConfig("[client]")
-            assertFalse(desktopEngineReadiness.masterDnsConfigured)
-            assertFalse("masterdns" in configuredProxyEngineIds())
-            masterDnsConfig = masterDnsConfig.copy(resolvers = listOf("192.0.2.1"))
-            assertTrue(desktopEngineReadiness.masterDnsConfigured)
-            assertTrue("masterdns" in configuredProxyEngineIds())
             userPreferences = userPreferences.copy(manualEngineId = "WARP")
             warpRuntimeSupport = warpRuntimeSupport.copy(state = DesktopWarpRuntimeState.CHECKING)
             assertTrue(awaitingWarp)

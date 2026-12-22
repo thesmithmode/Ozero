@@ -12,7 +12,6 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopLogStore
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopRoutingScreenTags
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -24,7 +23,6 @@ internal class MainRoutingTargetsContentTest : MainAppContentFixture() {
         content(configure = {
             navigationState.openTab(DesktopTab.SplitTunnel)
             profile = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
-            masterDnsConfig = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
             userPreferences = userPreferences.copy(operaServerAddress = "node.example,192.0.2.1:443")
         }) { state ->
             val prefix = DesktopRoutingScreenTags.FINAL_ACTION + "engine_"
@@ -43,8 +41,6 @@ internal class MainRoutingTargetsContentTest : MainAppContentFixture() {
             standalone.assertDoesNotExist()
             chain.assertExists()
             onNodeWithTag(prefix + "opera").assertExists()
-            click(onNodeWithTag(prefix + "masterdns"))
-            assertEquals(RoutingGroupAction.engine("masterdns"), state.routingPolicyStore.loadConfig().finalAction)
             click(chain)
             chain.assertIsSelected()
             runOnIdle { state.proxyConnectionSnapshot = idle }

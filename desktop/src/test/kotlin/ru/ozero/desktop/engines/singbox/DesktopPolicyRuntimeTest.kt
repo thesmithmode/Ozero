@@ -356,7 +356,7 @@ class DesktopPolicyRuntimeTest {
             val result = runtime.startTargets(
                 targets = listOf(first, retained),
                 bypassLan = false,
-                targetFactories = listOf(PolicyTunTargetFactory("masterdns") { throw targetFailure }),
+                targetFactories = listOf(PolicyTunTargetFactory("masque") { throw targetFailure }),
             ).get(5, TimeUnit.SECONDS)
 
             val failed = result as? DesktopProxyConnection.StartOutcome.Failed

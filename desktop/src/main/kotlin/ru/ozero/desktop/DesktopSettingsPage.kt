@@ -186,10 +186,6 @@ private fun SettingsEngineDestinationsSection(onNavigate: (SettingsDestination) 
             desktopString("masque_title"),
             desktopString("masque_summary"),
         ) { onNavigate(SettingsDestination.Masque) },
-        masterDns = EngineSettingsLink(
-            desktopString("settings_masterdns_title"),
-            desktopString("settings_masterdns_summary"),
-        ) { onNavigate(SettingsDestination.MasterDns) },
         fptn = EngineSettingsLink(
             desktopString("settings_fptn_title"),
             desktopString("settings_fptn_summary"),
@@ -329,7 +325,6 @@ internal fun SettingsDestinationPage(
         SettingsDestination.Language,
         SettingsDestination.Fptn,
         SettingsDestination.Masque,
-        SettingsDestination.MasterDns,
         SettingsDestination.Opera,
         SettingsDestination.Warp,
         SettingsDestination.Singbox,

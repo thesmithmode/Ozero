@@ -32,7 +32,6 @@ import javax.crypto.spec.SecretKeySpec
 internal enum class BackupCategory(val label: String) {
     CORE("Настройки, WARP, FPTN, sing-box и подписки"),
     MASQUE("Профиль и транспорт WARP 2"),
-    MASTER_DNS("Конфигурация MasterDNS"),
     BYEDPI("Параметры и списки ByeDPI"),
 }
 
@@ -43,8 +42,6 @@ internal data class DesktopBackupData(
     val masqueProfileJson: String? = null,
     val masqueTransport: String = MasqueTransport.AUTO.name,
     val fptnToken: String? = null,
-    val masterDnsConfigToml: String = "",
-    val masterDnsResolvers: List<String> = emptyList(),
     val subscriptionGroups: List<DesktopSubscriptionGroup> = emptyList(),
     val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
     val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
@@ -54,7 +51,6 @@ internal data class DesktopBackupData(
         require(categories.isNotEmpty())
         val core = BackupCategory.CORE in categories
         val masque = BackupCategory.MASQUE in categories
-        val dns = BackupCategory.MASTER_DNS in categories
         return copy(
             preferences = if (core) preferences else DesktopUserPreferences(),
             warpProfiles = if (core) warpProfiles else emptyList(),
@@ -63,8 +59,6 @@ internal data class DesktopBackupData(
             fptnToken = if (core) fptnToken else null,
             masqueProfileJson = if (masque) masqueProfileJson else null,
             masqueTransport = if (masque) masqueTransport else MasqueTransport.AUTO.name,
-            masterDnsConfigToml = if (dns) masterDnsConfigToml else "",
-            masterDnsResolvers = if (dns) masterDnsResolvers else emptyList(),
             byeDpiSettings = if (BackupCategory.BYEDPI in categories) byeDpiSettings else DesktopByeDpiSettings(),
         )
     }
@@ -73,7 +67,6 @@ internal data class DesktopBackupData(
         "DesktopBackupData(warpProfiles=${warpProfiles.size}, " +
             "hasSingboxProfile=${singboxProfileJson != null}, hasMasqueProfile=${masqueProfileJson != null}, " +
             "masqueTransport=$masqueTransport, hasFptnToken=${fptnToken != null}, " +
-            "hasMasterDnsConfig=${masterDnsConfigToml.isNotEmpty()}, " +
             "subscriptionGroups=${subscriptionGroups.size}, byeDpiHostsMode=${byeDpiSettings.hostsMode}, " +
             "byeDpiHosts=${byeDpiSettings.hosts.size})"
 }
@@ -204,7 +197,6 @@ internal object DesktopBackupArchive {
         DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
-        val masterDnsConfig = DesktopMasterDnsConfig(data.masterDnsConfigToml, data.masterDnsResolvers)
         data.byeDpiSettings.runtimeConfig()
         val preferences = data.preferences
         val preferenceJson = JSONObject()
@@ -245,9 +237,8 @@ internal object DesktopBackupArchive {
             MasqueProfile.parse(json)
             JSONObject().put("profileJson", json).put("transport", MasqueTransport.valueOf(data.masqueTransport).name)
         } ?: JSONObject.NULL
-        val masterDns = JSONObject()
-            .put("configToml", masterDnsConfig.configToml)
-            .put("resolvers", JSONArray(masterDnsConfig.resolvers))
+        // Older readers require this field. Never export obsolete credentials.
+        val masterDns = JSONObject().put("configToml", "").put("resolvers", JSONArray())
         val subscriptions = encodeSubscriptionGroups(data.subscriptionGroups)
         val byeDpiSettings = JSONObject()
             .put("args", data.byeDpiSettings.args)
@@ -316,11 +307,13 @@ internal object DesktopBackupArchive {
             }
         }
         val preferences = try {
+            val removedSelection = preferencesJson.optString("manualEngineId") in DESKTOP_REMOVED_ENGINE_IDS ||
+                preferencesJson.optString("lastEngineId") in DESKTOP_REMOVED_ENGINE_IDS
             val manualEngineId = preferencesJson.optString("manualEngineId")
                 .takeIf { preferencesJson.has("manualEngineId") }
                 ?.let { engineId ->
                     when {
-                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS -> null
+                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS || engineId in DESKTOP_REMOVED_ENGINE_IDS -> null
                         engineId in DESKTOP_SELECTABLE_ENGINE_IDS -> engineId
                         else -> throw IllegalArgumentException("Unsupported desktop engine")
                     }
@@ -329,24 +322,28 @@ internal object DesktopBackupArchive {
                 .takeIf { preferencesJson.has("engineAutoPriority") }
                 ?.split(',')
                 ?.let { priority ->
-                    if (priority.any { it !in DESKTOP_SELECTABLE_ENGINE_IDS + DESKTOP_UNAVAILABLE_ENGINE_IDS } ||
+                    if (priority.any {
+                            it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
+                                it !in DESKTOP_UNAVAILABLE_ENGINE_IDS && it !in DESKTOP_REMOVED_ENGINE_IDS
+                        } ||
                         priority.distinct().size != priority.size
                     ) {
                         throw IllegalArgumentException("Unsupported desktop engine priority")
                     }
-                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS }
+                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS || it in DESKTOP_REMOVED_ENGINE_IDS }
                         .takeIf { it.isNotEmpty() } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
                 } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
             DesktopUserPreferences(
                 languageTag = preferencesJson.optString("languageTag").takeIf { preferencesJson.has("languageTag") },
                 lastTabId = preferencesJson.optString("lastTabId").takeIf { preferencesJson.has("lastTabId") },
-                lastEngineId = preferencesJson.optString("lastEngineId").takeIf { preferencesJson.has("lastEngineId") },
+                lastEngineId = preferencesJson.optString("lastEngineId")
+                    .takeIf { !removedSelection && preferencesJson.has("lastEngineId") },
                 selectedServerId = preferencesJson.optString("selectedServerId")
-                    .takeIf { preferencesJson.has("selectedServerId") },
+                    .takeIf { !removedSelection && preferencesJson.has("selectedServerId") },
                 fptnServerId = preferencesJson.optString("fptnServerId")
                     .takeIf { preferencesJson.has("fptnServerId") },
                 fptnSniDomain = preferencesJson.optString("fptnSniDomain", DEFAULT_FPTN_SNI_DOMAIN),
-                autoConnect = preferencesJson.optBoolean("autoConnect", false),
+                autoConnect = !removedSelection && preferencesJson.optBoolean("autoConnect", false),
                 ipv6Enabled = preferencesJson.optBoolean("ipv6Enabled", false),
                 dnsPresetId = preferencesJson.optString("dnsPresetId", "cf"),
                 splitTunnelMode = runCatching {
@@ -456,27 +453,8 @@ internal object DesktopBackupArchive {
         } else {
             null
         }
-        val masterDns = if (!root.has("masterDns")) {
-            DesktopMasterDnsConfig()
-        } else {
-            val value = root.optJSONObject("masterDns") ?: throw IOException("Backup MasterDNS config is invalid")
-            if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
-                value.opt("configToml") !is String ||
-                value.opt("resolvers") !is JSONArray
-            ) {
-                throw IOException("Backup MasterDNS config is invalid")
-            }
-            val resolversJson = value.getJSONArray("resolvers")
-            val resolvers = (0 until resolversJson.length()).map { index ->
-                val resolver = resolversJson.opt(index)
-                if (resolver !is String) throw IOException("Backup MasterDNS resolver is invalid")
-                resolver
-            }
-            try {
-                DesktopMasterDnsConfig(value.getString("configToml"), resolvers)
-            } catch (_: IllegalArgumentException) {
-                throw IOException("Backup MasterDNS config is invalid")
-            }
+        if (root.has("masterDns")) {
+            validateLegacyMasterDnsField(root.get("masterDns"))
         }
         val subscriptionGroups = if (version < SUBSCRIPTION_FORMAT_VERSION) {
             emptyList()
@@ -496,9 +474,12 @@ internal object DesktopBackupArchive {
         }
         val categories = if (version == PARTIAL_VERSION) {
             val names = root.getJSONArray("categories")
-            require(names.length() in 1 until BackupCategory.entries.size)
-            (0 until names.length()).map { BackupCategory.valueOf(names.getString(it)) }.toSet()
-                .also { require(it.size == names.length()) }
+            require(names.length() in 1..BackupCategory.entries.size + 1)
+            val requested = (0 until names.length()).map { names.getString(it) }
+            require(requested.distinct().size == requested.size)
+            require(requested.all { name -> name == "MASTER_DNS" || BackupCategory.entries.any { it.name == name } })
+            requested.mapNotNull { name -> BackupCategory.entries.firstOrNull { it.name == name } }.toSet()
+                .also { require(it.isNotEmpty()) }
         } else {
             BackupCategory.entries.toSet()
         }
@@ -510,11 +491,23 @@ internal object DesktopBackupArchive {
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
             fptnToken = fptnToken,
-            masterDnsConfigToml = masterDns.configToml,
-            masterDnsResolvers = masterDns.resolvers,
             subscriptionGroups = subscriptionGroups,
             byeDpiSettings = byeDpiSettings,
         )
+    }
+
+    private fun validateLegacyMasterDnsField(raw: Any) {
+        val value = raw as? JSONObject ?: throw IOException("Backup legacy settings are invalid")
+        if (value.keys().asSequence().toSet() != MASTER_DNS_FIELDS ||
+            value.opt("configToml") !is String ||
+            value.opt("resolvers") !is JSONArray
+        ) {
+            throw IOException("Backup legacy settings are invalid")
+        }
+        val resolvers = value.getJSONArray("resolvers")
+        if ((0 until resolvers.length()).any { resolvers.opt(it) !is String }) {
+            throw IOException("Backup legacy settings are invalid")
+        }
     }
 
     private fun decodeByeDpiSettings(value: JSONObject): DesktopByeDpiSettings {

@@ -44,8 +44,6 @@ import ru.ozero.desktop.settings.DesktopLiveTraffic
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
@@ -98,7 +96,6 @@ internal class DesktopAppState(
     lateinit var settingsScrollState: ScrollState
     lateinit var singboxSettingsScrollState: ScrollState
     lateinit var fptnSettingsScrollState: ScrollState
-    lateinit var masterDnsSettingsScrollState: ScrollState
     lateinit var gfVpnSettingsScrollState: ScrollState
     lateinit var warpSettingsScrollState: ScrollState
     lateinit var masqueSettingsScrollState: ScrollState
@@ -188,15 +185,6 @@ internal class DesktopAppState(
     var gfVpnError by run {
         mutableStateOf(if (loadedGfVpnSettings.isFailure) "Не удалось загрузить настройки gfVPN." else null)
     }
-    val masterDnsConfigStore = run { DesktopMasterDnsConfigStore() }
-    val loadedMasterDnsConfig = run { runCatching { masterDnsConfigStore.load() } }
-    var masterDnsConfig by run {
-        mutableStateOf(loadedMasterDnsConfig.getOrDefault(DesktopMasterDnsConfig()))
-    }
-    var masterDnsError by run {
-        mutableStateOf(if (loadedMasterDnsConfig.isFailure) "Не удалось загрузить конфигурацию MasterDNS." else null)
-    }
-
     var preferredWarpProfileId by run { mutableStateOf(savedWarpProfileId) }
     var warpProfileError by run {
         mutableStateOf(
@@ -387,13 +375,6 @@ internal const val WARP_PROFILE_ID_PREFIX = "warp-profile-"
 internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = selectedServerId
     ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
     ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
-
-internal fun masterDnsResolverHost(value: String): String =
-    if (value.count { it == ':' } == 1 && value.substringAfter(':').all(Char::isDigit)) {
-        value.substringBefore(':')
-    } else {
-        value
-    }
 
 internal fun SingboxDesktopProfile.desktopSelectionId(): String {
     val safeMetadata = buildString {

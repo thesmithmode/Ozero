@@ -11,7 +11,6 @@ class DesktopEngineNavigationTest {
             DesktopEngineOption.BYEDPI to SettingsDestination.ByeDpi,
             DesktopEngineOption.URNETWORK to SettingsDestination.Urnetwork,
             DesktopEngineOption.WARP to SettingsDestination.Warp,
-            DesktopEngineOption.MASTERDNS to SettingsDestination.MasterDns,
             DesktopEngineOption.SINGBOX to SettingsDestination.Singbox,
             DesktopEngineOption.FPTN to SettingsDestination.Fptn,
             DesktopEngineOption.OPERA to SettingsDestination.Opera,

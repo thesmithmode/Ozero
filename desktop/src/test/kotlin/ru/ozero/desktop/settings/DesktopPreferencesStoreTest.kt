@@ -18,6 +18,24 @@ class DesktopPreferencesStoreTest {
     lateinit var temporaryDirectory: Path
 
     @Test
+    fun `removed engine selection migrates to Auto without connecting or losing network settings`() {
+        val settingsFile = temporaryDirectory.resolve("legacy.properties")
+        Files.writeString(
+            settingsFile,
+            "manualEngineId=MASTERDNS\nlastEngineId=masterdns\nselectedServerId=old\n" +
+                "autoConnect=true\nengineAutoPriority=MASTERDNS,WARP,FPTN\nipv6Enabled=true\ndnsPresetId=yandex\n",
+        )
+        val loaded = DesktopPreferencesStore(settingsFile).load()
+        assertEquals(null, loaded.manualEngineId)
+        assertEquals(null, loaded.lastEngineId)
+        assertEquals(null, loaded.selectedServerId)
+        assertFalse(loaded.autoConnect)
+        assertEquals(listOf("WARP", "FPTN"), loaded.engineAutoPriority)
+        assertTrue(loaded.ipv6Enabled)
+        assertEquals("yandex", loaded.dnsPresetId)
+    }
+
+    @Test
     fun `persists desktop split tunnel mode`() {
         val settingsFile = temporaryDirectory.resolve("settings.properties")
         val store = DesktopPreferencesStore(settingsFile)

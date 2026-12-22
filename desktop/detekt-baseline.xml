@@ -30,7 +30,6 @@
     <ID>ComplexCondition:DesktopBackupArchive.kt$DesktopBackupArchive$value.keys().asSequence().toSet() != BYEDPI_SETTINGS_FIELDS || value.opt("args") !is String || value.opt("hostsMode") !is String || value.opt("hosts") !is JSONArray</ID>
     <ID>ComplexCondition:DesktopFptnTokenStore.kt$DesktopFptnTokenStore$root.keys().asSequence().toSet() != ROOT_FIELDS || root.opt("version") !is Number || root.optInt("version", -1) != FORMAT_VERSION || root.opt("token") !is String</ID>
     <ID>ComplexCondition:DesktopLiveTraffic.kt$DesktopSpeedHistory$hasPrevious &amp;&amp; elapsed &gt; 0L &amp;&amp; rxBytes &gt;= lastRx &amp;&amp; txBytes &gt;= lastTx</ID>
-    <ID>ComplexCondition:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore$root.keys().asSequence().toSet() != ROOT_FIELDS || root.optInt("version", -1) != FORMAT_VERSION || root.opt("configToml") !is String || root.opt("resolvers") !is JSONArray</ID>
     <ID>ComplexCondition:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$closed || operationPending || runner != null || pendingTargets.isNotEmpty()</ID>
     <ID>ComplexCondition:DesktopPolicyRuntime.kt$DesktopPolicyRuntime$closed || operationPending || runner != null || pendingTargets.isNotEmpty() || (targets.isEmpty() &amp;&amp; targetFactories.isEmpty())</ID>
     <ID>ComplexCondition:DesktopSingboxChainConfig.kt$DesktopSingboxChainConfig$tags.count { it == "proxy" } != 1 || ( requireChainOutbounds &amp;&amp; (tags.count { it == "direct" } != 1 || tags.any { it !in setOf("proxy", "direct") }) )</ID>
@@ -225,7 +224,6 @@
     <ID>ThrowsCount:DesktopFptnTokenStore.kt$DesktopFptnTokenStore$@Synchronized @Throws(IOException::class) fun load(): FptnStoredToken?</ID>
     <ID>ThrowsCount:DesktopMasqueAdapter.kt$DesktopMasqueAdapter$@Synchronized fun register(acceptedTerms: Boolean): MasqueProfile</ID>
     <ID>ThrowsCount:DesktopMasqueProfileStore.kt$DesktopMasqueProfileStore$@Synchronized fun load(): DesktopMasqueSettings</ID>
-    <ID>ThrowsCount:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore$@Synchronized fun load(): DesktopMasterDnsConfig</ID>
     <ID>ThrowsCount:DesktopPreferencesStore.kt$DesktopPreferencesStore$@Throws(IOException::class) fun exportBackup(path: Path, preferences: DesktopUserPreferences = load())</ID>
     <ID>ThrowsCount:DesktopPreferencesStore.kt$DesktopPreferencesStore$@Throws(IOException::class) fun importBackup(path: Path): DesktopUserPreferences</ID>
     <ID>ThrowsCount:DesktopRoutingPolicyStore.kt$DesktopRoutingPolicyStore$private fun validatePathComponents(path: Path, requireLeaf: Boolean)</ID>
@@ -289,7 +287,6 @@
     <ID>UnusedParameter:WindowsNetworkServiceHost.kt$WindowsNetworkServiceHost.WinApi.ServiceMain$argv: Pointer</ID>
     <ID>UnusedPrivateProperty:DesktopFptnTokenStore.kt$DesktopFptnTokenStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
     <ID>UnusedPrivateProperty:DesktopMasqueProfileStore.kt$DesktopMasqueProfileStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
-    <ID>UnusedPrivateProperty:DesktopMasterDnsConfigStore.kt$DesktopMasterDnsConfigStore.Companion$private const val WINDOWS_CONFIG = "AppData/Roaming"</ID>
     <ID>UnusedPrivateProperty:WindowsHevJobProcess.kt$WindowsHevJobProcess.Companion$private const val GENERIC_WRITE = 0x40000000</ID>
     <ID>UnusedPrivateProperty:WindowsNetworkBrokerClient.kt$WindowsNetworkBrokerClient.PipeConnection.Companion$private const val PROCESS_QUERY_LIMITED_INFORMATION = 0x1000</ID>
     <ID>UseRequire:DesktopBackupArchive.kt$DesktopBackupArchive$throw IllegalArgumentException("Unsupported desktop engine priority")</ID>

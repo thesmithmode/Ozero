@@ -108,27 +108,6 @@ class MainPrivateHelpersTest {
     }
 
     @Test
-    fun `MasterDNS helper strips only a single numeric port suffix`() {
-        val cases = mapOf(
-            "resolver.example:443" to "resolver.example",
-            "resolver.example:tls" to "resolver.example:tls",
-            "resolver.example:443:extra" to "resolver.example:443:extra",
-            "[2001:db8::1]:443" to "[2001:db8::1]:443",
-            "192.0.2.1:53" to "192.0.2.1",
-            "resolver.example:0" to "resolver.example",
-            "resolver.example:-1" to "resolver.example:-1",
-            "resolver.example: 443" to "resolver.example: 443",
-            "resolver.example:53 " to "resolver.example:53 ",
-            "resolver.example" to "resolver.example",
-            "resolver.example:" to "resolver.example",
-        )
-
-        cases.forEach { (input, expected) ->
-            assertEquals(expected, masterDnsResolverHost(input))
-        }
-    }
-
-    @Test
     fun `sing box selection id is stable across source ordering and excludes unrelated profile text`() {
         val first = profile(
             1080,

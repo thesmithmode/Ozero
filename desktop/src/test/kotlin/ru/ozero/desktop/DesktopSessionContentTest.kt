@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DesktopTrafficStatsScreen
 import ru.ozero.desktop.settings.UrnetworkDesktopSettingsScreen
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -57,33 +56,6 @@ class DesktopSessionContentTest {
             }
             onNodeWithText("Интернет проверен при запуске").assertIsDisplayed()
         }
-
-    @Test
-    fun `MasterDNS retains cleanup action without advertising external verification`() = runComposeUiTest {
-        var stops = 0
-        setContent {
-            OzeroDesktopTheme {
-                DesktopSessionContent(DesktopHomeAccess.Unconfirmed, checkPolicy = true) {
-                    DesktopMasterDnsSettingsScreen(
-                        configToml = "",
-                        resolvers = emptyList(),
-                        autoEnabled = false,
-                        error = null,
-                        state = DesktopVpnController.State.VERIFIED,
-                        operationPending = false,
-                        onSave = { _, _ -> },
-                        onAutoEnabled = {},
-                        onConnect = { error("already active") },
-                        onDisconnect = { stops++ },
-                    )
-                }
-            }
-        }
-        onNodeWithText("Доступ в интернет не подтверждён").assertIsDisplayed()
-        onNodeWithText("Подключено; внешний трафик проверен").assertDoesNotExist()
-        onNodeWithText("Отключить MasterDNS").assertIsEnabled().performClick()
-        runOnIdle { assertEquals(1, stops) }
-    }
 
     @Test
     fun `URnetwork underlay does not prove access before a successful probe`() = runComposeUiTest {

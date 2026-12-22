@@ -31,10 +31,6 @@ ByeDPI v0.17.3; pin: desktop/scripts/native/byedpi/manifest.json
 Source: https://github.com/hufrea/byedpi/tree/7efde1b1296eaaa187b70e951894dde17527489c
 License: https://github.com/hufrea/byedpi/blob/7efde1b1296eaaa187b70e951894dde17527489c/LICENSE
 
-MasterDnsVPN v2026.11.18.210322-7198b45; pin: desktop/scripts/native/masterdns/manifest.json
-Source: https://github.com/masterking32/MasterDnsVPN/tree/7198b45b86c7def2e226e41bcca3eca8ca2ea502
-License: https://github.com/masterking32/MasterDnsVPN/blob/7198b45b86c7def2e226e41bcca3eca8ca2ea502/LICENSE
-
 Opera Proxy v1.30.0; pin: desktop/scripts/native/opera/manifest.json
 Source: https://github.com/Alexey71/opera-proxy/tree/57205a4bf61b55991c35841198cc27ead5ef6962
 License: https://github.com/Alexey71/opera-proxy/blob/57205a4bf61b55991c35841198cc27ead5ef6962/LICENSE

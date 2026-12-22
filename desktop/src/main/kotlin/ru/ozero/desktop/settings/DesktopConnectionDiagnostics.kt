@@ -46,7 +46,6 @@ object DesktopConnectionDiagnostics {
                 "sing-box неожиданно завершил работу. Защищённые маршруты сохраняются до отключения."
             "sing-box" in text || "singbox" in text ->
                 "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале."
-            "masterdns" in text -> "Не удалось запустить MasterDNS. Подробности доступны в журнале."
             "fptn" in text -> "Не удалось запустить FPTN. Подробности доступны в журнале."
             operaToken.containsMatchIn(text) ->
                 "Не удалось запустить Opera. Подробности доступны в журнале."

@@ -30,7 +30,6 @@ import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopLogStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -60,7 +59,6 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
     private val profile = mutableStateOf<SingboxDesktopProfile?>(null)
     private val preferences = mutableStateOf(DesktopUserPreferences())
     private val masque = mutableStateOf(DesktopMasqueSettings())
-    private val dns = mutableStateOf(DesktopMasterDnsConfig())
     private val byeDpi = mutableStateOf(DesktopByeDpiSettings())
 
     private inner class Engine(
@@ -109,7 +107,6 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
             profile = this@MainPolicyStartOutcomeMatrixTest.profile.value
             userPreferences = preferences.value
             masqueSettings = masque.value
-            masterDnsConfig = dns.value
             byeDpiSettings = byeDpi.value
         }
     }
@@ -293,8 +290,7 @@ internal class MainPolicyStartOutcomeMatrixTest : MainOrchestrationFixture() {
         profile.value = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
         preferences.value = DesktopUserPreferences(operaServerAddress = "node.example,192.0.2.1:443")
         masque.value = DesktopMasqueSettings(saveLocalMasqueProfile())
-        dns.value = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
-        val configured = listOf("byedpi-singbox", "opera", "masque", "masterdns")
+        val configured = listOf("byedpi-singbox", "opera", "masque")
         val prepared = setOf("warp", "opera")
         DesktopPolicyRuntime(policy) { error("Unexpected classifier") }.use { runtime ->
             val factories = appState(runtime).configuredProxyTargetFactories(

@@ -9,17 +9,17 @@ class DesktopEngineOptionsTest {
     fun `desktop engine catalog preserves persisted ids display names and order`() {
         assertEquals(
             listOf(
-                "BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX",
+                "BYEDPI", "URNETWORK", "WARP", "SINGBOX",
                 "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN",
             ),
-            DesktopEngineOption.entries.map { it.name },
+            DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }.map { it.name },
         )
         assertEquals(
             listOf(
-                "ByeDPI", "URnetwork", "WARP", "MasterDNS", "Sing-box",
+                "ByeDPI", "URnetwork", "WARP", "Sing-box",
                 "FPTN", "Opera Proxy", "Telegram WSS", "WARP 2 (MASQUE)", "gfVPN",
             ),
-            DesktopEngineOption.entries.map { it.displayName },
+            DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }.map { it.displayName },
         )
     }
 
@@ -30,7 +30,6 @@ class DesktopEngineOptionsTest {
                 DesktopEngineOption.WARP.name,
                 DesktopEngineOption.URNETWORK.name,
                 DesktopEngineOption.BYEDPI.name,
-                DesktopEngineOption.MASTERDNS.name,
                 DesktopEngineOption.SINGBOX.name,
                 DesktopEngineOption.FPTN.name,
                 DesktopEngineOption.MASQUE.name,
@@ -49,13 +48,13 @@ class DesktopEngineOptionsTest {
             listOf("WARP", "UNKNOWN", "FPTN", "WARP"),
         )
 
-        assertEquals(prioritized + DesktopEngineOption.entries.filterNot(prioritized::contains), ordered)
+        assertEquals(prioritized + DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS || it in prioritized }, ordered)
     }
 
     @Test
     fun `no Auto priority still shows the manual engine catalog`() {
         val ordered = desktopManualEngineChipOrder(emptyList())
 
-        assertEquals(DesktopEngineOption.entries, ordered)
+        assertEquals(DesktopEngineOption.entries.filterNot { it == DesktopEngineOption.MASTERDNS }, ordered)
     }
 }

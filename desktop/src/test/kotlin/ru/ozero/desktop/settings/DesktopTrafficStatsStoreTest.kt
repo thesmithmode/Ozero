@@ -341,7 +341,7 @@ class DesktopTrafficStatsStoreTest {
         val file = directory.resolve("history.json")
         val store = DesktopTrafficStatsStore(file)
         store.startSession("WARP", startedAt = 1_000L)
-        store.startSession("MASTERDNS", startedAt = 1_500L)
+        store.startSession("MASQUE", startedAt = 1_500L)
 
         store.finishRunningSessions(endedAt = 2_000L, failed = false)
 

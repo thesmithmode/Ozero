@@ -21,8 +21,6 @@ import ru.ozero.desktop.settings.DesktopBackupData
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -52,7 +50,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val dialogs = Dialogs(null)
         val slot = localWarpSlot("Archive slot")
         val group = cachedSource("Archive source")
-        val dns = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1"))
         val filter = DesktopByeDpiSettings(hostsMode = DesktopByeDpiHostsMode.BLACKLIST, hosts = listOf("test.example"))
         val preferences = DesktopUserPreferences(
             manualEngineId = "SINGBOX",
@@ -63,7 +60,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         DesktopPreferencesStore().save(preferences)
         DesktopWarpProfileStore().save(listOf(slot))
         DesktopSubscriptionStore().save(listOf(group))
-        DesktopMasterDnsConfigStore().save(dns)
         DesktopByeDpiSettingsStore().save(filter)
         app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = dialogs)) {
             click(EXPORT)
@@ -92,8 +88,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         assertEquals(slot.id, restored.warpProfiles.single().id)
         assertEquals(group.profiles.first().profileJson, restored.singboxProfileJson)
         assertEquals(listOf(group), restored.subscriptionGroups)
-        assertEquals(dns.configToml, restored.masterDnsConfigToml)
-        assertEquals(dns.resolvers, restored.masterDnsResolvers)
         assertEquals(filter, restored.byeDpiSettings)
         val encrypted = Files.readAllBytes(target).toString(Charsets.ISO_8859_1)
         assertFalse(encrypted.contains(group.url))
@@ -105,11 +99,9 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val originalSlot = localWarpSlot("Original")
         val originalGroup = cachedSource("Before")
         val preferences = DesktopUserPreferences(manualEngineId = "FPTN")
-        val dns = DesktopMasterDnsConfig("[old]", listOf("192.0.2.8"))
         DesktopPreferencesStore().save(preferences)
         DesktopWarpProfileStore().save(listOf(originalSlot))
         DesktopSubscriptionStore().save(listOf(originalGroup))
-        DesktopMasterDnsConfigStore().save(dns)
         val imported = localWarpSlot("New")
         val backup = DesktopBackupData(
             preferences = DesktopUserPreferences(
@@ -119,8 +111,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             ),
             warpProfiles = listOf(imported),
             subscriptionGroups = listOf(cachedSource("After")),
-            masterDnsConfigToml = "[new]",
-            masterDnsResolvers = listOf("192.0.2.9"),
             byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("new.example")),
         )
         val target = home.resolve("restore.ozbk")
@@ -137,7 +127,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
                 assertEquals(preferences, DesktopPreferencesStore().load())
                 assertEquals(originalSlot.id, DesktopWarpProfileStore().load().single().id)
                 assertEquals(listOf(originalGroup), DesktopSubscriptionStore().load())
-                assertEquals(dns, DesktopMasterDnsConfigStore().load())
             }
             confirmBackupImport()
             awaitMessage(RESTORED)
@@ -147,7 +136,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         assertEquals(backup.preferences, DesktopPreferencesStore().load())
         assertEquals(imported.id, DesktopWarpProfileStore().load().single().id)
         assertEquals(backup.subscriptionGroups, DesktopSubscriptionStore().load())
-        assertEquals(backup.masterDnsResolvers, DesktopMasterDnsConfigStore().load().resolvers)
         assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
     }
 
@@ -159,20 +147,16 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
         val preferences = DesktopUserPreferences(manualEngineId = "FPTN")
         val slot = localWarpSlot("Original")
         val group = cachedSource("Original")
-        val dns = DesktopMasterDnsConfig("[old]", listOf("192.0.2.8"))
         DesktopPreferencesStore().save(preferences)
         DesktopWarpProfileStore().save(listOf(slot))
         DesktopSubscriptionStore().save(listOf(group))
-        DesktopMasterDnsConfigStore().save(dns)
         val backup = DesktopBackupData(
             preferences = DesktopUserPreferences(autoConnect = true),
             warpProfiles = emptyList(),
             masqueProfileJson = masque.exportJson(),
             masqueTransport = MasqueTransport.H3.name,
-            masterDnsConfigToml = "[new]",
-            masterDnsResolvers = listOf("192.0.2.9"),
             byeDpiSettings = DesktopByeDpiSettings(hosts = listOf("new.example")),
-            categories = setOf(BackupCategory.MASQUE, BackupCategory.MASTER_DNS, BackupCategory.BYEDPI),
+            categories = setOf(BackupCategory.MASQUE, BackupCategory.BYEDPI),
         )
         val target = home.resolve("partial-restore.ozbk")
         DesktopBackupArchive.write(target, backup, PASSWORD.toCharArray())
@@ -187,7 +171,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
                 val restored = DesktopMasqueProfileStore().load()
                 assertEquals(MasqueTransport.H2, restored.transport)
                 assertEquals(masque.exportJson(), restored.profile?.exportJson())
-                assertEquals(dns, DesktopMasterDnsConfigStore().load())
                 assertEquals(preferences, DesktopPreferencesStore().load())
                 assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)
                 assertEquals(listOf(group), DesktopSubscriptionStore().load())
@@ -197,7 +180,6 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             awaitMessage(RESTORED)
         }
         assertEquals(MasqueTransport.H3, DesktopMasqueProfileStore().load().transport)
-        assertEquals(backup.masterDnsResolvers, DesktopMasterDnsConfigStore().load().resolvers)
         assertEquals(backup.byeDpiSettings, DesktopByeDpiSettingsStore().load())
         assertEquals(preferences, DesktopPreferencesStore().load())
         assertEquals(slot.id, DesktopWarpProfileStore().load().single().id)

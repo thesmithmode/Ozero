@@ -66,7 +66,7 @@ import java.util.Date
 import java.util.Locale
 
 private val ENGINE_ORDER =
-    listOf("BYEDPI", "URNETWORK", "WARP", "MASTERDNS", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
+    listOf("BYEDPI", "URNETWORK", "WARP", "SINGBOX", "FPTN", "OPERA", "TGWSS", "MASQUE", "GFVPN")
 
 internal const val DESKTOP_TRAFFIC_STATS_LIST_TEST_TAG = "desktop-traffic-stats-list"
 

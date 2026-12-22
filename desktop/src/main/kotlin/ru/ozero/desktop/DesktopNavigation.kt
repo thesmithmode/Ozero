@@ -16,7 +16,6 @@ internal fun desktopHomeEngineSettingsDestination(engineId: String?): SettingsDe
     DesktopEngineOption.BYEDPI.name -> SettingsDestination.ByeDpi
     DesktopEngineOption.URNETWORK.name -> SettingsDestination.Urnetwork
     DesktopEngineOption.WARP.name -> SettingsDestination.Warp
-    DesktopEngineOption.MASTERDNS.name -> SettingsDestination.MasterDns
     DesktopEngineOption.SINGBOX.name -> SettingsDestination.Singbox
     DesktopEngineOption.FPTN.name -> SettingsDestination.Fptn
     DesktopEngineOption.OPERA.name -> SettingsDestination.Opera
@@ -73,7 +72,6 @@ internal enum class SettingsDestination(val title: String, val titleKey: String?
     GfVpn("gfVPN"),
 
     Masque("WARP 2 (MASQUE)", "masque_title"),
-    MasterDns("MasterDNS"),
     Opera("Opera Proxy"),
     TelegramWss("Telegram WSS"),
     Urnetwork("URnetwork", "urnetwork_settings_title"),

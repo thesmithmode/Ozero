@@ -15,7 +15,6 @@ internal data class DesktopAppUiOverrides(
     val homeScrollState: ScrollState? = null,
     val singboxSettingsScrollState: ScrollState? = null,
     val fptnSettingsScrollState: ScrollState? = null,
-    val masterDnsSettingsScrollState: ScrollState? = null,
     val warpSettingsScrollState: ScrollState? = null,
     val masqueSettingsScrollState: ScrollState? = null,
     val splitTunnelScrollState: ScrollState? = null,

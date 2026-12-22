@@ -25,7 +25,7 @@ class DesktopBackupRestoreValidationTest {
         reject("subscriptionGroups", JSONObject(), "Backup subscription list is invalid")
         reject("byeDpiSettings", JSONArray(), "Backup ByeDPI settings are invalid")
         val dns = JSONObject().put("configToml", "").put("resolvers", JSONArray().put(17))
-        reject("masterDns", dns, "Backup MasterDNS resolver is invalid")
+        reject("masterDns", dns, "Backup legacy settings are invalid")
     }
 
     @Test

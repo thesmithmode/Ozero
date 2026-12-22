@@ -195,12 +195,18 @@ class DesktopPreferencesStore(
 
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
         if (properties == null) return DesktopUserPreferences()
+        val removedSelection = properties.getProperty(KEY_MANUAL_ENGINE_ID) in DESKTOP_REMOVED_ENGINE_IDS ||
+            properties.getProperty(KEY_LAST_ENGINE_ID) in DESKTOP_REMOVED_ENGINE_IDS
         return DesktopUserPreferences(
             languageTag = properties.getProperty(KEY_LANGUAGE_TAG)?.takeIf(::isLanguageTag),
             lastTabId = properties.getProperty(KEY_LAST_TAB_ID)?.takeIf(::isIdentifier),
-            lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf(::isIdentifier),
-            selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf(::isIdentifier),
-            autoConnect = properties.getProperty(KEY_AUTO_CONNECT) == "true",
+            lastEngineId = properties.getProperty(KEY_LAST_ENGINE_ID)?.takeIf {
+                !removedSelection && isIdentifier(it)
+            },
+            selectedServerId = properties.getProperty(KEY_SELECTED_SERVER_ID)?.takeIf {
+                !removedSelection && isIdentifier(it)
+            },
+            autoConnect = !removedSelection && properties.getProperty(KEY_AUTO_CONNECT) == "true",
             splitTunnelMode = properties.getProperty(KEY_SPLIT_TUNNEL_MODE)
                 ?.let { runCatching { DesktopSplitTunnelMode.valueOf(it) }.getOrNull() }
                 ?: DesktopSplitTunnelMode.ALL,
@@ -221,10 +227,12 @@ class DesktopPreferencesStore(
                 ?.split(',')
                 ?.takeIf { order ->
                     order.isNotEmpty() &&
-                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size &&
-                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS } &&
+                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size + DESKTOP_REMOVED_ENGINE_IDS.size &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS || it in DESKTOP_REMOVED_ENGINE_IDS } &&
                         order.distinct().size == order.size
                 }
+                ?.filterNot { it in DESKTOP_REMOVED_ENGINE_IDS }
+                ?.takeIf { it.isNotEmpty() }
                 ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
             operaRegion = properties.getProperty(KEY_OPERA_REGION)?.takeIf { it in setOf("EU", "AS", "AM") } ?: "EU",

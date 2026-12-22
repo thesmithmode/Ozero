@@ -254,7 +254,6 @@ private fun routingEngineOptions(availableEngineIds: List<String>): List<Routing
                 "singbox" -> "Sing-box"
                 "opera" -> "Opera"
                 "masque" -> "MASQUE"
-                "masterdns" -> "MasterDNS"
                 "warp" -> "WARP"
                 "fptn" -> "FPTN"
                 "urnetwork" -> "URnetwork"

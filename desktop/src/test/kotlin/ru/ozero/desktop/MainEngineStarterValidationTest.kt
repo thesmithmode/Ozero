@@ -7,7 +7,6 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.CsvSource
 import ru.ozero.desktop.engines.fptn.FptnDesktopServer
 import ru.ozero.desktop.engines.fptn.FptnDesktopToken
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopMasqueSettings
 import ru.ozero.desktop.settings.DesktopUserPreferences
 
@@ -15,7 +14,6 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
     @ParameterizedTest
     @CsvSource(
         "FPTN, Импортируйте токен и выберите сервер FPTN перед подключением.",
-        "MASTERDNS, Добавьте конфигурацию MasterDNS перед подключением.",
         "OPERA, Закрепите сервер Opera перед подключением.",
         "MASQUE, Зарегистрируйте MASQUE-профиль перед подключением.",
         "URNETWORK, Подтвердите условия URnetwork перед Auto-подключением.",
@@ -25,7 +23,6 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
             val state = fixture.contentState().apply {
                 fptnToken = null
                 selectedFptnServer = null
-                masterDnsConfig = DesktopMasterDnsConfig()
                 masqueSettings = DesktopMasqueSettings()
                 userPreferences = DesktopUserPreferences()
             }
@@ -34,13 +31,11 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
     }
 
     @Test
-    fun `configured MasterDNS and accepted URnetwork pass handover validation`() {
+    fun `accepted URnetwork passes handover validation`() {
         DesktopAppTestFixture(home).use { fixture ->
             val state = fixture.contentState().apply {
-                masterDnsConfig = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
                 userPreferences = DesktopUserPreferences(urNetworkTermsAccepted = true)
             }
-            assertNull(state.karingStartupSetupFailure("MASTERDNS"))
             assertNull(state.karingStartupSetupFailure("URNETWORK"))
             assertNull(state.karingStartupSetupFailure("WARP"))
         }
@@ -61,19 +56,6 @@ internal class MainEngineStarterValidationTest : MainOrchestrationFixture() {
             assertNull(state.karingStartupSetupFailure("FPTN"))
             state.selectedFptnServer = null
             assertEquals(missing, state.karingStartupSetupFailure("FPTN"))
-        }
-    }
-
-    @Test
-    fun `MasterDNS requires both configuration and resolvers`() {
-        DesktopAppTestFixture(home).use { fixture ->
-            val state = fixture.contentState()
-            state.masterDnsConfig = DesktopMasterDnsConfig("  ", listOf("192.0.2.1:53"))
-            val missing = state.karingStartupSetupFailure("MASTERDNS")
-            state.masterDnsConfig = DesktopMasterDnsConfig("[client]", emptyList())
-            assertEquals(missing, state.karingStartupSetupFailure("MASTERDNS"))
-            state.masterDnsConfig = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
-            assertNull(state.karingStartupSetupFailure("MASTERDNS"))
         }
     }
 

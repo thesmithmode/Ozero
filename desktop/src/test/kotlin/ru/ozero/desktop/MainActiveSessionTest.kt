@@ -55,22 +55,17 @@ internal class MainActiveSessionTest : MainOrchestrationFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["masterdns", "masque", "warp", "urnetwork", "fptn", "byedpi-singbox"])
+    @ValueSource(strings = ["masque", "warp", "urnetwork", "fptn", "byedpi-singbox"])
     fun `disconnect releases classifier routes and the selected target exactly once`(engine: String) {
         val events = CopyOnWriteArrayList<String>()
         val runtime = DesktopPolicyRuntime(DesktopRoutingPolicyStore()) { desktopPolicyRuntimeFakeRunner(home, events) }
         val target = DesktopPolicyRuntimeTestTarget(engine, 24001, events)
         val fixture = DesktopAppTestFixture(home, policyRuntime = runtime)
-        val destination = if (engine == "masterdns") SettingsDestination.MasterDns else null
         val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
         assertTrue(outcome is DesktopProxyConnection.StartOutcome.Started)
         assertTrue(runtime.markVerified())
-        app(destination, fixture) {
-            if (destination != null) {
-                click("Отключить MasterDNS")
-            } else {
-                click(onNodeWithContentDescription("Отключить VPN"))
-            }
+        app(fixture = fixture) {
+            click(onNodeWithContentDescription("Отключить VPN"))
             awaitState { runtime.snapshot().state == DesktopVpnController.State.STOPPED }
             assertEquals(1, target.closeCount.get())
             assertEquals(1, events.count { it == "routes:close" })

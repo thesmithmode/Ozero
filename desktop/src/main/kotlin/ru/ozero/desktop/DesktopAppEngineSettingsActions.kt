@@ -20,7 +20,6 @@ import ru.ozero.desktop.settings.DEFAULT_FPTN_SNI_DOMAIN
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopFptnSniSettings
 import ru.ozero.desktop.settings.DesktopMasqueSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.FptnDesktopServerSelection
 import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
@@ -226,67 +225,6 @@ internal val DesktopAppState.setMasqueAutoEnabled: (Boolean) -> Unit get() = { e
         .onFailure { masqueError = "Не удалось сохранить Auto-приоритет MASQUE." }
 }
 
-internal val DesktopAppState.saveMasterDnsConfig: (String, List<String>) -> Unit get() = { toml, resolvers ->
-    runCatching {
-        DesktopMasterDnsConfig(toml, resolvers).also(masterDnsConfigStore::save)
-    }
-        .onSuccess {
-            masterDnsConfig = it
-            masterDnsError = null
-        }
-        .onFailure { masterDnsError = "Не удалось сохранить конфигурацию MasterDNS." }
-}
-
-internal val DesktopAppState.setMasterDnsAutoEnabled: (Boolean) -> Unit get() = { enabled ->
-    val priority = if (enabled) {
-        (userPreferences.engineAutoPriority + DesktopEngineOption.MASTERDNS.name).distinct()
-    } else {
-        userPreferences.engineAutoPriority
-            .filterNot { it == DesktopEngineOption.MASTERDNS.name }
-            .ifEmpty { DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY }
-    }
-    val updated = userPreferences.copy(engineAutoPriority = priority)
-    runCatching { preferencesStore.save(updated) }
-        .onSuccess {
-            userPreferences = updated
-            masterDnsError = null
-        }
-        .onFailure { masterDnsError = "Не удалось сохранить Auto-приоритет MasterDNS." }
-}
-
-internal val DesktopAppState.masterDnsSessionActive get() = proxyConnectionSnapshot.engineId ==
-    DesktopProxyEngineFactory.MASTER_DNS_ID
-
-internal val DesktopAppState.masterDnsConnectionState get() = if (masterDnsSessionActive) {
-    when {
-        proxyConnectionSnapshot.disconnecting -> DesktopVpnController.State.STOPPING
-        proxyConnectionSnapshot.operationPending &&
-            proxyConnectionSnapshot.state == DesktopVpnController.State.STOPPED ->
-            DesktopVpnController.State.STARTING
-        else -> proxyConnectionSnapshot.state
-    }
-} else {
-    DesktopVpnController.State.STOPPED
-}
-
-internal val DesktopAppState.masterDnsOperationPending get() = masterDnsSessionActive &&
-    proxyConnectionSnapshot.operationPending
-
-internal val DesktopAppState.disconnectMasterDns: () -> Unit get() = {
-    val disconnect = policyRuntime.disconnectIfOwnedBy(DesktopProxyEngineFactory.MASTER_DNS_ID)
-    if (disconnect != null) {
-        masterDnsError = null
-        cancelDesktopIpMetadataLookup()
-        disconnect.whenComplete { stopped, failure ->
-            if (stopped != true || failure != null) {
-                SwingUtilities.invokeLater {
-                    masterDnsError = "Не удалось остановить MasterDNS. Повторите отключение."
-                }
-            }
-        }
-    }
-}
-
 internal val DesktopAppState.gfVpnNodes get() = gfVpnController.nodes(gfVpnSettings)
 
 internal val DesktopAppState.saveGfVpnSettings: (GfVpnV2Settings) -> Unit get() = { updated ->
@@ -390,7 +328,6 @@ internal val DesktopAppState.desktopEngineReadiness get() = DesktopEngineReadine
     singboxConfigured = profile != null,
     operaConfigured = userPreferences.operaServerAddress != null,
     masqueConfigured = masqueSettings.profile != null,
-    masterDnsConfigured = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
     fptnConfigured = fptnToken != null && selectedFptnServer != null,
     urNetworkSupported = UrnetworkDesktopHostAdapter.isSupportedPlatform(),
     gfVpnSupported = gfVpnController.supported,
@@ -423,6 +360,5 @@ internal fun DesktopAppState.configuredProxyEngineIds(): List<String> =
             byeDpiSingbox = profile != null && byeDpiCapabilities.availableForFullTunnel,
             opera = userPreferences.operaServerAddress != null,
             masque = masqueSettings.profile != null,
-            masterDns = masterDnsConfig.configToml.isNotBlank() && masterDnsConfig.resolvers.isNotEmpty(),
         ),
     )

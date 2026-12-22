@@ -36,7 +36,6 @@ internal class MainEngineModePersistenceTest : MainOrchestrationFixture() {
     )
 
     private val cases = listOf(
-        PriorityCase(SettingsDestination.MasterDns, "MASTERDNS", "Не удалось сохранить Auto-приоритет MasterDNS."),
         PriorityCase(
             SettingsDestination.Masque,
             "MASQUE",

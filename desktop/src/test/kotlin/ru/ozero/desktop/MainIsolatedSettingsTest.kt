@@ -7,8 +7,6 @@ import androidx.compose.ui.test.performClick
 import java.nio.file.Files
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Test
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
@@ -40,19 +38,4 @@ internal class MainIsolatedSettingsTest : MainOrchestrationFixture() {
         }
     }
 
-    @Test
-    fun masterDnsSettingsReportInvalidPolicyWithoutDiscardingTheSavedResolver() {
-        val config = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
-        val store = DesktopMasterDnsConfigStore()
-        store.save(config)
-        val policy = DesktopPaths.current.routingPolicy()
-        Files.createDirectories(policy.parent)
-        Files.writeString(policy, "{")
-        app(SettingsDestination.MasterDns) {
-            click("Подключить MasterDNS")
-            awaitMessage("Исправьте ошибки правил маршрутизации перед подключением.")
-            assertEquals(config, store.load())
-            assertEquals("{", Files.readString(policy))
-        }
-    }
 }

@@ -16,8 +16,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -68,7 +66,7 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["MASTERDNS", "OPERA", "MASQUE", "SINGBOX"])
+    @ValueSource(strings = ["OPERA", "MASQUE", "SINGBOX"])
     fun `configured manual engine cannot take ownership after classifier shutdown`(engine: String) {
         val group = cachedSource("Offline")
         val settings = DesktopUserPreferences(
@@ -80,9 +78,6 @@ internal class MainOfflineFallbackTest : MainOrchestrationFixture() {
         )
         when (engine) {
             "SINGBOX" -> DesktopSubscriptionStore().save(listOf(group))
-            "MASTERDNS" -> DesktopMasterDnsConfigStore().save(
-                DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53")),
-            )
             "MASQUE" -> saveLocalMasqueProfile()
         }
         DesktopPreferencesStore().save(settings)

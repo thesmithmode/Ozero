@@ -49,7 +49,6 @@ class DesktopHomeEngineSettingsNavigationMatrixTest {
             Arguments.of(DesktopEngineOption.BYEDPI.name, SettingsDestination.ByeDpi.name),
             Arguments.of(DesktopEngineOption.URNETWORK.name, SettingsDestination.Urnetwork.name),
             Arguments.of(DesktopEngineOption.WARP.name, SettingsDestination.Warp.name),
-            Arguments.of(DesktopEngineOption.MASTERDNS.name, SettingsDestination.MasterDns.name),
             Arguments.of(DesktopEngineOption.SINGBOX.name, SettingsDestination.Singbox.name),
             Arguments.of(DesktopEngineOption.FPTN.name, SettingsDestination.Fptn.name),
             Arguments.of(DesktopEngineOption.OPERA.name, SettingsDestination.Opera.name),

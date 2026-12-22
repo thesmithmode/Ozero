@@ -6,7 +6,6 @@ import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
 import ru.ozero.desktop.engines.byedpi.startStandaloneByeDpi
 import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
-import ru.ozero.desktop.engines.masterdns.masterDnsNetworkPlan
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
@@ -24,7 +23,6 @@ import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 private const val FPTN_SETUP = "Импортируйте токен и выберите сервер FPTN перед подключением."
-private const val MASTER_DNS_SETUP = "Добавьте конфигурацию MasterDNS перед подключением."
 private const val OPERA_SETUP = "Закрепите сервер Opera перед подключением."
 private const val MASQUE_SETUP = "Зарегистрируйте MASQUE-профиль перед подключением."
 private const val SINGBOX_SETUP = "Импортируйте профиль sing-box в настройках движка."
@@ -41,9 +39,6 @@ internal fun requiresDesktopSystemVpn(
 
 internal fun DesktopAppState.karingStartupSetupFailure(engineId: String): String? = when (engineId) {
     DesktopEngineOption.FPTN.name -> FPTN_SETUP.takeIf { fptnToken == null || selectedFptnServer == null }
-    DesktopEngineOption.MASTERDNS.name -> MASTER_DNS_SETUP.takeIf {
-        masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()
-    }
     DesktopEngineOption.OPERA.name -> OPERA_SETUP.takeIf { userPreferences.operaServerAddress == null }
     DesktopEngineOption.MASQUE.name -> MASQUE_SETUP.takeIf { masqueSettings.profile == null }
     DesktopEngineOption.GFVPN.name -> gfVpnController.validateStart(gfVpnSettings).exceptionOrNull()?.let {
@@ -314,13 +309,6 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                     )
                 }
             }
-            DesktopEngineOption.MASTERDNS.name -> {
-                if (masterDnsConfig.configToml.isBlank() || masterDnsConfig.resolvers.isEmpty()) {
-                    failedBeforeStart(MASTER_DNS_SETUP)
-                } else {
-                    startMasterDnsWithPolicy(consentHandover)
-                }
-            }
             DesktopEngineOption.GFVPN.name -> {
                 val settings = gfVpnSettings
                 val ipv6Enabled = userPreferences.ipv6Enabled
@@ -353,35 +341,6 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
         }
     }
-}
-
-private fun DesktopAppState.startMasterDnsWithPolicy(
-    consentHandover: Boolean,
-): CompletableFuture<DesktopEngineStartOutcome> {
-    val settings = masterDnsConfig
-    val ipv6Enabled = userPreferences.ipv6Enabled
-    val bypassLan = userPreferences.splitTunnelMode == DesktopSplitTunnelMode.BYPASS_LAN
-    return CompletableFuture.supplyAsync { runCatching { masterDnsNetworkPlan(settings.resolvers, ipv6Enabled) } }
-        .thenCompose { result ->
-            result.fold(
-                onSuccess = { network ->
-                    val config = org.json.JSONObject()
-                        .put("configToml", settings.configToml)
-                        .put("resolvers", org.json.JSONArray(network.resolvers))
-                        .put("socksPort", DesktopLoopbackPorts.allocate())
-                        .toString()
-                    connectProxyEngine(
-                        DesktopProxyEngineFactory.MASTER_DNS_ID,
-                        config,
-                        network.upstreamHosts,
-                        bypassLan,
-                        consentHandover,
-                        ipv6Enabled,
-                    )
-                },
-                onFailure = { failedBeforeStart(it.message ?: MASTER_DNS_SETUP) },
-            )
-        }
 }
 
 private fun DesktopAppState.startConfiguredByeDpiChain(

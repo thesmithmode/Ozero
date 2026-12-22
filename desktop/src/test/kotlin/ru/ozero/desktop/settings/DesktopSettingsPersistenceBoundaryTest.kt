@@ -22,27 +22,6 @@ class DesktopSettingsPersistenceBoundaryTest {
     lateinit var directory: Path
 
     @Test
-    fun `MasterDNS revalidates mutable resolver input and limits escaped JSON before replacement`() {
-        val file = directory.resolve("dns.json")
-        val store = DesktopMasterDnsConfigStore(file)
-        val saved = DesktopMasterDnsConfig("enabled = true", listOf("resolver.example"))
-        store.save(saved)
-        val resolvers = mutableListOf("resolver.example")
-        val pending = DesktopMasterDnsConfig(resolvers = resolvers)
-        resolvers.add("::-")
-        assertThrows(IllegalArgumentException::class.java) { store.save(pending) }
-        resolvers.clear()
-        resolvers.addAll(List(129) { "127.0.0.1" })
-        assertThrows(IllegalArgumentException::class.java) { store.save(pending) }
-        val escaped = DesktopMasterDnsConfig("\n".repeat(128 * 1024))
-        val failure = assertThrows(IOException::class.java) { store.save(escaped) }
-        assertTrue(failure.message.orEmpty().contains("size limit"))
-        assertEquals(saved, store.load())
-        Files.writeString(file, """{"version":1,"configToml":"","resolvers":"127.0.0.1"}""")
-        assertThrows(IOException::class.java) { store.load() }
-    }
-
-    @Test
     fun `credentials require a numeric token format version and the FPTN scheme`() {
         val file = directory.resolve("fptn.json")
         val store = DesktopFptnTokenStore(file)

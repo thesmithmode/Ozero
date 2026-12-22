@@ -169,7 +169,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
 
                 val destinations = listOf(
                     "Auto-режим", "ByeDPI args", "DNS для TUN", "FPTN", "gfVPN",
-                    "MasterDNS", "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "WARP 2 (MASQUE)",
+                    "Opera Proxy", "Telegram WSS", "URnetwork", "WARP", "WARP 2 (MASQUE)",
                     "Sing-box", "Логи",
                     "Статистика трафика", "Экспорт / Импорт", "Язык", "О приложении",
                 )
@@ -185,7 +185,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
                     clickText(if (destination == "Статистика трафика") "История сессий" else destination)
                     val title = if (destination == "ByeDPI args") "ByeDPI" else destination
                     assertTrue(onAllNodesWithText(title).fetchSemanticsNodes().isNotEmpty(), "Missing title: $title")
-                    if (destination == "gfVPN" || destination == "MasterDNS") {
+                    if (destination == "gfVPN") {
                         onAllNodesWithText(title).assertCountEquals(1)
                     }
                     if (destination == "gfVPN") {
@@ -464,7 +464,6 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
             DesktopEngineOption.BYEDPI.name to "ByeDPI",
             DesktopEngineOption.URNETWORK.name to "URnetwork",
             DesktopEngineOption.WARP.name to "WARP",
-            DesktopEngineOption.MASTERDNS.name to "MasterDNS",
             DesktopEngineOption.SINGBOX.name to "Sing-box",
             DesktopEngineOption.FPTN.name to "FPTN",
             DesktopEngineOption.OPERA.name to "Opera Proxy",

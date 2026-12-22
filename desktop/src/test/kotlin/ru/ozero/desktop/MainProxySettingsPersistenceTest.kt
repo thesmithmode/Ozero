@@ -8,18 +8,17 @@ import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 
 internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["MASQUE", "MASTERDNS"])
+    @ValueSource(strings = ["MASQUE", "GFVPN"])
     fun `priority changes preserve the last order on failure and recover an empty order`(engine: String) {
         with(desktop) {
             fun toggle(enabled: Boolean) {
-                if (engine == "MASQUE") setMasqueAutoEnabled(enabled) else setMasterDnsAutoEnabled(enabled)
+                if (engine == "MASQUE") setMasqueAutoEnabled(enabled) else setGfVpnAutoEnabled(enabled)
             }
-            fun error() = if (engine == "MASQUE") masqueError else masterDnsError
+            fun error() = if (engine == "MASQUE") masqueError else gfVpnError
             val initial = userPreferences.copy(engineAutoPriority = listOf("FPTN"))
             preferencesStore.save(initial)
             userPreferences = initial
@@ -83,24 +82,4 @@ internal class MainProxySettingsPersistenceTest : MainDesktopActionFixture() {
         }
     }
 
-    @Test
-    fun `MasterDNS rejects invalid resolvers and retains saved data after a write failure`() {
-        with(desktop) {
-            val original = DesktopMasterDnsConfig("[old]", listOf("192.0.2.1"))
-            masterDnsConfigStore.save(original)
-            masterDnsConfig = original
-            saveMasterDnsConfig("[new]", listOf("not a resolver"))
-            assertTrue(masterDnsError != null)
-            assertEquals(original, masterDnsConfig)
-            assertEquals(original, masterDnsConfigStore.load())
-            blockWrites(DesktopPaths.current.masterDns()) {
-                saveMasterDnsConfig("[new]", listOf("192.0.2.2"))
-                assertTrue(masterDnsError != null)
-                assertEquals(original, masterDnsConfig)
-            }
-            saveMasterDnsConfig("[new]", listOf("192.0.2.2"))
-            assertNull(masterDnsError)
-            assertEquals(DesktopMasterDnsConfig("[new]", listOf("192.0.2.2")), masterDnsConfigStore.load())
-        }
-    }
 }

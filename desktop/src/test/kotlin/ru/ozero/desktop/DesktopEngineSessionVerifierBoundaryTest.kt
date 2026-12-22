@@ -17,7 +17,6 @@ class DesktopEngineSessionVerifierBoundaryTest {
             "URNETWORK" to "urnetwork",
             "SINGBOX" to "singbox",
             "OPERA" to "opera",
-            "MASTERDNS" to "masterdns",
             "MASQUE" to "masque",
             "GFVPN" to "gfvpn",
         )
@@ -115,7 +114,6 @@ class DesktopEngineSessionVerifierBoundaryTest {
             Triple("URNETWORK", "urnetwork", listOf("policy", "urnetwork")),
             Triple("SINGBOX", "singbox", listOf("policy")),
             Triple("OPERA", "opera", listOf("policy")),
-            Triple("MASTERDNS", "masterdns", listOf("policy")),
             Triple("MASQUE", "masque", listOf("policy")),
             Triple("GFVPN", "gfvpn", listOf("policy")),
             Triple("BYEDPI", "byedpi-singbox", listOf("policy")),

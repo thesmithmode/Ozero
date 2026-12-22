@@ -229,10 +229,6 @@ internal class MainKaringHandoverIntegrationTest : MainOrchestrationFixture() {
                 DesktopEngineStartOutcome.Failed(true, "Импортируйте токен и выберите сервер FPTN перед подключением."),
                 state.startDesktopEngine("FPTN").get(5, TimeUnit.SECONDS),
             )
-            assertEquals(
-                DesktopEngineStartOutcome.Failed(true, "Добавьте конфигурацию MasterDNS перед подключением."),
-                state.startDesktopEngine("MASTERDNS").get(5, TimeUnit.SECONDS),
-            )
             assertEquals(listOf("start"), events.toList())
             assertNull(state.policyRuntime.currentPolicySession)
         } finally {

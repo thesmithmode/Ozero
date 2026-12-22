@@ -16,7 +16,6 @@ class DesktopProxyEngineFactoryTest {
         assertEquals(
             setOf(
                 DesktopProxyEngineFactory.MASQUE_ID,
-                DesktopProxyEngineFactory.MASTER_DNS_ID,
                 DesktopProxyEngineFactory.OPERA_ID,
             ),
             DesktopProxyEngineFactory.supportedEngineIds(),

@@ -45,7 +45,6 @@ class DesktopLogStoreTest {
                 "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале.",
             "singbox unavailable" to
                 "Не удалось запустить sing-box. Подробности и причина ошибки доступны в журнале.",
-            "MasterDNS unavailable" to "Не удалось запустить MasterDNS. Подробности доступны в журнале.",
             "FPTN unavailable" to "Не удалось запустить FPTN. Подробности доступны в журнале.",
             "Opera unavailable" to "Не удалось запустить Opera. Подробности доступны в журнале.",
             "dependency missing" to

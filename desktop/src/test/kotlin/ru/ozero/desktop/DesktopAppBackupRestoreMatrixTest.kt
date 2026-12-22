@@ -57,7 +57,7 @@ class DesktopAppBackupRestoreMatrixTest {
     @Timeout(value = 240, unit = TimeUnit.SECONDS)
     fun `partial export omits credentials and restore leaves unselected preferences untouched`() {
         val archive = home.resolve("partial.ozbk")
-        val categories = setOf(BackupCategory.BYEDPI, BackupCategory.MASTER_DNS)
+        val categories = setOf(BackupCategory.BYEDPI, BackupCategory.MASQUE)
         val data = DesktopBackupData(
             DesktopUserPreferences(), emptyList(), fptnToken = "must-not-be-exported", categories = categories,
         )

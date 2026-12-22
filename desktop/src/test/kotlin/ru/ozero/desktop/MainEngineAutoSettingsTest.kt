@@ -9,17 +9,15 @@ import ru.ozero.desktop.settings.DesktopPaths
 
 internal class MainEngineAutoSettingsTest : MainDesktopActionFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["MASQUE", "MASTERDNS", "GFVPN"])
+    @ValueSource(strings = ["MASQUE", "GFVPN"])
     fun `auto settings preserve order and saved state across failed writes`(id: String) {
         with(desktop) {
             val setEnabled = when (id) {
                 "MASQUE" -> setMasqueAutoEnabled
-                "MASTERDNS" -> setMasterDnsAutoEnabled
                 else -> setGfVpnAutoEnabled
             }
             fun errorMessage() = when (id) {
                 "MASQUE" -> masqueError
-                "MASTERDNS" -> masterDnsError
                 else -> gfVpnError
             }
 

@@ -3,7 +3,6 @@ package ru.ozero.desktop.session
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DesktopLogStore
-import ru.ozero.desktop.vpn.core.DesktopProxyEngineFactory
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 internal data class DesktopConnectionLogEvent(
@@ -16,7 +15,6 @@ internal data class DesktopConnectionLogEvent(
 internal data class DesktopConnectionTransition(
     val events: List<DesktopConnectionLogEvent>,
     val profileError: String? = null,
-    val masterDnsError: String? = null,
 )
 
 internal fun desktopConnectionTransition(
@@ -38,10 +36,7 @@ internal fun desktopConnectionTransition(
     }
     val proxyFailed = next.proxy.state == DesktopVpnController.State.FAILED || next.proxy.diagnosticFailure != null
     val proxyError = (next.proxy.errorMessage ?: PROXY_FAILED).takeIf { proxy != null && proxyFailed }
-    val masterDnsError = next.proxy.errorMessage.takeIf {
-        previous.proxy.engineId == DesktopProxyEngineFactory.MASTER_DNS_ID
-    }
-    return DesktopConnectionTransition(events, proxyError ?: singboxError, masterDnsError)
+    return DesktopConnectionTransition(events, proxyError ?: singboxError)
 }
 
 private fun singboxEvent(previous: DesktopEngineSnapshots, next: DesktopEngineSnapshots): DesktopConnectionLogEvent? {

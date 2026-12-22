@@ -9,7 +9,6 @@ val DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY = listOf(
     DesktopEngineOption.WARP.name,
     DesktopEngineOption.URNETWORK.name,
     DesktopEngineOption.BYEDPI.name,
-    DesktopEngineOption.MASTERDNS.name,
     DesktopEngineOption.SINGBOX.name,
     DesktopEngineOption.FPTN.name,
     DesktopEngineOption.MASQUE.name,
@@ -30,9 +29,14 @@ val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
     DesktopEngineOption.TGWSS.name,
 )
 
+// Recognize removed IDs only when reading older preferences and backups.
+internal val DESKTOP_REMOVED_ENGINE_IDS = setOf("MASTERDNS", "masterdns")
+
 internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
     val enginesById = DesktopEngineOption.entries.associateBy { it.name }
-    return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries).distinct()
+    return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries)
+        .filterNot { it == DesktopEngineOption.MASTERDNS }
+        .distinct()
 }
 
 const val DESKTOP_TGWSS_BLOCKER_UI =

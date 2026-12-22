@@ -10,10 +10,8 @@ import java.nio.file.attribute.PosixFilePermissions
 import java.util.Comparator
 import java.util.EnumSet
 import java.util.Locale
-import org.json.JSONObject
 import ru.ozero.desktop.engines.masque.DesktopMasqueAdapter
 import ru.ozero.desktop.engines.masque.MasqueProfile
-import ru.ozero.desktop.engines.masterdns.MasterDnsDesktopAdapter
 import ru.ozero.desktop.engines.opera.OperaDesktopEngine
 import ru.ozero.desktop.engines.opera.OperaDesktopRegion
 import ru.ozero.desktop.engines.opera.OperaDesktopServer
@@ -23,7 +21,6 @@ import ru.ozero.desktop.engines.opera.OperaCatalogCleanupTimeoutException
 /** Public singleton API backed by production runtime and filesystem dependencies. */
 object DesktopProxyEngineFactory {
     const val MASQUE_ID = "MASQUE"
-    const val MASTER_DNS_ID = "masterdns"
     const val OPERA_ID = "OPERA"
 
     private val implementation = DesktopProxyEngineFactoryImplementation(
@@ -43,7 +40,6 @@ object DesktopProxyEngineFactory {
     internal fun createAdapter(engineId: String, binary: Path, workspace: Path): DesktopLoopbackOnlyProxyEngine =
         when (engineId) {
             MASQUE_ID -> DesktopMasqueAdapter(binary, workspace)
-            MASTER_DNS_ID -> MasterDnsDesktopAdapter(binary, workspace)
             OPERA_ID -> OperaDesktopEngine(binary, workspace)
             else -> error("Unsupported desktop proxy engine")
         }
@@ -99,7 +95,6 @@ internal class DesktopProxyEngineFactoryImplementation(
 ) {
     fun supportedEngineIds(): Set<String> = setOf(
         DesktopProxyEngineFactory.MASQUE_ID,
-        DesktopProxyEngineFactory.MASTER_DNS_ID,
         DesktopProxyEngineFactory.OPERA_ID,
     )
 
@@ -148,7 +143,7 @@ internal class DesktopProxyEngineFactoryImplementation(
                 setPermissions(hookPath, PRIVATE_EXECUTABLE_PERMISSIONS)
             }
             val delegate = createAdapter(engineId, binary, workspace.resolve(engineDataDirectory(engineId)))
-            return ManagedDesktopProxyEngine(engineId, delegate, workspace, binary, deleteTree)
+            return ManagedDesktopProxyEngine(delegate, workspace, deleteTree)
         } catch (failure: Throwable) {
             runCatching { deleteTree(workspace) }.onFailure(failure::addSuppressed)
             throw failure
@@ -168,8 +163,6 @@ internal class DesktopProxyEngineFactoryImplementation(
         }
         val fileName = when (engineId) {
             DesktopProxyEngineFactory.MASQUE_ID -> if (platform.startsWith("windows")) "usque.exe" else "usque"
-            DesktopProxyEngineFactory.MASTER_DNS_ID ->
-                if (platform.startsWith("windows")) "masterdnsvpn-client.exe" else "masterdnsvpn-client"
             DesktopProxyEngineFactory.OPERA_ID ->
                 if (platform.startsWith("windows")) "opera-proxy.exe" else "opera-proxy"
             else -> error("Unsupported desktop proxy engine")
@@ -186,14 +179,12 @@ internal class DesktopProxyEngineFactoryImplementation(
 
     private fun engineFolder(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "masque"
-        DesktopProxyEngineFactory.MASTER_DNS_ID -> "masterdns"
         DesktopProxyEngineFactory.OPERA_ID -> "opera"
         else -> error("Unsupported desktop proxy engine")
     }
 
     private fun engineDataDirectory(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "masque-data"
-        DesktopProxyEngineFactory.MASTER_DNS_ID -> "masterdns-data"
         DesktopProxyEngineFactory.OPERA_ID -> "opera-data"
         else -> error("Unsupported desktop proxy engine")
     }
@@ -232,35 +223,17 @@ internal class DesktopProxyEngineFactoryImplementation(
             PosixFilePermission.OWNER_WRITE,
             PosixFilePermission.OWNER_EXECUTE,
         )
-        val MASTER_DNS_CONFIG_FIELDS = setOf("configToml", "resolvers", "socksPort")
     }
 }
 
 private class ManagedDesktopProxyEngine(
-    private val engineId: String,
     private val delegate: DesktopLoopbackOnlyProxyEngine,
     private val workspace: Path,
-    private val runtimeBinary: Path,
     private val deleteTree: (Path) -> Unit,
 ) : DesktopLoopbackOnlyProxyEngine, AutoCloseable {
     override val id: String get() = delegate.id
 
-    override fun start(configJson: String): ProxyEngineSession {
-        if (engineId != DesktopProxyEngineFactory.MASTER_DNS_ID) return delegate.start(configJson)
-        val config = JSONObject(configJson)
-        require(
-            config.keys().asSequence().toSet() ==
-                DesktopProxyEngineFactoryImplementation.MASTER_DNS_CONFIG_FIELDS,
-        ) {
-            "Invalid desktop MasterDNS config fields"
-        }
-        require(
-            config.opt("configToml") is String &&
-                config.opt("resolvers") is org.json.JSONArray &&
-                config.opt("socksPort") is Number
-        ) { "Invalid desktop MasterDNS config values" }
-        return delegate.start(config.put("executable", runtimeBinary.toAbsolutePath().toString()).toString())
-    }
+    override fun start(configJson: String): ProxyEngineSession = delegate.start(configJson)
 
     override fun close() {
         var failure: Throwable? = null

@@ -45,7 +45,6 @@ class DesktopAppMissingEngineConfigurationMatrixTest {
         val cases = listOf(
             "SINGBOX" to "Импортируйте или выберите профиль Sing-box в его настройках.",
             "MASQUE" to "Добавьте профиль WARP 2 (MASQUE) в настройках движка.",
-            "MASTERDNS" to "Настройте конфигурацию и резолверы MasterDNS.",
             "FPTN" to "Импортируйте токен FPTN и выберите сервер в настройках движка.",
         )
 

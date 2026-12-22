@@ -90,15 +90,8 @@ class DesktopProxyEngineFactoryMatrixTest {
                 ),
                 rig.permissionCalls.map { it.second }.first(),
             )
-            if (engineId == DesktopProxyEngineFactory.MASTER_DNS_ID) {
-                val config = """{"configToml":"","resolvers":[],"socksPort":1080}"""
-                engine.start(config)
-                val delegated = JSONObject(requireNotNull(rig.delegate.lastConfig))
-                assertEquals(rig.binaryPaths.single().toAbsolutePath().toString(), delegated.getString("executable"))
-            } else {
-                engine.start("fake config")
-                assertEquals("fake config", rig.delegate.lastConfig)
-            }
+            engine.start("fake config")
+            assertEquals("fake config", rig.delegate.lastConfig)
             if (engineId == DesktopProxyEngineFactory.MASQUE_ID) {
                 assertTrue(Files.isRegularFile(rig.workspace.resolve("ozero-masque-ready")))
             }
@@ -164,37 +157,6 @@ class DesktopProxyEngineFactoryMatrixTest {
         assertEquals(listOf(cleanupFailure), actual.suppressed.toList())
         assertEquals(listOf(DesktopProxyEngineFactory.OPERA_ID), rig.createdEngineIds)
         assertEquals(1, rig.deletedWorkspaces.size)
-    }
-
-    @Test
-    fun `masterdns config validation is applied before delegate and close combines cleanup failures`() = withLinuxX64 {
-        val rig = Rig(temp.resolve("masterdns"))
-        rig.resources[expectedResource(DesktopProxyEngineFactory.MASTER_DNS_ID)] = byteArrayOf(1)
-        val engine = rig.factory().create(DesktopProxyEngineFactory.MASTER_DNS_ID)
-
-        assertThrows(JSONException::class.java) { engine.start("{") }
-        assertThrows(IllegalArgumentException::class.java) { engine.start("""{"other":true}""") }
-        assertThrows(IllegalArgumentException::class.java) {
-            engine.start("""{"configToml":1,"resolvers":[],"socksPort":1080}""")
-        }
-        for (invalid in listOf(
-            """{"configToml":"","resolvers":"not-an-array","socksPort":1080}""",
-            """{"configToml":"","resolvers":[],"socksPort":"1080"}""",
-        )) {
-            assertThrows(IllegalArgumentException::class.java) { engine.start(invalid) }
-        }
-        assertEquals(null, rig.delegate.lastConfig)
-
-        val delegateFailure = IllegalStateException("delegate close failed")
-        val cleanupFailure = IOException("workspace cleanup failed")
-        rig.delegate.closeFailure = delegateFailure
-        rig.deleteFailure = cleanupFailure
-        val actual = assertThrows(IllegalStateException::class.java) { (engine as AutoCloseable).close() }
-
-        assertSame(delegateFailure, actual)
-        assertEquals(listOf(cleanupFailure), actual.suppressed.toList())
-        assertEquals(1, rig.deletedWorkspaces.size)
-        assertNotNull(rig.delegate.closeFailure)
     }
 
     @Test
@@ -264,14 +226,12 @@ class DesktopProxyEngineFactoryMatrixTest {
 
     private fun expectedResource(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "/native/masque/linux-x86_64/usque"
-        DesktopProxyEngineFactory.MASTER_DNS_ID -> "/native/masterdns/linux-x86_64/masterdnsvpn-client"
         DesktopProxyEngineFactory.OPERA_ID -> "/native/opera/linux-x86_64/opera-proxy"
         else -> error("unexpected test engine: $engineId")
     }
 
     private fun expectedDataDirectory(engineId: String): String = when (engineId) {
         DesktopProxyEngineFactory.MASQUE_ID -> "masque-data"
-        DesktopProxyEngineFactory.MASTER_DNS_ID -> "masterdns-data"
         DesktopProxyEngineFactory.OPERA_ID -> "opera-data"
         else -> error("unexpected test engine: $engineId")
     }

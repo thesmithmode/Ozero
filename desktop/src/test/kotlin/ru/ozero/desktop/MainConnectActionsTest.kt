@@ -60,9 +60,6 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
             awaitUi { fptnConnectionError != null }
             assertEquals(null, fptnImportError)
             assertEquals("Импортируйте токен и выберите сервер FPTN перед подключением.", fptnConnectionError)
-            connectMasterDns()
-            awaitUi { masterDnsError != null }
-            assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", masterDnsError)
             connectByeDpi()
             awaitUi { !byeDpiOperationPending && byeDpiFailure != null }
             assertEquals("Offline ByeDPI", byeDpiFailure)
@@ -78,7 +75,6 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
     fun `duplicate connect clicks report rejection without taking ownership away from the original switch`() {
         val messages = mapOf(
             "GFVPN" to "Не удалось подключить gfVPN.",
-            "MASTERDNS" to "Не удалось подключить MasterDNS.",
             "FPTN" to "Другое переключение уже выполняется.",
             "BYEDPI" to "Другое переключение уже выполняется.",
         )
@@ -98,7 +94,7 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["GFVPN", "MASTERDNS", "BYEDPI", "FPTN"])
+    @ValueSource(strings = ["GFVPN", "BYEDPI", "FPTN"])
     fun `failure to stop a previous session is propagated to the selected engine`(id: String) {
         desktop.switchSessionsByOwner["POLICY"] = DesktopEngineSwitch.Session(
             readState = { State.VERIFIED },
@@ -143,7 +139,6 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
     private fun connect(id: String) {
         when (id) {
             "GFVPN" -> desktop.connectGfVpn()
-            "MASTERDNS" -> desktop.connectMasterDns()
             "BYEDPI" -> desktop.connectByeDpi()
             "FPTN" -> desktop.connectFptn()
             else -> error("Unknown engine")
@@ -152,7 +147,6 @@ internal class MainConnectActionsTest : MainDesktopActionFixture() {
 
     private fun DesktopAppState.errorFor(id: String): String? = when (id) {
         "GFVPN" -> gfVpnError
-        "MASTERDNS" -> masterDnsError
         "BYEDPI" -> byeDpiFailure
         "FPTN" -> fptnConnectionError
         else -> error("Unknown engine")

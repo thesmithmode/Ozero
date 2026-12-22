@@ -85,7 +85,7 @@ class DesktopSettingsValuePoliciesTest {
 
     private companion object {
         val DESKTOP_ENGINE_EXPECTED_SELECTABLE = setOf(
-            "WARP", "URNETWORK", "BYEDPI", "MASTERDNS", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
+            "WARP", "URNETWORK", "BYEDPI", "SINGBOX", "FPTN", "MASQUE", "OPERA", "GFVPN",
         )
         val DESKTOP_ENGINE_EXPECTED_UNAVAILABLE = setOf("TGWSS")
     }

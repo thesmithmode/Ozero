@@ -19,7 +19,6 @@ class DesktopProxyEngineFactoryRuntimeTest {
         assertEquals(
             setOf(
                 DesktopProxyEngineFactory.MASQUE_ID,
-                DesktopProxyEngineFactory.MASTER_DNS_ID,
                 DesktopProxyEngineFactory.OPERA_ID,
             ),
             DesktopProxyEngineFactory.supportedEngineIds(),
@@ -52,12 +51,6 @@ class DesktopProxyEngineFactoryRuntimeTest {
             }
             val created = proxyWorkspaces() - before
             assertEquals(1, created.size, "$engineId must stage into one private workspace")
-            if (engineId == DesktopProxyEngineFactory.MASTER_DNS_ID) {
-                assertThrows(IllegalArgumentException::class.java) { engine.start("{\"unexpected\":true}") }
-                assertThrows(IllegalArgumentException::class.java) {
-                    engine.start("{\"configToml\":1,\"resolvers\":[],\"socksPort\":1080}")
-                }
-            }
             (engine as AutoCloseable).close()
             assertEquals(before, proxyWorkspaces(), "$engineId must delete its workspace on close")
         }

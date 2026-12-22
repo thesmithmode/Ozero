@@ -8,7 +8,6 @@ internal data class DesktopProxyTargetAvailability(
     val byeDpiSingbox: Boolean = false,
     val opera: Boolean = false,
     val masque: Boolean = false,
-    val masterDns: Boolean = false,
 )
 
 internal object DesktopPolicyEnginePlan {
@@ -27,7 +26,6 @@ internal object DesktopPolicyEnginePlan {
         if (availability.byeDpiSingbox) add("byedpi-singbox")
         if (availability.opera) add("opera")
         if (availability.masque) add("masque")
-        if (availability.masterDns) add("masterdns")
     }
 
     fun additionalTargetIds(

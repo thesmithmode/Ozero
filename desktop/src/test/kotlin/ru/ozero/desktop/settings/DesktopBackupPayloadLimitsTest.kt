@@ -23,9 +23,8 @@ class DesktopBackupPayloadLimitsTest {
             singboxProfileJson = "private-profile",
             masqueProfileJson = "private-registration",
             fptnToken = "private-token",
-            masterDnsConfigToml = "private-config",
         )
-        for (section in listOf("SingboxProfile", "MasqueProfile", "FptnToken", "MasterDnsConfig")) {
+        for (section in listOf("SingboxProfile", "MasqueProfile", "FptnToken")) {
             assertTrue("has$section=false" in empty.toString())
             assertTrue("has$section=true" in populated.toString())
         }
@@ -42,10 +41,10 @@ class DesktopBackupPayloadLimitsTest {
         fun restore() = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 3, password), password)
         val resolvers = JSONArray().put("dns.example")
         document.getJSONObject("masterDns").put("resolvers", resolvers)
-        assertEquals(listOf("dns.example"), restore().masterDnsResolvers)
-        resolvers.put("bad/resolver")
+        assertTrue(restore().categories.isNotEmpty())
+        resolvers.put(17)
         val invalid = assertThrows(IOException::class.java) { restore() }
-        assertEquals("Backup MasterDNS config is invalid", invalid.message)
+        assertEquals("Backup legacy settings are invalid", invalid.message)
         document.put("fptnToken", "unexpected")
         val mixed = assertThrows(IOException::class.java) { restore() }
         assertEquals("Backup data format is not supported", mixed.message)

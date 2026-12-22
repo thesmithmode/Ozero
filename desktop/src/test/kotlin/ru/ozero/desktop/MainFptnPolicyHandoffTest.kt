@@ -20,8 +20,6 @@ import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
 import ru.ozero.desktop.settings.DesktopMasqueSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
-import ru.ozero.desktop.settings.DesktopMasterDnsConfigStore
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
@@ -104,9 +102,8 @@ internal class MainFptnPolicyHandoffTest : MainOrchestrationFixture() {
                 operaServerAddress = "old.example,192.0.2.7:443",
             ),
         )
-        DesktopMasterDnsConfigStore().save(DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53")))
         saveLocalMasqueProfile()
-        savePolicy("masterdns", "masque", "opera", "singbox")
+        savePolicy("masque", "opera", "singbox")
         // Reject ownership before any of the secondary target factories can run.
         assertTrue(runtime.stopAndClose())
         verifyFailure("Другое переключение уже выполняется.")

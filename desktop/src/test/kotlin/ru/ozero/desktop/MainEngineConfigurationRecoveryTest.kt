@@ -38,7 +38,6 @@ internal class MainEngineConfigurationRecoveryTest : MainOrchestrationFixture() 
         val cases = listOf(
             Triple(paths.warpProfiles(), SettingsDestination.Warp, "Не удалось загрузить сохранённые WARP-профили."),
             Triple(paths.masqueProfile(), SettingsDestination.Masque, "Не удалось загрузить MASQUE-профиль."),
-            Triple(paths.masterDns(), SettingsDestination.MasterDns, "Не удалось загрузить конфигурацию MasterDNS."),
             Triple(paths.byeDpi(), SettingsDestination.ByeDpi, "Не удалось загрузить параметры ByeDPI."),
             Triple(paths.fptnToken(), SettingsDestination.Fptn, "Не удалось загрузить сохранённый FPTN-токен."),
         )

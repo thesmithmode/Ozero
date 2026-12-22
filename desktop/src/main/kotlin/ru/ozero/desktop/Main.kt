@@ -408,7 +408,6 @@ internal fun OzeroDesktopApp(
     val settingsScrollState = ui.settingsScrollState ?: rememberScrollState()
     val singboxSettingsScrollState = ui.singboxSettingsScrollState ?: rememberScrollState()
     val fptnSettingsScrollState = ui.fptnSettingsScrollState ?: rememberScrollState()
-    val masterDnsSettingsScrollState = ui.masterDnsSettingsScrollState ?: rememberScrollState()
     val gfVpnSettingsScrollState = rememberScrollState()
     val warpSettingsScrollState = ui.warpSettingsScrollState ?: rememberScrollState()
     val masqueSettingsScrollState = ui.masqueSettingsScrollState ?: rememberScrollState()
@@ -453,7 +452,6 @@ internal fun OzeroDesktopApp(
     state.settingsScrollState = settingsScrollState
     state.singboxSettingsScrollState = singboxSettingsScrollState
     state.fptnSettingsScrollState = fptnSettingsScrollState
-    state.masterDnsSettingsScrollState = masterDnsSettingsScrollState
     state.gfVpnSettingsScrollState = gfVpnSettingsScrollState
     state.warpSettingsScrollState = warpSettingsScrollState
     state.masqueSettingsScrollState = masqueSettingsScrollState
@@ -530,7 +528,6 @@ private fun DesktopAppState.MonitorDesktopConnections() {
                 }
             }
             tick.transition.profileError?.let { profileError = it }
-            tick.transition.masterDnsError?.let { masterDnsError = it }
             tick.traffic.liveTraffic?.let { liveTraffic = it }
             tick.traffic.sessions?.let { desktopTrafficSessions = it }
             if (tick.traffic.errorChanged) desktopTrafficStatsError = tick.traffic.error

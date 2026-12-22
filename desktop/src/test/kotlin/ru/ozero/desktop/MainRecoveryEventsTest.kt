@@ -77,7 +77,7 @@ internal class MainRecoveryEventsTest : MainOrchestrationFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["masterdns", "byedpi-singbox"])
+    @ValueSource(strings = ["byedpi-singbox", "fptn"])
     fun `an unavailable route keeps its cleanup owner until home retries shutdown`(engine: String) {
         val events = CopyOnWriteArrayList<String>()
         val entered = CountDownLatch(1)

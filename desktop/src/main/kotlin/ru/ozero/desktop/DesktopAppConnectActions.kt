@@ -360,16 +360,6 @@ internal val DesktopAppState.connectGfVpn: () -> Unit get() = {
     }
 }
 
-internal val DesktopAppState.connectMasterDns: () -> Unit get() = {
-    masterDnsError = null
-    startDesktopEngine(DesktopEngineOption.MASTERDNS.name).whenComplete { result, failure ->
-        SwingUtilities.invokeLater {
-            masterDnsError = engineStartError(result, failure, "Не удалось подключить MasterDNS.")
-            proxyConnectionSnapshot = policyRuntime.snapshot()
-        }
-    }
-}
-
 internal val DesktopAppState.connectByeDpi: () -> Unit get() = {
     byeDpiFailure = null
     val start = startDesktopEngine(DesktopEngineOption.BYEDPI.name)

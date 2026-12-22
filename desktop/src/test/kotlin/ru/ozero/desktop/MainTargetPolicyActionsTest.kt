@@ -13,7 +13,6 @@ import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntimeTestTarget
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -130,8 +129,7 @@ internal class MainTargetPolicyActionsTest : MainDesktopActionFixture() {
                 operaServerAddress = "node.example,192.0.2.1:443",
                 splitTunnelMode = mode,
             )
-            masterDnsConfig = DesktopMasterDnsConfig("[client]", listOf("192.0.2.1:53"))
-            for (id in listOf("OPERA", "MASQUE", "MASTERDNS")) {
+            for (id in listOf("OPERA", "MASQUE")) {
                 val reason = setupFailure(id)
                 assertTrue(
                     reason.contains("unavailable live targets: warp") ||

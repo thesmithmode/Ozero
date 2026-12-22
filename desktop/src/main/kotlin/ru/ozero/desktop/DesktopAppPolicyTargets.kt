@@ -3,7 +3,6 @@ package ru.ozero.desktop
 import java.util.concurrent.CompletableFuture
 import ru.ozero.desktop.engines.byedpi.BundledByeDpiRuntime
 import ru.ozero.desktop.engines.masque.MasqueTransport
-import ru.ozero.desktop.engines.masterdns.createMasterDnsPolicyTargetFactory
 import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopPolicyEnginePlan
 import ru.ozero.desktop.engines.singbox.PolicyTunTarget
@@ -139,12 +138,6 @@ internal fun DesktopAppState.configuredProxyTargetFactories(
                 }
             )
         }
-        createMasterDnsPolicyTargetFactory(
-            needed,
-            masterDnsConfig.configToml,
-            masterDnsConfig.resolvers,
-            ipv6Enabled,
-        )?.let(::add)
     }
     val available = factories.map(PolicyTunTargetFactory::engineId).toSet()
     val missing = needed - available

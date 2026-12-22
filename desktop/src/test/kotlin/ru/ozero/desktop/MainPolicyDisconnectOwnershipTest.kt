@@ -20,7 +20,7 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
     @ParameterizedTest
-    @ValueSource(strings = ["byedpi-singbox", "masterdns"])
+    @ValueSource(strings = ["byedpi-singbox", "fptn"])
     fun `failed cleanup remains visible and can be retried`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
         val policy = DesktopRoutingPolicyStore()
@@ -31,13 +31,13 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
             val outcome = runtime.startTargets(listOf(target), false).get(5, TimeUnit.SECONDS)
             assertEquals(DesktopProxyConnection.StartOutcome.Started, outcome)
             assertTrue(runtime.markVerified())
-            if (owner == "byedpi-singbox") state.disconnectByeDpi() else state.disconnectMasterDns()
+            if (owner == "byedpi-singbox") state.disconnectByeDpi() else state.disconnectFptn()
             runBlocking {
                 withTimeout(5_000) {
                     fun hasFailure() = if (owner == "byedpi-singbox") {
                         state.byeDpiFailure != null
                     } else {
-                        state.masterDnsError != null
+                        state.fptnConnectionError != null
                     }
                     while (!hasFailure()) {
                         delay(10)
@@ -52,7 +52,7 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["fptn", "byedpi-singbox", "masterdns"])
+    @ValueSource(strings = ["fptn", "byedpi-singbox"])
     fun `settings disconnect acts on its live owner and leaves a replacement engine alone`(owner: String) {
         val events = CopyOnWriteArrayList<String>()
         val policy = DesktopRoutingPolicyStore()
@@ -71,7 +71,7 @@ internal class MainPolicyDisconnectOwnershipTest : MainOrchestrationFixture() {
                 when (owner) {
                     "fptn" -> state.disconnectFptn()
                     "byedpi-singbox" -> state.disconnectByeDpi()
-                    else -> state.disconnectMasterDns()
+                    else -> error("Unknown owner")
                 }
             }
 

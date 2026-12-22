@@ -16,7 +16,6 @@ class DesktopSettingsPathBoundaryTest {
             "Settings file must have a parent directory" to { DesktopPreferencesStore(root) },
             "Settings file needs a parent" to { DesktopByeDpiSettingsStore(root) },
             "MASQUE profile file must have a parent directory" to { DesktopMasqueProfileStore(root) },
-            "MasterDNS config file must have a parent directory" to { DesktopMasterDnsConfigStore(root) },
             "FPTN token file must have a parent directory" to { DesktopFptnTokenStore(root) },
             "Routing policy file must have a parent directory" to { DesktopRoutingPolicyStore(root) },
             "Subscription file requires a parent" to { DesktopSubscriptionStore(root) },

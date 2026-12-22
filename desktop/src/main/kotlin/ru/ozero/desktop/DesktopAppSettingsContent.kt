@@ -16,7 +16,6 @@ import ru.ozero.desktop.settings.DesktopGfVpnSettingsScreen
 import ru.ozero.desktop.settings.DesktopLanguageScreen
 import ru.ozero.desktop.settings.DesktopLogExport
 import ru.ozero.desktop.settings.DesktopMasqueSettingsScreen
-import ru.ozero.desktop.settings.DesktopMasterDnsSettingsScreen
 import ru.ozero.desktop.settings.DesktopOperaSettingsScreen
 import ru.ozero.desktop.settings.DesktopRoutingScreen
 import ru.ozero.desktop.settings.DesktopRoutingValueChecker
@@ -61,8 +60,6 @@ internal fun DesktopAppState.AppSettings(modifier: Modifier) {
         AppSettingsMasque(modifier)
     } else if (settingsDestination == SettingsDestination.GfVpn) {
         AppSettingsGfVpn(modifier)
-    } else if (settingsDestination == SettingsDestination.MasterDns) {
-        AppSettingsMasterDns(modifier)
     } else if (settingsDestination == SettingsDestination.Logs) {
         AppSettingsLogs(modifier)
     } else if (settingsDestination == SettingsDestination.TrafficStats) {
@@ -440,32 +437,9 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onConnect = connectGfVpn,
             onDisconnect = {
                 cancelHomeSwitch()
-                disconnectMasterDns()
+                disconnectGfVpn()
             },
         ),
-    )
-}
-
-@Composable
-private fun DesktopAppState.AppSettingsMasterDns(modifier: Modifier) {
-    DesktopMasterDnsSettingsScreen(
-        modifier = modifier,
-        scrollState = masterDnsSettingsScrollState,
-        showTitle = false,
-        configToml = masterDnsConfig.configToml,
-        resolvers = masterDnsConfig.resolvers,
-        autoEnabled = DesktopEngineOption.MASTERDNS.name in userPreferences.engineAutoPriority,
-        error = masterDnsError ?: proxyConnectionSnapshot.errorMessage
-            .takeIf { masterDnsSessionActive },
-        state = masterDnsConnectionState,
-        operationPending = masterDnsOperationPending,
-        onSave = saveMasterDnsConfig,
-        onAutoEnabled = setMasterDnsAutoEnabled,
-        onConnect = connectMasterDns,
-        onDisconnect = {
-            cancelHomeSwitch()
-            disconnectMasterDns()
-        },
     )
 }
 

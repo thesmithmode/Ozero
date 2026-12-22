@@ -29,7 +29,6 @@ class DesktopEngineRowUnavailableNoteTest {
             DESKTOP_TGWSS_BLOCKER_UI.substringBefore('.') + ".",
             desktopEngineRowUnavailableNote(SettingsDestination.TelegramWss),
         )
-        assertNull(desktopEngineRowUnavailableNote(SettingsDestination.MasterDns))
     }
 
     @Test

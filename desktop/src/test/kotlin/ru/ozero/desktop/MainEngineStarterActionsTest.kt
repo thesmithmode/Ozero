@@ -16,7 +16,6 @@ import ru.ozero.desktop.settings.DesktopByeDpiHostsMode
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
-import ru.ozero.desktop.settings.DesktopMasterDnsConfig
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
 import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
@@ -33,7 +32,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @EnumSource(DesktopEngineOption::class)
+    @EnumSource(DesktopEngineOption::class, names = ["MASTERDNS"], mode = EnumSource.Mode.EXCLUDE)
     fun `missing credentials and unsupported engines stop before creating any session`(engine: DesktopEngineOption) {
         val expected = when (engine) {
             DesktopEngineOption.URNETWORK -> "Подтвердите условия URnetwork перед Auto-подключением."
@@ -42,7 +41,7 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             DesktopEngineOption.FPTN -> "Импортируйте токен и выберите сервер FPTN перед подключением."
             DesktopEngineOption.OPERA -> "Закрепите сервер Opera перед подключением."
             DesktopEngineOption.MASQUE -> "Зарегистрируйте MASQUE-профиль перед подключением."
-            DesktopEngineOption.MASTERDNS -> "Добавьте конфигурацию MasterDNS перед подключением."
+            DesktopEngineOption.MASTERDNS -> error("Removed engine")
             DesktopEngineOption.BYEDPI -> "Offline ByeDPI"
             DesktopEngineOption.TGWSS -> "Для этого движка на ПК ещё не подключён runtime."
             DesktopEngineOption.GFVPN -> if (desktop.gfVpnController.supported) {
@@ -53,12 +52,6 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
         }
         assertEquals(expected, failure(engine.name))
         assertNull(desktop.activeEngineId)
-    }
-
-    @Test
-    fun `MasterDNS requires both configuration and resolvers`() {
-        desktop.masterDnsConfig = DesktopMasterDnsConfig("[client]")
-        assertEquals("Добавьте конфигурацию MasterDNS перед подключением.", failure("MASTERDNS"))
     }
 
     @Test
@@ -144,8 +137,6 @@ internal class MainEngineStarterActionsTest : MainDesktopActionFixture() {
             assertNull(activeEngineId)
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "byedpi-singbox")
             assertEquals("BYEDPI", activeEngineId)
-            proxyConnectionSnapshot = proxyConnectionSnapshot.copy(engineId = "masterdns")
-            assertEquals("MASTERDNS", activeEngineId)
         }
     }
 }
