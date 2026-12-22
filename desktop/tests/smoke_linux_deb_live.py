@@ -147,16 +147,66 @@ def check_https(port):
 
 def close_broker(broker):
     with stage("broker-cleanup"):
+        broker.cleanup_attempted = True
         process = broker.process
+        input_closed = True
         try:
             if not process.stdin.closed:
                 process.stdin.close()
-            require(process.wait(timeout=deb.BROKER_CLEANUP_TIMEOUT_SECONDS) == 0)
+        except OSError:
+            input_closed = False
+        # EOF requests cleanup. A slow helper may still own privileged leases,
+        # so never kill it while it is cleaning up.
+        status = process.wait(timeout=deb.BROKER_CLEANUP_TIMEOUT_SECONDS)
+        try:
+            require(input_closed and status == 0)
         finally:
-            if process.poll() is None:
-                process.kill()
-                process.wait(timeout=5)
             process.stdout.close()
+
+
+def close_broker_on_exit(broker, exc_type):
+    if getattr(broker, "cleanup_attempted", False) is True:
+        return False
+    try:
+        close_broker(broker)
+    except SmokeFailure as failure:
+        if exc_type is None:
+            raise
+        print("Installed byedpi cleanup: failed stage=" + failure.stage)
+    return False
+
+
+def stop_byedpi(broker, helper, lease, pid, ticks, port):
+    failure = None
+    try:
+        with stage("stop-request"):
+            require(broker.request("stop", lease, None).get("ok") is True)
+            require(broker.request("stop", lease, None).get("ok") is True)
+    except SmokeFailure as stop_failure:
+        failure = stop_failure
+        # A failed request can leave the lease owned by the broker. Ask it to
+        # finish cleanup before inspecting the process and listener.
+        try:
+            close_broker(broker)
+        except SmokeFailure as cleanup_failure:
+            print("Installed byedpi cleanup: failed stage=" + cleanup_failure.stage)
+
+    checks = (
+        ("stop-process", lambda: helper["proc_start_ticks"](pid) != ticks),
+        ("stop-listener", lambda: helper["bydpi_listener_state"](pid, ticks, port) == "absent"),
+        ("stop-lease", lambda: helper["read_state"](lease) is None),
+    )
+    for name, check in checks:
+        try:
+            with stage(name):
+                require(check())
+        except SmokeFailure as check_failure:
+            if failure is None:
+                failure = check_failure
+            else:
+                print("Installed byedpi cleanup: failed stage=" + check_failure.stage)
+    if failure is not None:
+        raise failure
 
 
 def exercise_byedpi(uid):
@@ -179,7 +229,7 @@ def exercise_byedpi(uid):
                                        stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                                        env=environment, bufsize=0)
             broker = deb.BrokerProcess(process)
-            stack.callback(close_broker, broker)
+            stack.push(lambda exc_type, _exc, _traceback: close_broker_on_exit(broker, exc_type))
             require(broker.read_frame() == {"event": "authorized", "version": 1, "uid": uid})
             require(broker.read_frame() == {"event": "ready", "version": 1, "uid": uid})
         with stage("proxy-start"):
@@ -198,15 +248,13 @@ def exercise_byedpi(uid):
                 check_https(port)
                 verify_listener()
         finally:
-            with stage("stop-request"):
-                require(broker.request("stop", lease, None).get("ok") is True)
-                require(broker.request("stop", lease, None).get("ok") is True)
-            with stage("stop-process"):
-                require(helper["proc_start_ticks"](pid) != ticks)
-            with stage("stop-listener"):
-                require(helper["bydpi_listener_state"](pid, ticks, port) == "absent")
-            with stage("stop-lease"):
-                require(helper["read_state"](lease) is None)
+            traffic_failed = sys.exc_info()[0] is not None
+            try:
+                stop_byedpi(broker, helper, lease, pid, ticks, port)
+            except SmokeFailure as cleanup_failure:
+                if not traffic_failed:
+                    raise
+                print("Installed byedpi cleanup: failed stage=" + cleanup_failure.stage)
 
 
 def installed_singbox():
@@ -300,8 +348,14 @@ def singbox_cycle(helper, uid, gid):
                     verified = True
             finally:
                 if process is not None:
-                    with stage("native-stop"):
-                        stop_singbox(helper, process, ticks, port, require_running=verified)
+                    traffic_failed = sys.exc_info()[0] is not None
+                    try:
+                        with stage("native-stop"):
+                            stop_singbox(helper, process, ticks, port, require_running=verified)
+                    except SmokeFailure as cleanup_failure:
+                        if not traffic_failed:
+                            raise
+                        print("Installed sing-box cleanup: failed stage=" + cleanup_failure.stage)
 
 
 def exercise_singbox(uid, progress):

@@ -6,6 +6,7 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import org.json.JSONObject
@@ -175,6 +176,25 @@ class LinuxHelperBrokerCleanupRecoveryTest {
         assertFalse(worker.isAlive)
         assertTrue(result.get(2, TimeUnit.SECONDS))
         assertEquals(1, process.forced.get())
+        assertTrue(process.waitsAfterForce.get() >= 1)
+    }
+
+    @Test
+    fun `unconfirmed authorization process exit is diagnosed after forced termination`() {
+        val process = UnreadyProcess("invalid", forceExits = false)
+        val messages = CopyOnWriteArrayList<String>()
+        val broker = client(process, diagnostic = { message, _ -> messages += message })
+        try {
+            val failure = assertThrows(LinuxHelperBrokerException::class.java) { broker.start(nextId(), payload()) }
+            assertTrue(failure.helperDidNotRun)
+            assertTrue(process.isAlive)
+            assertEquals(1, process.forced.get())
+            assertTrue(process.waitsAfterForce.get() >= 1)
+            assertTrue(messages.contains("Linux helper authorization process exit could not be confirmed"))
+        } finally {
+            process.finish()
+            broker.close()
+        }
     }
 
     @Test
@@ -202,6 +222,7 @@ class LinuxHelperBrokerCleanupRecoveryTest {
         process: Process,
         recover: ((String, Long) -> Unit)? = null,
         stopped: ((String) -> Unit)? = null,
+        diagnostic: (String, Throwable) -> Unit = { _, _ -> },
     ) = LinuxHelperSessionBrokerClient(
         launchBroker = { process },
         expectedUid = { 1000L },
@@ -211,17 +232,22 @@ class LinuxHelperBrokerCleanupRecoveryTest {
         shutdownTimeoutMillis = 2_000,
         recoverOrphanedLease = recover,
         onLeaseStopped = stopped,
+        diagnosticLogger = diagnostic,
     )
 
     private class UnreadyProcess(
         frame: String,
         private val status: Int = 0,
         private val interruptWait: Boolean = false,
+        private val forceExits: Boolean = true,
     ) : Process() {
         private val exited = CountDownLatch(if (status == 0) 1 else 0)
         private val input = (if (frame.isEmpty()) "" else "$frame\n").byteInputStream()
         val output = ByteArrayOutputStream()
         val forced = AtomicInteger()
+        val waitsAfterForce = AtomicInteger()
+
+        fun finish() = exited.countDown()
 
         override fun getInputStream() = input
         override fun getErrorStream() = ByteArrayInputStream(ByteArray(0))
@@ -230,7 +256,7 @@ class LinuxHelperBrokerCleanupRecoveryTest {
 
         override fun destroyForcibly(): Process {
             forced.incrementAndGet()
-            exited.countDown()
+            if (forceExits) finish()
             return this
         }
 
@@ -242,6 +268,7 @@ class LinuxHelperBrokerCleanupRecoveryTest {
         }
 
         override fun waitFor(timeout: Long, unit: TimeUnit): Boolean {
+            if (forced.get() > 0) waitsAfterForce.incrementAndGet()
             if (interruptWait && exited.count != 0L) throw InterruptedException()
             return exited.count == 0L
         }

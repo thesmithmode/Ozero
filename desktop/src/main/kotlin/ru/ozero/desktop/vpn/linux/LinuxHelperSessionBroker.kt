@@ -1146,14 +1146,34 @@ internal class LinuxHelperSessionBrokerClient(
         if (!unreadyTerminationStarted.compareAndSet(false, true)) return
         runCatching { launched.outputStream.close() }
         runCatching { launched.destroy() }
+        val interrupted = try {
+            if (launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) return
+            false
+        } catch (_: InterruptedException) {
+            true
+        }
         try {
-            if (!launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)) {
-                launched.destroyForcibly()
-                launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)
-            }
-        } catch (interrupted: InterruptedException) {
+            forceUnreadyBrokerExit(launched)
+        } finally {
+            if (interrupted) Thread.currentThread().interrupt()
+        }
+    }
+
+    private fun forceUnreadyBrokerExit(launched: Process) {
+        val exited = try {
             launched.destroyForcibly()
+            launched.waitFor(STARTUP_TERMINATION_GRACE_MILLIS, TimeUnit.MILLISECONDS)
+        } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
+            false
+        } catch (_: RuntimeException) {
+            false
+        }
+        if (!exited) {
+            recordFailure(
+                "Linux helper authorization process exit could not be confirmed",
+                LinuxHelperBrokerException("Linux helper authorization process exit could not be confirmed"),
+            )
         }
     }
 
