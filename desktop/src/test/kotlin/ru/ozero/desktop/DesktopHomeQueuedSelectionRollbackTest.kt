@@ -15,7 +15,7 @@ internal class DesktopHomeQueuedSelectionRollbackTest : MainDesktopActionFixture
             warpProfiles = listOf(slot)
             preferredWarpProfileId = slot.id
             warpRuntimeSupport = windowsWarpSupport(serviceAvailable = true)
-            userPreferences = userPreferences.copy(manualEngineId = "OPERA", engineAutoPriority = emptyList())
+            userPreferences = userPreferences.copy(manualEngineId = "OPERA")
             proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.VERIFIED, engineId = "singbox")
             autoConnectPending = true
             homeSwitchQueued = true
