@@ -11,6 +11,22 @@ import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBrokerTest.FakeBrokerProcess
 
 class LinuxHelperYieldBoundaryTest {
     @Test
+    fun `invalid stop timeout leaves the active lease intact for a valid retry`() {
+        val process = FakeBrokerProcess()
+        LinuxHelperSessionBrokerClient(launchBroker = { process }, expectedUid = { 1000L }).use { client ->
+            val lease = client.start(UUID.randomUUID().toString(), JSONObject().put("mode", "warp"))
+            for (timeout in listOf(0L, -1L)) {
+                assertThrows(IllegalArgumentException::class.java) { lease.stop(timeout) }
+                assertFalse(lease.exitSignal.isDone)
+                assertEquals(1, process.requestCount.get())
+            }
+            lease.stop()
+            assertEquals(2, process.requestCount.get())
+            assertEquals(0, lease.exitSignal.getNow(-1))
+        }
+    }
+
+    @Test
     fun `yield survives failed cleanup and does not apply to later leases`() {
         val process = FakeBrokerProcess(stopFailureCount = 1)
         LinuxHelperSessionBrokerClient(

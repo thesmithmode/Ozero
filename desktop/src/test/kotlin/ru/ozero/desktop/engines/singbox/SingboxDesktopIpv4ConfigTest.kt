@@ -144,6 +144,55 @@ class SingboxDesktopIpv4ConfigTest {
         assertEquals("10.0.0.2/32", endpoint.getString("address"))
     }
 
+    @Test
+    fun `nested legacy filters retain compatible DNS options without adding query type`() {
+        for ((filter, value) in listOf(
+            "ip_is_private" to true,
+            "rule_set" to JSONArray().put("geoip"),
+            "rule_set_ip_cidr_accept_empty" to true,
+        )) {
+            val source = JSONObject(profileJson()).apply {
+                val rules = getJSONObject("dns").getJSONArray("rules")
+                rules.getJSONObject(0).getJSONArray("rules").getJSONObject(0).put(filter, value)
+                rules.put(
+                    JSONObject().put("action", "route-options").put("strategy", "prefer_ipv6").put("timeout", "3s"),
+                )
+            }.toString()
+            val rules = JSONObject(SingboxDesktopProfile.parse(source).runtimeJson(false))
+                .getJSONObject("dns").getJSONArray("rules")
+            assertEquals(2, rules.length())
+            assertFalse(rules.getJSONObject(0).has("query_type"))
+            assertEquals("3s", rules.getJSONObject(1).getString("timeout"))
+            assertFalse(rules.getJSONObject(1).has("strategy"))
+        }
+    }
+
+    @Test
+    fun `IPv4 runtime rejects nested route overrides and IPv6 only WireGuard prefixes`() {
+        val invalidSources = listOf(
+            JSONObject(profileJson()).apply {
+                getJSONObject("route").getJSONArray("rules").put(
+                    JSONObject().put("rules", JSONArray().put(JSONObject().put("override_address", "2001:db8::1"))),
+                )
+            },
+            JSONObject(profileJson()).put(
+                "endpoints", JSONArray().put(JSONObject().put("type", "wireguard").put("address", "fd00::2/128")),
+            ),
+            JSONObject(profileJson()).put(
+                "endpoints",
+                JSONArray().put(
+                    JSONObject().put("type", "wireguard").put(
+                        "peers", JSONArray().put(JSONObject().put("allowed_ips", JSONArray().put("::/0"))),
+                    ),
+                ),
+            ),
+        )
+        for (source in invalidSources) {
+            val profile = SingboxDesktopProfile.parse(source.toString())
+            assertThrows(IllegalArgumentException::class.java) { profile.runtimeJson(false) }
+        }
+    }
+
     private fun profileJson(server: String = "proxy.example", dnsServer: String = "1.1.1.1") = """
         {
           "inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],

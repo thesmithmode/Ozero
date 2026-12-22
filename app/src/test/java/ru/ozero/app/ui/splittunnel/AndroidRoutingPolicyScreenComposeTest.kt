@@ -43,6 +43,8 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import org.robolectric.annotation.GraphicsMode
 import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.shared.routing.RoutingRulePreviewCard
+import ru.ozero.shared.routing.RoutingRulePreviewLabels
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
@@ -55,6 +57,43 @@ import ru.ozero.shared.routingui.RoutingGroupSources
 class AndroidRoutingPolicyScreenComposeTest {
     @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
     private lateinit var view: View
+
+    @Test
+    fun customPreviewClearsItsResultWhenThePreviewSourceChanges() {
+        val source = mutableStateOf(1)
+        val config = RoutingConfig()
+        val labels = RoutingRulePreviewLabels(
+            title = "Проверка",
+            description = "Локальная проверка",
+            input = "Домен",
+            inputTag = "custom_preview_input",
+            resultTag = "custom_preview_result",
+        )
+        compose.setContent {
+            val currentSource = source.value
+            OzeroTheme {
+                RoutingRulePreviewCard(
+                    config = config,
+                    matchRuleSets = { _, _ -> null },
+                    preview = { _, query -> "Источник $currentSource: $query" },
+                    previewKey = currentSource,
+                    labels = labels,
+                )
+            }
+        }
+        compose.onNodeWithText("Проверить").assertIsNotEnabled()
+        compose.onNodeWithTag("custom_preview_input").performTextInput("example.org")
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Источник 1: example.org").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.runOnIdle { source.value = 2 }
+        compose.onNodeWithTag("custom_preview_result").assertDoesNotExist()
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithText("Источник 2: example.org").fetchSemanticsNodes().isNotEmpty()
+        }
+    }
 
     @Test
     fun previewFollowsChangedPriorityAndDisabledGroups() {
@@ -210,6 +249,9 @@ class AndroidRoutingPolicyScreenComposeTest {
         compose.onNodeWithText("Поиск приложения").performScrollTo().performTextInput("App 1")
         compose.onNodeWithTag("android_routing_package_org.example.app1").performScrollTo().assertIsOff().performClick()
         compose.onNodeWithTag("android_routing_package_org.example.app1").performScrollTo().assertIsOn().performClick()
+        compose.onNodeWithText("Поиск приложения").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Поиск приложения").performTextInput("org.example.app2")
+        compose.onNodeWithTag("android_routing_package_org.example.app2").performScrollTo().assertIsOff()
         compose.onNodeWithTag("android_routing_package_org.example.app35").performScrollTo().assertIsOn()
         compose.onNodeWithTag("android_routing_package_missing.package").performScrollTo().assertIsOn().performClick()
         compose.onNodeWithTag("android_routing_package_missing.package").assertDoesNotExist()

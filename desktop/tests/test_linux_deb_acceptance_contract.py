@@ -89,6 +89,34 @@ class AcceptanceContractTest(unittest.TestCase):
                          "diagnostic-missing")
         self.assertEqual(acceptance.failure_reason(RuntimeError("secret=private")), "other")
 
+    def test_lifecycle_diagnostics_reveal_only_allowlisted_stages(self):
+        output = "\n".join((
+            "secret=private",
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=connect-started",
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=private-path",
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=connect-failed",
+            "OZERO_INSTALLED_LINUX_VPN_STAGE=connect-failed secret=private",
+        ))
+        self.assertEqual(acceptance.lifecycle_failure_diagnostics(1, output),
+                         "exit=nonzero marker=missing stage=connect-failed")
+        self.assertEqual(acceptance.lifecycle_failure_diagnostics(0, acceptance.replay.VPN_MARKER),
+                         "exit=zero marker=present stage=unavailable")
+        self.assertEqual(acceptance.lifecycle_failure_diagnostics(1, "OZERO_INSTALLED_LINUX_VPN_STAGE=secret"),
+                         "exit=nonzero marker=missing stage=unavailable")
+        for category in ("links", "ipv4-routes", "ipv6-routes", "ipv4-rules", "ipv6-rules"):
+            stage = f"network-mismatch-{category}"
+            with self.subTest(stage=stage):
+                self.assertEqual(
+                    acceptance.lifecycle_failure_diagnostics(1, f"OZERO_INSTALLED_LINUX_VPN_STAGE={stage}"),
+                    f"exit=nonzero marker=missing stage={stage}",
+                )
+                self.assertEqual(
+                    acceptance.lifecycle_failure_diagnostics(
+                        1, f"OZERO_INSTALLED_LINUX_VPN_STAGE={stage} secret=private"
+                    ),
+                    "exit=nonzero marker=missing stage=unavailable",
+                )
+
     def test_retry_failure_is_separate_from_refusal_evidence(self):
         owner = SimpleNamespace(pw_name="runner")
         with tempfile.TemporaryDirectory() as directory, ExitStack() as stack:

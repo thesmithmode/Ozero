@@ -78,9 +78,11 @@ class LinuxHelperSessionBrokerRecoveryLifecycleTest {
             registry.stop(leaseId, 2_000, replacement) { error("Unexpected replacement") }
             val requests = replacementProcess.requests()
             assertEquals(listOf(leaseId, leaseId), requests.map { it.getString("leaseId") })
-            assertTrue(requests.all {
-                if (yielded) it.getJSONObject("payload").getBoolean("yieldToOtherVpn") else it.isNull("payload")
-            })
+            assertTrue(
+                requests.all {
+                    if (yielded) it.getJSONObject("payload").getBoolean("yieldToOtherVpn") else it.isNull("payload")
+                },
+            )
             assertEquals(false, registry.isYielding(leaseId))
         } finally {
             originalProcess.destroy()

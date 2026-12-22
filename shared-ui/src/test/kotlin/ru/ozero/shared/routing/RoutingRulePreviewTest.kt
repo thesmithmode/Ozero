@@ -157,6 +157,26 @@ class RoutingRulePreviewTest {
     }
 
     @Test
+    fun `range and executable path alone still require connection context`() {
+        val cases = listOf(
+            RoutingGroupSources(portRanges = listOf("1000:2000")) to "порт",
+            RoutingGroupSources(processPaths = listOf("/usr/bin/browser")) to "приложение",
+        )
+        for ((sources, reason) in cases) {
+            val first = group("context", sources)
+            val second = group("exact", RoutingGroupSources(domains = listOf("example.org")))
+            assertEquals(
+                RoutingRulePreviewResult.Uncertain(first, 1, listOf(reason)),
+                RoutingRulePreview.check(config(first, second), "example.org"),
+            )
+            assertEquals(
+                RoutingRulePreviewResult.Match(second, 2),
+                RoutingRulePreview.check(config(first.copy(enabled = false), second), "example.org"),
+            )
+        }
+    }
+
+    @Test
     fun `suffix boundaries and selector combinations follow group semantics`() {
         val suffix = group("suffix", RoutingGroupSources(domainSuffixes = listOf("example.org")))
         assertEquals(

@@ -1,6 +1,5 @@
 package ru.ozero.desktop
 
-import androidx.compose.foundation.layout.size
 import java.util.concurrent.CompletableFuture
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.byedpi.shouldUseByeDpiSingboxChain
@@ -170,137 +169,8 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
         failedBeforeStart(routingFailure)
     } else {
         when (engineId) {
-            DesktopEngineOption.URNETWORK.name -> {
-                CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
-                    val worker = Thread.currentThread()
-                    if (cancellation?.isCancelled == true) {
-                        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                    } else if (!userPreferences.urNetworkTermsAccepted) {
-                        CompletableFuture.completedFuture(
-                            DesktopEngineStartOutcome.Failed(
-                                true,
-                                URNETWORK_TERMS,
-                            ),
-                        )
-                    } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
-                        CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                    } else {
-                        var prepared = false
-                        try {
-                            val ipv6Enabled = userPreferences.ipv6Enabled
-                            val target = urNetworkConnection.prepareEgressTarget(
-                                termsAccepted = true,
-                                ipv6Enabled = ipv6Enabled,
-                            )
-                            prepared = true
-                            urNetworkSnapshot = urNetworkConnection.snapshot()
-                            target.exitSignal()?.whenComplete { failure, _ ->
-                                if (failure != null) {
-                                    SwingUtilities.invokeLater {
-                                        profileError =
-                                            failure.message
-                                                ?: "URnetwork-сеанс завершился неожиданно; " +
-                                                "защита маршрутов сохранена."
-                                    }
-                                }
-                            }
-                            val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
-                                engineId = "urnetwork",
-                                target = target,
-                                owner = AutoCloseable {
-                                    try {
-                                        urNetworkConnection.disconnect()
-                                    } finally {
-                                        urNetworkSnapshot = urNetworkConnection.snapshot()
-                                    }
-                                },
-                            )
-                            startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
-                        } catch (failure: Throwable) {
-                            val cleaned = if (prepared) {
-                                urNetworkConnection.stopAndClose()
-                            } else {
-                                urNetworkConnection.startupCleanupComplete()
-                            }
-                            urNetworkSnapshot = urNetworkConnection.snapshot()
-                            CompletableFuture.completedFuture(
-                                if (cancellation?.isCancelled == true && cleaned) {
-                                    DesktopEngineStartOutcome.Cancelled
-                                } else {
-                                    DesktopEngineStartOutcome.Failed(
-                                        cleaned,
-                                        failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
-                                    )
-                                },
-                            )
-                        } finally {
-                            cancellation?.clearCancelCallback()
-                        }
-                    }
-                }.thenCompose { it }
-            }
-            DesktopEngineOption.WARP.name -> {
-                val slot = warpProfileForAttempt
-                if (slot == null) {
-                    failedBeforeStart("Импортируйте профиль WARP перед подключением.")
-                } else {
-                    warpConnection.connectEgressOnly(
-                        slot.profile,
-                        slot.name,
-                        consentHandover = consentHandover,
-                        ipv6Enabled = userPreferences.ipv6Enabled,
-                    ).thenCompose { result ->
-                        when (result) {
-                            DesktopWarpConnection.StartupAttemptResult.Active -> {
-                                val target = warpConnection.egressTarget()
-                                if (target == null) {
-                                    CompletableFuture.completedFuture(
-                                        DesktopEngineStartOutcome.Failed(
-                                            false,
-                                            "WARP egress interface is not ready; cleanup is retained.",
-                                        ),
-                                    )
-                                } else {
-                                    val policyTarget = PolicyTunTargetBridge.fromWarp(
-                                        engineId = "warp",
-                                        target = target,
-                                        owner = AutoCloseable { warpConnection.closeEgressSession() },
-                                        isAlive = {
-                                            warpConnection.snapshot().state in setOf(
-                                                DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
-                                                DesktopWarpConnection.State.VERIFIED,
-                                            )
-                                        },
-                                    )
-                                    startPreparedPolicyTarget(
-                                        cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
-                                    )
-                                }
-                            }
-                            DesktopWarpConnection.StartupAttemptResult.Cancelled ->
-                                CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                            DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
-                                CompletableFuture.completedFuture(
-                                    warpStartupFailureOutcome(
-                                        cleanupComplete = true,
-                                        safeError = warpConnection.snapshot().errorMessage,
-                                        failure = warpConnection.snapshot().diagnosticFailure,
-                                    ),
-                                )
-                            DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
-                                CompletableFuture.completedFuture(
-                                    warpStartupFailureOutcome(
-                                        cleanupComplete = false,
-                                        safeError = warpConnection.snapshot().errorMessage,
-                                        failure = warpConnection.snapshot().diagnosticFailure,
-                                    ),
-                                )
-                            DesktopWarpConnection.StartupAttemptResult.NotStarted ->
-                                CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
-                        }
-                    }
-                }
-            }
+            DesktopEngineOption.URNETWORK.name -> startUrnetworkEngine(consentHandover, cancellation)
+            DesktopEngineOption.WARP.name -> startWarpEngine(consentHandover, warpProfileForAttempt, cancellation)
             DesktopEngineOption.TGWSS.name -> {
                 val slot = warpProfileForAttempt
                 if (!DesktopEngineReadiness().isSupported(engineId)) {
@@ -345,63 +215,7 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
                 }
             }
             DesktopEngineOption.SINGBOX.name -> startConfiguredSingbox(consentHandover)
-            DesktopEngineOption.FPTN.name -> {
-                val token = fptnToken
-                val server = selectedFptnServer
-                if (token == null || server == null) {
-                    failedBeforeStart(FPTN_SETUP)
-                } else {
-                    fptnConnection.connectEgressAsync(
-                        token,
-                        server,
-                        fptnSni,
-                    ).thenComposeAsync { result ->
-                        when (result) {
-                            FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
-                                val target = fptnConnection.activeEgressTarget()
-                                if (target == null) {
-                                    CompletableFuture.completedFuture(
-                                        DesktopEngineStartOutcome.Failed(
-                                            false,
-                                            "FPTN egress target is not ready; cleanup is retained.",
-                                        ),
-                                    )
-                                } else {
-                                    val policyTarget = PolicyTunTargetBridge.fromFptn(
-                                        engineId = "fptn",
-                                        target = target,
-                                        owner = AutoCloseable { check(fptnConnection.disconnectAndWait()) },
-                                    )
-                                    startPreparedPolicyTarget(
-                                        cancellation,
-                                        policyTarget,
-                                        consentHandover,
-                                        userPreferences.ipv6Enabled,
-                                        cleanupComplete = {
-                                            fptnConnection.snapshot().state == DesktopVpnController.State.STOPPED
-                                        },
-                                    )
-                                }
-                            }
-                            FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
-                                CompletableFuture.completedFuture(
-                                    DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
-                                )
-                            FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
-                                CompletableFuture.completedFuture(
-                                    DesktopEngineStartOutcome.Failed(
-                                        false,
-                                        "Не удалось очистить FPTN route lease.",
-                                    ),
-                                )
-                            FptnDesktopConnection.StartAttemptResult.CANCELLED ->
-                                CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
-                            FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->
-                                CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
-                        }
-                    }
-                }
-            }
+            DesktopEngineOption.FPTN.name -> startFptnEngine(consentHandover, cancellation)
             DesktopEngineOption.OPERA.name -> {
                 userPreferences.operaServerAddress?.let { serverAddress ->
                     val config = org.json.JSONObject()
@@ -443,6 +257,207 @@ internal fun DesktopAppState.startIdleDesktopEngineAttempt(
             }
             DesktopEngineOption.GFVPN.name -> startGfVpnEngine(consentHandover)
             else -> failedBeforeStart("Для этого движка на ПК ещё не подключён runtime.")
+        }
+    }
+}
+
+private fun DesktopAppState.startUrnetworkEngine(
+    consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    return CompletableFuture.supplyAsync<CompletableFuture<DesktopEngineStartOutcome>> {
+        val worker = Thread.currentThread()
+        if (cancellation?.isCancelled == true) {
+            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+        } else if (!userPreferences.urNetworkTermsAccepted) {
+            CompletableFuture.completedFuture(
+                DesktopEngineStartOutcome.Failed(
+                    true,
+                    URNETWORK_TERMS,
+                ),
+            )
+        } else if (cancellation != null && !cancellation.onCancel { worker.interrupt() }) {
+            CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+        } else {
+            var prepared = false
+            try {
+                val ipv6Enabled = userPreferences.ipv6Enabled
+                val target = urNetworkConnection.prepareEgressTarget(
+                    termsAccepted = true,
+                    ipv6Enabled = ipv6Enabled,
+                )
+                prepared = true
+                urNetworkSnapshot = urNetworkConnection.snapshot()
+                target.exitSignal()?.whenComplete { failure, _ ->
+                    if (failure != null) {
+                        SwingUtilities.invokeLater {
+                            profileError =
+                                failure.message
+                                    ?: "URnetwork-сеанс завершился неожиданно; " +
+                                    "защита маршрутов сохранена."
+                        }
+                    }
+                }
+                val policyTarget = PolicyTunTargetBridge.fromUrnetwork(
+                    engineId = "urnetwork",
+                    target = target,
+                    owner = AutoCloseable {
+                        try {
+                            urNetworkConnection.disconnect()
+                        } finally {
+                            urNetworkSnapshot = urNetworkConnection.snapshot()
+                        }
+                    },
+                )
+                startPreparedPolicyTarget(cancellation, policyTarget, consentHandover, ipv6Enabled)
+            } catch (failure: Throwable) {
+                val cleaned = if (prepared) {
+                    urNetworkConnection.stopAndClose()
+                } else {
+                    urNetworkConnection.startupCleanupComplete()
+                }
+                urNetworkSnapshot = urNetworkConnection.snapshot()
+                CompletableFuture.completedFuture(
+                    if (cancellation?.isCancelled == true && cleaned) {
+                        DesktopEngineStartOutcome.Cancelled
+                    } else {
+                        DesktopEngineStartOutcome.Failed(
+                            cleaned,
+                            failure.message ?: "Не удалось безопасно очистить URnetwork-сеанс.",
+                        )
+                    },
+                )
+            } finally {
+                cancellation?.clearCancelCallback()
+            }
+        }
+    }.thenCompose { it }
+}
+
+private fun DesktopAppState.startWarpEngine(
+    consentHandover: Boolean,
+    warpProfileForAttempt: DesktopWarpProfileSlot?,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val slot = warpProfileForAttempt
+    return if (slot == null) {
+        failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+    } else {
+        warpConnection.connectEgressOnly(
+            slot.profile,
+            slot.name,
+            consentHandover = consentHandover,
+            ipv6Enabled = userPreferences.ipv6Enabled,
+        ).thenCompose { result ->
+            when (result) {
+                DesktopWarpConnection.StartupAttemptResult.Active -> {
+                    val target = warpConnection.egressTarget()
+                    if (target == null) {
+                        CompletableFuture.completedFuture(
+                            DesktopEngineStartOutcome.Failed(
+                                false,
+                                "WARP egress interface is not ready; cleanup is retained.",
+                            ),
+                        )
+                    } else {
+                        val policyTarget = PolicyTunTargetBridge.fromWarp(
+                            engineId = "warp",
+                            target = target,
+                            owner = AutoCloseable { warpConnection.closeEgressSession() },
+                            isAlive = {
+                                warpConnection.snapshot().state in setOf(
+                                    DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                                    DesktopWarpConnection.State.VERIFIED,
+                                )
+                            },
+                        )
+                        startPreparedPolicyTarget(
+                            cancellation, policyTarget, consentHandover, userPreferences.ipv6Enabled,
+                        )
+                    }
+                }
+                DesktopWarpConnection.StartupAttemptResult.Cancelled ->
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete ->
+                    CompletableFuture.completedFuture(
+                        warpStartupFailureOutcome(
+                            cleanupComplete = true,
+                            safeError = warpConnection.snapshot().errorMessage,
+                            failure = warpConnection.snapshot().diagnosticFailure,
+                        ),
+                    )
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending ->
+                    CompletableFuture.completedFuture(
+                        warpStartupFailureOutcome(
+                            cleanupComplete = false,
+                            safeError = warpConnection.snapshot().errorMessage,
+                            failure = warpConnection.snapshot().diagnosticFailure,
+                        ),
+                    )
+                DesktopWarpConnection.StartupAttemptResult.NotStarted ->
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+            }
+        }
+    }
+}
+
+private fun DesktopAppState.startFptnEngine(
+    consentHandover: Boolean,
+    cancellation: DesktopEngineSwitch.Cancellation?,
+): CompletableFuture<DesktopEngineStartOutcome> {
+    val token = fptnToken
+    val server = selectedFptnServer
+    return if (token == null || server == null) {
+        failedBeforeStart(FPTN_SETUP)
+    } else {
+        fptnConnection.connectEgressAsync(
+            token,
+            server,
+            fptnSni,
+        ).thenComposeAsync { result ->
+            when (result) {
+                FptnDesktopConnection.StartAttemptResult.ACTIVE -> {
+                    val target = fptnConnection.activeEgressTarget()
+                    if (target == null) {
+                        CompletableFuture.completedFuture(
+                            DesktopEngineStartOutcome.Failed(
+                                false,
+                                "FPTN egress target is not ready; cleanup is retained.",
+                            ),
+                        )
+                    } else {
+                        val policyTarget = PolicyTunTargetBridge.fromFptn(
+                            engineId = "fptn",
+                            target = target,
+                            owner = AutoCloseable { check(fptnConnection.disconnectAndWait()) },
+                        )
+                        startPreparedPolicyTarget(
+                            cancellation,
+                            policyTarget,
+                            consentHandover,
+                            userPreferences.ipv6Enabled,
+                            cleanupComplete = {
+                                fptnConnection.snapshot().state == DesktopVpnController.State.STOPPED
+                            },
+                        )
+                    }
+                }
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANED_UP ->
+                    CompletableFuture.completedFuture(
+                        DesktopEngineStartOutcome.Failed(true, "Не удалось запустить FPTN."),
+                    )
+                FptnDesktopConnection.StartAttemptResult.FAILED_CLEANUP_LEASE_RETAINED ->
+                    CompletableFuture.completedFuture(
+                        DesktopEngineStartOutcome.Failed(
+                            false,
+                            "Не удалось очистить FPTN route lease.",
+                        ),
+                    )
+                FptnDesktopConnection.StartAttemptResult.CANCELLED ->
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Cancelled)
+                FptnDesktopConnection.StartAttemptResult.NOT_STARTED ->
+                    CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+            }
         }
     }
 }

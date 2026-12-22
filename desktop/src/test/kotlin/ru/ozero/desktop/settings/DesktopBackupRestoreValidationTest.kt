@@ -117,4 +117,51 @@ class DesktopBackupRestoreValidationTest {
         assertEquals(DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY, restored.preferences.engineAutoPriority)
         assertEquals("servers", restored.preferences.lastTabId)
     }
+
+    @Test
+    fun `partial archive rejects invalid category lists and accepts a legacy DNS category`() {
+        val password = "archive test password".toCharArray()
+        fun document(version: Int, categories: JSONArray): JSONObject = versionSixDocument().apply {
+            put("version", version)
+            remove("appMode")
+            put("categories", categories)
+            if (version == 10) put("localSingboxProfile", JSONObject.NULL)
+        }
+        fun restore(version: Int, categories: JSONArray) = DesktopBackupArchive.decrypt(
+            legacyArchive(document(version, categories).toString(), version, password),
+            password,
+        )
+
+        val invalid = listOf(
+            JSONArray(),
+            JSONArray().put("CORE").put("CORE"),
+            JSONArray().put("UNKNOWN"),
+            JSONArray().put("MASTER_DNS"),
+            JSONArray().apply { repeat(BackupCategory.entries.size + 2) { put("CORE") } },
+        )
+        invalid.forEach { categories ->
+            assertThrows(IllegalArgumentException::class.java) { restore(10, categories) }
+        }
+        val restored = restore(8, JSONArray().put("CORE").put("MASTER_DNS"))
+        assertEquals(setOf(BackupCategory.CORE), restored.categories)
+    }
+
+    @Test
+    fun `local sing-box profile in a restored archive must be valid and within its byte limit`() {
+        val password = "archive test password".toCharArray()
+        val document = versionSixDocument().apply {
+            put("version", 9)
+            remove("appMode")
+        }
+        val invalid = listOf(
+            "{}" to "Backup sing-box profile is invalid",
+            "Я".repeat(1024 * 1024) + "a" to "Backup sing-box profile exceeds the size limit",
+        )
+        invalid.forEach { (profile, expected) ->
+            document.put("localSingboxProfile", profile)
+            val archive = legacyArchive(document.toString(), 9, password)
+            val error = assertThrows(IOException::class.java) { DesktopBackupArchive.decrypt(archive, password) }
+            assertEquals(expected, error.message)
+        }
+    }
 }

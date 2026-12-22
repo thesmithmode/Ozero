@@ -6,10 +6,34 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopPaths
+import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 
 internal class MainCorruptDesktopStoresRecoveryTest : MainDesktopActionFixture() {
+    @Test
+    fun `corrupt selected local profile reports failure without overwriting the profile or selection`() {
+        val candidate = SingboxDesktopProfile.parse(cachedSource("Local").profiles.first().profileJson)
+        val preferences = DesktopUserPreferences(
+            lastEngineId = "singbox",
+            selectedServerId = candidate.desktopSelectionId(),
+        )
+        DesktopPreferencesStore().save(preferences)
+        val path = DesktopPaths.current.singboxProfile()
+        Files.createDirectories(path.parent)
+        Files.writeString(path, "{broken")
+
+        with(desktop) {
+            assertNull(profile)
+            assertEquals("Не удалось загрузить сохранённый профиль sing-box.", singboxImportError)
+            assertEquals(preferences, userPreferences)
+            assertEquals("{broken", Files.readString(path))
+            assertEquals(preferences, preferencesStore.load())
+        }
+    }
+
     @Test
     fun `malformed stores report independent failures without replacing the originals`() {
         val paths = DesktopPaths.current

@@ -123,6 +123,41 @@ class SingboxDesktopConfigInspectorStructureTest {
         assertEquals(1080, inspection.socksPort)
     }
 
+    @Test
+    fun `endpoint objects contribute WireGuard peers but malformed entries fail closed`() {
+        val root = JSONObject(validConfig())
+        root.put(
+            "endpoints",
+            JSONArray().put(
+                JSONObject().put("type", "wireguard").put(
+                    "peers",
+                    JSONArray().put(JSONObject().put("address", "Peer.Example."))
+                        .put(JSONObject().put("address", "peer.example"))
+                        .put(JSONObject().put("address", "")),
+                ),
+            ),
+        )
+        assertEquals(
+            listOf("proxy.example", "peer.example"),
+            SingboxDesktopConfigInspector.inspect(root.toString()).upstreamHosts,
+        )
+        root.put("endpoints", JSONArray().put("not-an-object"))
+        val failure = assertThrows(IllegalArgumentException::class.java) {
+            SingboxDesktopConfigInspector.inspect(root.toString())
+        }
+        assertEquals("sing-box endpoint entries must be objects", failure.message)
+    }
+
+    @Test
+    fun `non endpoint types and resolver tags never become upstream hosts`() {
+        val outbound = JSONObject().put("type", "socks")
+            .put("server", "proxy.example")
+            .put("domain_resolver", JSONObject().put("server", "dns-tag"))
+            .put("nested", JSONObject().put("type", "DIRECT").put("server", "ignored.example"))
+        val inspection = SingboxDesktopConfigInspector.inspect(validConfig(outbounds = JSONArray().put(outbound)))
+        assertEquals(listOf("proxy.example"), inspection.upstreamHosts)
+    }
+
     private fun validConfig(
         inbounds: JSONArray = JSONArray().put(socks()),
         outbounds: Any = validOutbounds(),

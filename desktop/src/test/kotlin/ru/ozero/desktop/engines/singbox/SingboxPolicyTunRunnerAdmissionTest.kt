@@ -217,6 +217,22 @@ class SingboxPolicyTunRunnerAdmissionTest {
         replacement.close()
     }
 
+    @Test
+    fun `bridge reports owner probe failure as exited and still closes its owner`() {
+        val events = mutableListOf<String>()
+        val target = PolicyTunTargetBridge(
+            outboundTarget = DesktopPolicyTunBridgeTarget("FPTN", "ozero-fptn", listOf("203.0.113.4")),
+            targetOwner = AutoCloseable { events += "target.close" },
+            exited = { error("probe unavailable") },
+            exit = null,
+        )
+        assertTrue(target.isExited())
+        assertFalse(target.startsAfterProtectedRoutes)
+        target.startAfterProtectedRoutes(emptyList())
+        target.close()
+        assertEquals(listOf("target.close"), events)
+    }
+
     private fun runner(
         events: MutableList<String>,
         configured: Boolean = true,

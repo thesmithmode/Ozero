@@ -26,6 +26,24 @@ class AggregateTest(unittest.TestCase):
         self.lines = defaultdict(list)
         self.branches = defaultdict(list)
 
+    def test_jacoco_owners_only_parse_jacoco_reports_in_mixed_artifacts(self):
+        jacoco = self.root / "jacocoTestReport.xml"
+        jacoco.write_text('<report><package><class name="pkg/Foo" sourcefilename="Foo.kt"/></package></report>')
+        go = self.root / "go.json"
+        go.write_text('{"complete": true, "files": [{"path": "main.go", "lines": {"11": true}}]}')
+        native = self.root / "native.gcov.json.gz"
+        native.write_bytes(gzip.compress(b'{"files": []}'))
+        python = self.root / "coverage.xml"
+        python.write_text('<coverage><class name="not-a-jacoco-class"/></coverage>')
+        source = self.root / "Foo.kt"
+        missing = []
+        reports = [("android", jacoco), ("python", python), ("go", go), ("native", native), ("fptn", native)]
+        self.assertEqual(coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing), {"pkg/Foo": source})
+        self.assertEqual([], missing)
+        jacoco.write_text('{"not": "xml"}')
+        with self.assertRaises(ET.ParseError):
+            coverage.jacoco_source_owners(reports, {"pkg/Foo.kt": source}, missing)
+
     def add_source(self, path, numbers, arcs):
         container = ET.SubElement(ET.SubElement(self.xml, "class", filename=path), "lines")
         for number in numbers:

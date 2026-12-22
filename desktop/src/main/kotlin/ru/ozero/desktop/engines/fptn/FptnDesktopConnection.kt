@@ -597,125 +597,20 @@ class FptnDesktopConnection private constructor(
         }
     }
 
-    private fun DesktopVpnController.State.isActive(): Boolean =
-        this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
-
-    private fun readEvent(reader: BufferedReader, process: Process): JSONObject {
-        if (!process.isAlive) throw IllegalStateException("FPTN host runner exited before readiness")
-        val line = try {
-            awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS, { cancelConnectRequested }) {
-                readBoundedFptnEvent(reader, MAX_EVENT_LENGTH)
-            }
-        } catch (cancelled: CancellationException) {
-            process.destroyForcibly()
-            if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw IllegalStateException(CLEANUP_FAILED, cancelled)
-            }
-            throw cancelled
-        } catch (timeout: java.util.concurrent.TimeoutException) {
-            process.destroyForcibly()
-            if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
-                throw IllegalStateException(CLEANUP_FAILED, timeout)
-            }
-            throw IllegalStateException("FPTN host runner readiness timed out", timeout)
-        } ?: throw IllegalStateException("FPTN host runner closed its event stream")
-        val event = runCatching { JSONObject(line) }.getOrElse {
-            throw IllegalStateException("FPTN host runner returned an invalid event (${line.length} characters)")
-        }
-        if (event.optString("event") != "READY" && event.optString("event") != "ERROR") {
-            throw IllegalStateException("FPTN host runner returned an unexpected event")
-        }
-        return event
-    }
-
     internal fun parseRoutePlan(
         event: JSONObject,
         windows: Boolean = isWindows(),
         bypassLan: Boolean = false,
-    ): RoutePlan {
-        val dnsServers = event.getJSONArray("dnsServers").stringValues().also { values ->
-            require(values.size == 2) { "FPTN host runner returned an incomplete DNS configuration" }
-        }
-        return RoutePlan(
-            interfaceName = event.getString("interfaceName"),
-            addresses = event.getJSONArray("addresses").stringValues(),
-            mtu = event.getInt("mtu"),
-            fwmark = if (windows) null else RoutePlan.MARKED_PROXY_FWMARK,
-            tunnelRoutes = if (bypassLan) {
-                DesktopLanRoutePolicy.tunnelRoutes(
-                    event.getJSONArray("tunnelRoutes").stringValues().any {
-                        RouteInputs.network(it).address.family == 6
-                    }
-                )
-            } else {
-                event.getJSONArray("tunnelRoutes").stringValues()
-            },
-            bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
-            bypassLan = bypassLan,
-            externalTunnel = !windows,
-            dnsServers = dnsServers,
-        )
-    }
+    ): RoutePlan = parseFptnRoutePlan(event, windows, bypassLan)
 
-    private fun JSONArray.stringValues(): List<String> = (0 until length())
-        .mapNotNull { index -> optString(index).takeIf(String::isNotBlank) }
+    private fun readEvent(reader: BufferedReader, process: Process): JSONObject =
+        readFptnEvent(reader, process) { cancelConnectRequested }
 
-    private fun stageRuntime(workspace: Path): Path {
-        val windows = isWindows()
-        val arch = System.getProperty("os.arch").lowercase()
-        require(arch in setOf("amd64", "x86_64", "x64")) { "FPTN desktop runtime supports x64 only" }
-        val platform = if (windows) {
-            "windows-x86_64"
-        } else {
-            require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                "FPTN desktop runtime supports Windows and Linux only"
-            }
-            "linux-x86_64"
-        }
-        val runnerName = if (windows) "fptn-desktop-host.exe" else "fptn-desktop-host"
-        val libraryName = if (windows) "fptn_desktop_host.dll" else "libfptn_desktop_host.so"
-        val resources = listOf(runnerName, libraryName) + if (windows) listOf("wintun.dll") else emptyList()
-        resources.forEach { name ->
-            val resource = "/native/fptn/$platform/$name"
-            val bytes = javaClass.getResourceAsStream(resource)?.use { it.readBytes() }
-                ?: throw IllegalStateException("FPTN desktop runtime resource is missing")
-            val target = workspace.resolve(name)
-            Files.write(target, bytes)
-            if (!windows && name == runnerName) {
-                Files.setPosixFilePermissions(
-                    target,
-                    setOf(
-                        PosixFilePermission.OWNER_READ,
-                        PosixFilePermission.OWNER_WRITE,
-                        PosixFilePermission.OWNER_EXECUTE,
-                    )
-                )
-            }
-        }
-        return workspace.resolve(runnerName)
-    }
+    private fun safeFailure(failure: Throwable): String = safeFptnFailure(failure)
 
-    private fun deleteTree(root: Path) {
-        if (!Files.exists(root)) return
-        Files.walk(root).use { paths ->
-            paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
-        }
-    }
+    private fun errorForCode(code: Int): String = fptnErrorForCode(code)
 
-    private fun safeFailure(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when (failure.message) {
-        "FPTN authentication failed" -> "Проверьте токен и выбранный сервер FPTN."
-        "FPTN server could not be reached" -> "Не удалось подключиться к серверу FPTN."
-        "FPTN tunnel could not start" -> "Не удалось запустить FPTN туннель."
-        CLEANUP_FAILED -> CLEANUP_FAILED
-        else -> "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."
-    }
-
-    private fun errorForCode(code: Int): String = when (code) {
-        ERROR_AUTH -> "FPTN authentication failed"
-        ERROR_RESOLVE -> "FPTN server could not be reached"
-        ERROR_TUN -> "FPTN tunnel could not start"
-        else -> "FPTN connection failed"
-    }
+    private fun stageRuntime(workspace: Path): Path = stageFptnRuntime(workspace, javaClass)
 
     private fun isWindows(): Boolean = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
 
@@ -730,30 +625,151 @@ class FptnDesktopConnection private constructor(
             routeConfigurator, tunInterfaceExists, resolveServerIpv4, launchRunnerProcessForTesting, runnerStarter,
         )
 
-        private const val START_TIMEOUT_SECONDS = 180L
-        private const val MAX_EVENT_LENGTH = 64 * 1024
-        private const val MAX_SNI_LENGTH = 253
-        private const val DEFAULT_MTU = 1420
-        private const val ERROR_RESOLVE = 2
-        private const val ERROR_AUTH = 3
-        private const val ERROR_TUN = 5
-        private const val ERROR_INTERNAL = 9
-        private const val CONNECTION_EXITED =
-            "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
-        private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
-        private const val CLEANUP_FAILED =
-            "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение."
-        private const val TUN_MONITOR_INITIAL_DELAY_MS = 500L
-        private const val TUN_MONITOR_INTERVAL_MS = 500L
         private val FPTN_TUN_SYSFS_PATH = Path.of("/sys/class/net/ozero-fptn")
         private val NO_ROUTE_LEASE = AutoCloseable {}
-        private val SNI_PATTERN = Regex(
-            "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
-                "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
-        )
     }
 }
 
+private fun DesktopVpnController.State.isActive(): Boolean =
+    this == DesktopVpnController.State.ACTIVE_UNVERIFIED || this == DesktopVpnController.State.VERIFIED
+
+private val SNI_PATTERN = Regex(
+    "[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?" +
+        "(?:\\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*",
+)
+
+private const val CONNECTION_EXITED =
+    "Сеанс FPTN завершился неожиданно. Нажмите «Отключить», чтобы очистить маршруты."
+private const val FPTN_TUN_LOST = "Исчез интерфейс TUN FPTN. Маршруты и защищённая аренда маршрутов очищены."
+private const val MAX_SNI_LENGTH = 253
+private const val DEFAULT_MTU = 1420
+private const val ERROR_INTERNAL = 9
+private const val TUN_MONITOR_INITIAL_DELAY_MS = 500L
+private const val TUN_MONITOR_INTERVAL_MS = 500L
+private const val START_TIMEOUT_SECONDS = 180L
+private const val MAX_EVENT_LENGTH = 64 * 1024
+
+private fun readFptnEvent(reader: BufferedReader, process: Process, isCancelled: () -> Boolean): JSONObject {
+    if (!process.isAlive) fptnReadinessFailure("FPTN host runner exited before readiness")
+    val line = try {
+        awaitFptnEvent(START_TIMEOUT_SECONDS, TimeUnit.SECONDS, isCancelled) {
+            readBoundedFptnEvent(reader, MAX_EVENT_LENGTH)
+        }
+    } catch (cancelled: CancellationException) {
+        process.destroyForcibly()
+        if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            fptnReadinessFailure(CLEANUP_FAILED, cancelled)
+        }
+        throw cancelled
+    } catch (timeout: java.util.concurrent.TimeoutException) {
+        process.destroyForcibly()
+        if (!process.waitFor(STOP_TIMEOUT_SECONDS, TimeUnit.SECONDS)) {
+            fptnReadinessFailure(CLEANUP_FAILED, timeout)
+        }
+        fptnReadinessFailure("FPTN host runner readiness timed out", timeout)
+    } ?: fptnReadinessFailure("FPTN host runner closed its event stream")
+    val event = runCatching { JSONObject(line) }.getOrElse {
+        fptnReadinessFailure("FPTN host runner returned an invalid event (${line.length} characters)")
+    }
+    if (event.optString("event") != "READY" && event.optString("event") != "ERROR") {
+        fptnReadinessFailure("FPTN host runner returned an unexpected event")
+    }
+    return event
+}
+
+private fun fptnReadinessFailure(message: String, cause: Throwable? = null): Nothing =
+    throw if (cause == null) IllegalStateException(message) else IllegalStateException(message, cause)
+
+private fun parseFptnRoutePlan(event: JSONObject, windows: Boolean, bypassLan: Boolean): RoutePlan {
+    val dnsServers = event.getJSONArray("dnsServers").stringValues().also { values ->
+        require(values.size == 2) { "FPTN host runner returned an incomplete DNS configuration" }
+    }
+    return RoutePlan(
+        interfaceName = event.getString("interfaceName"),
+        addresses = event.getJSONArray("addresses").stringValues(),
+        mtu = event.getInt("mtu"),
+        fwmark = if (windows) null else RoutePlan.MARKED_PROXY_FWMARK,
+        tunnelRoutes = if (bypassLan) {
+            DesktopLanRoutePolicy.tunnelRoutes(
+                event.getJSONArray("tunnelRoutes").stringValues().any {
+                    RouteInputs.network(it).address.family == 6
+                },
+            )
+        } else {
+            event.getJSONArray("tunnelRoutes").stringValues()
+        },
+        bypassRoutes = event.getJSONArray("bypassRoutes").stringValues(),
+        bypassLan = bypassLan,
+        externalTunnel = !windows,
+        dnsServers = dnsServers,
+    )
+}
+
+private fun JSONArray.stringValues(): List<String> = (0 until length())
+    .mapNotNull { index -> optString(index).takeIf(String::isNotBlank) }
+
+private fun safeFptnFailure(failure: Throwable): String = linuxHelperInstallHint(failure) ?: when (failure.message) {
+    "FPTN authentication failed" -> "Проверьте токен и выбранный сервер FPTN."
+    "FPTN server could not be reached" -> "Не удалось подключиться к серверу FPTN."
+    "FPTN tunnel could not start" -> "Не удалось запустить FPTN туннель."
+    CLEANUP_FAILED -> CLEANUP_FAILED
+    else -> "Не удалось подключить FPTN. Проверьте настройки и повторите попытку."
+}
+
+private fun fptnErrorForCode(code: Int): String = when (code) {
+    ERROR_AUTH -> "FPTN authentication failed"
+    ERROR_RESOLVE -> "FPTN server could not be reached"
+    ERROR_TUN -> "FPTN tunnel could not start"
+    else -> "FPTN connection failed"
+}
+
+private fun stageFptnRuntime(workspace: Path, resourceClass: Class<*>): Path {
+    val windows = System.getProperty("os.name").startsWith("Windows", ignoreCase = true)
+    val arch = System.getProperty("os.arch").lowercase()
+    require(arch in setOf("amd64", "x86_64", "x64")) { "FPTN desktop runtime supports x64 only" }
+    val platform = if (windows) {
+        "windows-x86_64"
+    } else {
+        require(System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
+            "FPTN desktop runtime supports Windows and Linux only"
+        }
+        "linux-x86_64"
+    }
+    val runnerName = if (windows) "fptn-desktop-host.exe" else "fptn-desktop-host"
+    val libraryName = if (windows) "fptn_desktop_host.dll" else "libfptn_desktop_host.so"
+    val resources = listOf(runnerName, libraryName) + if (windows) listOf("wintun.dll") else emptyList()
+    resources.forEach { name ->
+        val resource = "/native/fptn/$platform/$name"
+        val bytes = resourceClass.getResourceAsStream(resource)?.use { it.readBytes() }
+            ?: throw IllegalStateException("FPTN desktop runtime resource is missing")
+        val target = workspace.resolve(name)
+        Files.write(target, bytes)
+        if (!windows && name == runnerName) {
+            Files.setPosixFilePermissions(
+                target,
+                setOf(
+                    PosixFilePermission.OWNER_READ,
+                    PosixFilePermission.OWNER_WRITE,
+                    PosixFilePermission.OWNER_EXECUTE,
+                ),
+            )
+        }
+    }
+    return workspace.resolve(runnerName)
+}
+
+private fun deleteTree(root: Path) {
+    if (!Files.exists(root)) return
+    Files.walk(root).use { paths ->
+        paths.sorted(Comparator.reverseOrder()).forEach(Files::deleteIfExists)
+    }
+}
+
+private const val ERROR_RESOLVE = 2
+private const val ERROR_AUTH = 3
+private const val ERROR_TUN = 5
+private const val CLEANUP_FAILED =
+    "Не удалось полностью остановить FPTN или очистить маршруты. Повторите отключение."
 private const val STOP_TIMEOUT_SECONDS = 10L
 
 private fun stopFptnHostProcess(process: Process, controlInput: java.io.OutputStream = process.outputStream) {

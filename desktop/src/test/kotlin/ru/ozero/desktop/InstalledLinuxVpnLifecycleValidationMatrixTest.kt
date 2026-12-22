@@ -294,6 +294,17 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         val snapshotFailure = FakeRunDependencies().apply { snapshotExitCode = 1 }
         assertFails(snapshotFailure, "Isolated ip inspection failed")
         assertFalse(snapshotFailure.opened)
+        val malformedSnapshot = FakeRunDependencies().apply { invalidSnapshot = true }
+        assertThrows(RuntimeException::class.java) { InstalledLinuxVpnLifecycleSmoke.run(malformedSnapshot) }
+        assertFalse(malformedSnapshot.opened)
+    }
+
+    @Test
+    fun `route enumeration may change order after disconnect without hiding route changes`() {
+        val dependencies = FakeRunDependencies().apply { reorderRoutesAfterDisconnect = true }
+        InstalledLinuxVpnLifecycleSmoke.run(dependencies)
+        assertEquals(2, dependencies.session.disconnectCount)
+        assertEquals(1, dependencies.session.awaitHelperExitCount)
     }
 
     @Test
@@ -493,6 +504,8 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         var ipv4PreflightExitCode = 2
         var ipv6PreflightExitCode = 2
         var snapshotExitCode = 0
+        var invalidSnapshot = false
+        var reorderRoutesAfterDisconnect = false
         var authorizationAvailable = true
         var changedFinalSnapshot = false
         var opened = false
@@ -543,7 +556,17 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
         private fun networkSnapshot(args: List<String>): InstalledLinuxVpnLifecycleSmoke.CommandResult {
             val changed = (changedFinalSnapshot && session.awaitHelperExitCount > 0) ||
                 (session.changedSnapshotWhenDisconnected && session.connectCount > 0 && !session.connected)
-            return result(snapshotExitCode, if (changed) "changed" else snapshotKey(args))
+            val output = when {
+                invalidSnapshot -> "not json"
+                changed -> "[{\"changed\":true}]"
+                reorderRoutesAfterDisconnect && args == listOf("-4", "-j", "route", "show", "table", "all") -> {
+                    val routes = listOf("{\"dst\":\"a\"}", "{\"dst\":\"b\"}")
+                    val ordered = if (session.connectCount > 0 && !session.connected) routes.reversed() else routes
+                    ordered.joinToString(prefix = "[", postfix = "]")
+                }
+                else -> snapshotKey(args)
+            }
+            return result(snapshotExitCode, output)
         }
 
         private fun remainingRoute(leftover: Boolean) = if (leftover) result(0, "leftover") else result(2, "")
@@ -558,7 +581,7 @@ class InstalledLinuxVpnLifecycleValidationMatrixTest {
             return session
         }
 
-        private fun snapshotKey(args: List<String>) = "snapshot:${args.joinToString(" ")}"
+        private fun snapshotKey(args: List<String>) = "[{\"snapshot\":\"${args.joinToString(" ")}\"}]"
         private fun result(code: Int, output: String) = InstalledLinuxVpnLifecycleSmoke.CommandResult(code, output)
     }
 

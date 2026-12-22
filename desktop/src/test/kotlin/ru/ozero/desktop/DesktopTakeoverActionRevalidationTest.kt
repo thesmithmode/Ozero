@@ -20,6 +20,58 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 
 internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture() {
     @Test
+    fun `yield dispatch marks Linux leases before disconnecting only the selected owner`() {
+        for (linux in listOf(false, true)) {
+            for (owner in listOf("singbox", "warp")) {
+                val calls = mutableListOf<String>()
+                dispatchExternalVpnTakeover(
+                    owner = owner,
+                    session = null,
+                    isLinux = linux,
+                    isCurrentGeneration = { error("Policy-only generation check") },
+                    markYield = { calls += "mark" },
+                    disconnectPolicy = { _, _ -> error("Unexpected policy disconnect") },
+                    disconnectSingbox = { calls += "singbox" },
+                    disconnectOther = { calls += "other" },
+                )
+                val target = if (owner == "singbox") "singbox" else "other"
+                val expected = (if (linux) listOf("mark") else emptyList()) + target
+                assertEquals(expected, calls)
+            }
+        }
+    }
+
+    @Test
+    fun `policy yield rechecks generation at disconnect and never marks a replacement lease`() {
+        val policy = DesktopRoutingPolicy(DesktopRoutingAction.ENGINE, emptyList())
+        val session = PolicySession(policy, "opera", "1.1.1.1")
+        for (linux in listOf(false, true)) {
+            for (stillCurrent in listOf(false, true)) {
+                val calls = mutableListOf<String>()
+                var prepare: (() -> Boolean)? = null
+                var current = true
+                dispatchExternalVpnTakeover(
+                    owner = "policy:opera",
+                    session = session,
+                    isLinux = linux,
+                    isCurrentGeneration = { current },
+                    markYield = { calls += "mark" },
+                    disconnectPolicy = { selected, action ->
+                        assertTrue(selected === session)
+                        prepare = action
+                    },
+                    disconnectSingbox = { error("Unexpected sing-box disconnect") },
+                    disconnectOther = { error("Unexpected other disconnect") },
+                )
+                assertTrue(calls.isEmpty())
+                current = stillCurrent
+                assertEquals(stillCurrent, checkNotNull(prepare)())
+                assertEquals(if (stillCurrent && linux) listOf("mark") else emptyList<String>(), calls)
+            }
+        }
+    }
+
+    @Test
     fun `manual consent applies only to first attempted engine`() {
         val manual = DesktopHandoverConsent(true)
         assertTrue(manual.consume())

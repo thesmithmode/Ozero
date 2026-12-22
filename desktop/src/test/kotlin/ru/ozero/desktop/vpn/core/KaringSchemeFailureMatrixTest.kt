@@ -7,6 +7,34 @@ import org.junit.jupiter.api.Test
 
 class KaringSchemeFailureMatrixTest {
     @Test
+    fun `windows readiness requires a registered running Karing and handles inspection failure`() {
+        val path = """C:\Apps\Karing\karing.exe"""
+        for ((exists, active, expected) in listOf(
+            Triple(false, true, false),
+            Triple(true, false, false),
+            Triple(true, true, true),
+        )) {
+            assertEquals(
+                expected,
+                KaringScheme.windowsReady(
+                    choice = { "Karing.Url" },
+                    command = { "\"$path\" \"%1\"" },
+                    fileExists = { exists },
+                    running = { active },
+                ),
+            )
+        }
+        assertFalse(
+            KaringScheme.windowsReady(
+                choice = { error("registry unavailable") },
+                command = { error("Unexpected command") },
+                fileExists = { error("Unexpected file check") },
+                running = { error("Unexpected process check") },
+            ),
+        )
+    }
+
+    @Test
     fun `windows tries the next registration when a candidate cannot be inspected`() {
         val calls = mutableListOf<String>()
         val path = """C:\Apps\Karing\karing.exe"""

@@ -19,6 +19,7 @@ import ru.ozero.desktop.vpn.core.DesktopInternetVerifier
 import ru.ozero.desktop.vpn.forwarder.SocksEndpoint
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
 import ru.ozero.desktop.vpn.linux.LinuxHelperSessionBroker
+import ru.ozero.shared.routingui.RoutingConfig
 
 /** Owns the policy classifier, all selected engine targets, and their shared route lease. */
 internal class DesktopPolicyRuntime(
@@ -310,11 +311,7 @@ internal class DesktopPolicyRuntime(
                 )
                 targetOwnershipTransferred = true
                 val result = startedRunner.start(config, liveTargets, bypassLan, consentHandover, ipv6Enabled)
-                if (result == SingboxPolicyTunRunner.State.Active) {
-                    check(policyStore.loadConfig() == routing) {
-                        "The routing policy changed during connection startup."
-                    }
-                }
+                checkRoutingUnchanged(result, routing)
                 synchronized(lock) {
                     if (cancelStartRequested) throw kotlinx.coroutines.CancellationException("Connection cancelled")
                     if (result == SingboxPolicyTunRunner.State.Active || startedRunner.hasPendingCleanup()) {
@@ -380,6 +377,14 @@ internal class DesktopPolicyRuntime(
             outcome.complete(startupOutcome)
         }
         return outcome
+    }
+
+    private fun checkRoutingUnchanged(result: SingboxPolicyTunRunner.State, routing: RoutingConfig) {
+        if (result == SingboxPolicyTunRunner.State.Active) {
+            check(policyStore.loadConfig() == routing) {
+                "The routing policy changed during connection startup."
+            }
+        }
     }
 
     private fun handleStartupFailure(

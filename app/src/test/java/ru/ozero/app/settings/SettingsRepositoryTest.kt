@@ -174,6 +174,32 @@ class SettingsRepositoryTest {
     }
 
     @Test
+    fun `legacy priority migration preserves active selection and removes empty priority`() = runTest {
+        dataStore.edit {
+            it[SettingsKeys.MANUAL_ENGINE] = "WARP"
+            it[SettingsKeys.AUTO_START] = true
+            it[SettingsKeys.ENGINE_AUTO_PRIORITY] = "MASTERDNS, masterdns "
+        }
+        val original = dataStore.data.first()
+        assertTrue(LegacyEnginePreferencesMigration.shouldMigrate(original))
+        val migrated = LegacyEnginePreferencesMigration.migrate(original)
+        assertEquals("WARP", migrated[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(true, migrated[SettingsKeys.AUTO_START])
+        assertNull(migrated[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertFalse(LegacyEnginePreferencesMigration.shouldMigrate(migrated))
+
+        val withoutPriority = migrated.toMutablePreferences().apply {
+            this[SettingsKeys.MANUAL_ENGINE] = "MASTERDNS"
+        }
+        assertTrue(LegacyEnginePreferencesMigration.shouldMigrate(withoutPriority))
+        val cleaned = LegacyEnginePreferencesMigration.migrate(withoutPriority)
+        assertNull(cleaned[SettingsKeys.MANUAL_ENGINE])
+        assertEquals(false, cleaned[SettingsKeys.AUTO_START])
+        assertNull(cleaned[SettingsKeys.ENGINE_AUTO_PRIORITY])
+        assertFalse(LegacyEnginePreferencesMigration.shouldMigrate(cleaned))
+    }
+
+    @Test
     fun `setTrafficMode persists PROXY and round-trips back to TUN`() = runTest {
         repository.setTrafficMode(TrafficMode.PROXY)
         assertEquals(TrafficMode.PROXY, repository.settings.first().trafficMode)

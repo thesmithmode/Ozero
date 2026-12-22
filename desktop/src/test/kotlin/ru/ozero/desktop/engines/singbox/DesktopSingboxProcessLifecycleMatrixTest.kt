@@ -484,6 +484,23 @@ class DesktopSingboxProcessLifecycleMatrixTest {
         }
     }
 
+    @Test
+    fun `nonpositive readiness timeout terminates the child and removes its private configuration`() {
+        for (timeout in listOf(0L, -1L)) {
+            val child = Running()
+            val directory = Files.createTempDirectory(temp, "invalid-timeout")
+            val runtime = DesktopSingboxProcess(executable(), processStarter = { builder ->
+                if ("check" in builder.command()) Exited(0) else child
+            })
+            val result = runtime.start("{}", directory, readinessProbe = { true }, readinessTimeoutMillis = timeout)
+            assertTrue((result as DesktopSingboxProcess.State.Failed).message.contains("IllegalArgumentException"))
+            assertFalse(child.isAlive)
+            assertNull(runtime.runningExitSignal())
+            assertTrue(Files.list(directory).use { !it.findAny().isPresent })
+            runtime.close()
+        }
+    }
+
     private fun executable(): Path = Files.writeString(temp.resolve("sing-box-${System.nanoTime()}"), "binary")
         .also { it.toFile().setExecutable(true) }
 

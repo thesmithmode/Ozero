@@ -19,6 +19,10 @@ class InstalledLinuxGfVpnScenarioTest {
         LEAK_THEN_FAIL,
         RESTART,
         RECOVERY,
+        RECOVERY_MARKER,
+        RECOVERY_HIT,
+        SECOND_MARKER,
+        SECOND_HIT,
         ENGINE_STOP,
     }
 
@@ -72,8 +76,16 @@ class InstalledLinuxGfVpnScenarioTest {
                 throw IOException("Peer unavailable")
             }
             if (fault == Fault.RECOVERY && peerStarts > 1) throw IOException("Recovery failed")
-            if (fault != Fault.MISSING_HIT) count++
-            return if (fault == Fault.WRONG_MARKER) "wrong" else marker
+            val recovery = peerStarts > 1 && engineStarts == 1
+            val second = engineStarts > 1
+            val missedHit = fault == Fault.MISSING_HIT ||
+                (fault == Fault.RECOVERY_HIT && recovery) ||
+                (fault == Fault.SECOND_HIT && second)
+            if (!missedHit) count++
+            val wrongMarker = fault == Fault.WRONG_MARKER ||
+                (fault == Fault.RECOVERY_MARKER && recovery) ||
+                (fault == Fault.SECOND_MARKER && second)
+            return if (wrongMarker) "wrong" else marker
         }
 
         override fun hits(): Int = count
@@ -165,6 +177,19 @@ class InstalledLinuxGfVpnScenarioTest {
             }
             assertEquals(listOf("engine-stop", "close"), ports.calls.takeLast(2))
             assertTrue(ports.closed)
+        }
+    }
+
+    @Test
+    fun `recovery and second connection require correct marker and witness count`() {
+        for (fault in listOf(Fault.RECOVERY_MARKER, Fault.RECOVERY_HIT, Fault.SECOND_MARKER, Fault.SECOND_HIT)) {
+            val ports = Ports(fault)
+            assertThrows(IllegalStateException::class.java) {
+                InstalledLinuxGfVpnScenario(ports) {}.runScenarios()
+            }
+            assertEquals(listOf("engine-stop", "close"), ports.calls.takeLast(2))
+            assertTrue(ports.closed)
+            assertFalse(ports.engineUp || ports.peerUp)
         }
     }
 

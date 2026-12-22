@@ -41,4 +41,22 @@ class ConfigBuilderLocalSocksBridgeTest {
             ConfigBuilder.buildLocalSocksBridgeConfig(1080, listenPort = 2080, probeSocksPort = 3080)
         }
     }
+
+    @Test
+    fun `bridge enforces both port boundaries for each socket`() {
+        for (port in listOf(-1, 0, 65_536)) {
+            assertFailsWith<IllegalArgumentException> { ConfigBuilder.buildLocalSocksBridgeConfig(port) }
+            assertFailsWith<IllegalArgumentException> {
+                ConfigBuilder.buildLocalSocksBridgeConfig(1080, listenPort = port)
+            }
+            assertFailsWith<IllegalArgumentException> {
+                ConfigBuilder.buildLocalSocksBridgeConfig(1080, probeSocksPort = port)
+            }
+        }
+        for (port in listOf(1, 65_535)) {
+            val config = JSONObject(ConfigBuilder.buildLocalSocksBridgeConfig(1080, listenPort = port))
+            assertEquals(port, config.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"))
+        }
+    }
+
 }

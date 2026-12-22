@@ -240,6 +240,25 @@ class AndroidRuleSetValidationTest {
     }
 
     @Test
+    fun `both validators reject unsupported envelopes and accept multiple populated conditions`() {
+        val valid = testRuleSetBytes()
+        val cache = RuleSetValidationCache()
+        for (version in listOf(0, 5, 255)) {
+            file.writeBytes(valid.copyOf().also { it[3] = version.toByte() })
+            assertFalse(isValidRuleSet(file), "version=$version")
+            assertFalse(cache.isValid(file), "version=$version")
+        }
+        file.writeBytes(valid + octets(1))
+        assertFalse(isValidRuleSet(file), "trailing compressed data")
+        assertFalse(cache.isValid(file), "trailing compressed data")
+
+        val multipleFields = octets(1, 0, 1, 1, 1, 97, 3, 1, 1, 98, 255, 0)
+        file.writeBytes(testRuleSetBytes(payload = multipleFields))
+        assertTrue(isValidRuleSet(file))
+        assertTrue(cache.isValid(file))
+    }
+
+    @Test
     fun `checks range overflow and oversized encoded counts`() {
         val invalid = listOf(
             itemPayload(8, octets(1, 6, 58, 54, 53, 53, 51, 54)),

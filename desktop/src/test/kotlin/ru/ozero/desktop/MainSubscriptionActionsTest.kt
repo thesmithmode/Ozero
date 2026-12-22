@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
@@ -124,6 +125,28 @@ internal class MainSubscriptionActionsTest : MainDesktopActionFixture() {
             subscriptionGroups = groups
             removeSubscription(second.id)
             assertEquals(listOf(first), subscriptionStore.load())
+            assertFalse(Files.exists(DesktopPaths.current.preferences()))
+        }
+    }
+
+    @Test
+    fun `saved preview is rejected when another profile is already active or the saved file disappears`() {
+        val candidate = SingboxDesktopProfile.parse(first.profiles.first().profileJson)
+        with(desktop) {
+            singboxProfileStore.save(candidate)
+            val initialPreferences = userPreferences
+            profile = candidate
+            saveSavedSingboxPreview(candidate)
+            assertEquals("Выбор профиля изменился. Выберите профиль заново.", profileSaveError)
+            assertSame(candidate, profile)
+            assertEquals(initialPreferences, userPreferences)
+
+            profile = null
+            singboxProfileStore.save(null)
+            saveSavedSingboxPreview(candidate)
+            assertEquals("Сохранённый локальный профиль изменился или недоступен.", profileSaveError)
+            assertNull(profile)
+            assertEquals(initialPreferences, userPreferences)
             assertFalse(Files.exists(DesktopPaths.current.preferences()))
         }
     }

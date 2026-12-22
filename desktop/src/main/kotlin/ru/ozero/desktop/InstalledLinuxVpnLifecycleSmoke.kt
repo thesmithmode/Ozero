@@ -6,6 +6,8 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
 import org.json.JSONArray
+import org.json.JSONObject
+import org.json.JSONTokener
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
@@ -34,6 +36,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         val helper = exercisePolicy(dependencies, dependencies.pkexecAuthorizationAvailable())
         check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "IPv6 smoke helper broker did not exit" }
         val after = networkSnapshot(dependencies::ip)
+        reportNetworkMismatch(before, after)
         check(after == before) {
             "IPv6 smoke did not restore the isolated network: ${networkSnapshotDifference(before, after)}"
         }
@@ -50,7 +53,9 @@ internal object InstalledLinuxVpnLifecycleSmoke {
         val before = networkSnapshot(dependencies::ip)
         val helper = exercise(dependencies, dependencies.pkexecAuthorizationAvailable())
         check(helper?.waitFor(10, TimeUnit.SECONDS) == true) { "Policy helper broker did not exit" }
-        check(networkSnapshot(dependencies::ip) == before) { "Policy TUN did not restore the isolated network" }
+        val after = networkSnapshot(dependencies::ip)
+        reportNetworkMismatch(before, after)
+        check(after == before) { "Policy TUN did not restore the isolated network" }
         println("OZERO_INSTALLED_LINUX_POLICY_TUN_OK")
     }
 
@@ -162,8 +167,11 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 session.awaitDisconnected()
                 connected = false
                 reportStage("disconnect-completed")
-                check(networkSnapshot(dependencies::ip) == initialNetwork) {
-                    "Disconnect did not restore the isolated network routes, rules, and interfaces"
+                val restoredNetwork = networkSnapshot(dependencies::ip)
+                reportNetworkMismatch(initialNetwork, restoredNetwork)
+                check(restoredNetwork == initialNetwork) {
+                    "Disconnect did not restore the isolated network: " +
+                        networkSnapshotDifference(initialNetwork, restoredNetwork)
                 }
                 check(dependencies.ip("-4", "route", "get", TEST_DESTINATION).exitCode != 0) {
                     "The VPN destination remained routed after disconnect"
@@ -186,8 +194,11 @@ internal object InstalledLinuxVpnLifecycleSmoke {
             "Installed helper broker remained alive after VPN disconnect"
         }
         reportStage("helper-process-exit-verified")
-        check(networkSnapshot(dependencies::ip) == initialNetwork) {
-            "Installed VPN smoke left network routes, rules, or interfaces behind"
+        val finalNetwork = networkSnapshot(dependencies::ip)
+        reportNetworkMismatch(initialNetwork, finalNetwork)
+        check(finalNetwork == initialNetwork) {
+            "Installed VPN smoke left network routes, rules, or interfaces behind: " +
+                networkSnapshotDifference(initialNetwork, finalNetwork)
         }
         reportStage("cleanup-verified")
         println("OZERO_INSTALLED_LINUX_VPN_LIFECYCLE_OK")
@@ -262,7 +273,7 @@ internal object InstalledLinuxVpnLifecycleSmoke {
                 override fun requestThroughTunnel(destination: String, addressFamily: String) =
                     this@InstalledLinuxVpnLifecycleSmoke.requestThroughTunnel(destination, addressFamily)
                 override fun verifyDns(destination: String) = InstalledDnsProbe.verify(destination)
-                override fun disconnect() = connection.disconnect()
+                override fun disconnect(): Unit = connection.disconnect()
                 override fun awaitDisconnected() =
                     this@InstalledLinuxVpnLifecycleSmoke.awaitDisconnected(connection::snapshot)
                 override fun awaitRequests() = upstream.awaitRequests()
@@ -324,6 +335,10 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     private fun reportStage(stage: String) {
         println("OZERO_INSTALLED_LINUX_VPN_STAGE=$stage")
         System.out.flush()
+    }
+
+    private fun reportNetworkMismatch(before: List<String>, after: List<String>) {
+        networkMismatchStages(before, after).forEach(::reportStage)
     }
 
     internal fun typedFailureCodeMarker(outcome: DesktopEngineStartOutcome): String? {
@@ -467,13 +482,57 @@ internal object InstalledLinuxVpnLifecycleSmoke {
     internal data class CommandResult(val exitCode: Int, val stdout: String)
 }
 
-private fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
-    ip(arrayOf("-j", "link", "show")).requireSuccess(),
-    ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(),
-    ip(arrayOf("-6", "-j", "route", "show", "table", "all")).requireSuccess(),
-    ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(),
-    ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(),
+internal fun networkSnapshot(ip: (Array<out String>) -> CommandResult): List<String> = listOf(
+    canonicalNetworkEntries(ip(arrayOf("-j", "link", "show")).requireSuccess(), false),
+    canonicalNetworkEntries(ip(arrayOf("-4", "-j", "route", "show", "table", "all")).requireSuccess(), true),
+    canonicalNetworkEntries(ip(arrayOf("-6", "-j", "route", "show", "table", "all")).requireSuccess(), true),
+    canonicalNetworkEntries(ip(arrayOf("-4", "-j", "rule", "show")).requireSuccess(), false),
+    canonicalNetworkEntries(ip(arrayOf("-6", "-j", "rule", "show")).requireSuccess(), false),
 )
+
+internal fun networkMismatchStages(before: List<String>, after: List<String>): List<String> {
+    val stages = listOf(
+        "network-mismatch-links",
+        "network-mismatch-ipv4-routes",
+        "network-mismatch-ipv6-routes",
+        "network-mismatch-ipv4-rules",
+        "network-mismatch-ipv6-rules",
+    )
+    require(before.size == stages.size && after.size == stages.size)
+    return stages.indices.filter { before[it] != after[it] }.map(stages::get)
+}
+
+internal fun canonicalNetworkEntries(json: String, routes: Boolean): String {
+    val tokens = JSONTokener(json)
+    val entries = tokens.nextValue() as? JSONArray ?: error("Invalid network snapshot")
+    check(tokens.nextClean() == '\u0000') { "Invalid network snapshot" }
+    val objects = (0 until entries.length()).map { index ->
+        entries.opt(index) as? JSONObject ?: error("Invalid network snapshot entry")
+    }
+    val ordered = if (routes) {
+        objects.sortedBy { entry ->
+            if (!entry.has("dst")) "default" else entry.opt("dst") as? String
+                ?: error("Invalid network snapshot route destination")
+        }
+    } else {
+        objects
+    }
+    return ordered.joinToString(prefix = "[", postfix = "]", separator = ",") { canonicalJson(it) }
+}
+
+private fun canonicalJson(value: Any): String = when (value) {
+    is JSONObject -> value.keySet().sorted().joinToString(prefix = "{", postfix = "}", separator = ",") { key ->
+        "${JSONObject.quote(key)}:${canonicalJson(value.get(key))}"
+    }
+    is JSONArray -> (0 until value.length()).joinToString(prefix = "[", postfix = "]", separator = ",") {
+        canonicalJson(value.get(it))
+    }
+    is String -> JSONObject.quote(value)
+    is Number -> JSONObject.numberToString(value)
+    is Boolean -> value.toString()
+    JSONObject.NULL -> "null"
+    else -> error("Invalid network snapshot value")
+}
 
 internal fun networkSnapshotDifference(before: List<String>, after: List<String>): String {
     val names = listOf("links", "ipv4-routes", "ipv6-routes", "ipv4-rules", "ipv6-rules")

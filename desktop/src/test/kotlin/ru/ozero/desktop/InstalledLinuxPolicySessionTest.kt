@@ -223,7 +223,8 @@ class InstalledLinuxPolicySessionTest {
             if ("-j" in args) {
                 snapshots += args
                 val changed = changedRules && "-6" in args && "rule" in args
-                return CommandResult(0, if (changed) "unexpected IPv6 rule" else args.joinToString())
+                val value = if (changed) "changed" else args.joinToString()
+                return CommandResult(0, "[{\"snapshot\":\"$value\"}]")
             }
             if (args == listOf("-o", "link", "show")) return CommandResult(0, "1: lo: UP\n2: lab0@if5: UP")
             if (args == listOf("-4", "-o", "addr", "show", "dev", "lab0")) return CommandResult(0, address)

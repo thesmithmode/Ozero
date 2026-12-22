@@ -283,7 +283,7 @@ class DesktopRoutingScreenTest {
                 if (value == "client.exe") {
                     RoutingCheckResult(config.groups.first { it.id == "process" }, RoutingGroupAction.Block)
                 } else if (ruleStore.catalogPath(checkNotNull(RuleSetCatalog.find("geosite:telegram"))) != null) {
-                    RoutingCheckResult(config.groups.single(), RoutingGroupAction.Auto)
+                    RoutingCheckResult(config.groups.first { it.id == "lists" }, RoutingGroupAction.Auto)
                 } else {
                     RoutingCheckResult(null, RoutingGroupAction.Auto, listOf("geosite:telegram"))
                 }

@@ -118,6 +118,23 @@ class KaringHandoverPreflightBoundaryTest {
     }
 
     @Test
+    fun `expected owner requires a fresh preflight before starting`() = runBlocking {
+        for ((consent, systemVpn) in listOf(false to true, true to false, false to false)) {
+            val handover = KaringHandover(
+                linuxPreflight = { error("Unexpected authorization") },
+                snapshot = { error("Unexpected route lookup") },
+                send = { error("Unexpected command") },
+                windows = { false },
+            )
+            val result = handover.start(consent, systemVpn, expectedRoute = route) {
+                error("Unexpected startup")
+            } as DesktopEngineStartOutcome.Failed
+            assertEquals("VPN изменился во время подготовки подключения.", result.message)
+            assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, systemVpn))
+        }
+    }
+
+    @Test
     fun `cancellation during final owner verification never dispatches and releases ownership`() = runBlocking {
         var verifications = 0
         var cancelled = false

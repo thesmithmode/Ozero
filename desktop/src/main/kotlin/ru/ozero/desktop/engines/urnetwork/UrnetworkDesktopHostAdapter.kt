@@ -223,10 +223,7 @@ internal class UrnetworkDesktopHostAdapter(
                     } catch (failure: CancellationException) {
                         throw failure
                     } catch (failure: Exception) {
-                        if (Thread.currentThread().isInterrupted) {
-                            throw failure
-                        }
-                        if (hostname in required) throw failure
+                        if (Thread.currentThread().isInterrupted || hostname in required) throw failure
                         emptyList()
                     }
                     val eligible = addresses.map { RouteInputs.ip(it) }.filter { ipv6Enabled || it.family == 4 }

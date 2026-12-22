@@ -99,6 +99,49 @@ class GfVpnSecureHttpTest {
     }
 
     @Test
+    fun `invalid limits are rejected before creating a request`() {
+        for (timeout in listOf(Duration.ZERO, Duration.ofMillis(-1))) {
+            assertThrows(IllegalArgumentException::class.java) { GfVpnSecureHttp(timeout, 100) }
+        }
+        for (maxBytes in listOf(0, -1, Int.MAX_VALUE)) {
+            assertThrows(IllegalArgumentException::class.java) { GfVpnSecureHttp(Duration.ofSeconds(1), maxBytes) }
+        }
+    }
+
+    @Test
+    fun `redirect without a location and redirect loops fail closed`() {
+        MockWebServer().use { server ->
+            val transport = GfVpnSecureHttp(Duration.ofSeconds(5), 100)
+            server.enqueue(MockResponse().setResponseCode(302))
+            val missing = assertThrows(IOException::class.java) {
+                transport.get(server.url("/").toUri(), emptyMap(), false)
+            }
+            assertEquals("Нет адреса перенаправления", missing.message)
+            repeat(21) { server.enqueue(MockResponse().setResponseCode(302).setHeader("Location", "/next")) }
+            val loop = assertThrows(IOException::class.java) {
+                transport.get(server.url("/").toUri(), emptyMap(), false)
+            }
+            assertEquals("Слишком много перенаправлений", loop.message)
+            assertEquals(22, server.requestCount)
+        }
+    }
+
+    @Test
+    fun `HTTPS redirects cannot downgrade to HTTP`() {
+        val transport = GfVpnSecureHttp(Duration.ofSeconds(1), 100)
+        val check = GfVpnSecureHttp::class.java.getDeclaredMethod(
+            "checkRedirectScheme", URI::class.java, URI::class.java,
+        )
+        check.isAccessible = true
+        val secure = URI("https://source.example/")
+        check.invoke(transport, secure, URI("https://other.example/"))
+        val failure = assertThrows(java.lang.reflect.InvocationTargetException::class.java) {
+            check.invoke(transport, secure, URI("http://source.example/"))
+        }
+        assertTrue(failure.cause is IOException)
+    }
+
+    @Test
     fun `deadline covers all redirects`() {
         MockWebServer().use { server ->
             repeat(3) {

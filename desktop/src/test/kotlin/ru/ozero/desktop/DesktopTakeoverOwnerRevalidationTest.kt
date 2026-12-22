@@ -55,4 +55,17 @@ class DesktopTakeoverOwnerRevalidationTest {
             },
         )
     }
+
+    @Test
+    fun `policy stop is rejected when the snapshot no longer proves the same active engine`() {
+        val unsafe = listOf(
+            verified.copy(engineId = "other"),
+            verified.copy(disconnecting = true),
+            verified.copy(state = State.STOPPING),
+            verified.copy(state = State.STOPPED),
+        )
+        for (snapshot in unsafe) {
+            assertFalse(isCurrentTakeoverOwner("policy:opera", session, null, { session }, { snapshot }))
+        }
+    }
 }

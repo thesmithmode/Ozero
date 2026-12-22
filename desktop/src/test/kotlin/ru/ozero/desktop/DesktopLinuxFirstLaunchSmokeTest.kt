@@ -10,6 +10,8 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Assumptions.assumeTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
+import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.shared.routingui.RoutingPresets
 import ru.ozero.shared.routingui.RuleSetCatalog
 
 class DesktopLinuxFirstLaunchSmokeTest {
@@ -66,6 +68,31 @@ class DesktopLinuxFirstLaunchSmokeTest {
                 Files.writeString(log, "unexpected")
                 0
             }
+        }
+    }
+
+    @Test
+    fun `damaged ruleset requires a relevant decoder error`() {
+        val bundled = packaged()
+        val work = Files.createDirectory(root.resolve("unrelated-error"))
+        var calls = 0
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { _, log ->
+                calls++
+                Files.writeString(log, "unrelated decoder error")
+                if (calls == 1) 0 else 1
+            }
+        }
+        assertEquals(2, calls)
+    }
+
+    @Test
+    fun `existing profile is not treated as a fresh launch`() {
+        val bundled = packaged()
+        val work = Files.createDirectory(root.resolve("existing"))
+        DesktopRoutingPolicyStore(work.resolve("routing.json")).saveConfig(RoutingPresets.russia())
+        assertThrows(IllegalStateException::class.java) {
+            DesktopLinuxFirstLaunchSmoke.verify(work, bundled) { _, _ -> error("must not check an existing profile") }
         }
     }
 

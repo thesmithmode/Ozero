@@ -53,6 +53,26 @@ class WindowsEgressGuardValidationDecisionMatrixTest {
     }
 
     @Test
+    fun `underlay flow rejects invalid local ownership and socket boundaries`() {
+        val valid = underlay(remoteAddress = "1.1.1.1")
+        val invalid = listOf(
+            valid.copy(interfaceIndex = 0),
+            valid.copy(interfaceIndex = 7),
+            valid.copy(localPort = 0),
+            valid.copy(localPort = 65_536),
+            valid.copy(localAddress = "0.0.0.0"),
+            valid.copy(localAddress = "169.254.1.1"),
+            valid.copy(localAddress = "224.0.0.1"),
+            valid.copy(localAddress = "::1"),
+        )
+        for (candidate in invalid) {
+            assertThrows(IllegalArgumentException::class.java) {
+                WindowsEgressGuard.buildUnderlayFlowPermit(7, candidate, interfaceLuid = 0x1234)
+            }
+        }
+    }
+
+    @Test
     fun `WARP flow validation checks each interface tuple address and socket predicate`() {
         val valid = warpFlow()
         val validPlan = mapOf(valid.remoteAddress to valid.interfaceIndex)

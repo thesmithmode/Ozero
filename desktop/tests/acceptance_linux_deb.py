@@ -16,6 +16,31 @@ import time
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import smoke_linux_deb_replay as replay
 
+LIFECYCLE_STAGES = frozenset((
+    "startup", "loopback-namespace-validated", "pkexec-authorization-available",
+    "pkexec-authorization-unavailable", "initial-network-snapshot-captured",
+    "direct-loopback-probe-passed", "initial-cycle", "reconnect-cycle", "connect-started",
+    "connect-failed", "helper-diagnostic-captured", "helper-diagnostic-unavailable",
+    "connect-completed", "bundled-sing-box-connected", "tunnel-route-verified",
+    "ipv6-tunnel-route-verified", "ipv4-marker-request-started", "ipv4-marker-socket-connected",
+    "ipv4-marker-response-verified", "ipv6-marker-request-started", "ipv6-marker-socket-connected",
+    "ipv6-marker-response-verified", "marker-traffic-through-tunnel-verified", "dns-request-started",
+    "dns-tcp-through-tunnel-verified", "disconnect-completed", "network-restoration-verified",
+    "reconnect-and-cleanup-verified", "helper-process-exit-verified", "cleanup-verified",
+    "network-mismatch-links", "network-mismatch-ipv4-routes", "network-mismatch-ipv6-routes",
+    "network-mismatch-ipv4-rules", "network-mismatch-ipv6-rules",
+))
+
+
+def lifecycle_failure_diagnostics(status, output):
+    prefix = "OZERO_INSTALLED_LINUX_VPN_STAGE="
+    stages = [line[len(prefix):] for line in output.splitlines()
+              if line.startswith(prefix) and line[len(prefix):] in LIFECYCLE_STAGES]
+    marker = "present" if replay.VPN_MARKER in output.splitlines() else "missing"
+    return "exit={} marker={} stage={}".format(
+        "zero" if status == 0 else "nonzero", marker, stages[-1] if stages else "unavailable"
+    )
+
 
 def sha_argument(value):
     if not re.fullmatch(r"[0-9a-f]{40}", value):
@@ -136,6 +161,7 @@ def run_phase(namespace, launcher, owner, home, fixture, steps):
         steps.append({"name": "expected-refusal", "status": "passed"})
         return
     if status != 0 or replay.VPN_MARKER not in output:
+        print("lifecycle-diagnostic: " + lifecycle_failure_diagnostics(status, output), flush=True)
         raise RuntimeError("Installed VPN lifecycle did not complete")
     if any(label != "expected_loopback_baseline" for label, _ in replay.classify_logged_errors(lines)):
         raise RuntimeError("Unexpected installed application errors")

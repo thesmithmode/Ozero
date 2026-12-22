@@ -48,6 +48,9 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var dropConnectCommand = 0
         var replaceDuringTakeover = false
         var badTunnelTraffic = false
+        var badSplitTraffic = false
+        var badIpv6Blocked = false
+        var badRouteFor: String? = null
         var replaceAfterStop = false
         var replaceBeforeStart = false
         var unknownBeforeStart = false
@@ -126,6 +129,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
             events += "yield"
         }
         override fun route(address: String, device: String) {
+            check(address != badRouteFor) { "Route inspection failed" }
             val actual = when {
                 address == "192.0.2.2" -> "lab0"
                 owner != null -> "foreign0"
@@ -137,7 +141,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
 
         override fun request(address: String): String = when {
             owner != null -> "foreign"
-            active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> "split"
+            active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> if (badSplitTraffic) "wrong" else "split"
             active -> if (badTunnelTraffic) "unexpected" else "ozero"
             else -> if (badUplink || (badUplinkAfterYield && events.contains("takeover"))) {
                 "unexpected"
@@ -157,6 +161,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         override fun verifyIpv6Blocked() {
             check(active)
+            check(!badIpv6Blocked)
         }
         override fun stage(name: String) {
             events += name
@@ -459,6 +464,25 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertFalse(ports.active)
         assertEquals("foreign0", ports.owner?.interfaceName)
         assertFalse(ports.events.contains("traffic-dns-split"))
+    }
+
+    @Test
+    fun `failed traffic prerequisites restore the released competitor`() {
+        val cases = listOf(
+            Ports().apply { badRouteFor = InstalledLinuxVpnHandoverSmoke.SPLIT },
+            Ports().apply { badRouteFor = InstalledLinuxVpnHandoverSmoke.DNS },
+            Ports().apply { badIpv6Blocked = true },
+            Ports().apply { badSplitTraffic = true },
+        )
+        for (ports in cases) {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertFalse(ports.active)
+            assertEquals("foreign0", ports.owner?.interfaceName)
+            assertEquals(1, ports.events.count { it == "stop" })
+            assertFalse(ports.events.contains("traffic-dns-split"))
+        }
     }
 
     @Test

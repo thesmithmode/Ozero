@@ -6,9 +6,29 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 internal class MainFptnPolicyActionsTest : MainDesktopActionFixture() {
+    @Test
+    fun `failed token write preserves the current server and permits a retry`() {
+        saveLocalFptnToken()
+        with(desktop) {
+            val saved = checkNotNull(fptnRawToken)
+            val server = selectedFptnServer
+            blockWrites(DesktopPaths.current.fptnToken()) {
+                assertFalse(saveFptnTokenText(saved))
+                assertEquals("Не удалось сохранить токен FPTN.", fptnImportError)
+                assertEquals(saved, fptnRawToken)
+                assertEquals(server, selectedFptnServer)
+            }
+            assertEquals(saved, fptnTokenStore.load()?.rawToken)
+            assertTrue(saveFptnTokenText(saved))
+            assertNull(fptnImportError)
+            assertEquals(server, selectedFptnServer)
+        }
+    }
+
     @Test
     fun `pasted token validates before replacement and restores the server after save`() {
         saveLocalFptnToken()

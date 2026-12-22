@@ -527,6 +527,24 @@ def class_source(name: str, filename: str, sources: dict[str, Path],
     return sources.get((package + "/" + filename).lstrip("/"))
 
 
+def jacoco_source_owners(reports: list[tuple[str, Path]], sources: dict[str, Path],
+                         missing: list[str]) -> dict[str, Path]:
+    owners: dict[str, Path] = {}
+    for group, report in reports:
+        if group not in {"android", "gfvpn", "desktop"}:
+            continue
+        for cls in ET.parse(report).getroot().findall(".//class"):
+            name = cls.attrib["name"]
+            if "$" in name:
+                continue
+            source = sources.get((name.rpartition("/")[0] + "/" + cls.get("sourcefilename", "")).lstrip("/"))
+            if source is not None:
+                if name in owners and owners[name] != source:
+                    missing.append(f"JaCoCo conflicting owner sources for {name}")
+                owners[name] = source
+    return owners
+
+
 def verify_shared_routing_sources(reports: list[tuple[str, Path]], sources: dict[str, Path], missing: list[str]) -> None:
     expected = {key for key, path in sources.items()
                 if "shared-routing-ui" in path.parts and "commonMain" in path.parts and has_executable_body(path)}
@@ -1121,17 +1139,7 @@ def main() -> int:
     platform_hits = {"android": defaultdict(set), "desktop": defaultdict(set)}
     raw = defaultdict(set)
     sources = production_sources(repo, missing)
-    owners = {}
-    for _, report in reports:
-        for cls in ET.parse(report).getroot().findall(".//class"):
-            name = cls.attrib["name"]
-            if "$" in name:
-                continue
-            source = sources.get((name.rpartition("/")[0] + "/" + cls.get("sourcefilename", "")).lstrip("/"))
-            if source is not None:
-                if name in owners and owners[name] != source:
-                    missing.append(f"JaCoCo conflicting owner sources for {name}")
-                owners[name] = source
+    owners = jacoco_source_owners(reports, sources, missing)
     verify_shared_routing_sources(reports, sources, missing)
     measured_classes = set().union(*grouped_classes.values())
     if android_exec is not None:

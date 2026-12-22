@@ -67,128 +67,10 @@ internal class SingboxPolicyTunConfig private constructor(
             ruleSetFiles: RoutingRuleSetFiles = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
             probeHosts: List<String> = emptyList(),
             directDnsAddress: String = DIRECT_DNS_ADDRESS,
-        ): String {
-            require(isIpv4Literal(dnsServerAddress) && isIpv4Literal(directDnsAddress)) {
-                "The policy DNS resolver must be an IPv4 address."
-            }
-            val targets = normalizeTargets(activeTarget, availableTargets)
-            targets.forEach { target ->
-                require(target.upstreamHosts.isNotEmpty()) {
-                    "Each live desktop engine must declare upstream bypass endpoints."
-                }
-            }
-            val tagsByEngineId = targets.associate { target ->
-                target.engineId to
-                    if (target.engineId == activeTarget.engineId) "engine" else targetTag(target.engineId)
-            }
-            val engineOutbounds = targets.associate { target ->
-                target.engineId to
-                    DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
-            }
-            val actions = config.enabledGroups.map { it.action } + config.finalAction
-            val usesBridge = activeTarget.isBridge ||
-                actions.any { action -> action.engineId?.let(engineOutbounds::get)?.isBridge == true }
-            val realDnsTag = if (usesBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
-            val outbounds = targetOutbounds(targets, tagsByEngineId)
-            val compiled = RoutingConfigSingboxCompiler.compile(
-                config = config,
-                activeEngine = engineOutbounds.getValue(activeTarget.engineId),
-                engineOutbounds = engineOutbounds,
-                files = ruleSetFiles,
-                fakeipServerTag = FAKEIP_DNS_TAG,
-                directDnsServerTag = DIRECT_DNS_TAG,
-                resolveServerTag = realDnsTag,
-                probeHosts = probeHosts,
-                directAllowed = !isWindowsHost(),
-            )
-            val routeRules = compiled.routeRules
-            val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
-            val usedBridge = activeTarget.isBridge ||
-                targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
-            // Real DNS always uses the active target, even when no route selects it.
-            val effectiveTags = usedTags + "engine"
-            val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
-            require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
-                "The active bridge must provide its protected DNS interface."
-            }
-            val realDns = config.dnsProvider.toSingboxServer(
-                realDnsTag,
-                detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
-                bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
-            ) ?: JSONObject()
-                .put("type", "udp")
-                .put("tag", realDnsTag)
-                .put("server", dnsServerAddress)
-                .put("server_port", 53)
-                .apply {
-                    if (activeTarget.isBridge) {
-                        put("bind_interface", activeTarget.interfaceName)
-                    } else {
-                        put("detour", tagsByEngineId.getValue(activeTarget.engineId))
-                    }
-                }
-            val servers = JSONArray()
-                .put(
-                    JSONObject()
-                        .put("type", "fakeip")
-                        .put("tag", FAKEIP_DNS_TAG)
-                        .put("inet4_range", FAKEIP_INET4_RANGE)
-                        .put("inet6_range", FAKEIP_INET6_RANGE),
-                )
-                .put(realDns)
-            if (compiled.usesDirectDns) {
-                servers.put(
-                    config.dnsProvider.toSingboxServer(DIRECT_DNS_TAG) ?: JSONObject()
-                        .put("type", "udp")
-                        .put("tag", DIRECT_DNS_TAG)
-                        .put("server", directDnsAddress)
-                        .put("server_port", 53),
-                )
-            }
-            val dns = JSONObject()
-                .put("servers", servers)
-                .put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, realDnsTag))
-                .put("final", realDnsTag)
-                // Real tunnel DNS can return addresses for domain-based policy rules too.
-                .put("reverse_mapping", true)
-            configureIpv4Dns(dns, effectiveIpv6Enabled)
-            val rules = JSONArray()
-            // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
-            val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
-            if (!usedBridge || needsSniff) rules.put(JSONObject().put("action", "sniff"))
-            rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
-            rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
-            for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
-            val direct = JSONObject().put("type", "direct").put("tag", "direct")
-            // Dial-side lookups must use the protected default. Explicit Direct DNS is
-            // selected only by DNS rules, where the question and rule order are known.
-            val route = JSONObject()
-                .put("find_process", true)
-                .put("auto_detect_interface", true)
-                .put("default_domain_resolver", realDnsTag)
-                .put("final", compiled.finalTag)
-                .put("rules", rules)
-            if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
-            return JSONObject()
-                .put("log", JSONObject().put("level", "warn"))
-                .put("dns", dns)
-                .put(
-                    "inbounds",
-                    JSONArray().put(
-                        JSONObject()
-                            .put("type", "tun")
-                            .put("interface_name", RoutePlan.SINGBOX_LINUX_INTERFACE)
-                            .put("address", JSONArray(tunAddresses(effectiveIpv6Enabled)))
-                            .put("mtu", RoutePlan.SINGBOX_TUN_MTU)
-                            .put("auto_route", false)
-                            .put("strict_route", true)
-                            .put("stack", "mixed"),
-                    ),
-                )
-                .put("outbounds", outbounds.put(direct).put(JSONObject().put("type", "block").put("tag", "block")))
-                .put("route", route)
-                .toString()
-        }
+        ): String = buildRoutingConfig(
+            config, activeTarget, availableTargets, ipv6Enabled, dnsServerAddress, ruleSetFiles, probeHosts,
+            directDnsAddress,
+        )
 
         fun build(
             policy: DesktopRoutingPolicy,
@@ -669,6 +551,137 @@ internal class SingboxPolicyTunConfig private constructor(
     }
 }
 
+private fun buildRoutingConfig(
+    config: RoutingConfig,
+    activeTarget: DesktopPolicyTunOutboundTarget,
+    availableTargets: List<DesktopPolicyTunOutboundTarget>,
+    ipv6Enabled: Boolean,
+    dnsServerAddress: String,
+    ruleSetFiles: RoutingRuleSetFiles,
+    probeHosts: List<String>,
+    directDnsAddress: String,
+): String {
+    require(isIpv4Literal(dnsServerAddress) && isIpv4Literal(directDnsAddress)) {
+        "The policy DNS resolver must be an IPv4 address."
+    }
+    val targets = normalizeTargets(activeTarget, availableTargets)
+    targets.forEach { target ->
+        require(target.upstreamHosts.isNotEmpty()) {
+            "Each live desktop engine must declare upstream bypass endpoints."
+        }
+    }
+    val tagsByEngineId = targets.associate { target ->
+        target.engineId to
+            if (target.engineId == activeTarget.engineId) "engine" else targetTag(target.engineId)
+    }
+    val engineOutbounds = targets.associate { target ->
+        target.engineId to
+            DesktopRoutingEngineOutbound(tagsByEngineId.getValue(target.engineId), isBridge = target.isBridge)
+    }
+    val actions = config.enabledGroups.map { it.action } + config.finalAction
+    val usesBridge = activeTarget.isBridge ||
+        actions.any { action -> action.engineId?.let(engineOutbounds::get)?.isBridge == true }
+    val realDnsTag = if (usesBridge) SingboxPolicyTunConfig.RESOLVE_DNS_TAG else SingboxPolicyTunConfig.ENGINE_DNS_TAG
+    val outbounds = targetOutbounds(targets, tagsByEngineId)
+    val compiled = RoutingConfigSingboxCompiler.compile(
+        config = config,
+        activeEngine = engineOutbounds.getValue(activeTarget.engineId),
+        engineOutbounds = engineOutbounds,
+        files = ruleSetFiles,
+        fakeipServerTag = SingboxPolicyTunConfig.FAKEIP_DNS_TAG,
+        directDnsServerTag = SingboxPolicyTunConfig.DIRECT_DNS_TAG,
+        resolveServerTag = realDnsTag,
+        probeHosts = probeHosts,
+        directAllowed = !isWindowsHost(),
+    )
+    val routeRules = compiled.routeRules
+    val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
+    val usedBridge = activeTarget.isBridge ||
+        targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
+    // Real DNS always uses the active target, even when no route selects it.
+    val effectiveTags = usedTags + "engine"
+    val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
+    require(!activeTarget.isBridge || activeTarget.interfaceName != null) {
+        "The active bridge must provide its protected DNS interface."
+    }
+    val realDns = config.dnsProvider.toSingboxServer(
+        realDnsTag,
+        detour = if (activeTarget.isBridge) null else tagsByEngineId.getValue(activeTarget.engineId),
+        bindInterface = activeTarget.interfaceName.takeIf { activeTarget.isBridge },
+    ) ?: JSONObject()
+        .put("type", "udp")
+        .put("tag", realDnsTag)
+        .put("server", dnsServerAddress)
+        .put("server_port", 53)
+        .apply {
+            if (activeTarget.isBridge) {
+                put("bind_interface", activeTarget.interfaceName)
+            } else {
+                put("detour", tagsByEngineId.getValue(activeTarget.engineId))
+            }
+        }
+    val servers = JSONArray()
+        .put(
+            JSONObject()
+                .put("type", "fakeip")
+                .put("tag", SingboxPolicyTunConfig.FAKEIP_DNS_TAG)
+                .put("inet4_range", SingboxPolicyTunConfig.FAKEIP_INET4_RANGE)
+                .put("inet6_range", SingboxPolicyTunConfig.FAKEIP_INET6_RANGE),
+        )
+        .put(realDns)
+    if (compiled.usesDirectDns) {
+        servers.put(
+            config.dnsProvider.toSingboxServer(SingboxPolicyTunConfig.DIRECT_DNS_TAG) ?: JSONObject()
+                .put("type", "udp")
+                .put("tag", SingboxPolicyTunConfig.DIRECT_DNS_TAG)
+                .put("server", directDnsAddress)
+                .put("server_port", 53),
+        )
+    }
+    val dns = JSONObject()
+        .put("servers", servers)
+        .put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, realDnsTag))
+        .put("final", realDnsTag)
+        // Real tunnel DNS can return addresses for domain-based policy rules too.
+        .put("reverse_mapping", true)
+    configureIpv4Dns(dns, effectiveIpv6Enabled)
+    val rules = JSONArray()
+    // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
+    val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
+    if (!usedBridge || needsSniff) rules.put(JSONObject().put("action", "sniff"))
+    rules.put(JSONObject().put("protocol", JSONArray().put("dns")).put("action", "hijack-dns"))
+    rules.put(JSONObject().put("port", JSONArray().put(53)).put("action", "hijack-dns"))
+    for (index in 0 until routeRules.length()) rules.put(routeRules.getJSONObject(index))
+    val direct = JSONObject().put("type", "direct").put("tag", "direct")
+    // Dial-side lookups must use the protected default. Explicit Direct DNS is
+    // selected only by DNS rules, where the question and rule order are known.
+    val route = JSONObject()
+        .put("find_process", true)
+        .put("auto_detect_interface", true)
+        .put("default_domain_resolver", realDnsTag)
+        .put("final", compiled.finalTag)
+        .put("rules", rules)
+    if (compiled.ruleSets.length() > 0) route.put("rule_set", compiled.ruleSets)
+    return JSONObject()
+        .put("log", JSONObject().put("level", "warn"))
+        .put("dns", dns)
+        .put("inbounds", policyTunInbounds(effectiveIpv6Enabled))
+        .put("outbounds", outbounds.put(direct).put(JSONObject().put("type", "block").put("tag", "block")))
+        .put("route", route)
+        .toString()
+}
+
+private fun policyTunInbounds(ipv6Enabled: Boolean): JSONArray = JSONArray().put(
+    JSONObject()
+        .put("type", "tun")
+        .put("interface_name", RoutePlan.SINGBOX_LINUX_INTERFACE)
+        .put("address", JSONArray(tunAddresses(ipv6Enabled)))
+        .put("mtu", RoutePlan.SINGBOX_TUN_MTU)
+        .put("auto_route", false)
+        .put("strict_route", true)
+        .put("stack", "mixed"),
+)
+
 internal interface DesktopPolicyTunOutboundTarget {
     val engineId: String
     val upstreamHosts: List<String>
@@ -836,7 +849,8 @@ private fun isLinuxHost(): Boolean = System.getProperty("os.name").startsWith("L
 private fun hasDirectDns(value: Any?, depth: Int = 0): Boolean = when {
     depth >= 32 && (value is JSONObject || value is JSONArray) -> true
     value is JSONObject -> value.keys().asSequence().any { key ->
-        (key == "tag" || key == "server") && value.opt(key) == SingboxPolicyTunConfig.DIRECT_DNS_TAG ||
+        (key == "tag" || key == "server") &&
+            value.opt(key) == SingboxPolicyTunConfig.DIRECT_DNS_TAG ||
             hasDirectDns(value.opt(key), depth + 1)
     }
     value is JSONArray -> (0 until value.length()).any { hasDirectDns(value.opt(it), depth + 1) }
@@ -906,9 +920,13 @@ private fun requirePolicyDnsHijack(rules: JSONArray?) {
     val protocols = protocol?.optJSONArray("protocol")
     val ports = port?.optJSONArray("port")
     require(
-        protocol?.length() == 2 && protocol.optString("action") == "hijack-dns" &&
-            protocols?.length() == 1 && protocols.optString(0) == "dns" &&
-            port?.length() == 2 && port.optString("action") == "hijack-dns" &&
-            ports?.length() == 1 && (ports.opt(0) as? Number)?.exactSingboxInt() == 53,
+        protocol?.length() == 2 &&
+            protocol.optString("action") == "hijack-dns" &&
+            protocols?.length() == 1 &&
+            protocols.optString(0) == "dns" &&
+            port?.length() == 2 &&
+            port.optString("action") == "hijack-dns" &&
+            ports?.length() == 1 &&
+            (ports.opt(0) as? Number)?.exactSingboxInt() == 53,
     ) { "Policy DNS interception must precede all routing rules." }
 }

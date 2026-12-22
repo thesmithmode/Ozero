@@ -76,6 +76,23 @@ class FptnRoutePlanParserTest {
     }
 
     @Test
+    fun `Windows LAN bypass keeps platform ownership and negotiated address families`() {
+        val plan = connection.parseRoutePlan(
+            readyEvent(
+                dns = listOf("100.64.0.1", "fd00::53"),
+                tunnelRoutes = listOf("0.0.0.0/0", "::/0"),
+            ),
+            windows = true,
+            bypassLan = true,
+        )
+
+        assertTrue(plan.bypassLan)
+        assertFalse(plan.externalTunnel)
+        assertNull(plan.fwmark)
+        assertTrue(plan.tunnelRoutes.contains("2000::/3"))
+    }
+
+    @Test
     fun `route plan parser drops blank array values before constructing the plan`() {
         val event = readyEvent(dns = listOf("100.64.0.1", "fd00::53"))
             .put("addresses", JSONArray(listOf("10.7.0.2/32", "", "  ")))

@@ -158,23 +158,39 @@ private fun DesktopAppState.yieldToExternalVpn(
     session: PolicySession?,
     baseline: DesktopTakeoverBaseline?,
 ) {
+    dispatchExternalVpnTakeover(
+        owner = owner,
+        session = session,
+        isLinux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true),
+        isCurrentGeneration = { isCurrentTakeoverGeneration(baseline, takeoverBaseline.value) },
+        markYield = { LinuxHelperSessionBroker.markYieldForActiveLeases() },
+        disconnectPolicy = { policySession, prepare -> disconnectPolicyForTakeover(policySession, prepare) },
+        disconnectSingbox = { connection.disconnect() },
+        disconnectOther = { disconnectHomeOther() },
+    )
+}
+
+internal fun dispatchExternalVpnTakeover(
+    owner: String,
+    session: PolicySession?,
+    isLinux: Boolean,
+    isCurrentGeneration: () -> Boolean,
+    markYield: () -> Unit,
+    disconnectPolicy: (PolicySession, () -> Boolean) -> Unit,
+    disconnectSingbox: () -> Unit,
+    disconnectOther: () -> Unit,
+) {
     when {
         session != null -> {
-            disconnectPolicyForTakeover(session) {
-                if (!isCurrentTakeoverGeneration(baseline, takeoverBaseline.value)) {
-                    return@disconnectPolicyForTakeover false
-                }
-                if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                    LinuxHelperSessionBroker.markYieldForActiveLeases()
-                }
+            disconnectPolicy(session) prepare@{
+                if (!isCurrentGeneration()) return@prepare false
+                if (isLinux) markYield()
                 true
             }
         }
         else -> {
-            if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
-                LinuxHelperSessionBroker.markYieldForActiveLeases()
-            }
-            if (owner == "singbox") connection.disconnect() else disconnectHomeOther()
+            if (isLinux) markYield()
+            if (owner == "singbox") disconnectSingbox() else disconnectOther()
         }
     }
 }

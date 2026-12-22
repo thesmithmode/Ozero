@@ -823,7 +823,12 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "session.verifyDns(TEST_DESTINATION)",
             'reportStage("reconnect-and-cleanup-verified")',
             "connection.disconnect()",
-            "networkSnapshot(dependencies::ip) == initialNetwork",
+            "val restoredNetwork = networkSnapshot(dependencies::ip)",
+            "check(restoredNetwork == initialNetwork)",
+            "val finalNetwork = networkSnapshot(dependencies::ip)",
+            "check(finalNetwork == initialNetwork)",
+            "networkSnapshotDifference(initialNetwork, restoredNetwork)",
+            "networkSnapshotDifference(initialNetwork, finalNetwork)",
             "helper broker remained alive",
             "refuses external interfaces",
             "DirectProbeServer",
@@ -876,9 +881,15 @@ class DesktopWorkflowTriggersTest(unittest.TestCase):
             "desktop/src/main/kotlin/ru/ozero/desktop/InstalledLinuxVpnLifecycleSmoke.kt"
         )).read_text(encoding="utf-8")
         for invariant in (
-            "repeat(2)", "ipv6Enabled = false", "check(!udpRequest())",
-            "requireBlocked()", "witnessCount() == accepted", "requirePhysicalPath(dependencies)",
-            "runtime.disconnect()", "Physical IPv6 was not restored",
+            "repeat(2)", "ipv6Enabled = false", "check(!ports.udpRequest())",
+            "ports.requireBlocked()", "ports.witnessCount() == accepted", "requirePhysicalPath(dependencies)",
+            "override fun udpRequest() = InstalledLinuxIpv6BlockSmoke.udpRequest()",
+            "override fun requireBlocked() = InstalledLinuxIpv6BlockSmoke.requireBlocked()",
+            "override fun witnessCount() = InstalledLinuxIpv6BlockSmoke.witnessCount()",
+            "override fun physicalPath() = requirePhysicalPath(dependencies)",
+            "override fun connect() = runtime.connectWithOutcome(",
+            "override fun disconnect(): Boolean = runtime.disconnect().get(60, TimeUnit.SECONDS)",
+            "check(ports.disconnect())", "Physical IPv6 was not restored",
         ):
             with self.subTest(invariant=invariant):
                 self.assertIn(invariant, ipv6_smoke)

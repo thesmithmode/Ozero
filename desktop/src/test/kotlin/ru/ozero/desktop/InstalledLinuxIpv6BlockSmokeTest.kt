@@ -7,8 +7,108 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.CommandResult
 import ru.ozero.desktop.InstalledLinuxVpnLifecycleSmoke.RunDependencies
+import ru.ozero.desktop.vpn.core.DesktopProxyConnection.StartOutcome
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
 
 class InstalledLinuxIpv6BlockSmokeTest {
+    @Test
+    fun `both cycles prove blocking and restore the physical path`() {
+        val ports = Exercise()
+        InstalledLinuxIpv6BlockSmoke.exercise(ports)
+        assertEquals(2, ports.connects)
+        assertEquals(2, ports.disconnects)
+        assertEquals(8, ports.witness)
+        assertEquals(4, ports.physicalPaths)
+    }
+
+    @Test
+    fun `failed observations stop the scenario and clean up only after a successful start`() {
+        val faults = mapOf(
+            "initial witness" to 0,
+            "baseline tcp" to 0,
+            "baseline udp" to 0,
+            "baseline witness" to 0,
+            "start" to 0,
+            "active state" to 1,
+            "ipv4" to 1,
+            "ipv6 route" to 1,
+            "blocked tcp" to 1,
+            "blocked udp" to 1,
+            "active witness" to 1,
+            "cleanup" to 1,
+            "stopped state" to 1,
+            "restored tcp" to 1,
+            "restored udp" to 1,
+            "restored witness" to 1,
+        )
+        for ((fault, expectedDisconnects) in faults) {
+            val ports = Exercise(fault)
+            assertThrows(IllegalStateException::class.java) { InstalledLinuxIpv6BlockSmoke.exercise(ports) }
+            assertEquals(expectedDisconnects, ports.disconnects, fault)
+        }
+    }
+
+    private class Exercise(private val fault: String = "") : InstalledLinuxIpv6BlockSmoke.ExercisePorts {
+        var witness = 0
+        var connects = 0
+        var disconnects = 0
+        var physicalPaths = 0
+        private var active = false
+        private var witnessReads = 0
+        private var tcpReads = 0
+        private var udpReads = 0
+
+        override fun witnessCount(): Int {
+            val phase = listOf("initial witness", "baseline witness", "active witness", "restored witness")
+                .getOrElse(witnessReads++) { "later" }
+            return witness + if (fault == phase) 1 else 0
+        }
+
+        override fun physicalPath() { physicalPaths++ }
+
+        override fun request(address: String, port: Int): String {
+            if (address == "203.0.113.7") return if (fault == "ipv4") "wrong" else "policy-ipv4"
+            val phase = if (tcpReads++ == 0) "baseline tcp" else "restored tcp"
+            if (fault == phase) return "wrong"
+            witness++
+            return "physical-ipv6"
+        }
+
+        override fun udpRequest(): Boolean {
+            val phase = when (udpReads++ % 3) {
+                0 -> "baseline udp"
+                1 -> "blocked udp"
+                else -> "restored udp"
+            }
+            if (active) return fault == phase
+            if (fault == phase) return false
+            witness++
+            return true
+        }
+
+        override fun connect(): StartOutcome {
+            connects++
+            if (fault == "start") return StartOutcome.Rejected
+            active = true
+            return StartOutcome.Started
+        }
+
+        override fun state(): State = when {
+            active && fault != "active state" -> State.ACTIVE_UNVERIFIED
+            !active && fault != "stopped state" -> State.STOPPED
+            else -> State.FAILED
+        }
+
+        override fun ipv4Route() = Unit
+        override fun ipv6RouteBlocked() = fault != "ipv6 route"
+        override fun requireBlocked() { check(fault != "blocked tcp") }
+        override fun disconnect(): Boolean {
+            disconnects++
+            active = false
+            return fault != "cleanup"
+        }
+    }
+
     @Test
     fun `private lab requires trusted marker namespace and resolver before network inspection`() {
         val resolver = listOf(

@@ -34,6 +34,15 @@ import ru.ozero.desktop.vpn.core.desktopRouteConflictPrompt
 import ru.ozero.desktop.vpn.core.finishKaringHandover
 import ru.ozero.desktop.vpn.core.startWithKaringHandover
 
+private suspend fun DesktopAppState.finishDesktopKaringHandover(success: Boolean, cleanupComplete: Boolean) {
+    val restore = finishKaringHandover(success, cleanupComplete, karingHandover)
+    if (restore == KaringRestoreResult.FAILED) {
+        recordDesktopEvent(
+            DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
+        )
+    }
+}
+
 internal fun desktopHandoverCleanupComplete(
     outcome: DesktopEngineStartOutcome,
     ownedCleanupComplete: Boolean,
@@ -382,12 +391,7 @@ internal val DesktopAppState.startDesktopEngineAttempt: DesktopEngineAttemptStar
                     handoverSucceeded = true
                     finalized
                 } finally {
-                    val restore = finishKaringHandover(handoverSucceeded, handoverCleanupComplete, karingHandover)
-                    if (restore == KaringRestoreResult.FAILED) {
-                        recordDesktopEvent(
-                            DesktopLogStore.Level.WARN, "Karing", "Не удалось восстановить подключение Karing.",
-                        )
-                    }
+                    finishDesktopKaringHandover(handoverSucceeded, handoverCleanupComplete)
                 }
             }
         }

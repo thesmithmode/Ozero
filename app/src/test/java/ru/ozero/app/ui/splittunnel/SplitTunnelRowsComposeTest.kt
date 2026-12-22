@@ -114,6 +114,7 @@ class SplitTunnelRowsComposeTest {
                 )
             }
         }
+        rule.onNodeWithText("Правила маршрутизации и DNS").assertDoesNotExist()
         checkbox(second).performClick()
         rule.runOnIdle { state.value = state.value.copy(editable = false) }
         checkbox(second).assertIsNotEnabled()
@@ -128,6 +129,7 @@ class SplitTunnelRowsComposeTest {
     fun lockedSelectionCannotBeClearedAndUnlockRestoresClearAction() {
         state.value = state.value.copy(editable = false)
         var clears = 0
+        var routingOpens = 0
         rule.setContent {
             OzeroTheme {
                 SplitTunnelScreenContent(
@@ -137,11 +139,14 @@ class SplitTunnelRowsComposeTest {
                     onToggleApp = { _, _ -> },
                     onQuery = {},
                     onClearAll = { clears++ },
+                    onOpenRouting = { routingOpens++ },
                 )
             }
         }
         rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).assertIsNotEnabled()
         checkbox(first).assertIsOn().assertIsNotEnabled()
+        rule.onNodeWithText("Правила маршрутизации и DNS").performClick()
+        rule.runOnIdle { assertEquals(1, routingOpens) }
         rule.runOnIdle { state.value = state.value.copy(editable = true) }
         rule.onNodeWithTag(SplitTunnelTestTags.CLEAR_ALL).performClick()
         rule.runOnIdle { assertEquals(1, clears) }

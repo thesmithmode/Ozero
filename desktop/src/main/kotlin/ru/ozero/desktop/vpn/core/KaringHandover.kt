@@ -223,15 +223,22 @@ internal object KaringScheme {
         }.getOrNull()
     }.firstOrNull()
 
-    fun windowsReady(): Boolean = runCatching {
-        windowsExecutable(
-            ::windowsChoice,
-            { progId ->
-                Advapi32Util.registryGetStringValue(WinReg.HKEY_CLASSES_ROOT, """$progId\shell\open\command""", "")
-            },
-            { Files.isRegularFile(Path.of(it)) },
-            ::windowsRunning,
-        ) != null
+    fun windowsReady(): Boolean = windowsReady(
+        ::windowsChoice,
+        { progId ->
+            Advapi32Util.registryGetStringValue(WinReg.HKEY_CLASSES_ROOT, """$progId\shell\open\command""", "")
+        },
+        { Files.isRegularFile(Path.of(it)) },
+        ::windowsRunning,
+    )
+
+    internal fun windowsReady(
+        choice: (String) -> String?,
+        command: (String) -> String,
+        fileExists: (String) -> Boolean,
+        running: (String) -> Boolean,
+    ): Boolean = runCatching {
+        windowsExecutable(choice, command, fileExists, running) != null
     }.getOrDefault(false)
 }
 

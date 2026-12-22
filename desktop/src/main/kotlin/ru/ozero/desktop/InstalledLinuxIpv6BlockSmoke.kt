@@ -52,45 +52,76 @@ internal object InstalledLinuxIpv6BlockSmoke {
                 bundle.runtimeDirectory.resolve("ipv6-block.json"),
             )
             DesktopPolicyRuntime(store).use { runtime ->
-                check(witnessCount() == 0) { "Unexpected traffic reached the IPv6 witness" }
-                var accepted = 0
-                repeat(2) {
-                    requirePhysicalPath(dependencies)
-                    check(request(IPV6, SERVICE_PORT) == IPV6_MARKER) { "Physical IPv6 baseline failed" }
-                    accepted++
-                    check(udpRequest()) { "Physical IPv6 UDP baseline failed" }
-                    accepted++
-                    check(witnessCount() == accepted) { "IPv6 baseline did not reach the witness" }
-
-                    val outcome = runtime.connectWithOutcome(
+                exercise(object : ExercisePorts {
+                    override fun witnessCount() = InstalledLinuxIpv6BlockSmoke.witnessCount()
+                    override fun physicalPath() = requirePhysicalPath(dependencies)
+                    override fun request(address: String, port: Int) =
+                        InstalledLinuxIpv6BlockSmoke.request(address, port)
+                    override fun udpRequest() = InstalledLinuxIpv6BlockSmoke.udpRequest()
+                    override fun connect() = runtime.connectWithOutcome(
                         bundle.createEngine(profile), profile.sourceJson, profile.upstreamHosts,
                         bypassLan = false, ipv6Enabled = false,
                     ).get(100, TimeUnit.SECONDS)
-                    check(outcome == DesktopProxyConnection.StartOutcome.Started) {
-                        "IPv6-off policy failed: $outcome"
-                    }
-                    try {
-                        check(runtime.snapshot().state == DesktopVpnController.State.ACTIVE_UNVERIFIED)
-                        InstalledLinuxPolicyTunSmoke.requireRoute(dependencies, IPV4, RoutePlan.SINGBOX_LINUX_INTERFACE)
-                        check(request(IPV4, SERVICE_PORT) == "policy-ipv4") { "IPv4 tunnel traffic failed" }
-                        check(dependencies.ip("-6", "route", "get", IPV6).exitCode != 0) {
-                            "IPv6 still has a route while disabled"
-                        }
-                        requireBlocked()
-                        check(!udpRequest()) { "IPv6 UDP succeeded while disabled" }
-                        check(witnessCount() == accepted) { "IPv6 traffic reached the physical witness" }
-                    } finally {
-                        check(runtime.disconnect().get(60, TimeUnit.SECONDS)) { "IPv6-off policy cleanup failed" }
-                    }
-                    check(runtime.snapshot().state == DesktopVpnController.State.STOPPED)
-                    requirePhysicalPath(dependencies)
-                    check(request(IPV6, SERVICE_PORT) == IPV6_MARKER) { "Physical IPv6 was not restored" }
-                    accepted++
-                    check(udpRequest()) { "Physical IPv6 UDP was not restored" }
-                    accepted++
-                    check(witnessCount() == accepted) { "Restored IPv6 did not reach the witness" }
-                }
+                    override fun state() = runtime.snapshot().state
+                    override fun ipv4Route() = InstalledLinuxPolicyTunSmoke.requireRoute(
+                        dependencies, IPV4, RoutePlan.SINGBOX_LINUX_INTERFACE,
+                    )
+                    override fun ipv6RouteBlocked() = dependencies.ip("-6", "route", "get", IPV6).exitCode != 0
+                    override fun requireBlocked() = InstalledLinuxIpv6BlockSmoke.requireBlocked()
+                    override fun disconnect(): Boolean = runtime.disconnect().get(60, TimeUnit.SECONDS)
+                })
             }
+        }
+    }
+
+    internal interface ExercisePorts {
+        fun witnessCount(): Int
+        fun physicalPath()
+        fun request(address: String, port: Int): String
+        fun udpRequest(): Boolean
+        fun connect(): DesktopProxyConnection.StartOutcome
+        fun state(): DesktopVpnController.State
+        fun ipv4Route()
+        fun ipv6RouteBlocked(): Boolean
+        fun requireBlocked()
+        fun disconnect(): Boolean
+    }
+
+    internal fun exercise(ports: ExercisePorts) {
+        check(ports.witnessCount() == 0) { "Unexpected traffic reached the IPv6 witness" }
+        var accepted = 0
+        repeat(2) {
+            ports.physicalPath()
+            check(ports.request(IPV6, SERVICE_PORT) == IPV6_MARKER) { "Physical IPv6 baseline failed" }
+            accepted++
+            check(ports.udpRequest()) { "Physical IPv6 UDP baseline failed" }
+            accepted++
+            check(ports.witnessCount() == accepted) { "IPv6 baseline did not reach the witness" }
+
+            val outcome = ports.connect()
+            check(outcome == DesktopProxyConnection.StartOutcome.Started) {
+                "IPv6-off policy failed: $outcome"
+            }
+            try {
+                check(ports.state() == DesktopVpnController.State.ACTIVE_UNVERIFIED)
+                ports.ipv4Route()
+                check(ports.request(IPV4, SERVICE_PORT) == "policy-ipv4") { "IPv4 tunnel traffic failed" }
+                check(ports.ipv6RouteBlocked()) {
+                    "IPv6 still has a route while disabled"
+                }
+                ports.requireBlocked()
+                check(!ports.udpRequest()) { "IPv6 UDP succeeded while disabled" }
+                check(ports.witnessCount() == accepted) { "IPv6 traffic reached the physical witness" }
+            } finally {
+                check(ports.disconnect()) { "IPv6-off policy cleanup failed" }
+            }
+            check(ports.state() == DesktopVpnController.State.STOPPED)
+            ports.physicalPath()
+            check(ports.request(IPV6, SERVICE_PORT) == IPV6_MARKER) { "Physical IPv6 was not restored" }
+            accepted++
+            check(ports.udpRequest()) { "Physical IPv6 UDP was not restored" }
+            accepted++
+            check(ports.witnessCount() == accepted) { "Restored IPv6 did not reach the witness" }
         }
     }
 

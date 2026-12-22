@@ -102,8 +102,10 @@ internal object GfVpnTrafficProbe {
         val answers = json.optJSONArray("Answer")
         val questions = json.optJSONArray("Question")
         val question = questions?.optJSONObject(0)
-        val validQuestion = questions?.length() == 1 && question != null &&
-            question.opt("type") == 1 && question.optString("name").equals("example.com.", ignoreCase = true)
+        val validQuestion = questions?.length() == 1 &&
+            question != null &&
+            question.opt("type") == 1 &&
+            question.optString("name").equals("example.com.", ignoreCase = true)
         val validStatus = json.opt("Status") == 0
         val validAnswer = answers?.let {
             (0 until it.length()).any { index -> validDnsAnswer(it.optJSONObject(index)) }
@@ -118,7 +120,8 @@ internal object GfVpnTrafficProbe {
         val name = answer.optString("name")
         val address = answer.optString("data")
         return name.equals("example.com.", ignoreCase = true) &&
-            numericAddress(address) != null && DesktopInternetVerifier.isGlobalAddress(address)
+            numericAddress(address) != null &&
+            DesktopInternetVerifier.isGlobalAddress(address)
     }
 
     private fun numericAddress(host: String): InetAddress? {

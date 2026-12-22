@@ -101,4 +101,28 @@ internal class MainBackupGuardBoundaryTest : MainDesktopActionFixture() {
             }
         }
     }
+
+    @Test
+    fun `restore refuses pending backup subscription and automatic connection work`() {
+        with(desktop) {
+            backupDialogLauncher = noDialogs
+            val changes: List<() -> Unit> = listOf(
+                { desktopBackupBusy = true },
+                { refreshingSubscriptionId = "source" },
+                { autoConnectPending = true },
+            )
+            changes.forEach { change ->
+                desktopBackupBusy = false
+                refreshingSubscriptionId = null
+                autoConnectPending = false
+                desktopBackupMessage = null
+                change()
+                importDesktopBackup()
+                assertEquals("Перед восстановлением завершите все операции VPN и подписок.", desktopBackupMessage)
+            }
+            desktopBackupBusy = false
+            refreshingSubscriptionId = null
+            autoConnectPending = false
+        }
+    }
 }
