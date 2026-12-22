@@ -10,6 +10,7 @@ import ru.ozero.desktop.engines.masque.MasqueProfile
 import ru.ozero.desktop.engines.masque.MasqueTransport
 import ru.ozero.desktop.engines.fptn.FptnDesktopTokenParser
 import ru.ozero.desktop.engines.fptn.FptnTokenParseResult
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import java.io.IOException
 import java.nio.ByteBuffer
 import java.nio.channels.FileChannel
@@ -307,13 +308,13 @@ internal object DesktopBackupArchive {
             }
         }
         val preferences = try {
-            val removedSelection = preferencesJson.optString("manualEngineId") in DESKTOP_REMOVED_ENGINE_IDS ||
-                preferencesJson.optString("lastEngineId") in DESKTOP_REMOVED_ENGINE_IDS
+            val removedSelection = LegacyEngineMigration.isRemoved(preferencesJson.optString("manualEngineId")) ||
+                LegacyEngineMigration.isRemoved(preferencesJson.optString("lastEngineId"))
             val manualEngineId = preferencesJson.optString("manualEngineId")
                 .takeIf { preferencesJson.has("manualEngineId") }
                 ?.let { engineId ->
                     when {
-                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS || engineId in DESKTOP_REMOVED_ENGINE_IDS -> null
+                        engineId in DESKTOP_UNAVAILABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(engineId) -> null
                         engineId in DESKTOP_SELECTABLE_ENGINE_IDS -> engineId
                         else -> throw IllegalArgumentException("Unsupported desktop engine")
                     }
@@ -324,13 +325,13 @@ internal object DesktopBackupArchive {
                 ?.let { priority ->
                     if (priority.any {
                             it !in DESKTOP_SELECTABLE_ENGINE_IDS &&
-                                it !in DESKTOP_UNAVAILABLE_ENGINE_IDS && it !in DESKTOP_REMOVED_ENGINE_IDS
+                                it !in DESKTOP_UNAVAILABLE_ENGINE_IDS && !LegacyEngineMigration.isRemoved(it)
                         } ||
                         priority.distinct().size != priority.size
                     ) {
                         throw IllegalArgumentException("Unsupported desktop engine priority")
                     }
-                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS || it in DESKTOP_REMOVED_ENGINE_IDS }
+                    priority.filterNot { it in DESKTOP_UNAVAILABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(it) }
                         .takeIf { it.isNotEmpty() } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
                 } ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
             DesktopUserPreferences(

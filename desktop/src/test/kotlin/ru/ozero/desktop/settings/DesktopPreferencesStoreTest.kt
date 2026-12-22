@@ -22,8 +22,8 @@ class DesktopPreferencesStoreTest {
         val settingsFile = temporaryDirectory.resolve("legacy.properties")
         Files.writeString(
             settingsFile,
-            "manualEngineId=MASTERDNS\nlastEngineId=masterdns\nselectedServerId=old\n" +
-                "autoConnect=true\nengineAutoPriority=MASTERDNS,WARP,FPTN\nipv6Enabled=true\ndnsPresetId=yandex\n",
+            "manualEngineId=MasterDns \nlastEngineId=mAsTeRdNs\nselectedServerId=old\n" +
+                "autoConnect=true\nengineAutoPriority=MasterDns ,WARP,FPTN\nipv6Enabled=true\ndnsPresetId=yandex\n",
         )
         val loaded = DesktopPreferencesStore(settingsFile).load()
         assertEquals(null, loaded.manualEngineId)

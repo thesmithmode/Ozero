@@ -29,9 +29,6 @@ val DESKTOP_UNAVAILABLE_ENGINE_IDS = setOf(
     DesktopEngineOption.TGWSS.name,
 )
 
-// Recognize removed IDs only when reading older preferences and backups.
-internal val DESKTOP_REMOVED_ENGINE_IDS = setOf("MASTERDNS", "masterdns")
-
 internal fun desktopManualEngineChipOrder(engineAutoPriority: List<String>): List<DesktopEngineOption> {
     val enginesById = DesktopEngineOption.entries.associateBy { it.name }
     return (engineAutoPriority.mapNotNull(enginesById::get) + DesktopEngineOption.entries)

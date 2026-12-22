@@ -605,6 +605,27 @@ class DesktopBackupArchiveTest {
     }
 
     @Test
+    fun `legacy removed engine selection never connects after backup restore`() {
+        val password = "correct horse battery staple".toCharArray()
+        val preferences = JSONObject()
+            .put("autoConnect", true)
+            .put("manualEngineId", " MasterDns ")
+            .put("lastEngineId", "mAsTeRdNs")
+            .put("selectedServerId", "old")
+            .put("engineAutoPriority", "MasterDns ,WARP,FPTN")
+            .put("ipv6Enabled", true)
+        val document = versionSixDocument().put("preferences", preferences)
+        val restored = DesktopBackupArchive.decrypt(legacyArchive(document.toString(), 6, password), password)
+
+        assertNull(restored.preferences.manualEngineId)
+        assertNull(restored.preferences.lastEngineId)
+        assertNull(restored.preferences.selectedServerId)
+        assertFalse(restored.preferences.autoConnect)
+        assertTrue(restored.preferences.ipv6Enabled)
+        assertEquals(listOf("WARP", "FPTN"), restored.preferences.engineAutoPriority)
+    }
+
+    @Test
     fun `version six decode rejects unknown desktop engines malformed types and DNS ids`() {
         val password = "correct horse battery staple".toCharArray()
         val malformedPreferences = listOf(

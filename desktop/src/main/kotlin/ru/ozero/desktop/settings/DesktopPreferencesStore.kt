@@ -16,6 +16,7 @@ import java.util.prefs.Preferences
 import org.json.JSONObject
 import ru.ozero.desktop.engines.opera.OperaDesktopConfig
 import ru.ozero.desktop.engines.opera.OperaServerAddress
+import ru.ozero.enginescore.settings.LegacyEngineMigration
 import ru.ozero.enginewarp.DnsPresets
 
 private const val MAX_IDENTIFIER_LENGTH = 128
@@ -195,8 +196,8 @@ class DesktopPreferencesStore(
 
     private fun preferencesFrom(properties: Properties?): DesktopUserPreferences {
         if (properties == null) return DesktopUserPreferences()
-        val removedSelection = properties.getProperty(KEY_MANUAL_ENGINE_ID) in DESKTOP_REMOVED_ENGINE_IDS ||
-            properties.getProperty(KEY_LAST_ENGINE_ID) in DESKTOP_REMOVED_ENGINE_IDS
+        val removedSelection = LegacyEngineMigration.isRemoved(properties.getProperty(KEY_MANUAL_ENGINE_ID)) ||
+            LegacyEngineMigration.isRemoved(properties.getProperty(KEY_LAST_ENGINE_ID))
         return DesktopUserPreferences(
             languageTag = properties.getProperty(KEY_LANGUAGE_TAG)?.takeIf(::isLanguageTag),
             lastTabId = properties.getProperty(KEY_LAST_TAB_ID)?.takeIf(::isIdentifier),
@@ -227,11 +228,11 @@ class DesktopPreferencesStore(
                 ?.split(',')
                 ?.takeIf { order ->
                     order.isNotEmpty() &&
-                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size + DESKTOP_REMOVED_ENGINE_IDS.size &&
-                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS || it in DESKTOP_REMOVED_ENGINE_IDS } &&
+                        order.size <= DESKTOP_SELECTABLE_ENGINE_IDS.size + 1 &&
+                        order.all { it in DESKTOP_SELECTABLE_ENGINE_IDS || LegacyEngineMigration.isRemoved(it) } &&
                         order.distinct().size == order.size
                 }
-                ?.filterNot { it in DESKTOP_REMOVED_ENGINE_IDS }
+                ?.filterNot(LegacyEngineMigration::isRemoved)
                 ?.takeIf { it.isNotEmpty() }
                 ?: DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY,
             desktopProxyChainEnabled = properties.getProperty(KEY_DESKTOP_PROXY_CHAIN_ENABLED) == "true",
