@@ -66,7 +66,7 @@ class DesktopRoutingMigrationBoundaryTest {
         )
         val config = RoutingConfig(listOf(group), RoutingGroupAction.Block, false)
         val result = RoutingConfigInspector.checkDomain(
-            config, "proxy.example", RoutingRuleSetFiles.None, RuleSetDomainMatcher.Unavailable,
+            config, "proxy.example", ru.ozero.shared.routing.RoutingRuleSetFiles.None, RuleSetDomainMatcher.Unavailable,
         )
         assertNull(result.group)
         assertEquals(RoutingGroupAction.Block, result.action)
@@ -95,7 +95,7 @@ class DesktopRoutingMigrationBoundaryTest {
             config = config,
             activeEngine = DesktopRoutingEngineOutbound("bridge", isBridge = true),
             engineOutbounds = emptyMap(),
-            files = RoutingRuleSetFiles.None,
+            files = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
             fakeipServerTag = "fake",
             directDnsServerTag = "direct",
             resolveServerTag = resolver,

@@ -64,7 +64,7 @@ internal class SingboxPolicyTunConfig private constructor(
             availableTargets: List<DesktopPolicyTunOutboundTarget> = listOf(activeTarget),
             ipv6Enabled: Boolean = true,
             dnsServerAddress: String = RESOLVE_DNS_ADDRESS,
-            ruleSetFiles: RoutingRuleSetFiles = RoutingRuleSetFiles.None,
+            ruleSetFiles: RoutingRuleSetFiles = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
             probeHosts: List<String> = emptyList(),
             directDnsAddress: String = DIRECT_DNS_ADDRESS,
         ): String {

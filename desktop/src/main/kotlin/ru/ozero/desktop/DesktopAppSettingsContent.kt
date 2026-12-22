@@ -437,7 +437,8 @@ private fun DesktopAppState.AppSettingsGfVpn(modifier: Modifier) {
             onConnect = connectGfVpn,
             onDisconnect = {
                 cancelHomeSwitch()
-                disconnectGfVpn()
+                cancelDesktopIpMetadataLookup()
+                policyRuntime.disconnectIfOwnedBy(GFVPN_ENGINE_ID)
             },
         ),
     )

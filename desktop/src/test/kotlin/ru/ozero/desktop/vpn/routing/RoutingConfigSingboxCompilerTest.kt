@@ -86,7 +86,7 @@ class RoutingConfigSingboxCompilerTest {
         )
         val config = RoutingConfig(listOf(group), privateDirect = false)
         assertThrows(IllegalArgumentException::class.java) {
-            compile(config, files = RoutingRuleSetFiles.None)
+            compile(config, files = ru.ozero.shared.routing.RoutingRuleSetFiles.None)
         }
 
         val available = compile(config)
@@ -332,7 +332,10 @@ class RoutingConfigSingboxCompilerTest {
                 matchAll = matchAll,
             )
             assertThrows(IllegalArgumentException::class.java) {
-                compile(RoutingConfig(listOf(group), RoutingGroupAction.Auto, false), files = RoutingRuleSetFiles.None)
+                compile(
+                    RoutingConfig(listOf(group), RoutingGroupAction.Auto, false),
+                    files = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
+                )
             }
         }
     }

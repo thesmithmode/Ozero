@@ -48,7 +48,7 @@ class DesktopRoutingSupportTest {
         assertTrue(DesktopRoutingValueChecker.isProcess("App.EXE"))
         assertFalse(DesktopRoutingValueChecker.isProcess("ads.example"))
         var matcherRuns = 0
-        val checker = DesktopRoutingValueChecker(RoutingRuleSetFiles.None) { block ->
+        val checker = DesktopRoutingValueChecker(ru.ozero.shared.routing.RoutingRuleSetFiles.None) { block ->
             matcherRuns++
             block { _, _ -> false }
         }

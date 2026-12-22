@@ -10,7 +10,7 @@ object RoutingConfigSingboxCompiler {
         config: RoutingConfig,
         activeEngine: DesktopRoutingEngineOutbound,
         engineOutbounds: Map<String, DesktopRoutingEngineOutbound> = emptyMap(),
-        files: RoutingRuleSetFiles = RoutingRuleSetFiles.None,
+        files: RoutingRuleSetFiles = ru.ozero.shared.routing.RoutingRuleSetFiles.None,
         fakeipServerTag: String,
         directDnsServerTag: String,
         resolveServerTag: String? = null,
@@ -22,4 +22,6 @@ object RoutingConfigSingboxCompiler {
         config, activeEngine, engineOutbounds, files, fakeipServerTag, directDnsServerTag,
         resolveServerTag, probeHosts, directAllowed, directOutboundTag, blockOutboundTag,
     )
+
+    const val DIRECT_UNAVAILABLE = ru.ozero.shared.routing.RoutingConfigSingboxCompiler.DIRECT_UNAVAILABLE
 }
