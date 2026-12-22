@@ -227,7 +227,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         ports.stage("takeover")
         check(ports.send(false))
         awaitOwner(null)
-        ports.route(destination, "lab0")
+        verifyUplink()
         ports.verifyIpv6Uplink()
         check(ports.policyUnchanged())
     }
@@ -260,11 +260,17 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         ports.verifyIpv6Uplink()
     }
 
+    private fun verifyUplink() {
+        ports.route(destination, "lab0")
+        check(ports.request(destination) == "uplink")
+    }
+
     private suspend fun stopAndRestore() {
         check(ports.disconnect())
-        running = false
         check(ports.stopped())
-        ports.route(destination, "lab0")
+        check(ports.snapshot()?.isEmpty() == true)
+        running = false
+        verifyUplink()
         restoreNeeded = false
         check(ports.send(true))
         awaitOwner(foreign)
@@ -295,7 +301,12 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             pause = { ports.pause(2_000) },
             isCurrentOwner = { ports.currentOwner() && observed?.singleOrNull()?.interfaceName == foreign },
             onTakeover = {
+                // A new VPN has taken ownership. Never restore the old one over it.
+                restoreNeeded = false
                 ports.markYield()
+                check(ports.disconnect())
+                running = false
+                check(ports.stopped())
                 yielded = true
             },
         )
@@ -308,9 +319,6 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             }
         }
         check(yielded) { "External VPN takeover was not confirmed" }
-        check(ports.disconnect())
-        running = false
-        restoreNeeded = false
         awaitOwner(foreign)
         verifyForeign()
         check(ports.policyUnchanged())
@@ -346,6 +354,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     private suspend fun cleanup() {
         if (running && ports.currentOwner()) {
             check(ports.disconnect())
+            check(ports.stopped())
             running = false
         }
         if (!running && restoreNeeded && ports.snapshot()?.isEmpty() == true) {

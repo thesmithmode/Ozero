@@ -33,8 +33,20 @@ class InstalledLinuxVpnHandoverSmokeTest {
         var replaceSessionOnDnsFailure = false
         var rejectDisconnectCommand = false
         var retainForeignOnDisconnect = false
+        var failStopAt = 0
+        var unconfirmedStopAt = 0
+        var unknownAfterStop = false
+        var badUplink = false
+        var failedStart = false
+        var throwingStart = false
+        var removeForeignOnStopFailure = false
+        var dropConnectCommand = 0
+        var replaceDuringTakeover = false
+        var badTunnelTraffic = false
+        var replaceAfterStop = false
         private var preflights = 0
         private var connects = 0
+        private var stops = 0
         val events: MutableList<String> = Collections.synchronizedList(mutableListOf())
 
         override val handover = KaringHandover(
@@ -52,6 +64,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override suspend fun connect(): DesktopEngineStartOutcome {
             check(owner == null)
             events += "start"
+            if (throwingStart) error("Startup failed before cleanup was confirmed")
+            if (failedStart) return DesktopEngineStartOutcome.Failed(true, "Startup failed")
             active = true
             return DesktopEngineStartOutcome.Started
         }
@@ -59,13 +73,23 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun disconnect(): Boolean {
             events += "stop"
             check(current && active)
+            stops++
+            if (stops == failStopAt) {
+                if (removeForeignOnStopFailure) owner = null
+                return false
+            }
             active = false
+            if (replaceAfterStop) owner = DesktopVpnRouteOwner("other0", "Other")
             return true
         }
 
-        override fun stopped() = !active
+        override fun stopped() = !active && stops != unconfirmedStopAt
         override fun currentOwner() = active && current
-        override fun snapshot(): Set<DesktopVpnRouteOwner> = owner?.let { setOf(it) } ?: emptySet()
+        override fun snapshot(): Set<DesktopVpnRouteOwner>? = if (unknownAfterStop && stops > 0) {
+            null
+        } else {
+            owner?.let { setOf(it) } ?: emptySet()
+        }
 
         override fun send(connect: Boolean): Boolean {
             events += if (connect) "foreign-start" else "foreign-stop"
@@ -76,6 +100,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
             }
             connects++
             if (connects == failConnectCommand) return false
+            if (connects == dropConnectCommand) return true
             owner = foreign
             return true
         }
@@ -96,8 +121,8 @@ class InstalledLinuxVpnHandoverSmokeTest {
         override fun request(address: String): String = when {
             owner != null -> "foreign"
             active && address == InstalledLinuxVpnHandoverSmoke.SPLIT -> "split"
-            active -> "ozero"
-            else -> error("No request expected")
+            active -> if (badTunnelTraffic) "unexpected" else "ozero"
+            else -> if (badUplink) "unexpected" else "uplink"
         }
 
         override fun policyUnchanged() = !policyChanged
@@ -116,6 +141,7 @@ class InstalledLinuxVpnHandoverSmokeTest {
         }
         override suspend fun pause(millis: Long) {
             if (cancelConfirmation && active && owner != null) throw CancellationException("Cancelled")
+            if (replaceDuringTakeover && active && owner != null) current = false
         }
     }
 
@@ -197,6 +223,103 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertEquals(1, ports.events.count { it == "foreign-start" })
         assertFalse(ports.active)
         assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `failed startup restores the verified competitor only after confirmed cleanup`() {
+        val ports = Ports().apply { failedStart = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "foreign-start" })
+        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertFalse(ports.active)
+    }
+
+    @Test
+    fun `unconfirmed startup cleanup does not restore over a possible tunnel`() {
+        val ports = Ports().apply { throwingStart = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.events.contains("foreign-start"))
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `stop requires confirmed route ownership and real uplink traffic`() {
+        for (ports in listOf(
+            Ports().apply { failStopAt = 1 },
+            Ports().apply { unconfirmedStopAt = 1 },
+            Ports().apply { unknownAfterStop = true },
+            Ports().apply { badUplink = true },
+        )) {
+            assertThrows(IllegalStateException::class.java) {
+                runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+            }
+            assertFalse(ports.events.contains("stop-restore"))
+            assertFalse(ports.events.contains("rollback"))
+        }
+    }
+
+    @Test
+    fun `failed yield never reconnects the old VPN after the new owner disappears`() {
+        val ports = Ports().apply {
+            failStopAt = 2
+            removeForeignOnStopFailure = true
+        }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "yield" })
+        assertEquals(3, ports.events.count { it == "stop" })
+        assertEquals(3, ports.events.count { it == "foreign-start" })
+        assertFalse(ports.active)
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `a new owner after stop prevents restoration of the previous VPN`() {
+        val ports = Ports().apply { replaceAfterStop = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertFalse(ports.events.contains("foreign-start"))
+        assertEquals("other0", ports.owner?.interfaceName)
+    }
+
+    @Test
+    fun `accepted restoration without a route is reported and never retried`() {
+        val ports = Ports().apply { dropConnectCommand = 1 }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertEquals(1, ports.events.count { it == "foreign-start" })
+        assertFalse(ports.active)
+        assertEquals(null, ports.owner)
+    }
+
+    @Test
+    fun `route takeover cannot disconnect a replaced session`() {
+        val ports = Ports().apply { replaceDuringTakeover = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.events.contains("yield"))
+        assertEquals(1, ports.events.count { it == "stop" })
+        assertEquals("foreign0", ports.owner?.interfaceName)
+    }
+
+    @Test
+    fun `incorrect tunnel traffic fails even when routes and DNS look valid`() {
+        val ports = Ports().apply { badTunnelTraffic = true }
+        assertThrows(IllegalStateException::class.java) {
+            runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
+        }
+        assertFalse(ports.active)
+        assertEquals("foreign0", ports.owner?.interfaceName)
+        assertFalse(ports.events.contains("traffic-dns-split"))
     }
 
     @Test

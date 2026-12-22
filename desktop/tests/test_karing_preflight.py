@@ -2,7 +2,9 @@ import importlib.machinery
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -96,6 +98,41 @@ class KaringPreflightTest(unittest.TestCase):
                 self.assertEqual(expected, helper.karing_executable_verified(owner))
         with mock.patch.object(helper.os, "readlink", side_effect=OSError):
             self.assertFalse(helper.karing_executable_verified(owner))
+
+    def test_preflight_binds_the_selected_tun_to_the_live_executable(self):
+        with tempfile.TemporaryDirectory() as root:
+            root = Path(root)
+            proc = root / "proc"
+            process = proc / "123"
+            (process / "fd").mkdir(parents=True)
+            (process / "fdinfo").mkdir()
+            (process / "fd/8").touch()
+            (process / "fdinfo/8").write_text("pos:\t0\niff:\tforeign0\n", encoding="ascii")
+            (process / "comm").write_text("karingService\n", encoding="ascii")
+            uid = os.getuid()
+            (process / "status").write_text(f"Uid:\t{uid}\t{uid}\t{uid}\t{uid}\n", encoding="ascii")
+            (process / "stat").write_text("123 (process) " + " ".join(["S"] + ["0"] * 18 + ["42"]))
+            executable = root / "karingService"
+            executable.touch()
+            executable.chmod(0o755)
+            (process / "exe").symlink_to(executable)
+            scan = helper.tunnel_fd_owners
+            verify = helper.karing_executable_verified
+            with (
+                mock.patch.object(helper, "selected_full_tunnel_devices", return_value={"foreign0"}),
+                mock.patch.object(helper, "tunnel_fd_is_device", return_value=True),
+                mock.patch.object(helper, "tunnel_fd_owners", side_effect=lambda device: scan(device, str(proc))),
+                mock.patch.object(helper, "karing_executable_verified", side_effect=lambda owner: verify(owner, str(proc))),
+            ):
+                self.assertEqual({"interface": "foreign0", "owner": "karing"}, helper.karing_preflight_route(uid))
+                executable.chmod(0o775)
+                self.assertEqual({}, helper.karing_preflight_route(uid))
+                executable.chmod(0o755)
+                (process / "fdinfo/8").write_text("iff:\tother0\n", encoding="ascii")
+                self.assertEqual({}, helper.karing_preflight_route(uid))
+                (process / "fdinfo/8").write_text("iff:\tforeign0\n", encoding="ascii")
+                with mock.patch.object(helper, "proc_start_ticks", side_effect=[42, 42, 43]):
+                    self.assertEqual({}, helper.karing_preflight_route(uid))
 
     def test_split_defaults_require_same_table_and_both_lookups(self):
         selected = {"1.1.1.1": "tun0", "149.112.112.112": "tun0"}

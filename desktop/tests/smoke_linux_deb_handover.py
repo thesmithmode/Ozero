@@ -183,7 +183,10 @@ def exercise(uid):
                 str(Path(__file__).with_name("smoke_linux_deb_policy.py")), str(uid),
             ])
         baseline = lab.deb.network_policy_state(client)
-        routes = json.loads(lab.deb.run_ip(client, "-j", "-4", "route", "show", "table", "all"))
+        routes = {
+            family: json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
+            for family in ("-4", "-6")
+        }
         with phase("competitor-start"):
             control("connect")
         stack.callback(control, "disconnect")
@@ -226,21 +229,23 @@ def exercise(uid):
             print("OZERO_HANDOVER_STAGE " + stage, flush=True)
         with phase("application"):
             require(process.returncode == 0 and observed == list(STAGES[:-1]), "Installed handover smoke failed")
-        journal = lab.deb.read_dns_calls(calls)
-        expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
-                    ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
-        operations = [op for op in journal if len(op) >= 2 and op[1] == policy.TUN]
-        require(operations == expected * 2 and not state.exists(), "DNS settings were not restored")
-        lab.deb.assert_interface_absent(client, policy.TUN)
-        lab.deb.assert_interface_absent(client, "foreign0")
-        lab.deb.assert_network_state(client, clean=True)
-        require(lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored")
-        require(json.loads(lab.deb.run_ip(client, "-j", "-4", "route", "show", "table", "all")) == routes,
-                "Routes were not restored")
-        require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")), "A helper lease survived")
-        require(resolver.poll() is None, "Resolver fixture stopped unexpectedly")
-        require(select.select([resolver.stdout], [], [], 5)[0]
-                and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the lab resolver")
+        with phase("cleanup"):
+            journal = lab.deb.read_dns_calls(calls)
+            expected = [["dns", policy.TUN, policy.DNS], ["domain", policy.TUN, "~."],
+                        ["default-route", policy.TUN, "yes"], ["revert", policy.TUN]]
+            operations = [op for op in journal if len(op) >= 2 and op[1] == policy.TUN]
+            require(operations == expected * 2 and not state.exists(), "DNS settings were not restored")
+            lab.deb.assert_interface_absent(client, policy.TUN)
+            lab.deb.assert_interface_absent(client, "foreign0")
+            lab.deb.assert_network_state(client, clean=True)
+            require(lab.deb.network_policy_state(client) == baseline, "Routing policy was not restored")
+            for family, baseline_routes in routes.items():
+                current_routes = json.loads(lab.deb.run_ip(client, "-j", family, "route", "show", "table", "all"))
+                require(current_routes == baseline_routes, "Routes were not restored")
+            require(not list(lab.deb.STATE_DIRECTORY.glob("*.json")), "A helper lease survived")
+            require(resolver.poll() is None, "Resolver fixture stopped unexpectedly")
+            require(select.select([resolver.stdout], [], [], 5)[0]
+                    and resolver.stdout.readline() == "forwarded\n", "System DNS did not use the lab resolver")
     print("OZERO_HANDOVER_STAGE final-cleanup", flush=True)
 
 

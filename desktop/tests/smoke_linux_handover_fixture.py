@@ -60,6 +60,8 @@ class Http(socketserver.StreamRequestHandler):
             body = b"foreign"
         elif source == "192.0.2.1" and self.server.server_address[0] == "203.0.113.8":
             body = b"split"
+        elif source == "192.0.2.1" and self.server.server_address[0] == "203.0.113.7":
+            body = b"uplink"
         elif source == "2001:db8:1::1" and self.server.server_address[0] == "2001:db8:2::7":
             body = b"ipv6-uplink"
         else:
