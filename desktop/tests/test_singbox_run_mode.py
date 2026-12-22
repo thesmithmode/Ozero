@@ -50,6 +50,13 @@ def fakeip_server():
     }
 
 
+def dns_query_guards(real_tag):
+    return [
+        {"query_type": [65, 64], "action": "predefined", "rcode": "NOERROR"},
+        {"query_type": ["A", "AAAA"], "invert": True, "action": "route", "server": real_tag},
+    ]
+
+
 def socks_config():
     return {
         "log": {"level": "warn"},
@@ -64,7 +71,7 @@ def socks_config():
                 fakeip_server(),
                 {"type": "udp", "tag": "ozero-engine-dns", "server": "1.1.1.1", "server_port": 53, "detour": "engine"},
             ],
-            "rules": [{"action": "route", "server": "ozero-fakeip"}],
+            "rules": dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}],
             "final": "ozero-engine-dns",
         },
         "route": {
@@ -112,7 +119,7 @@ def bridge_config():
                     "bind_interface": BRIDGE_INTERFACE,
                 },
             ],
-            "rules": [{"action": "route", "server": "ozero-fakeip"}],
+            "rules": dns_query_guards("ozero-policy-dns") + [{"action": "route", "server": "ozero-fakeip"}],
             "final": "ozero-policy-dns",
         },
         "route": {
@@ -291,6 +298,7 @@ class SingboxRunValidationTest(unittest.TestCase):
         config["outbounds"][-1]["tag"] = "ozero-engine-0123456789abcdef01234567"
         config["dns"]["servers"][1]["tag"] = "ozero-policy-dns"
         config["dns"]["final"] = "ozero-policy-dns"
+        config["dns"]["rules"][1]["server"] = "ozero-policy-dns"
         config["route"]["default_domain_resolver"] = "ozero-policy-dns"
         config["route"]["rules"].insert(3, {"action": "resolve", "server": "ozero-policy-dns"})
         config["route"]["rules"].insert(

@@ -14,6 +14,7 @@ import ru.ozero.desktop.vpn.routing.WarpTelegramRoute
 import ru.ozero.desktop.vpn.routing.RoutingConfigSingboxCompiler
 import ru.ozero.desktop.vpn.routing.RoutingRuleSetFiles
 import ru.ozero.shared.routing.matchesSingboxServer
+import ru.ozero.shared.routing.SingboxPolicyDnsRules
 import ru.ozero.shared.routing.toSingboxServer
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingConfig
@@ -140,7 +141,7 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dns = JSONObject()
                 .put("servers", servers)
-                .put("rules", compiled.dnsRules)
+                .put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, realDnsTag))
                 .put("final", realDnsTag)
             configureIpv4Dns(dns, effectiveIpv6Enabled)
             if (compiled.usesDirectDns) dns.put("reverse_mapping", true)
@@ -275,6 +276,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     }
             )
             dns.put("final", realDnsTag)
+            dns.put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(dns.getJSONArray("rules"), realDnsTag))
             configureIpv4Dns(dns, effectiveIpv6Enabled)
             val rules = JSONArray()
             if (!usedBridge) rules.put(JSONObject().put("action", "sniff"))
@@ -506,6 +508,11 @@ internal class SingboxPolicyTunConfig private constructor(
                 "The policy FakeIP resolver is invalid."
             }
             val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            SingboxPolicyDnsRules.requireQueryTypeGuards(
+                dns.optJSONArray("rules") ?: throw IllegalArgumentException("Policy DNS rules must be an array."),
+                realDnsTag,
+                if (effectiveIpv6Enabled) 0 else 1,
+            )
             val resolveServer = (0 until dnsServers.length())
                 .mapNotNull { dnsServers.optJSONObject(it) }
                 .singleOrNull { it.optString("tag") == realDnsTag }

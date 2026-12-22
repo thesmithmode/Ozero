@@ -21,8 +21,15 @@ BUNDLED = "/usr/lib/ozero/rulesets/geosite-ru-blocked.srs"
 CACHED = "/home/user/.local/state/ozero/rulesets/geosite-telegram.srs"
 
 
+def dns_query_guards(real_tag):
+    return [
+        {"query_type": [65, 64], "action": "predefined", "rcode": "NOERROR"},
+        {"query_type": ["A", "AAAA"], "invert": True, "action": "route", "server": real_tag},
+    ]
+
+
 def v3_config():
-    return {
+    config = {
         "log": {"level": "warn"},
         "inbounds": [{
             "type": "tun", "interface_name": "ozero-sbox", "address": ["10.89.0.1/30", "fd89::1/126"],
@@ -76,6 +83,8 @@ def v3_config():
             ],
         },
     }
+    config["dns"]["rules"][0:0] = dns_query_guards("ozero-engine-dns")
+    return config
 
 
 class RoutingV3ValidationTest(unittest.TestCase):
@@ -87,6 +96,26 @@ class RoutingV3ValidationTest(unittest.TestCase):
 
     def test_accepts_generated_v3_shape(self):
         self.assertIsNone(helper.validate_singbox_policy_config(v3_config()))
+
+    def test_requires_exact_query_type_guards_before_split_dns(self):
+        for mutate in (
+            lambda rules: rules.pop(0),
+            lambda rules: rules.pop(1),
+            lambda rules: rules.reverse(),
+            lambda rules: rules[0].update(query_type=["HTTPS", "SVCB"]),
+            lambda rules: rules[0].update(query_type=[65.0, 64]),
+            lambda rules: rules[0].update(rcode="NXDOMAIN"),
+            lambda rules: rules[0].update(domain=["example.org"]),
+            lambda rules: rules[1].update(invert=False),
+            lambda rules: rules[1].update(invert=1),
+            lambda rules: rules[1].update(server="ozero-direct-dns"),
+            lambda rules: rules[1].update(query_type=["A"]),
+            lambda rules: rules[1].update(action="reject"),
+        ):
+            config = v3_config()
+            mutate(config["dns"]["rules"])
+            with self.subTest(rules=config["dns"]["rules"]), self.assertRaises(helper.HelperError):
+                helper.validate_singbox_policy_config(config)
 
     def test_ipv4_only_requires_exact_aaaa_guard_before_split_dns(self):
         guard = {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"}
@@ -117,6 +146,7 @@ class RoutingV3ValidationTest(unittest.TestCase):
         config["dns"]["strategy"] = "ipv4_only"
         config["dns"]["rules"] = [
             {"query_type": ["AAAA"], "action": "predefined", "rcode": "NOERROR"},
+            *dns_query_guards("ozero-engine-dns"),
             {"action": "route", "server": "ozero-fakeip"},
         ]
         helper.validate_singbox_policy_config(config)
@@ -129,7 +159,7 @@ class RoutingV3ValidationTest(unittest.TestCase):
         del config["dns"]["servers"][2]
         del config["dns"]["reverse_mapping"]
         del config["outbounds"][1]["domain_resolver"]
-        config["dns"]["rules"] = [{"action": "route", "server": "ozero-fakeip"}]
+        config["dns"]["rules"] = dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}]
         helper.validate_singbox_policy_config(config)
         config["dns"]["rules"].insert(0, {"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"})
         with self.assertRaises(helper.HelperError):
@@ -177,11 +207,11 @@ class RoutingV3ValidationTest(unittest.TestCase):
         self.assert_rejected(lambda c: dns(c).update(reverse_mapping=False))
         self.assert_rejected(lambda c: dns(c)["servers"].append(dict(dns(c)["servers"][2], tag="x")))
         self.assert_rejected(lambda c: dns(c)["rules"].append({"domain": ["a.ru"], "action": "route", "server": "ozero-fakeip"}))
-        self.assert_rejected(lambda c: dns(c)["rules"][0].update(server="ozero-engine-dns"))
-        self.assert_rejected(lambda c: dns(c)["rules"][0].update(action="reject"))
-        self.assert_rejected(lambda c: dns(c)["rules"][0].update(ip_cidr=["1.0.0.0/8"]))
-        self.assert_rejected(lambda c: dns(c)["rules"][1].update(rule_set=["rs-unknown"]))
-        self.assert_rejected(lambda c: dns(c)["rules"][0].pop("domain"))
+        self.assert_rejected(lambda c: dns(c)["rules"][2].update(server="ozero-engine-dns"))
+        self.assert_rejected(lambda c: dns(c)["rules"][2].update(action="reject"))
+        self.assert_rejected(lambda c: dns(c)["rules"][2].update(ip_cidr=["1.0.0.0/8"]))
+        self.assert_rejected(lambda c: dns(c)["rules"][3].update(rule_set=["rs-unknown"]))
+        self.assert_rejected(lambda c: dns(c)["rules"][2].pop("domain"))
         self.assert_rejected(lambda c: dns(c).update(rules=[]))
         self.assert_rejected(lambda c: dns(c)["rules"].__setitem__(0, "x"))
 
@@ -192,14 +222,14 @@ class RoutingV3ValidationTest(unittest.TestCase):
         def direct_resolver_without_server(c):
             del dns(c)["servers"][2]
             del dns(c)["reverse_mapping"]
-            dns(c)["rules"] = [{"action": "route", "server": "ozero-fakeip"}]
+            dns(c)["rules"] = dns_query_guards("ozero-engine-dns") + [{"action": "route", "server": "ozero-fakeip"}]
         self.assert_rejected(direct_resolver_without_server)
         self.assert_rejected(lambda c: c["outbounds"][1].update(domain_resolver="ozero-engine-dns"))
         self.assert_rejected(lambda c: c["outbounds"][2].update(domain_resolver="ozero-direct-dns"))
 
     def test_logical_dns_conjunction_cannot_be_broadened(self):
         config = v3_config()
-        logical = config["dns"]["rules"][2]
+        logical = config["dns"]["rules"][4]
         helper.validate_singbox_policy_config(config)
         logical["server"] = "ozero-fakeip"
         helper.validate_singbox_policy_config(config)
@@ -213,10 +243,10 @@ class RoutingV3ValidationTest(unittest.TestCase):
             lambda rule: rule.update(server="ozero-engine-dns"),
         ):
             invalid = v3_config()
-            change(invalid["dns"]["rules"][2])
-            with self.subTest(rule=invalid["dns"]["rules"][2]), self.assertRaises(helper.HelperError):
+            change(invalid["dns"]["rules"][4])
+            with self.subTest(rule=invalid["dns"]["rules"][4]), self.assertRaises(helper.HelperError):
                 helper.validate_singbox_policy_config(invalid)
-        self.assert_rejected(lambda c: c["dns"]["rules"].__setitem__(2, {
+        self.assert_rejected(lambda c: c["dns"]["rules"].__setitem__(4, {
             "domain_suffix": ["ru"], "domain_keyword": ["yandex"],
             "action": "route", "server": "ozero-direct-dns",
         }))

@@ -7112,6 +7112,19 @@ def materialize_singbox_rule_sets(config_json, uid):
     return json.dumps(config, separators=(",", ":"), sort_keys=True), descriptors
 
 
+def strip_singbox_dns_query_guards(rules, real_dns_tag):
+    hints = {"query_type": [65, 64], "action": "predefined", "rcode": "NOERROR"}
+    other = {"query_type": ["A", "AAAA"], "invert": True, "action": "route", "server": real_dns_tag}
+    if (
+        not isinstance(rules, list) or len(rules) < 2
+        or rules[0] != hints or rules[1] != other
+        or any(type(value) is not int for value in rules[0]["query_type"])
+        or rules[1]["invert"] is not True
+    ):
+        raise HelperError("sing-box policy DNS query guards are invalid")
+    return rules[2:]
+
+
 def validate_singbox_policy_config(config):
     """Accept only the policy TUN shape that Ozero desktop generates.
 
@@ -7262,6 +7275,7 @@ def validate_singbox_policy_config(config):
     real_dns_tag = require_singbox_tag(real_dns["tag"])
     if real_dns_tag == fakeip_tag or dns["final"] != real_dns_tag:
         raise HelperError("sing-box policy DNS default is invalid")
+    dns_rules = strip_singbox_dns_query_guards(dns_rules, real_dns_tag)
     if direct_dns_tag is None:
         if dns_rules != [{"action": "route", "server": fakeip_tag}]:
             raise HelperError("sing-box policy DNS rules are invalid")
