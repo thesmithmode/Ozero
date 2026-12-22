@@ -294,7 +294,10 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             snapshot = { ports.snapshot().also { observed = it } },
             pause = { ports.pause(2_000) },
             isCurrentOwner = { ports.currentOwner() && observed?.singleOrNull()?.interfaceName == foreign },
-            onTakeover = { ports.markYield(); yielded = true },
+            onTakeover = {
+                ports.markYield()
+                yielded = true
+            },
         )
         monitor.onNetworkChange()
         check(ports.send(true))

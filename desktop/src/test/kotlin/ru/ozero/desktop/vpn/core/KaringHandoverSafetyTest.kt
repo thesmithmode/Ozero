@@ -17,13 +17,6 @@ import ru.ozero.desktop.DesktopVpnRouteOwner
 class KaringHandoverSafetyTest {
     private val karing = DesktopVpnRouteOwner("tun0", "karing")
     private val other = DesktopVpnRouteOwner("tun1", "Other VPN")
-    private val conflict = DesktopEngineStartOutcome.Failed(
-        cleanupComplete = true,
-        message = "conflict",
-        errorCode = "ROUTE_CONFLICT",
-        conflictInterface = karing.interfaceName,
-        conflictOwner = "karing",
-    )
 
     @Test
     fun `unknown Linux routes and failed verification prevent startup`() = runBlocking {
@@ -215,9 +208,10 @@ class KaringHandoverSafetyTest {
             pause = {},
             restorePause = {},
         )
-        assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-            DesktopEngineStartOutcome.Started
-        })
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(true, true) { DesktopEngineStartOutcome.Started },
+        )
         assertEquals(KaringRestoreResult.FAILED, handover.finish(false, true))
         assertEquals(listOf(false, true), commands.toList())
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
@@ -245,9 +239,10 @@ class KaringHandoverSafetyTest {
                 pause = {},
                 restorePause = {},
             )
-            assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-                DesktopEngineStartOutcome.Started
-            })
+            assertEquals(
+                DesktopEngineStartOutcome.Started,
+                handover.start(true, true) { DesktopEngineStartOutcome.Started },
+            )
             finished = true
             assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
             assertEquals(listOf(false), commands)
@@ -288,9 +283,10 @@ class KaringHandoverSafetyTest {
             windows = { false },
             pause = {},
         )
-        assertEquals(DesktopEngineStartOutcome.Started, handover.start(true, true) {
-            DesktopEngineStartOutcome.Started
-        })
+        assertEquals(
+            DesktopEngineStartOutcome.Started,
+            handover.start(true, true) { DesktopEngineStartOutcome.Started },
+        )
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, false))
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
         assertEquals(listOf(false), commands)

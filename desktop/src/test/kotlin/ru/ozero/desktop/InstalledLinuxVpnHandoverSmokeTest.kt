@@ -15,9 +15,16 @@ import ru.ozero.desktop.vpn.routing.RoutePlan
 class InstalledLinuxVpnHandoverSmokeTest {
     private class Ports : InstalledLinuxHandoverPorts {
         private val foreign = DesktopVpnRouteOwner("foreign0", "Fixture")
-        @Volatile var owner: DesktopVpnRouteOwner? = foreign
-        @Volatile var active = false
-        @Volatile var current = true
+
+        @Volatile
+        var owner: DesktopVpnRouteOwner? = foreign
+
+        @Volatile
+        var active = false
+
+        @Volatile
+        var current = true
+
         var failDns = false
         var failConnectCommand = 0
         var replacePreflight = false
@@ -73,7 +80,9 @@ class InstalledLinuxVpnHandoverSmokeTest {
             return true
         }
 
-        override fun markYield() { events += "yield" }
+        override fun markYield() {
+            events += "yield"
+        }
         override fun route(address: String, device: String) {
             val actual = when {
                 address == "192.0.2.2" -> "lab0"
@@ -96,9 +105,15 @@ class InstalledLinuxVpnHandoverSmokeTest {
             if (failDns && replaceSessionOnDnsFailure) current = false
             check(!failDns) { "DNS failed" }
         }
-        override fun verifyIpv6Uplink() { check(!active) }
-        override fun verifyIpv6Blocked() { check(active) }
-        override fun stage(name: String) { events += name }
+        override fun verifyIpv6Uplink() {
+            check(!active)
+        }
+        override fun verifyIpv6Blocked() {
+            check(active)
+        }
+        override fun stage(name: String) {
+            events += name
+        }
         override suspend fun pause(millis: Long) {
             if (cancelConfirmation && active && owner != null) throw CancellationException("Cancelled")
         }
@@ -126,8 +141,10 @@ class InstalledLinuxVpnHandoverSmokeTest {
         assertThrows(IllegalStateException::class.java) {
             runBlocking { InstalledLinuxHandoverScenario(ports).runScenarios() }
         }
-        assertEquals(listOf("competitor-active", "foreign-stop", "start", "handover", "stop", "foreign-start"),
-            ports.events)
+        assertEquals(
+            listOf("competitor-active", "foreign-stop", "start", "handover", "stop", "foreign-start"),
+            ports.events,
+        )
         assertFalse(ports.active)
         assertEquals("foreign0", ports.owner?.interfaceName)
     }
