@@ -1,5 +1,6 @@
 package ru.ozero.desktop.vpn.core
 
+import java.nio.charset.CharacterCodingException
 import java.nio.file.Files
 import java.nio.file.InvalidPathException
 import java.nio.file.Path
@@ -22,6 +23,23 @@ class KaringPlatformDataTest {
     private fun desktop(root: Path, content: String): Path {
         val applications = Files.createDirectories(root.resolve("applications"))
         return Files.writeString(applications.resolve("karing.desktop"), content)
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `desktop content is bounded and malformed entries are rejected`() {
+        val home = directory.resolve("home")
+        val entry = desktop(home, "a".repeat(65_536))
+        fun lookup(handler: String = "karing.desktop") =
+            KaringScheme.readDesktop(handler, home.toString(), "relative", directory.toString())
+        assertEquals(65_536, lookup()?.content?.length)
+        Files.writeString(entry, "a".repeat(65_537))
+        assertThrows(IllegalArgumentException::class.java) { lookup() }
+        Files.write(entry, byteArrayOf(0xc3.toByte(), 0x28))
+        assertThrows(CharacterCodingException::class.java) { lookup() }
+        Files.writeString(entry, "invalid\u0000entry")
+        assertThrows(IllegalArgumentException::class.java) { lookup() }
+        assertNull(lookup("../karing.desktop"))
     }
 
     @Test

@@ -10,9 +10,11 @@ import ru.ozero.desktop.engines.singbox.BundledSingboxRuntime
 import ru.ozero.desktop.engines.singbox.DesktopSingboxChainConfig
 import ru.ozero.desktop.engines.singbox.PolicyTunTargetBridge
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.engines.warp.warpStartupFailureOutcome
+import ru.ozero.desktop.settings.DESKTOP_TGWSS_BLOCKER_UI
 import ru.ozero.desktop.settings.DesktopEngineOption
 import ru.ozero.desktop.settings.DesktopGfVpnController
 import ru.ozero.desktop.settings.DesktopSplitTunnelMode
@@ -190,6 +192,27 @@ internal val DesktopAppState.startIdleDesktopEngine: DesktopEngineStarter get() 
                                 )
                             DesktopWarpConnection.StartupAttemptResult.NotStarted ->
                                 CompletableFuture.completedFuture(DesktopEngineStartOutcome.Rejected)
+                        }
+                    }
+                }
+            }
+            DesktopEngineOption.TGWSS.name -> {
+                val slot = warpProfileForAttempt
+                if (!DesktopEngineReadiness().isSupported(engineId)) {
+                    failedBeforeStart(DESKTOP_TGWSS_BLOCKER_UI)
+                } else if (slot == null) {
+                    failedBeforeStart("Импортируйте профиль WARP перед подключением.")
+                } else {
+                    telegramWssRuntime.start(
+                        slot.profile, slot.name, consentHandover, userPreferences.ipv6Enabled,
+                    ).thenApply { result ->
+                        when (result) {
+                            TelegramWssRuntime.Result.Active -> DesktopEngineStartOutcome.Started
+                            TelegramWssRuntime.Result.Cancelled -> DesktopEngineStartOutcome.Cancelled
+                            TelegramWssRuntime.Result.Rejected -> DesktopEngineStartOutcome.Rejected
+                            is TelegramWssRuntime.Result.Failed -> DesktopEngineStartOutcome.Failed(
+                                result.cleanupComplete, "Не удалось запустить Telegram WSS.",
+                            )
                         }
                     }
                 }

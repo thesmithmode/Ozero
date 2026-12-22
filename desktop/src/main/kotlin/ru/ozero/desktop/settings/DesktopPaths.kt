@@ -45,6 +45,7 @@ internal class DesktopPaths(
     fun warpProfiles(): Path = configFile("warp-profiles.json")
     fun routingPolicy(): Path = configFile("routing-policy.json")
     fun masqueProfile(): Path = configFile("masque-profile.json")
+    fun singboxProfile(): Path = configFile("singbox-profile.json")
     fun fptnToken(): Path = configFile("fptn-token.json")
     fun gfVpn(): Path = configFile("gfvpn-v2.json")
 

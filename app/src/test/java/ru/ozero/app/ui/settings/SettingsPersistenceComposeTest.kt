@@ -285,13 +285,14 @@ class SettingsPersistenceComposeTest {
         warning.assertDoesNotExist()
         down(EngineId.OPERA).assertIsNotEnabled()
         up(EngineId.OPERA).performScrollTo().performClick()
-        position(8, EngineId.OPERA)
+        position(7, EngineId.OPERA)
+        position(8, EngineId.MASQUE)
         down(EngineId.MASQUE).assertIsNotEnabled()
         restoration.emulateSavedInstanceStateRestore()
-        position(8, EngineId.OPERA)
+        position(7, EngineId.OPERA)
         rule.runOnIdle { runBlocking { repository.setOperaAutoEnabled(false) } }
         up(EngineId.OPERA).assertDoesNotExist()
-        position(8, EngineId.MASQUE)
+        position(7, EngineId.MASQUE)
         assertEquals(expected.joinToString(",") { it.name }, store.data.value[SettingsKeys.ENGINE_AUTO_PRIORITY])
         rule.runOnIdle { rule.activity.onBackPressedDispatcher.onBackPressed() }
         assertEquals(1, exits)

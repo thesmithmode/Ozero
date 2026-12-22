@@ -578,7 +578,7 @@ class DesktopWarpConnection internal constructor(
                 } else {
                     shouldEnableWindowsWarpSocks(resolved.routePlan)
                 },
-                routedSocksIpv4Only = linux && !egressOnly && !hasFullWarpIpv6Route(resolved.routePlan),
+                routedSocksIpv4Only = !hasFullWarpIpv6Route(resolved.routePlan),
             )
         } catch (failure: Throwable) {
             StartupOutcome.Failed(

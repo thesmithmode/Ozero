@@ -21,9 +21,12 @@ kotlin {
             implementation(compose.ui)
         }
 
-        commonTest.dependencies {
-            implementation(kotlin("test"))
-            implementation(compose.uiTest)
+        commonTest {
+            kotlin.srcDir("src/modelTest/kotlin")
+            dependencies {
+                implementation(kotlin("test"))
+                implementation(compose.uiTest)
+            }
         }
 
         jvmTest.dependencies {

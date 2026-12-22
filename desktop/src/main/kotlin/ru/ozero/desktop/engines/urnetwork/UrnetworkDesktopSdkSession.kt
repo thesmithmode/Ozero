@@ -201,14 +201,8 @@ internal class UrnetworkDesktopSdkSession private constructor(
                     error,
                 )
                 require(device != 0L) {
-                    val detail = UrnetworkNativeLibrary.takeString(api, error.value)
-                    if (detail ==
-                        null
-                    ) {
-                        "URnetwork device could not be created"
-                    } else {
-                        "URnetwork device could not be created: $detail"
-                    }
+                    UrnetworkNativeLibrary.takeString(api, error.value)
+                    "URnetwork device could not be created"
                 }
                 controller = api.urnet_device_local_open_connect_view_controller(device)
                 check(controller != 0L) { "URnetwork connection controller could not be opened" }

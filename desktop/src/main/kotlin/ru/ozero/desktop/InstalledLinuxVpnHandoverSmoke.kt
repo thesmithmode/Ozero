@@ -18,6 +18,8 @@ import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 import ru.ozero.desktop.vpn.core.KaringHandover
+import ru.ozero.desktop.vpn.core.KARING_DISPATCH_FAILURE_MESSAGE
+import ru.ozero.desktop.vpn.core.KARING_DISCONNECT_TIMEOUT_MESSAGE
 import ru.ozero.desktop.vpn.core.KaringScheme
 import ru.ozero.desktop.vpn.core.defaultKaringHandover
 import ru.ozero.desktop.vpn.core.finishKaringHandover
@@ -259,8 +261,7 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
             if (!success) {
                 val detail = handoverStartDetail(result, engineInvoked)
                 println("OZERO_HANDOVER_DETAIL $detail")
-                val code = (result as? DesktopEngineStartOutcome.Failed)?.errorCode
-                if (code != null && code in HANDOVER_HELPER_CODES) println("OZERO_HANDOVER_CODE $code")
+                handoverHelperCode(result)?.let { println("OZERO_HANDOVER_CODE $it") }
                 System.out.flush()
             }
             check(success) { "Handover failed" }
@@ -309,8 +310,8 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
     }
 
     private suspend fun verifyTakeover() {
-        startOzero()
-        verifyTraffic()
+        handoverStep("takeover-start") { startOzero() }
+        handoverStep("takeover-traffic") { verifyTraffic() }
         var observed: Set<DesktopVpnRouteOwner>? = null
         var yielded = false
         val monitor = DesktopVpnTakeoverMonitor(
@@ -321,24 +322,28 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
                 // A new VPN has taken ownership. Never restore the old one over it.
                 restoreNeeded = false
                 ports.markYield()
-                check(ports.disconnect())
+                handoverStep("takeover-stop") { check(ports.disconnect()) }
                 running = false
-                check(ports.stopped())
+                handoverStep("takeover-stopped") { check(ports.stopped()) }
                 yielded = true
             },
             baseline = takeoverBaseline,
         )
-        check(ports.send(true))
+        // URI delivery can finish before the handler installs its routes.
+        handoverStep("takeover-dispatch") { check(ports.send(true)) }
+        handoverStep("takeover-owner") { awaitOwner(foreign, attempts = 150) }
         repeat(20) {
             if (!yielded) {
-                monitor.onNetworkChange()
+                handoverStep("takeover-monitor") { monitor.onNetworkChange() }
                 if (!yielded) ports.pause(250)
             }
         }
-        check(yielded) { "External VPN takeover was not confirmed" }
-        awaitOwner(foreign)
-        verifyForeign()
-        check(ports.policyUnchanged())
+        handoverStep("takeover-confirm") { check(yielded) { "External VPN takeover was not confirmed" } }
+        handoverStep("takeover-restore") {
+            awaitOwner(foreign)
+            verifyForeign()
+            check(ports.policyUnchanged())
+        }
     }
 
     private fun verifyTraffic() {
@@ -356,8 +361,8 @@ internal class InstalledLinuxHandoverScenario(private val ports: InstalledLinuxH
         handoverStep("traffic-policy") { check(ports.policyUnchanged()) }
     }
 
-    private suspend fun awaitOwner(device: String?) {
-        repeat(60) {
+    private suspend fun awaitOwner(device: String?, attempts: Int = 60) {
+        repeat(attempts) {
             val owners = ports.snapshot()
             val matches = if (device == null) {
                 owners?.isEmpty() == true
@@ -397,9 +402,9 @@ internal fun verifyInstalledHandoverIpv6Blocked(routeExit: Int, request: () -> S
 
 internal fun handoverStartDetail(result: DesktopEngineStartOutcome, engineInvoked: Boolean): String = when {
     result is DesktopEngineStartOutcome.Failed &&
-        result.message == "Не удалось отправить команду отключения Karing." -> "start-dispatch-failed"
+        result.message == KARING_DISPATCH_FAILURE_MESSAGE -> "start-dispatch-failed"
     result is DesktopEngineStartOutcome.Failed &&
-        result.message == "Не удалось подтвердить отключение VPN Karing." -> "start-disconnect-timeout"
+        result.message == KARING_DISCONNECT_TIMEOUT_MESSAGE -> "start-disconnect-timeout"
     result is DesktopEngineStartOutcome.Failed &&
         result.errorCode == "ROUTING_POLICY_UNVERIFIED" -> "start-route-unverified"
     result is DesktopEngineStartOutcome.Failed && !result.cleanupComplete -> "start-cleanup-unconfirmed"
@@ -414,6 +419,9 @@ private val HANDOVER_HELPER_CODES = setOf(
     "ROUTES_UNAVAILABLE", "ROUTE_TABLE_IN_USE", "DNS_REDIRECT_FAILED", "HELPER_FAILED",
     "START_CANCELLED", "DEPENDENCY_MISSING",
 )
+
+internal fun handoverHelperCode(result: DesktopEngineStartOutcome): String? =
+    (result as? DesktopEngineStartOutcome.Failed)?.errorCode?.takeIf { it in HANDOVER_HELPER_CODES }
 
 /** Emit only fixed phase names; exception messages may contain private system details. */
 private inline fun <T> handoverStep(name: String, block: () -> T): T = try {

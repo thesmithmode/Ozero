@@ -41,7 +41,7 @@ class SingboxRoutingV3BundledCheckTest {
         )
         val root = JSONObject(json)
         assertTrue(root.getJSONObject("route").has("rule_set"))
-        assertFalse(root.getJSONObject("dns").has("reverse_mapping"))
+        assertTrue(root.getJSONObject("dns").getBoolean("reverse_mapping"))
         assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
         val direct = (0 until root.getJSONArray("outbounds").length()).map {
             root.getJSONArray("outbounds").getJSONObject(it)
@@ -66,7 +66,7 @@ class SingboxRoutingV3BundledCheckTest {
         val json = SingboxPolicyTunConfig.build(RoutingPresets.fullTunnel(), warpBridge())
         val root = JSONObject(json)
         assertEquals(2, root.getJSONObject("dns").getJSONArray("servers").length())
-        assertFalse(root.getJSONObject("dns").has("reverse_mapping"))
+        assertTrue(root.getJSONObject("dns").getBoolean("reverse_mapping"))
         assertEquals("engine", root.getJSONObject("route").getString("final"))
         SingboxPolicyTunConfig.parse(json, warpBridge())
     }

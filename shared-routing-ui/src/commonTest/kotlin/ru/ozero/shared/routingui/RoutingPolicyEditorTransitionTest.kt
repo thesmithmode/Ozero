@@ -20,7 +20,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class RoutingPolicyEditorTransitionTest {
+abstract class RoutingPolicyEditorTransitionTest {
     @Test
     fun ruleTargetChangesLeaveTheDefaultUntouchedAndDeduplicateEngineChoices() = runComposeUiTest {
         val rule = RoutingPolicyRuleModel(

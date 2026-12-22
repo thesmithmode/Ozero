@@ -77,7 +77,7 @@ class DesktopMasqueAdapter internal constructor(
 
     fun availability(): MasqueAvailability {
         if (!Files.isRegularFile(binary)) return MasqueAvailability.Unavailable("usque executable not found")
-        val windows = System.getProperty("os.name").lowercase(Locale.ROOT).contains("win")
+        val windows = System.getProperty("os.name").lowercase(Locale.ROOT).startsWith("windows")
         if (!windows && !Files.isExecutable(binary)) {
             return MasqueAvailability.Unavailable("usque is not executable")
         }

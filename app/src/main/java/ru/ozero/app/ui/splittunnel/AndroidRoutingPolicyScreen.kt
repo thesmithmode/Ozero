@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +26,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -40,21 +40,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
-import ru.ozero.shared.routing.RoutingActionSelector
-import ru.ozero.shared.routing.RoutingDnsProviderSelector
 import ru.ozero.shared.routing.RoutingDraftFailure
 import ru.ozero.shared.routing.RoutingGroupDraft
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
+import ru.ozero.shared.routing.RoutingPolicyDefaults
 import ru.ozero.shared.routing.RoutingRulePreviewCard
+import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingGroupOps
 import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingPresets
+
+private class AndroidRoutingDraftState {
+    var draft by mutableStateOf<RoutingGroupDraft?>(null)
+    var creating by mutableStateOf(false)
+    var error by mutableStateOf<String?>(null)
+    var submitted by mutableStateOf<RoutingConfig?>(null)
+    var preset by mutableStateOf<String?>(null)
+}
 
 /** Android uses the same group editor, ordering controls and DNS selector as desktop. */
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
@@ -67,25 +75,21 @@ internal fun AndroidRoutingPolicyScreen(
     onChange: (RoutingConfig) -> Unit,
     onReset: () -> Unit,
 ) {
-    var draft by remember { mutableStateOf<RoutingGroupDraft?>(null) }
-    var creating by remember { mutableStateOf(false) }
-    var draftError by remember { mutableStateOf<String?>(null) }
-    var submitted by remember { mutableStateOf<RoutingConfig?>(null) }
-    var preset by remember { mutableStateOf<String?>(null) }
+    val editor = remember { AndroidRoutingDraftState() }
     val editorRequester = remember { BringIntoViewRequester() }
     val config = state.config
-    val enabled = editable && !state.saving && submitted == null
+    val enabled = editable && !state.saving && editor.submitted == null
 
     AndroidRoutingEditorEffects(
-        draftId = draft?.original?.id,
+        draftId = editor.draft?.original?.id,
         enabled = enabled,
         requester = editorRequester,
         state = state,
-        submitted = submitted,
+        submitted = editor.submitted,
         onFinished = { error ->
-            submitted = null
-            draftError = error
-            if (error == null) draft = null
+            editor.submitted = null
+            editor.error = error
+            if (error == null) editor.draft = null
         },
     )
 
@@ -100,92 +104,106 @@ internal fun AndroidRoutingPolicyScreen(
             )
         },
     ) { padding ->
-        Column(
-            Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-            if (!state.loaded) {
-                Text("Загрузка правил…")
-            } else if (config == null) {
-                Button(onClick = onReset, enabled = editable && !state.saving) { Text("Сбросить сохранённые правила") }
-            } else {
-                AndroidRoutingDefaults(config, enabled, onChange)
-                RoutingRulePreviewCard(config)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = { preset = "russia" }, enabled = enabled) {
-                        Text("Россия")
-                    }
-                    TextButton(onClick = { preset = "full" }, enabled = enabled) {
-                        Text("Весь трафик через VPN")
-                    }
+        AndroidRoutingPolicyBody(state, apps, editable, enabled, editor, editorRequester, onChange, onReset, padding)
+    }
+    editor.preset?.let { selected ->
+        AndroidPresetDialog(
+            selected = selected,
+            onDismiss = { editor.preset = null },
+            onConfirm = {
+                if (config != null && enabled) {
+                    val next = if (selected == "russia") androidRussiaPreset() else RoutingPresets.fullTunnel()
+                    onChange(next.copy(dnsProvider = config.dnsProvider))
+                    editor.draft = null
                 }
-                AndroidRoutingGroups(
-                    config = config,
-                    enabled = enabled,
-                    onChange = onChange,
-                    onEdit = { group ->
-                        creating = false
-                        draft = RoutingGroupDraft(group)
-                        draftError = null
-                    },
-                    onRemove = { group ->
-                        if (draft?.original?.id == group.id) {
-                            draft = null
-                        }
-                        onChange(RoutingGroupOps.remove(config, group.id))
-                    },
-                )
-                Button(
-                    onClick = {
-                        creating = true
-                        draft = RoutingGroupDraft(RoutingGroupOps.addGroup(config).second)
-                        draftError = null
-                    },
-                    enabled = enabled && config.groups.size < RoutingModelRules.MAX_GROUPS,
-                    modifier = Modifier.testTag("android_routing_add"),
-                ) { Text("Добавить группу") }
+                editor.preset = null
+            },
+        )
+    }
+}
 
-                if (enabled && draft != null) {
-                    val current = checkNotNull(draft)
-                    AndroidRoutingEditor(
-                        current = current,
-                        apps = apps,
-                        requester = editorRequester,
-                        onDraftChange = {
-                            draft = it
-                            draftError = null
-                        },
-                        error = draftError,
-                        onCancel = {
-                            draft = null
-                            draftError = null
-                        },
-                        onSave = {
-                            saveAndroidDraft(config, current, creating, enabled) { next, error ->
-                                draftError = error
-                                if (next == config) {
-                                    draft = null
-                                } else if (next != null) {
-                                    submitted = next
-                                    onChange(next)
-                                }
-                            }
-                        },
-                    )
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AndroidRoutingPolicyBody(
+    state: AndroidRoutingPolicyState,
+    apps: List<InstalledApp>,
+    editable: Boolean,
+    enabled: Boolean,
+    editor: AndroidRoutingDraftState,
+    editorRequester: BringIntoViewRequester,
+    onChange: (RoutingConfig) -> Unit,
+    onReset: () -> Unit,
+    padding: PaddingValues,
+) {
+    val config = state.config
+    Column(
+        Modifier.fillMaxSize().padding(padding).verticalScroll(rememberScrollState()).padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        state.error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        if (!state.loaded) {
+            Text("Загрузка правил…")
+        } else if (config == null) {
+            Button(onClick = onReset, enabled = editable && !state.saving) { Text("Сбросить сохранённые правила") }
+        } else {
+            AndroidRoutingDefaults(config, enabled, onChange)
+            RoutingRulePreviewCard(config)
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { editor.preset = "russia" }, enabled = enabled) {
+                    Text("Россия")
+                }
+                TextButton(onClick = { editor.preset = "full" }, enabled = enabled) {
+                    Text("Весь трафик через VPN")
                 }
             }
-            if (state.loaded) {
-                AndroidRoutingPolicyTransfer(
-                    config = config,
-                    enabled = enabled,
-                    onImport = { next ->
-                        if (enabled) {
+            AndroidRoutingGroups(
+                config = config,
+                enabled = enabled,
+                onChange = onChange,
+                onEdit = { group ->
+                    editor.creating = false
+                    editor.draft = RoutingGroupDraft(group)
+                    editor.error = null
+                },
+                onRemove = { group ->
+                    if (editor.draft?.original?.id == group.id) {
+                        editor.draft = null
+                    }
+                    onChange(RoutingGroupOps.remove(config, group.id))
+                },
+            )
+            Button(
+                onClick = {
+                    editor.creating = true
+                    editor.draft = RoutingGroupDraft(RoutingGroupOps.addGroup(config).second)
+                    editor.error = null
+                },
+                enabled = enabled && config.groups.size < RoutingModelRules.MAX_GROUPS,
+                modifier = Modifier.testTag("android_routing_add"),
+            ) { Text("Добавить группу") }
+
+            val current = editor.draft
+            if (enabled && current != null) {
+                AndroidRoutingEditor(
+                    current = current,
+                    apps = apps,
+                    requester = editorRequester,
+                    onDraftChange = {
+                        editor.draft = it
+                        editor.error = null
+                    },
+                    error = editor.error,
+                    onCancel = {
+                        editor.draft = null
+                        editor.error = null
+                    },
+                    onSave = {
+                        saveAndroidDraft(config, current, editor.creating, enabled) { next, error ->
+                            editor.error = error
                             if (next == config) {
-                                draft = null
-                                draftError = null
-                            } else {
-                                submitted = next
+                                editor.draft = null
+                            } else if (next != null) {
+                                editor.submitted = next
                                 onChange(next)
                             }
                         }
@@ -193,23 +211,27 @@ internal fun AndroidRoutingPolicyScreen(
                 )
             }
         }
-    }
-    preset?.let { selected ->
-        AndroidPresetDialog(
-            selected = selected,
-            onDismiss = { preset = null },
-            onConfirm = {
-                if (config != null && enabled) {
-                    val next = if (selected == "russia") androidRussiaPreset() else RoutingPresets.fullTunnel()
-                    onChange(next.copy(dnsProvider = config.dnsProvider))
-                    draft = null
-                }
-                preset = null
-            },
-        )
+        if (state.loaded) {
+            AndroidRoutingPolicyTransfer(
+                config = config,
+                enabled = enabled,
+                onImport = { next ->
+                    if (enabled) {
+                        if (next == config) {
+                            editor.draft = null
+                            editor.error = null
+                        } else {
+                            editor.submitted = next
+                            onChange(next)
+                        }
+                    }
+                },
+            )
+        }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun AndroidRoutingEditorEffects(
     draftId: String?,
@@ -293,6 +315,7 @@ private fun AndroidRoutingEditor(
         directAllowed = true,
         nameFieldModifier = Modifier.bringIntoViewRequester(requester),
         onDraftChange = onDraftChange,
+        actionText = ::androidActionLabel,
         error = error,
         onCancel = onCancel,
         onSave = onSave,
@@ -338,22 +361,17 @@ private fun AndroidRoutingDefaults(config: RoutingConfig, enabled: Boolean, onCh
         style = MaterialTheme.typography.bodySmall,
     )
     Text("Маршрут по умолчанию", style = MaterialTheme.typography.titleMedium)
-    RoutingActionSelector(
-        selected = config.finalAction,
+    RoutingPolicyDefaults(
+        config = config,
         engines = emptyList(),
         directAllowed = true,
-        label = ::androidActionLabel,
+        actionLabel = ::androidActionLabel,
+        privateLabel = "Прямой доступ к локальным сетям",
+        onFinalAction = { onChange(config.copy(finalAction = it)) },
+        onDnsProvider = { onChange(config.copy(dnsProvider = it)) },
+        onPrivateDirect = { onChange(config.copy(privateDirect = it)) },
         enabled = enabled,
-    ) { onChange(config.copy(finalAction = it)) }
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text("Прямой доступ к локальным сетям", Modifier.weight(1f))
-        Switch(
-            checked = config.privateDirect,
-            onCheckedChange = { onChange(config.copy(privateDirect = it)) },
-            enabled = enabled,
-        )
-    }
-    RoutingDnsProviderSelector(config.dnsProvider, { onChange(config.copy(dnsProvider = it)) }, enabled)
+    )
 }
 
 private fun androidDraftUpdate(config: RoutingConfig, draft: RoutingGroupDraft, creating: Boolean): RoutingConfig {
@@ -374,19 +392,16 @@ private fun androidActionLabel(action: ru.ozero.shared.routingui.RoutingGroupAct
     }
 
 private fun androidGroupSummary(group: RoutingGroup): String {
-    val sources = group.sources
-    val count = sources.ruleSets.size + sources.remoteRuleSets.size + sources.domains.size +
-        sources.domainSuffixes.size + sources.domainKeywords.size + sources.domainRegexes.size +
-        sources.ipCidrs.size + sources.ports.size + sources.portRanges.size + sources.processNames.size +
-        sources.networks.size + sources.protocols.size
-    return "${androidActionLabel(group.action)} · Условий: $count"
+    return "${androidActionLabel(group.action)} · ${routingGroupSourceSummary(group)}"
 }
 
 private fun androidRussiaPreset(): RoutingConfig {
     val preset = RoutingPresets.russia()
-    return preset.copy(groups = preset.groups.map { group ->
-        group.copy(sources = group.sources.copy(processNames = emptyList()))
-    })
+    return preset.copy(
+        groups = preset.groups.map { group ->
+            group.copy(sources = group.sources.copy(processNames = emptyList()))
+        },
+    )
 }
 
 @Composable

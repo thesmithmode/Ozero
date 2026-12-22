@@ -1,6 +1,7 @@
 #!/usr/bin/python3
 """Private namespace fixtures for the installed handover smoke. Never a real Karing client."""
 import json
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 import pwd
@@ -23,6 +24,7 @@ TABLE = "3022"
 PREF = "8000"
 DEVICE = "foreign0"
 RESTORED_NAME = b"\x07restore\x05ozero\x04test\x00"
+INVALID_DNS_STATE = object()
 
 
 def restored_dns_answer(query):
@@ -34,41 +36,89 @@ def restored_dns_answer(query):
             + bytes.fromhex("c00c00010001000000000004") + socket.inet_aton("192.0.2.2"))
 
 
+def dns_state(path):
+    try:
+        with path.open() as stream:
+            state = os.fstat(stream.fileno())
+            configured = json.load(stream)
+    except FileNotFoundError:
+        return None
+    except (OSError, ValueError):
+        return INVALID_DNS_STATE
+    if configured != [policy["TUN"], policy["DNS"]]:
+        return INVALID_DNS_STATE
+    return state.st_dev, state.st_ino, state.st_mtime_ns
+
+
+def forward_dns(data):
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
+        upstream.settimeout(4)
+        upstream.connect((policy["DNS"], 53))
+        upstream.send(data)
+        return upstream.recv(4096)
+
+
+def answer_dns_query(data, state_path, forward=forward_dns):
+    before = dns_state(state_path)
+    if before is INVALID_DNS_STATE:
+        return None
+    if before is None:
+        answer = restored_dns_answer(data)
+    elif data[12:].startswith(b"\x05ozero\x04test\0"):
+        try:
+            answer = forward(data)
+        except OSError:
+            return None
+        if answer[:2] != data[:2]:
+            return None
+    else:
+        return None
+    # A reply from the previous tunnel must not escape after a DNS rollback.
+    return answer if dns_state(state_path) == before else None
+
+
+def answer_restored_query(data, state_path):
+    # Post-rollback lookups must not wait behind requests to the old tunnel.
+    if dns_state(state_path) is not None:
+        return None
+    answer = restored_dns_answer(data)
+    return answer if dns_state(state_path) is None else None
+
+
 def resolver(uid):
-    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener:
+    state = Path("/run/ozero-policy-lab/simulated-dns-state.json")
+    slots = threading.BoundedSemaphore(8)
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as listener, ThreadPoolExecutor(max_workers=8) as pool:
         listener.bind(("127.0.0.53", 53))
         os.setgroups([])
         os.setgid(pwd.getpwuid(uid).pw_gid)
         os.setuid(uid)
         print("ready", flush=True)
-        while True:
-            data, source = listener.recvfrom(4096)
-            state = Path("/run/ozero-policy-lab/simulated-dns-state.json")
-            if not state.exists():
-                answer = restored_dns_answer(data)
+
+        def reply(data, source):
+            try:
+                answer = answer_dns_query(data, state)
                 if answer is not None:
                     listener.sendto(answer, source)
-                continue
-            # The shim can replace or remove its state while a query is in flight.
-            # Drop that query and let the resolver retry instead of terminating.
-            try:
-                configured = json.loads(state.read_text())
-            except (OSError, ValueError):
-                continue
-            if configured != [policy["TUN"], policy["DNS"]]:
-                continue
-            if not data[12:].startswith(b"\x05ozero\x04test\0"):
-                continue
-            try:
-                with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as upstream:
-                    upstream.settimeout(4)
-                    upstream.connect((policy["DNS"], 53))
-                    upstream.send(data)
-                    answer = upstream.recv(4096)
-                    if answer[:2] == data[:2]:
-                        listener.sendto(answer, source)
             except OSError:
+                pass
+            finally:
+                slots.release()
+
+        while True:
+            data, source = listener.recvfrom(4096)
+            if dns_state(state) is None:
+                answer = answer_restored_query(data, state)
+                if answer is not None:
+                    try:
+                        listener.sendto(answer, source)
+                    except OSError:
+                        pass
                 continue
+            # Bound in-flight requests so an unavailable old tunnel cannot block
+            # a new system lookup after DNS has been restored.
+            if slots.acquire(blocking=False):
+                pool.submit(reply, data, source)
 
 
 def require(condition, message):

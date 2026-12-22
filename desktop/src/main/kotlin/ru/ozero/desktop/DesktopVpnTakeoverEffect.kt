@@ -50,6 +50,26 @@ internal data class DesktopTakeoverBaseline(
     val routes: Set<DesktopVpnRouteOwner>,
 )
 
+internal fun takeoverOwner(
+    verifiedOwner: String?,
+    policyOwner: String?,
+): String? = if (verifiedOwner == null || verifiedOwner.startsWith("policy:")) policyOwner else verifiedOwner
+
+/** Recheck identity after reading the snapshot because the session can change during that read. */
+internal fun isCurrentTakeoverOwner(
+    owner: String,
+    session: PolicySession?,
+    verified: String?,
+    currentSession: () -> PolicySession?,
+    snapshot: () -> DesktopProxyConnection.Snapshot,
+): Boolean {
+    if (session == null) return verified == owner
+    if (verified != null && verified != owner) return false
+    val current = currentSession()
+    if (current !== session) return false
+    return policyTakeoverOwner(snapshot(), current, session) == owner && currentSession() === session
+}
+
 @Composable
 internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     val verifiedOwner = verifiedConnectionOwner()
@@ -59,7 +79,7 @@ internal fun DesktopAppState.DesktopVpnTakeoverEffect() {
     var verifiedSession by remember { mutableStateOf<PolicySession?>(null) }
     val policyOwner = policyTakeoverOwner(policySnapshot, stableSession, verifiedSession)
     SideEffect { verifiedSession = stableSession.takeIf { policyOwner != null } }
-    val owner = if (verifiedOwner == null || verifiedOwner.startsWith("policy:")) policyOwner else verifiedOwner
+    val owner = takeoverOwner(verifiedOwner, policyOwner)
     val ownerSession = stableSession.takeIf { policyOwner != null && owner == policyOwner }
     val currentOwner by rememberUpdatedState(owner)
     LaunchedEffect(owner, ownerSession) {
@@ -107,12 +127,11 @@ internal class DesktopVpnTakeoverMonitor(
 
 private fun DesktopAppState.isCurrentTakeoverOwner(owner: String, session: PolicySession?): Boolean {
     val verified = verifiedConnectionOwner()
-    if (session == null) return verified == owner
-    if (verified != null && verified != owner) return false
-    val currentSession = policyRuntime.currentPolicySession
-    if (currentSession !== session) return false
-    return policyTakeoverOwner(policyRuntime.snapshot(), currentSession, session) == owner &&
-        policyRuntime.currentPolicySession === session
+    return isCurrentTakeoverOwner(
+        owner, session, verified,
+        currentSession = { policyRuntime.currentPolicySession },
+        snapshot = { policyRuntime.snapshot() },
+    )
 }
 
 private fun DesktopAppState.yieldToExternalVpn(owner: String, session: PolicySession?) {

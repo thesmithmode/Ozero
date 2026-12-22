@@ -102,8 +102,9 @@ class EnginePluginRegistrationTest {
         ).readText()
         val routeBlock = src.substringAfter("private suspend fun routeTrafficForEngine")
         assertTrue(
-            routeBlock.contains("deps.enginePlugins.firstOrNull { it.id == engineId }"),
-            "routeTrafficForEngine обязан использовать enginePlugins.firstOrNull { it.id == engineId } — " +
+            routeBlock.contains("deps.enginePlugins.firstOrNull { it.id == routingEngineId }") &&
+                routeBlock.contains("routingEngineId: EngineId = engineId"),
+            "routeTrafficForEngine обязан находить routingEngineId с engineId по умолчанию — " +
                 "если изменить лookup на по-классу или по hash — DI graph рассыпается без compile error.",
         )
     }

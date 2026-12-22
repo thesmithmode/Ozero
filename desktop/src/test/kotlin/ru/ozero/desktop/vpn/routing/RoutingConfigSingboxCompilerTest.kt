@@ -242,7 +242,7 @@ class RoutingConfigSingboxCompilerTest {
         val out = compile(config)
         val dns = out.dnsRules.objects()
         assertEquals("direct-dns", dns[0].getString("server"))
-        assertEquals("fake", dns[1].getString("server"))
+        assertEquals("resolve", dns[1].getString("server"))
         assertEquals("fake", dns.last().getString("server"))
         assertTrue(out.usesDirectDns)
         assertTrue(out.routeRules.objects().none { it.has("ip_is_private") })

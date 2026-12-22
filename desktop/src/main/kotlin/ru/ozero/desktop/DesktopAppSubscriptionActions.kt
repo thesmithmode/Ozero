@@ -13,6 +13,7 @@ import ru.ozero.desktop.settings.DesktopSubscriptionGroup
 import ru.ozero.desktop.settings.DesktopSubscriptionProfile
 import ru.ozero.desktop.settings.DesktopSubscriptionRefreshException
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
+import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.dueDesktopSubscriptions
 import ru.ozero.desktop.settings.refreshDesktopSubscriptionBatch
 import ru.ozero.desktop.settings.removeDesktopSubscriptionGroup
@@ -22,19 +23,68 @@ import ru.ozero.desktop.vpn.core.DesktopVpnController
 internal val DesktopAppState.saveSingboxProfileSelection get() = {
     val selectedProfileId = profileId
     if (selectedProfileId != null) {
+        val selectedProfile = profile
+        val localProfile = selectedProfile?.takeIf { it.desktopSelectionId() == selectedProfileId }
         val updatedPreferences = userPreferences.copy(
             lastEngineId = SINGBOX_ENGINE_ID,
             selectedServerId = selectedProfileId,
         )
-        try {
-            preferencesStore.save(updatedPreferences)
-            userPreferences = updatedPreferences
-            profileSaveError = null
-        } catch (failure: Exception) {
-            DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save sing-box selection", failure)
-            profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
-        }
+        persistSingboxSelection(updatedPreferences, localProfile)
     }
+}
+
+internal val DesktopAppState.hasSelectedSingboxSubscription: Boolean
+    get() = userPreferences.selectedServerId?.takeIf { it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
+        ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)?.let { !it.isLocalSingboxFingerprint() } == true
+
+internal fun DesktopAppState.canPreviewSavedSingbox(candidate: SingboxDesktopProfile): Boolean {
+    val selected = userPreferences.selectedServerId ?: return true
+    return !selected.startsWith(SINGBOX_PROFILE_ID_PREFIX) || selected == candidate.desktopSelectionId()
+}
+
+internal fun DesktopAppState.saveSavedSingboxPreview(preview: SingboxDesktopProfile) {
+    if (profile != null || !canPreviewSavedSingbox(preview)) {
+        profileSaveError = "Выбор профиля изменился. Выберите профиль заново."
+        return
+    }
+    val stillSaved = runCatching { singboxProfileStore.load()?.sourceJson == preview.sourceJson }
+        .getOrDefault(false)
+    if (!stillSaved) {
+        profileSaveError = "Сохранённый локальный профиль изменился или недоступен."
+        return
+    }
+    val preferences = userPreferences.copy(
+        lastEngineId = SINGBOX_ENGINE_ID,
+        selectedServerId = preview.desktopSelectionId(),
+    )
+    if (persistSingboxSelection(preferences, preview)) profile = preview
+}
+
+private fun DesktopAppState.persistSingboxSelection(
+    preferences: DesktopUserPreferences,
+    localProfile: SingboxDesktopProfile?,
+): Boolean = try {
+    val previousProfile = singboxProfileStore.snapshot()
+    try {
+        singboxProfileStore.save(localProfile)
+        preferencesStore.save(preferences)
+    } catch (failure: Exception) {
+        try {
+            singboxProfileStore.restore(previousProfile)
+        } catch (rollbackFailure: Exception) {
+            failure.addSuppressed(rollbackFailure)
+        }
+        throw failure
+    } finally {
+        previousProfile?.fill(0)
+    }
+    userPreferences = preferences
+    profileSaveError = null
+    true
+} catch (failure: Exception) {
+    DesktopApplicationExceptionLogging.recordCaught("Desktop", "Save sing-box selection", failure)
+    profileSaveError = "Не удалось сохранить выбор профиля в настройках ПК."
+    false
 }
 
 internal val DesktopAppState.setSubscriptionProfileSortByName: (Boolean) -> Unit get() = { enabled ->
@@ -314,14 +364,10 @@ internal val DesktopAppState.selectSubscriptionProfile: (DesktopSubscriptionProf
                     selectedServerId = SINGBOX_PROFILE_ID_PREFIX + selected.id,
                     singboxChainProfileIds = userPreferences.singboxChainProfileIds.filterNot { it == selected.id },
                 )
-                runCatching { preferencesStore.save(updatedPreferences) }
-                    .onSuccess {
-                        profile = selectedProfile
-                        singboxImportError = null
-                        userPreferences = updatedPreferences
-                        profileSaveError = null
-                    }
-                    .onFailure { profileSaveError = "Не удалось сохранить выбор сервера подписки." }
+                if (persistSingboxSelection(updatedPreferences, null)) {
+                    profile = selectedProfile
+                    singboxImportError = null
+                }
             }
             .onFailure { subscriptionError = "Этот сервер подписки не поддерживается desktop." }
     } else {

@@ -1,12 +1,16 @@
 package ru.ozero.desktop.settings
 
+import java.io.IOException
 import java.net.URI
 import java.nio.file.FileSystems
 import java.nio.file.Files
 import java.nio.file.Path
+import java.nio.file.attribute.AclEntryType
+import java.nio.file.attribute.AclFileAttributeView
 import java.nio.file.attribute.PosixFilePermissions
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.condition.EnabledOnOs
 import org.junit.jupiter.api.condition.OS
@@ -45,5 +49,28 @@ class DesktopPrivateFilesTest {
             DesktopPrivateFiles.restrictFile(path)
             assertEquals("rw-------", PosixFilePermissions.toString(Files.getPosixFilePermissions(path)))
         }
+    }
+
+    @Test
+    @EnabledOnOs(OS.LINUX)
+    fun `private file validation rejects broad permissions`() {
+        val file = Files.createFile(directory.resolve("profile"))
+        Files.setPosixFilePermissions(file, PosixFilePermissions.fromString("rw-r--r--"))
+        assertThrows(IOException::class.java) { DesktopPrivateFiles.requirePrivateOwnedFile(file) }
+        DesktopPrivateFiles.secureOwnedFile(file)
+        DesktopPrivateFiles.requirePrivateOwnedFile(file)
+    }
+
+    @Test
+    @EnabledOnOs(OS.WINDOWS)
+    fun `Windows private file uses owner ACL and remains readable`() {
+        val file = Files.createFile(directory.resolve("profile"))
+        DesktopPrivateFiles.secureOwnedFile(file)
+        val owner = Files.getOwner(file)
+        val entries = Files.getFileAttributeView(file, AclFileAttributeView::class.java).acl
+        assertEquals(true, entries.any { it.type() == AclEntryType.ALLOW && it.principal() == owner })
+        Files.writeString(file, "private")
+        DesktopPrivateFiles.requirePrivateOwnedFile(file)
+        assertEquals("private", Files.readString(file))
     }
 }

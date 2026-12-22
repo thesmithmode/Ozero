@@ -46,6 +46,7 @@ internal data class DesktopBackupData(
     val subscriptionGroups: List<DesktopSubscriptionGroup> = emptyList(),
     val byeDpiSettings: DesktopByeDpiSettings = DesktopByeDpiSettings(),
     val categories: Set<BackupCategory> = BackupCategory.entries.toSet(),
+    val localSingboxProfileJson: String? = null,
 ) {
     // Sanitize before validation and serialization, including credentials in unselected profiles.
     fun selectedData(): DesktopBackupData {
@@ -56,6 +57,7 @@ internal data class DesktopBackupData(
             preferences = if (core) preferences else DesktopUserPreferences(),
             warpProfiles = if (core) warpProfiles else emptyList(),
             singboxProfileJson = if (core) singboxProfileJson else null,
+            localSingboxProfileJson = if (core) localSingboxProfileJson else null,
             subscriptionGroups = if (core) subscriptionGroups else emptyList(),
             fptnToken = if (core) fptnToken else null,
             masqueProfileJson = if (masque) masqueProfileJson else null,
@@ -85,7 +87,7 @@ internal object DesktopBackupArchive {
     fun encrypt(data: DesktopBackupData, password: CharArray): ByteArray {
         validatePassword(password)
         val selected = data.selectedData()
-        val version = if (selected.categories.size == BackupCategory.entries.size) FORMAT_VERSION else PARTIAL_VERSION
+        val version = if (selected.categories.size == BackupCategory.entries.size) LOCAL_PROFILE_VERSION else LOCAL_PROFILE_PARTIAL_VERSION
         val plaintext = encode(selected, version)
         var key: ByteArray? = null
         return try {
@@ -197,6 +199,7 @@ internal object DesktopBackupArchive {
         require(data.warpProfiles.all { isProfileName(it.name) }) { "WARP profile names are invalid" }
         DesktopSubscriptionStore().validateForBackup(data.subscriptionGroups)
         data.singboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
+        data.localSingboxProfileJson?.let { SingboxDesktopProfile.parse(it) }
         data.fptnToken?.let(::validateFptnToken)
         data.byeDpiSettings.runtimeConfig()
         val preferences = data.preferences
@@ -248,11 +251,12 @@ internal object DesktopBackupArchive {
         return JSONObject()
             .put("version", version)
             .apply {
-                if (version == PARTIAL_VERSION) put("categories", JSONArray(data.categories.map { it.name }))
+                if (version == LOCAL_PROFILE_PARTIAL_VERSION) put("categories", JSONArray(data.categories.map { it.name }))
             }
             .put("preferences", preferenceJson)
             .put("warpProfiles", profiles)
             .put("singboxProfile", data.singboxProfileJson ?: JSONObject.NULL)
+            .put("localSingboxProfile", data.localSingboxProfileJson ?: JSONObject.NULL)
             .put("masqueProfile", masque)
             .put("fptnToken", data.fptnToken ?: JSONObject.NULL)
             .put("masterDns", masterDns)
@@ -283,6 +287,8 @@ internal object DesktopBackupArchive {
             BYEDPI_FORMAT_VERSION -> BYEDPI_ROOT_FIELDS
             FORMAT_VERSION -> BYEDPI_ROOT_FIELDS - "appMode"
             PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "categories"
+            LOCAL_PROFILE_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + "localSingboxProfile"
+            LOCAL_PROFILE_PARTIAL_VERSION -> BYEDPI_ROOT_FIELDS - "appMode" + setOf("categories", "localSingboxProfile")
             else -> emptySet()
         }
         if (rootFields != expectedRootFields) throw IOException("Backup data format is not supported")
@@ -473,7 +479,7 @@ internal object DesktopBackupArchive {
                     ?: throw IOException("Backup ByeDPI settings are invalid")
             )
         }
-        val categories = if (version == PARTIAL_VERSION) {
+        val categories = if (version == PARTIAL_VERSION || version == LOCAL_PROFILE_PARTIAL_VERSION) {
             val names = root.getJSONArray("categories")
             require(names.length() in 1..BackupCategory.entries.size + 1)
             val requested = (0 until names.length()).map { names.getString(it) }
@@ -489,6 +495,25 @@ internal object DesktopBackupArchive {
             preferences = preferences,
             warpProfiles = profiles,
             singboxProfileJson = singboxProfileJson,
+            localSingboxProfileJson = if (version >= LOCAL_PROFILE_VERSION) {
+                when (val value = root.opt("localSingboxProfile")) {
+                    JSONObject.NULL -> null
+                    is String -> {
+                        if (value.toByteArray(Charsets.UTF_8).size > MAX_SINGBOX_PROFILE_BYTES) {
+                            throw IOException("Backup sing-box profile exceeds the size limit")
+                        }
+                        try {
+                            SingboxDesktopProfile.parse(value)
+                        } catch (_: IllegalArgumentException) {
+                            throw IOException("Backup sing-box profile is invalid")
+                        }
+                        value
+                    }
+                    else -> throw IOException("Backup sing-box profile is invalid")
+                }
+            } else {
+                null
+            },
             masqueProfileJson = masqueFields?.getString("profileJson"),
             masqueTransport = masqueFields?.getString("transport") ?: MasqueTransport.AUTO.name,
             fptnToken = fptnToken,
@@ -708,6 +733,8 @@ internal object DesktopBackupArchive {
     private const val BYEDPI_FORMAT_VERSION = 6
     private const val FORMAT_VERSION = 7
     private const val PARTIAL_VERSION = 8
+    private const val LOCAL_PROFILE_VERSION = 9
+    private const val LOCAL_PROFILE_PARTIAL_VERSION = 10
     private val SUPPORTED_FORMAT_VERSIONS =
         setOf(
             LEGACY_FORMAT_VERSION,
@@ -718,6 +745,8 @@ internal object DesktopBackupArchive {
             BYEDPI_FORMAT_VERSION,
             FORMAT_VERSION,
             PARTIAL_VERSION,
+            LOCAL_PROFILE_VERSION,
+            LOCAL_PROFILE_PARTIAL_VERSION,
         )
     private const val SALT_BYTES = 16
     private const val NONCE_BYTES = 12

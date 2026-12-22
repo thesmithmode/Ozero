@@ -1,0 +1,56 @@
+name: Karing Linux package probe
+
+on:
+  push:
+    branches: [PC]
+    paths:
+      - 'desktop/**/Karing*.kt'
+      - 'desktop/**/DesktopVpnTakeoverEffect.kt'
+      - '.github/workflows/karing-linux-probe.yml'
+      - '.github/scripts/karing-linux-probe.sh'
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+
+      - name: Probe pinned upstream package
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          directory="$RUNNER_TEMP/karing-probe"
+          mkdir -m 700 "$directory"
+          bash .github/scripts/karing-linux-probe.sh "$directory" > "$directory/private.log" 2>&1
+
+      - name: Report fixed probe status
+        if: always() && !cancelled()
+        shell: bash
+        run: |
+          set -Eeuo pipefail
+          stage=SETUP
+          if [[ -f "$RUNNER_TEMP/karing-probe/stage" ]]; then
+            read -r candidate < "$RUNNER_TEMP/karing-probe/stage"
+            case "$candidate" in
+              DOWNLOAD|PACKAGE|DEPENDENCIES|DESKTOP|ISOLATION|WINDOW|DISPATCH|COMPLETE) stage="$candidate" ;;
+            esac
+          fi
+          {
+            echo '# Karing Linux package probe'
+            echo "Last stage: $stage"
+            echo 'A successful dispatch only establishes desktop launcher acceptance.'
+            echo 'VPN traffic, URI effects and Ozero handover require a configured integration environment and remain unverified.'
+          } >> "$GITHUB_STEP_SUMMARY"
+          echo "Karing probe stage: $stage"
+
+      - name: Remove private diagnostics
+        if: always()
+        shell: bash
+        run: sudo rm -rf -- "$RUNNER_TEMP/karing-probe"

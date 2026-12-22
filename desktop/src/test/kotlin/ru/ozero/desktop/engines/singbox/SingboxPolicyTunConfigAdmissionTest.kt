@@ -13,8 +13,51 @@ import ru.ozero.desktop.vpn.routing.DesktopRoutingAction
 import ru.ozero.desktop.vpn.routing.DesktopRoutingPolicy
 import ru.ozero.desktop.vpn.routing.DesktopRoutingRule
 import ru.ozero.shared.routingui.RoutingPresets
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
 
 class SingboxPolicyTunConfigAdmissionTest {
+    @Test
+    fun `explicit tunnel DNS retains domain metadata and stays on the active target`() {
+        val policy = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    "domain", "Domain", true, RoutingGroupAction.Auto,
+                    RoutingGroupSources(domains = listOf("example.org")),
+                    dnsMode = RoutingDnsMode.TUNNEL,
+                ),
+            ),
+            privateDirect = false,
+        )
+        val bridge = DesktopPolicyTunBridgeTarget("warp", "ozeroWarp1", listOf("192.0.2.1"))
+        for (target in listOf(socks("opera"), bridge)) {
+            val source = SingboxPolicyTunConfig.build(policy, target)
+            val dns = JSONObject(source).getJSONObject("dns")
+            val protectedTag = if (target.isBridge) SingboxPolicyTunConfig.RESOLVE_DNS_TAG else SingboxPolicyTunConfig.ENGINE_DNS_TAG
+            assertTrue(dns.getBoolean("reverse_mapping"))
+            assertEquals(protectedTag, dns.getString("final"))
+            val rules = dns.getJSONArray("rules")
+            val domainRule = (0 until rules.length()).map { rules.getJSONObject(it) }.single { it.has("domain") }
+            assertEquals(protectedTag, domainRule.getString("server"))
+            val servers = dns.getJSONArray("servers")
+            val resolver = (0 until servers.length()).map { servers.getJSONObject(it) }
+                .single { it.getString("tag") == protectedTag }
+            if (target.isBridge) {
+                assertEquals(target.interfaceName, resolver.getString("bind_interface"))
+                assertTrue(!resolver.has("detour"))
+            } else {
+                assertEquals("engine", resolver.getString("detour"))
+                assertTrue(!resolver.has("bind_interface"))
+            }
+            SingboxPolicyTunConfig.parse(source, target)
+            val withoutMapping = mutate(JSONObject(source)) { getJSONObject("dns").remove("reverse_mapping") }
+            assertThrows(IllegalArgumentException::class.java) { SingboxPolicyTunConfig.parse(withoutMapping, target) }
+        }
+    }
+
     @Test
     fun `SOCKS policy DNS cannot be rebound to a physical interface or lose its engine detour`() {
         val target = socks("singbox")

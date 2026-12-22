@@ -60,14 +60,14 @@ class SingboxProfileSummaryScreenTest {
             }
         }
         onNodeWithText("Импортированный профиль").assertExists()
-        onNodeWithText("Будет сохранён только безопасный идентификатор выбора; JSON и ключи не сохраняются.")
+        onNodeWithText("При сохранении выбора профиль и ключи будут записаны в приватный файл пользователя.")
             .assertExists()
         onNodeWithText("Сохранить выбранный профиль").assertIsEnabled().performClick()
         assertEquals(1, saves)
         runOnIdle { saved = true }
         onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         onNodeWithText(
-            "Сохранён только безопасный идентификатор. Для восстановления потребуется повторный импорт JSON.",
+            "Профиль сохранён в приватном файле пользователя.",
         ).assertExists()
         runOnIdle { subscription = true }
         onNodeWithText("Сервер из подписки").assertExists()
@@ -120,7 +120,7 @@ class SingboxProfileSettingsScreenTest {
         val initial = Model(profile = profile, savedProfileId = "previous", snapshot = stopped)
         val update = render(initial, events)
 
-        onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertExists()
+        onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
         onNodeWithText("Сохранить выбранный профиль").assertDoesNotExist()
         update(initial.copy(profileId = "current", anotherSession = true))
         onNodeWithText("Сохранить выбранный профиль").assertExists()
@@ -489,7 +489,7 @@ class SingboxSubscriptionSettingsScreenTest {
         assertTrue("save" in events, events.toString())
 
         update(Model(savedProfileId = "gone", snapshot = stopped))
-        onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertExists()
+        onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true).assertExists()
 
         update(Model(snapshot = stopped.copy(state = DesktopVpnController.State.ACTIVE_UNVERIFIED)))
         onNodeWithText("Импортировать JSON-профиль").assertIsNotEnabled()

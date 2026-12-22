@@ -162,7 +162,8 @@ class EngineSettingsRestartObserver(
                 operaRegion == other.operaRegion &&
                     operaSelection == other.operaSelection &&
                     operaServerAddress == other.operaServerAddress &&
-                    transportMatches && routingMatches
+                    transportMatches &&
+                    routingMatches
             EngineId.GFVPN -> gfVpnOptions == other.gfVpnOptions && commonRuntimeMatches
             else -> commonRuntimeMatches
         }

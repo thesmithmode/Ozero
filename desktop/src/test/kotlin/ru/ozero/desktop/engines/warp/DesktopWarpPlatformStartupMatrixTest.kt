@@ -19,6 +19,49 @@ import ru.ozero.desktop.vpn.windows.service.WindowsNetworkBrokerClient
 
 class DesktopWarpPlatformStartupMatrixTest {
     @Test
+    fun `both platforms restrict routed SOCKS to IPv4 without a complete IPv6 route`() {
+        val originalOs = System.getProperty("os.name")
+        val originalArch = System.getProperty("os.arch")
+        try {
+            System.setProperty("os.arch", "amd64")
+            for (os in listOf("Linux", "Windows 11")) {
+                System.setProperty("os.name", os)
+                for (ipv6Enabled in listOf(false, true)) {
+                    var ipv4Only: Boolean? = null
+                    val connection = DesktopWarpConnection(
+                        linuxWarpSessionProviderFactory = {
+                            object : LinuxWarpSessionStarting {
+                                override fun takePendingCleanupSession(): AutoCloseable? = null
+                                override fun start(configIni: String, routePlan: RoutePlan, dnsServers: List<String>) =
+                                    linuxSession(CompletableFuture())
+                            }
+                        },
+                        windowsWarpSessionStarter = { _, _, _, _ ->
+                            WindowsNetworkBrokerClient.WindowsWarpBrokerSession("ozero-warp0", RecordingSession())
+                        },
+                        startupOutcomeDecorator = { _, _, outcome ->
+                            ipv4Only = (outcome as DesktopWarpConnection.StartupOutcome.Started).routedSocksIpv4Only
+                            outcome
+                        },
+                    )
+                    try {
+                        assertEquals(
+                            DesktopWarpConnection.StartupAttemptResult.Active,
+                            connection.connect(profile(), "dual stack", ipv6Enabled = ipv6Enabled).get(2, TimeUnit.SECONDS),
+                        )
+                        assertEquals(!ipv6Enabled, ipv4Only, os)
+                    } finally {
+                        assertTrue(connection.stopAndClose())
+                    }
+                }
+            }
+        } finally {
+            restoreProperty("os.name", originalOs)
+            restoreProperty("os.arch", originalArch)
+        }
+    }
+
+    @Test
     fun `platform routing selects supported runtime only for x64 hosts`() {
         val originalOsName = System.getProperty("os.name")
         val originalArchitecture = System.getProperty("os.arch")
@@ -84,7 +127,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                 false,
                 false,
                 setOf("0.0.0.0/1", "128.0.0.0/1"),
-                false,
+                true,
                 dualStack.withConfig(dualStack.config.copy(allowedIps = listOf("0.0.0.0/0"))),
             ),
             LinuxCase(
@@ -92,7 +135,7 @@ class DesktopWarpPlatformStartupMatrixTest {
                 false,
                 false,
                 fullRoutes,
-                false,
+                true,
                 dualStack.withConfig(dualStack.config.copy(interfaceAddressV6 = "")),
             ),
             LinuxCase("LAN bypass", true, false, null, false),
@@ -148,7 +191,12 @@ class DesktopWarpPlatformStartupMatrixTest {
         val exitSignal = CompletableFuture<Int>()
         val session = linuxSession(exitSignal)
         val started = mutableListOf<StartedLinuxRequest>()
+        var ipv4Only: Boolean? = null
         val connection = DesktopWarpConnection(
+            startupOutcomeDecorator = { _, _, outcome ->
+                ipv4Only = (outcome as DesktopWarpConnection.StartupOutcome.Started).routedSocksIpv4Only
+                outcome
+            },
             linuxWarpSessionProviderFactory = {
                 object : LinuxWarpSessionStarting {
                     override fun takePendingCleanupSession(): AutoCloseable? = null
@@ -196,6 +244,9 @@ class DesktopWarpPlatformStartupMatrixTest {
             assertEquals(listOf("1.1.1.1"), request.dnsServers, row.name)
             assertTrue(connection.snapshot().peerHandshakeConfirmed, row.name)
             assertEquals(row.name, connection.snapshot().activeProfileName)
+            if (row.name in setOf("full route", "IPv4 peer routes only", "full routes without IPv6 tunnel address")) {
+                assertEquals(row.name != "full route", ipv4Only, row.name)
+            }
             if (row.shouldEnableRoutedSocks || row.egressOnly) {
                 assertTrue(connection.createTelegramWssEngineConfig("{}").isNotBlank(), row.name)
             } else {

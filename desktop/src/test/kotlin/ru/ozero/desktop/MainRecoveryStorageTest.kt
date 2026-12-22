@@ -77,8 +77,8 @@ internal class MainRecoveryStorageTest : MainOrchestrationFixture() {
             assertFalse(address in contents || id in contents)
         }
         app(SettingsDestination.Singbox) {
-            onNodeWithText("Ранее выбран профиль sing-box.", substring = true).assertExists()
-            onNodeWithText("Импортированный профиль").assertDoesNotExist()
+            onNodeWithText("Импортированный профиль").assertExists()
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         }
     }
 

@@ -149,8 +149,9 @@ internal class SingboxPolicyTunConfig private constructor(
                 .put("servers", servers)
                 .put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(compiled.dnsRules, realDnsTag))
                 .put("final", realDnsTag)
+                // Real tunnel DNS can return addresses for domain-based policy rules too.
+                .put("reverse_mapping", true)
             configureIpv4Dns(dns, effectiveIpv6Enabled)
-            if (compiled.usesDirectDns) dns.put("reverse_mapping", true)
             val rules = JSONArray()
             // Protocol matchers need sniffed metadata even when a bridge carries the traffic.
             val needsSniff = (0 until routeRules.length()).any { hasProtocolMatcher(routeRules.getJSONObject(it)) }
@@ -285,6 +286,7 @@ internal class SingboxPolicyTunConfig private constructor(
                     }
             )
             dns.put("final", realDnsTag)
+            dns.put("reverse_mapping", true)
             dns.put("rules", SingboxPolicyDnsRules.withQueryTypeGuards(dns.getJSONArray("rules"), realDnsTag))
             configureIpv4Dns(dns, effectiveIpv6Enabled)
             val rules = JSONArray()
@@ -488,6 +490,9 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dns = root.optJSONObject("dns")
                 ?: throw IllegalArgumentException("sing-box policy TUN must contain DNS settings.")
+            require(dns.opt("reverse_mapping") == true) {
+                "The policy DNS must retain domain metadata for real DNS responses."
+            }
             if (!effectiveIpv6Enabled) {
                 val firstRule = dns.optJSONArray("rules")?.optJSONObject(0)
                 val types = firstRule?.optJSONArray("query_type")
@@ -502,11 +507,16 @@ internal class SingboxPolicyTunConfig private constructor(
             }
             val dnsServers = dns.optJSONArray("servers")
                 ?: throw IllegalArgumentException("sing-box policy DNS servers must be an array.")
-            require(dnsServers.length() in 2..3) { "The policy DNS server list is invalid." }
+            require(dnsServers.length() in 1..3) { "The policy DNS server list is invalid." }
             val serverObjects = (0 until dnsServers.length()).map { index ->
                 dnsServers.optJSONObject(index)
                     ?: throw IllegalArgumentException("The policy DNS server is invalid.")
             }
+            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
+            require(serverObjects.count { it.optString("tag") == realDnsTag } == 1) {
+                "The policy configuration requires a protected real-DNS resolver."
+            }
+            require(dnsServers.length() >= 2) { "The policy DNS server list is invalid." }
             require(serverObjects.map { it.optString("tag") }.distinct().size == serverObjects.size) {
                 "The policy DNS server tags must be unique."
             }
@@ -520,7 +530,6 @@ internal class SingboxPolicyTunConfig private constructor(
             ) {
                 "The policy FakeIP resolver is invalid."
             }
-            val realDnsTag = if (usedBridge) RESOLVE_DNS_TAG else ENGINE_DNS_TAG
             validatePolicyResolveRules(route.optJSONArray("rules") ?: JSONArray(), realDnsTag)
             SingboxPolicyDnsRules.requireQueryTypeGuards(
                 dns.optJSONArray("rules") ?: throw IllegalArgumentException("Policy DNS rules must be an array."),

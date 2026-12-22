@@ -61,7 +61,11 @@ android {
         java.srcDir("../shared-ui/src/main/kotlin")
         java.srcDir("../shared-routing-ui/src/commonMain/kotlin")
     }
-    sourceSets.named("test") { java.srcDir("../shared-ui/src/test/kotlin") }
+    sourceSets.named("test") {
+        java.srcDir("../shared-ui/src/test/kotlin")
+        java.srcDir("../shared-routing-ui/src/modelTest/kotlin")
+        java.srcDir("../shared-routing-ui/src/commonTest/kotlin")
+    }
 
     buildFeatures {
         buildConfig = true
@@ -157,6 +161,7 @@ dependencies {
     implementation(libs.bundles.okhttp)
 
     testImplementation(libs.bundles.junit5)
+    testImplementation(kotlin("test-junit5"))
     testRuntimeOnly(libs.junit.jupiter.engine)
     testImplementation(libs.bundles.testing.unit)
     testImplementation(libs.json)

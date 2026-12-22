@@ -8,6 +8,7 @@ import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.TimeUnit
+import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertThrows
@@ -18,6 +19,63 @@ import org.junit.jupiter.api.io.TempDir
 class DesktopMasqueAdapterReadinessMatrixTest {
     @TempDir
     lateinit var directory: Path
+
+    @Test
+    fun `transport fallback never dials IPv6 when IPv6 is disabled`() {
+        val commands = mutableListOf<List<String>>()
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, _ ->
+                commands += command
+                FakeProcess().also { it.finish() }
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = {},
+            readinessProbe = { error("Exited runtime cannot be probed") },
+        )
+        val profileWithEndpoints = JSONObject(profile())
+            .put("endpoint_v6", "2001:db8::1")
+            .put("endpoint_h2_v6", "2001:db8::2")
+            .toString()
+        assertThrows(MasqueException::class.java) {
+            adapter(runtime).start(profileWithEndpoints, MasqueTransport.AUTO, false)
+        }
+        assertEquals(2, commands.size)
+        commands.forEach { command ->
+            assertTrue("--no-tunnel-ipv6" in command)
+            assertFalse("--ipv6" in command)
+            assertTrue("9.9.9.9" in command && "149.112.112.112" in command)
+        }
+        assertFalse("--http2" in commands[0])
+        assertTrue("--http2" in commands[1])
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
+
+    @Test
+    fun `dual stack tries each transport IPv4 before its own IPv6 endpoint`() {
+        val commands = mutableListOf<List<String>>()
+        val runtime = DesktopMasqueRuntime(
+            launch = { command, _, _ ->
+                commands += command
+                FakeProcess().also { it.finish() }
+            },
+            allocateLoopbackPort = { 43_124 },
+            nanoTime = { 0L },
+            sleep = {},
+            readinessProbe = { error("Exited runtime cannot be probed") },
+        )
+        val profileWithEndpoints = JSONObject(profile())
+            .put("endpoint_v6", "2001:db8::1")
+            .put("endpoint_h2_v6", "2001:db8::2")
+            .toString()
+        assertThrows(MasqueException::class.java) {
+            adapter(runtime).start(profileWithEndpoints, MasqueTransport.AUTO, true)
+        }
+        assertEquals(listOf(false, true, false, true), commands.map { "--ipv6" in it })
+        assertEquals(listOf(false, false, true, true), commands.map { "--http2" in it })
+        assertTrue(commands.none { "--no-tunnel-ipv6" in it })
+        assertTrue(Files.list(privateRoot()).use { it.findAny().isEmpty })
+    }
 
     @Test
     fun `ready probe is not consulted until the runtime marker exists`() {

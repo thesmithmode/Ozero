@@ -145,7 +145,10 @@ class KaringHandoverPreflightBoundaryTest {
         ) { conflict }
         assertEquals(DesktopEngineStartOutcome.Cancelled, cancelled)
         val result = handover.start(true, true) { conflict } as DesktopEngineStartOutcome.Failed
-        assertEquals("Не удалось отправить команду отключения Karing.", result.message)
+        assertEquals(
+            "Не удалось отправить команду отключения Karing. Включите System Scheme Call и проверьте ассоциацию karing://.",
+            result.message,
+        )
         assertEquals(listOf(false), commands)
         assertEquals(KaringRestoreResult.SKIPPED, handover.finish(false, true))
     }

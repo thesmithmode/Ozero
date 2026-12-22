@@ -156,7 +156,7 @@ class UrnetworkDesktopAuthBootstrapperTest {
 
         assertEquals(
             "URnetwork guest network was rejected " +
-                "(wallet: URnetwork authentication request failed: 400 Bad Request: invalid wallet address)",
+                "(wallet: URnetwork authentication request was rejected)",
             error.message,
         )
     }

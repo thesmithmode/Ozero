@@ -114,11 +114,13 @@ object RoutingConfigSingboxCompiler {
         val hasIpSelectors = compiledGroups.any { group ->
             group.predicates.any { (key, values) ->
                 key == "ip_cidr" ||
-                    (key == "rule_set" &&
-                        (0 until values.length()).any { index ->
-                            val tag = values.getString(index)
-                            ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
-                        })
+                    (
+                        key == "rule_set" &&
+                            (0 until values.length()).any { index ->
+                                val tag = values.getString(index)
+                                ruleSetKinds[tag] == RuleSetKind.IP || tag.startsWith("remote-")
+                            }
+                    )
             }
         }
         val needsIpResolution = !android && ((config.privateDirect && directAllowed) || hasIpSelectors)
@@ -157,6 +159,7 @@ object RoutingConfigSingboxCompiler {
             probeHosts,
             fakeipServerTag,
             directDnsServerTag,
+            resolveServerTag,
             directAllowed,
         )
 
@@ -230,8 +233,11 @@ object RoutingConfigSingboxCompiler {
         if (portFields.isNotEmpty()) {
             rules += JSONObject().apply { portFields.forEach { (key, value) -> put(key, value) } }
         }
-        return if (rules.size == 1) rules.single() else JSONObject()
-            .put("type", "logical").put("mode", "and").put("rules", JSONArray(rules))
+        return if (rules.size == 1) {
+            rules.single()
+        } else {
+            JSONObject().put("type", "logical").put("mode", "and").put("rules", JSONArray(rules))
+        }
     }
 
     const val DIRECT_UNAVAILABLE =
@@ -254,10 +260,12 @@ object RoutingConfigSingboxCompiler {
         probeHosts: List<String>,
         fakeipServerTag: String,
         directDnsServerTag: String,
+        resolveServerTag: String?,
         directAllowed: Boolean,
     ): DnsRulesResult {
         val dnsRules = JSONArray()
         var usesDirectDns = false
+        var usesExplicitTunnelDns = false
         if (probeHosts.isNotEmpty()) {
             dnsRules.put(
                 JSONObject().put("domain", JSONArray(probeHosts)).put("action", "route").put("server", fakeipServerTag),
@@ -284,8 +292,19 @@ object RoutingConfigSingboxCompiler {
             val direct = directAllowed &&
                 compiled.group.effectiveDnsMode == RoutingDnsMode.DIRECT &&
                 (!compiled.group.matchAll || fullyDecidable)
-            val server = if (direct) directDnsServerTag else fakeipServerTag
             if (domainPredicates.isNotEmpty() && (!compiled.group.matchAll || fullyDecidable)) {
+                val explicitTunnel = compiled.group.dnsMode == RoutingDnsMode.TUNNEL
+                val server = when {
+                    direct -> directDnsServerTag
+                    explicitTunnel -> {
+                        require(resolveServerTag != null && RoutingEngineOutbound.isValidTag(resolveServerTag)) {
+                            "Explicit tunnel DNS requires a valid protected DNS server tag"
+                        }
+                        usesExplicitTunnelDns = true
+                        resolveServerTag
+                    }
+                    else -> fakeipServerTag
+                }
                 if (compiled.group.matchAll) {
                     dnsRules.put(allMatch(domainPredicates).put("action", "route").put("server", server))
                 } else {
@@ -308,7 +327,7 @@ object RoutingConfigSingboxCompiler {
         dnsRules.put(
             JSONObject().put("action", "route").put("server", if (finalDirect) directDnsServerTag else fakeipServerTag),
         )
-        if (!usesDirectDns) {
+        if (!usesDirectDns && !usesExplicitTunnelDns) {
             while (dnsRules.length() > 1) dnsRules.remove(0)
         }
         require(dnsRules.length() <= MAX_ROUTE_RULES) { "DNS rules exceed the policy router limit" }

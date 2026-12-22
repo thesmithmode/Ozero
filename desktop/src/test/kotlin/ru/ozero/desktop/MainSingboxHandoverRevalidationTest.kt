@@ -110,7 +110,7 @@ internal class MainSingboxHandoverRevalidationTest : MainDesktopActionFixture() 
                 ),
                 result,
             )
-            assertEquals(listOf("disconnect", "retry", "restore"), events.toList())
+            assertEquals(listOf("disconnect", "restore"), events.toList())
             assertTrue(active.get())
             assertNull(policyRuntime.currentPolicySession)
             assertEquals(listOf(wrapper.id), userPreferences.singboxChainProfileIds)

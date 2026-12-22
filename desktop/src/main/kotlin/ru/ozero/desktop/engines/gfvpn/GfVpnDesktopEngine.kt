@@ -102,8 +102,8 @@ class GfVpnDesktopEngine(
             }
             writeRequest(launched.outputStream, request)
             val hosts = awaitReady(ready)
-            check(probeAuthenticatedSocks(port, credentials) && launched.isAlive) {
-                "gfVPN SOCKS5 listener rejected authentication or runtime exited"
+            if (!probeAuthenticatedSocks(port, credentials) || !launched.isAlive) {
+                throw GfVpnRuntimeFailure("gfVPN SOCKS5 listener rejected authentication or runtime exited")
             }
             activeProcess = launched
             lastUpstreamHosts = hosts
@@ -119,16 +119,20 @@ class GfVpnDesktopEngine(
                     }
                 }
             }
-        } catch (interrupted: InterruptedException) {
+        } catch (_: InterruptedException) {
             try {
                 cleanOwned(process, workDir)
             } finally {
                 Thread.currentThread().interrupt()
             }
-            throw IllegalStateException("Interrupted while starting gfVPN runtime", interrupted)
+            throw IllegalStateException("Interrupted while starting gfVPN runtime")
         } catch (failure: Exception) {
-            runCatching { cleanOwned(process, workDir) }.onFailure(failure::addSuppressed)
-            throw IllegalStateException(failure.message, failure)
+            cleanOwned(process, workDir)
+            val reason = when (failure) {
+                is GfVpnRuntimeFailure -> failure.message
+                else -> "gfVPN runtime startup failed"
+            }
+            throw IllegalStateException(reason)
         }
     }
 
@@ -142,13 +146,13 @@ class GfVpnDesktopEngine(
                 activeProcess = null
                 lastUpstreamHosts = emptyList()
             }
-        } catch (interrupted: InterruptedException) {
+        } catch (_: InterruptedException) {
             pendingCleanup = process to workDir
             Thread.currentThread().interrupt()
-            throw IllegalStateException("gfVPN runtime cleanup is incomplete", interrupted)
-        } catch (failure: Exception) {
+            throw IllegalStateException("gfVPN runtime cleanup is incomplete")
+        } catch (_: Exception) {
             pendingCleanup = process to workDir
-            throw IllegalStateException("gfVPN runtime cleanup is incomplete", failure)
+            throw IllegalStateException("gfVPN runtime cleanup is incomplete")
         }
     }
 
@@ -175,21 +179,24 @@ class GfVpnDesktopEngine(
             is GfVpnDesktopRuntimeEvent.Ready -> ready.complete(event.upstreamHosts)
             is GfVpnDesktopRuntimeEvent.Captcha -> runCatching { listener.onCaptcha(event.url) }
             is GfVpnDesktopRuntimeEvent.Status -> runCatching { listener.onStatus(event.message) }
-            is GfVpnDesktopRuntimeEvent.Failure -> ready.completeExceptionally(
-                IllegalStateException("gfVPN runtime error " + event.code + ": " + event.message),
-            )
-            is GfVpnDesktopRuntimeEvent.Invalid -> ready.completeExceptionally(IllegalStateException(event.reason))
+            is GfVpnDesktopRuntimeEvent.Failure -> {
+                val code = event.code.takeIf { it.matches(Regex("[A-Z0-9_]{1,32}")) } ?: "UNKNOWN"
+                ready.completeExceptionally(GfVpnRuntimeFailure("gfVPN runtime error $code"))
+            }
+            is GfVpnDesktopRuntimeEvent.Invalid -> ready.completeExceptionally(GfVpnRuntimeFailure(event.reason))
             GfVpnDesktopRuntimeEvent.Ignored -> Unit
         }
     }
 
     private fun awaitReady(ready: CompletableFuture<List<String>>): List<String> = try {
         ready.get(startupTimeoutMs, TimeUnit.MILLISECONDS)
-    } catch (timeout: TimeoutException) {
-        throw IllegalStateException("Timed out waiting for gfVPN runtime readiness", timeout)
+    } catch (_: TimeoutException) {
+        throw GfVpnRuntimeFailure("Timed out waiting for gfVPN runtime readiness")
     } catch (failure: ExecutionException) {
-        throw IllegalStateException((failure.cause as IllegalStateException).message, failure)
+        throw (failure.cause as? GfVpnRuntimeFailure ?: GfVpnRuntimeFailure("gfVPN runtime exited before readiness"))
     }
+
+    private class GfVpnRuntimeFailure(message: String) : IllegalStateException(message)
 
     private fun writeRequest(output: OutputStream, request: String) {
         output.write((request + "\n").toByteArray(StandardCharsets.UTF_8))

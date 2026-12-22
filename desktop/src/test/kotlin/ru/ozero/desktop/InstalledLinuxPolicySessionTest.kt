@@ -173,6 +173,10 @@ class InstalledLinuxPolicySessionTest {
             }
             if (args == listOf("-o", "link", "show")) return CommandResult(0, "1: lo: UP\n2: lab0@if5: UP")
             if (args == listOf("-4", "-o", "addr", "show", "dev", "lab0")) return CommandResult(0, address)
+            // The isolated lab has no default route in either family.
+            if (args == listOf("-4", "route", "show", "default") ||
+                args == listOf("-6", "route", "show", "default")
+            ) return CommandResult(0, "")
             val destination = args.last()
             routes += destination
             if (args == listOf("route", "get", destination)) {

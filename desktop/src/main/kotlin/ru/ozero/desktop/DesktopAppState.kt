@@ -25,6 +25,7 @@ import ru.ozero.desktop.engines.opera.OperaDesktopServerListState
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.warp.DesktopWarpAutoConfig
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -48,6 +49,7 @@ import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
 import ru.ozero.desktop.settings.DesktopRoutingEditorState
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionClient
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopTrafficStatsStore
@@ -83,6 +85,7 @@ internal class DesktopAppState(
     val initialOnboarding: Boolean,
     val byeDpiCapabilities: ByeDpiDesktopCapabilities = ByeDpiDesktopSupport.currentCapabilities(),
     val routingEditor: DesktopRoutingEditorState = DesktopRoutingEditorState(routingPolicyStore),
+    val telegramWssRuntime: TelegramWssRuntime = TelegramWssRuntime(warpConnection),
 ) {
     var karingHandover = defaultKaringHandover
     val takeoverBaseline = AtomicReference<DesktopTakeoverBaseline?>(null)
@@ -128,10 +131,10 @@ internal class DesktopAppState(
         )
     }
     var settingsDestination by navigationState.settingsDestinationState
-    var profile by run { mutableStateOf<SingboxDesktopProfile?>(null) }
+    val singboxProfileStore = DesktopSingboxProfileStore()
+    var singboxImportError by run { mutableStateOf<String?>(null) }
     var profileError by run { mutableStateOf<String?>(null) }
     var homeDismissedFailure by run { mutableStateOf(false) }
-    var singboxImportError by run { mutableStateOf<String?>(null) }
     var handoverPrompt by run { mutableStateOf<DesktopRouteConflictPrompt?>(null) }
     var handoverRetryInProgress by run { mutableStateOf(false) }
     var handoverRetryError by run { mutableStateOf<String?>(null) }
@@ -143,6 +146,22 @@ internal class DesktopAppState(
     }
     var subscriptionGroups by run {
         mutableStateOf(loadedSubscriptionGroups.getOrDefault(emptyList()))
+    }
+    var profile by run {
+        val selected = if (userPreferences.isLocalSingboxSelection()) {
+            try {
+                singboxProfileStore.load()?.takeIf { userPreferences.selectedServerId == it.desktopSelectionId() }
+            } catch (_: Exception) {
+                singboxImportError = "Не удалось загрузить сохранённый профиль sing-box."
+                null
+            }
+        } else {
+            val id = userPreferences.selectedSingboxSubscriptionId()
+            subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                .firstOrNull { it.id == id }
+                ?.let { runCatching { SingboxDesktopProfile.parse(it.profileJson) }.getOrNull() }
+        }
+        mutableStateOf(selected)
     }
     var refreshingSubscriptionId by run { mutableStateOf<String?>(null) }
     var subscriptionError by run {
@@ -318,6 +337,19 @@ internal class DesktopAppState(
                 cancelStart = { connection.cancelConnect() },
                 stop = { connection.disconnect() },
             ),
+            "TGWSS" to DesktopEngineSwitch.Session(
+                readState = {
+                    when (telegramWssRuntime.state) {
+                        TelegramWssRuntime.State.STOPPED -> DesktopVpnController.State.STOPPED
+                        TelegramWssRuntime.State.STARTING -> DesktopVpnController.State.STARTING
+                        TelegramWssRuntime.State.ACTIVE -> DesktopVpnController.State.ACTIVE_UNVERIFIED
+                        TelegramWssRuntime.State.STOPPING -> DesktopVpnController.State.STOPPING
+                        TelegramWssRuntime.State.FAILED -> DesktopVpnController.State.FAILED
+                    }
+                },
+                cancelStart = { telegramWssRuntime.cancelStart() },
+                stop = { telegramWssRuntime.stop().await() },
+            ),
             "WARP" to DesktopEngineSwitch.Session(
                 readState = {
                     val current = warpConnection.snapshot()
@@ -376,6 +408,13 @@ internal fun DesktopUserPreferences.selectedSingboxSubscriptionId(): String? = s
     ?.takeIf { lastEngineId == SINGBOX_ENGINE_ID && it.startsWith(SINGBOX_PROFILE_ID_PREFIX) }
     ?.removePrefix(SINGBOX_PROFILE_ID_PREFIX)
 
+internal fun DesktopUserPreferences.isLocalSingboxSelection(): Boolean {
+    val id = selectedSingboxSubscriptionId() ?: return false
+    return id.isLocalSingboxFingerprint()
+}
+
+internal fun String.isLocalSingboxFingerprint(): Boolean = length == 48 && all { it in '0'..'9' || it in 'a'..'f' }
+
 internal fun SingboxDesktopProfile.desktopSelectionId(): String {
     val safeMetadata = buildString {
         append(socksHost)
@@ -387,7 +426,7 @@ internal fun SingboxDesktopProfile.desktopSelectionId(): String {
             append('\n')
         }
     }
-    // Only a fingerprint of validated endpoint metadata is persisted, never the profile JSON or credentials.
+    // The selection ID contains only a fingerprint. Explicitly saved local profiles use a private file.
     val digest = MessageDigest.getInstance("SHA-256").digest(safeMetadata.toByteArray(Charsets.UTF_8))
     val fingerprint = digest.take(24).joinToString(separator = "") { byte ->
         String.format(Locale.ROOT, "%02x", byte.toInt() and 0xff)

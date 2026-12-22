@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopAuthBootstrapperTest.FakeNative
 import ru.ozero.desktop.engines.urnetwork.UrnetworkNativeApi.AuthCallback
+import ru.ozero.desktop.settings.DesktopPrivateFiles
 import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
@@ -31,6 +32,8 @@ class UrnetworkAuthRecoveryMatrixTest {
     @Test
     fun `invalid stored identity lengths stop before any credential request`() {
         val key = storage.resolve("device-keypair.bin")
+        Files.createFile(key)
+        DesktopPrivateFiles.secureOwnedFile(key)
         for (length in listOf(-1, 0, 4097, 2)) {
             val invalid = ByteBuffer.allocate(6).putInt(length).putShort(0).array()
             Files.write(key, invalid)
@@ -300,6 +303,34 @@ class UrnetworkAuthRecoveryMatrixTest {
         assertEquals(listOf("wallet"), native.byJwts)
         assertEquals(1, native.loginArgs.size)
         verifyProof(native.loginArgs.single().getJSONObject("wallet_auth"), 2)
+    }
+
+    @Test
+    fun `wallet transport failure does not create a guest network or expose SDK details`() {
+        val native = FakeNative(loginResult = LOGIN)
+        val api = object : UrnetworkNativeApi by native.api {
+            override fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) {
+                callback.invoke(userData, null, "credential=private")
+            }
+        }
+        val failure = assertThrows(IllegalStateException::class.java) { start(api) }
+        assertEquals("URnetwork authentication request failed", failure.message)
+        assertTrue(native.createArgs.isEmpty())
+        assertReleased(native)
+    }
+
+    @Test
+    fun `wallet login timeout stops before creating another network`() {
+        val native = FakeNative(loginResult = LOGIN)
+        val api = object : UrnetworkNativeApi by native.api {
+            override fun urnet_api_auth_login(api: Long, argsJson: String, callback: AuthCallback, userData: Pointer?) = Unit
+        }
+        val failure = assertThrows(IllegalStateException::class.java) {
+            UrnetworkDesktopAuthBootstrapper(api, storage, "1.0", authTimeoutMillis = 10).bootstrap(true)
+        }
+        assertEquals("URnetwork authentication timed out", failure.message)
+        assertTrue(native.createArgs.isEmpty())
+        assertReleased(native)
     }
 
     @Test

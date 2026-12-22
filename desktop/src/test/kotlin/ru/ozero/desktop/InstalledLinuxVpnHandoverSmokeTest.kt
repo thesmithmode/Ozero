@@ -313,9 +313,9 @@ class InstalledLinuxVpnHandoverSmokeTest {
     @Test
     fun `startup diagnostics distinguish dispatch timeout verification and cleanup failures`() {
         val cases = listOf(
-            DesktopEngineStartOutcome.Failed(true, "Не удалось отправить команду отключения Karing.") to
+            DesktopEngineStartOutcome.Failed(true, ru.ozero.desktop.vpn.core.KARING_DISPATCH_FAILURE_MESSAGE) to
                 "start-dispatch-failed",
-            DesktopEngineStartOutcome.Failed(true, "Не удалось подтвердить отключение VPN Karing.") to
+            DesktopEngineStartOutcome.Failed(true, ru.ozero.desktop.vpn.core.KARING_DISCONNECT_TIMEOUT_MESSAGE) to
                 "start-disconnect-timeout",
             DesktopEngineStartOutcome.Failed(true, "failed", "ROUTING_POLICY_UNVERIFIED") to
                 "start-route-unverified",
@@ -325,6 +325,18 @@ class InstalledLinuxVpnHandoverSmokeTest {
         for ((outcome, detail) in cases) assertEquals(detail, handoverStartDetail(outcome, true))
         assertEquals("start-before-engine", handoverStartDetail(DesktopEngineStartOutcome.Cancelled, false))
         assertEquals("start-engine-failed", handoverStartDetail(DesktopEngineStartOutcome.Rejected, true))
+    }
+
+    @Test
+    fun `startup diagnostics expose only known helper codes`() {
+        fun failure(code: String?) = DesktopEngineStartOutcome.Failed(
+            true, "private diagnostic", errorCode = code,
+        )
+        assertEquals("DNS_REDIRECT_FAILED", handoverHelperCode(failure("DNS_REDIRECT_FAILED")))
+        assertEquals("ROUTE_CONFLICT", handoverHelperCode(failure("ROUTE_CONFLICT")))
+        assertEquals(null, handoverHelperCode(failure("private diagnostic")))
+        assertEquals(null, handoverHelperCode(failure(null)))
+        assertEquals(null, handoverHelperCode(DesktopEngineStartOutcome.Cancelled))
     }
 
     @Test

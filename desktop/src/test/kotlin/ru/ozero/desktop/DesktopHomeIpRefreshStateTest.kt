@@ -61,7 +61,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
                 error("offline")
             }
             state.refreshDesktopHomeIp()
-            checkNotNull(state.desktopIpMetadataLookupJob.get()).join()
+            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookupJob.get()).join() }
             assertEquals(
                 DesktopConnectionIpMetadata("masque", null, session = session),
                 state.desktopConnectionIpMetadata,
@@ -73,7 +73,7 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
                 LinuxPolicyProbeResult.Verified(info)
             }
             state.refreshDesktopHomeIp()
-            checkNotNull(state.desktopIpMetadataLookupJob.get()).join()
+            withTimeout(10_000) { checkNotNull(state.desktopIpMetadataLookupJob.get()).join() }
             assertEquals(2, calls)
             assertEquals(
                 DesktopConnectionIpMetadata("masque", info, session = session),
@@ -101,22 +101,24 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
             }
             state.refreshDesktopHomeIp()
             val lookup = checkNotNull(state.desktopIpMetadataLookupJob.get())
-            withTimeout(5_000) { entered.await() }
-            val loading = state.desktopConnectionIpMetadata
-            state.refreshDesktopHomeIp()
-            assertSame(lookup, state.desktopIpMetadataLookupJob.get())
-            assertTrue(checkNotNull(loading).loading)
             try {
+                withTimeout(5_000) { entered.await() }
+                val loading = state.desktopConnectionIpMetadata
+                state.refreshDesktopHomeIp()
+                assertSame(lookup, state.desktopIpMetadataLookupJob.get())
+                assertTrue(checkNotNull(loading).loading)
                 assertTrue(runtime.disconnectSession(session).get(5, TimeUnit.SECONDS))
                 val next = startSession(runtime, events)
                 assertFalse(next === session)
                 assertTrue(runtime.markVerified(next, LinuxPolicyProbeResult.Verified(info)))
+                release.complete(Unit)
+                withTimeout(10_000) { lookup.join() }
+                assertSame(loading, state.desktopConnectionIpMetadata)
+                assertNull(state.desktopIpMetadataLookupJob.get())
             } finally {
                 release.complete(Unit)
+                withTimeout(10_000) { lookup.cancelAndJoin() }
             }
-            lookup.join()
-            assertSame(loading, state.desktopConnectionIpMetadata)
-            assertNull(state.desktopIpMetadataLookupJob.get())
         }
     }
 
@@ -138,12 +140,16 @@ internal class DesktopHomeIpRefreshStateTest : MainOrchestrationFixture() {
             }
             state.refreshDesktopHomeIp()
             val lookup = checkNotNull(state.desktopIpMetadataLookupJob.get())
-            withTimeout(5_000) { entered.await() }
-            val loading = state.desktopConnectionIpMetadata
-            lookup.cancelAndJoin()
-            assertSame(loading, state.desktopConnectionIpMetadata)
-            assertNull(state.desktopIpMetadataLookupJob.get())
-            assertNull(state.desktopIpMetadataLookupEngineId.get())
+            try {
+                withTimeout(5_000) { entered.await() }
+                val loading = state.desktopConnectionIpMetadata
+                withTimeout(10_000) { lookup.cancelAndJoin() }
+                assertSame(loading, state.desktopConnectionIpMetadata)
+                assertNull(state.desktopIpMetadataLookupJob.get())
+                assertNull(state.desktopIpMetadataLookupEngineId.get())
+            } finally {
+                withTimeout(10_000) { lookup.cancelAndJoin() }
+            }
         }
     }
 }

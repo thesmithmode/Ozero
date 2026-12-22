@@ -321,9 +321,7 @@ private fun RoutingPolicyActionEditor(
             }
         }
         if (target.kind == RoutingPolicyActionKind.ENGINE) {
-            val choices = (
-                listOf(RoutingEngineOption(null, labels.activeEngine)) + engineOptions.filter { it.id != null }
-            )
+            val choices = (listOf(RoutingEngineOption(null, labels.activeEngine)) + engineOptions.filter { it.id != null })
                 .distinctBy { it.id }
             var expanded by remember { mutableStateOf(false) }
             val selectedLabel = choices.firstOrNull { it.id == target.engineId }?.label ?: labels.activeEngine

@@ -439,6 +439,8 @@ class FptnDesktopConnection private constructor(
         workspace: Path,
     ): Nothing {
         var cleanupFailure: Throwable? = null
+        var remainingRouteLease = routeLease
+        var remainingTunLease = tunLease
         try {
             process?.let { stopFptnHostProcess(it) }
         } catch (error: Throwable) {
@@ -446,8 +448,10 @@ class FptnDesktopConnection private constructor(
         }
         if (cleanupFailure == null) {
             try {
-                routeLease?.close()
-                tunLease?.close()
+                remainingRouteLease?.close()
+                remainingRouteLease = null
+                remainingTunLease?.close()
+                remainingTunLease = null
                 pendingTunLease = null
                 deleteTree(workspace)
             } catch (error: Throwable) {
@@ -462,8 +466,8 @@ class FptnDesktopConnection private constructor(
                 process,
                 process.inputStream.bufferedReader(StandardCharsets.UTF_8),
                 process.outputStream,
-                routeLease ?: NO_ROUTE_LEASE,
-                tunLease ?: NO_ROUTE_LEASE,
+                remainingRouteLease ?: NO_ROUTE_LEASE,
+                remainingTunLease ?: NO_ROUTE_LEASE,
                 workspace,
                 null,
             )
@@ -493,8 +497,8 @@ class FptnDesktopConnection private constructor(
             return
         }
         stopFptnHostProcess(active.process, active.controlInput)
-        active.routeLease.close()
-        active.tunLease.close()
+        active.releaseRouteLease()
+        active.releaseTunLease()
         deleteTree(active.workspace)
         runner = null
         state = DesktopVpnController.State.STOPPED
@@ -755,7 +759,24 @@ internal data class FptnRunnerSession(
     val tunLease: AutoCloseable,
     val workspace: Path,
     val egressTarget: DesktopFptnEgressTarget?,
-)
+) {
+    private var routeReleased = false
+    private var tunReleased = false
+
+    fun releaseRouteLease() {
+        if (!routeReleased) {
+            routeLease.close()
+            routeReleased = true
+        }
+    }
+
+    fun releaseTunLease() {
+        if (!tunReleased) {
+            tunLease.close()
+            tunReleased = true
+        }
+    }
+}
 
 internal fun classifyFptnStartupFailure(
     cleanupLeaseRetained: Boolean,

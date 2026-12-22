@@ -113,6 +113,29 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
     }
 
     @Test
+    fun `retry after TUN cleanup failure does not release routes twice`() {
+        val fixture = FakeRunnerFixture(failTunCloseCount = 1)
+        val connection = connection(fixture)
+        try {
+            assertEquals(
+                FptnDesktopConnection.StartAttemptResult.ACTIVE,
+                connection.connectAsync(token, server, "example.org").get(2, TimeUnit.SECONDS),
+            )
+            connection.disconnect()
+            awaitState(connection, DesktopVpnController.State.FAILED)
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(1, fixture.tunCloseCount.get())
+            connection.disconnect()
+            awaitState(connection, DesktopVpnController.State.STOPPED)
+            assertEquals(1, fixture.routeCloseCount.get())
+            assertEquals(2, fixture.tunCloseCount.get())
+            assertFalse(Files.exists(fixture.workspace))
+        } finally {
+            assertTrue(connection.stopAndClose())
+        }
+    }
+
+    @Test
     fun `child exiting during stop still releases the route and tunnel`() {
         val fixture = FakeRunnerFixture(exitDuringControlWrite = true)
         val connection = connection(fixture)
@@ -245,6 +268,7 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
 
     private class FakeRunnerFixture(
         failRouteCloseCount: Int = 0,
+        failTunCloseCount: Int = 0,
         includeEgressTarget: Boolean = false,
         exitDuringControlWrite: Boolean = false,
     ) {
@@ -270,7 +294,9 @@ class FptnDesktopConnectionLifecycleSeamMatrixTest {
             routeLease = AutoCloseable {
                 if (routeCloseCount.incrementAndGet() <= failRouteCloseCount) error("synthetic route cleanup failure")
             },
-            tunLease = AutoCloseable { tunCloseCount.incrementAndGet() },
+            tunLease = AutoCloseable {
+                if (tunCloseCount.incrementAndGet() <= failTunCloseCount) error("synthetic TUN cleanup failure")
+            },
             workspace = workspace,
             egressTarget = if (includeEgressTarget) {
                 DesktopFptnEgressTarget.create(

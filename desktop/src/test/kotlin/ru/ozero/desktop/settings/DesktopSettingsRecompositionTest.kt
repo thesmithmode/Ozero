@@ -97,7 +97,7 @@ class DesktopSettingsRecompositionTest {
         }
         val importAction = onNodeWithText("Выбрать другой JSON-профиль")
         importAction.assertIsNotEnabled()
-        val warning = onNodeWithText("Ранее выбран профиль sing-box.", substring = true)
+        val warning = onNodeWithText("Ранее выбранный профиль sing-box недоступен.", substring = true)
         warning.assertExists()
         onNodeWithText("Экспортировать JSON-профиль").assertDoesNotExist()
         runOnIdle { disconnecting = false }

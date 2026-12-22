@@ -16,7 +16,7 @@ import ru.ozero.desktop.settings.DesktopWarpProfileStore
 @OptIn(ExperimentalTestApi::class)
 internal class MainProfileFileImportTest : MainOrchestrationFixture() {
     @Test
-    fun `manual JSON survives cancellation and retries saving only the selection fingerprint`() {
+    fun `manual JSON survives cancellation and retries saving the private profile`() {
         val json = cachedSource("Manual").profiles.first().profileJson
         val file = home.resolve("manual.json").toFile().apply { writeText(json) }
         val prefs = DesktopPreferencesStore()
@@ -40,8 +40,9 @@ internal class MainProfileFileImportTest : MainOrchestrationFixture() {
             assertTrue(DesktopSubscriptionStore().load().isEmpty())
         }
         app(SettingsDestination.Singbox) {
-            onNodeWithText("Ранее выбран профиль sing-box.", substring = true).assertExists()
-            onNodeWithText("node0.example").assertDoesNotExist()
+            onNodeWithText("Импортированный профиль").assertExists()
+            onNodeWithText("node0.example").assertExists()
+            onNodeWithText("Выбор сохранён").assertIsNotEnabled()
         }
     }
 

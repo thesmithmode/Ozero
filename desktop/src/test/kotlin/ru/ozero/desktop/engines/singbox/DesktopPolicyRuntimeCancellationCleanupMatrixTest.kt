@@ -2,6 +2,7 @@ package ru.ozero.desktop.engines.singbox
 
 import java.nio.file.Files
 import java.util.concurrent.CancellationException
+import java.util.concurrent.CompletableFuture
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -9,6 +10,7 @@ import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
 import org.junit.jupiter.params.ParameterizedTest
 import org.junit.jupiter.params.provider.ValueSource
 import ru.ozero.desktop.settings.DesktopRoutingPolicyStore
@@ -16,6 +18,48 @@ import ru.ozero.desktop.vpn.core.DesktopProxyConnection
 import ru.ozero.desktop.vpn.core.DesktopVpnController
 
 class DesktopPolicyRuntimeCancellationCleanupMatrixTest {
+    @Test
+    fun `closing during target preparation cancels startup and waits for cleanup`() {
+        val directory = Files.createTempDirectory("ozero-policy-runtime-close-")
+        val entered = CountDownLatch(1)
+        val interrupted = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val events = mutableListOf<String>()
+        val target = DesktopPolicyRuntimeTestTarget("masque", 24001, events)
+        val runtime = DesktopPolicyRuntime(
+            policyStore = DesktopRoutingPolicyStore(directory.resolve("routing.json")),
+            runnerFactory = { desktopPolicyRuntimeFakeRunner(directory, events) },
+        )
+        try {
+            val attempt = runtime.startTargets(
+                targets = emptyList(),
+                bypassLan = false,
+                targetFactories = listOf(PolicyTunTargetFactory("masque") {
+                    entered.countDown()
+                    try {
+                        check(release.await(5, TimeUnit.SECONDS))
+                    } catch (_: InterruptedException) {
+                        interrupted.countDown()
+                        check(release.await(5, TimeUnit.SECONDS))
+                    }
+                    target
+                }),
+            )
+            assertTrue(entered.await(5, TimeUnit.SECONDS))
+            val closing = CompletableFuture.supplyAsync { runtime.stopAndClose(5) }
+            assertTrue(interrupted.await(5, TimeUnit.SECONDS))
+            release.countDown()
+            assertTrue(closing.get(5, TimeUnit.SECONDS))
+            assertEquals(DesktopProxyConnection.StartOutcome.Cancelled, attempt.get(5, TimeUnit.SECONDS))
+            assertEquals(1, target.closeCount.get())
+            assertTrue(runtime.stopAndClose())
+        } finally {
+            release.countDown()
+            runtime.close()
+            deleteDesktopPolicyRuntimeTree(directory)
+        }
+    }
+
     @ParameterizedTest
     @ValueSource(ints = [-1, 0, 1])
     fun `cancellation before runner creation reports whether created targets were cleaned`(

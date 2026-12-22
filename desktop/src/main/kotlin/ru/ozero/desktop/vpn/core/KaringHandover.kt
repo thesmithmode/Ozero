@@ -3,6 +3,7 @@ package ru.ozero.desktop.vpn.core
 import com.sun.jna.platform.win32.Advapi32Util
 import com.sun.jna.platform.win32.Shell32
 import com.sun.jna.platform.win32.WinReg
+import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.util.concurrent.TimeUnit
@@ -29,55 +30,70 @@ import ru.ozero.desktop.vpn.windows.BoundedProcessOutput
 internal fun isKaringOwner(owner: String?): Boolean =
     owner?.lowercase()?.removeSuffix(".exe") in setOf("karing", "karingservice", "karingservices")
 
+internal const val KARING_DISPATCH_FAILURE_MESSAGE =
+    "Не удалось отправить команду отключения Karing. Включите System Scheme Call и проверьте ассоциацию karing://."
+internal const val KARING_DISCONNECT_TIMEOUT_MESSAGE =
+    "Не удалось подтвердить отключение VPN Karing. Проверьте System Scheme Call и ассоциацию karing://."
+
 internal object KaringScheme {
     private const val DISCONNECT = "karing://disconnect?background=true"
     private const val CONNECT = "karing://connect?background=true"
     internal data class DesktopEntry(val path: String, val content: String)
 
-    fun send(connect: Boolean): Boolean = runCatching {
+    fun send(connect: Boolean): Boolean = dispatch(
+        System.getProperty("os.name"),
+        linux = { sendLinux(connect) },
+        windows = { sendWindows(connect) },
+    )
+
+    internal fun dispatch(osName: String, linux: () -> Boolean, windows: () -> Boolean): Boolean = runCatching {
         when {
-            System.getProperty("os.name").startsWith("Linux", true) -> linux(
-                connect,
-                queryHandler = {
-                    BoundedProcessOutput.run(
-                        {
-                            ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
-                                .redirectErrorStream(true)
-                                .start()
-                        },
-                        3_000,
-                        1_024,
-                    ).trim()
-                },
-                readDesktop = { readDesktop(it) },
-                launch = { path, uri ->
-                    awaitLaunch(
-                        ProcessBuilder("gio", "launch", path, uri)
-                            .redirectOutput(ProcessBuilder.Redirect.DISCARD)
-                            .redirectError(ProcessBuilder.Redirect.DISCARD)
-                            .start(),
-                    )
-                },
-            )
-            System.getProperty("os.name").startsWith("Windows", true) -> windows(
-                connect,
-                choice = ::windowsChoice,
-                command = { progId ->
-                    Advapi32Util.registryGetStringValue(
-                        WinReg.HKEY_CLASSES_ROOT,
-                        """$progId\shell\open\command""",
-                        "",
-                    )
-                },
-                fileExists = { Files.isRegularFile(Path.of(it)) },
-                running = ::windowsRunning,
-                launch = { executable, uri ->
-                    Shell32.INSTANCE.ShellExecute(null, "open", executable, uri, null, 4).toLong()
-                },
-            )
+            osName.startsWith("Linux", true) -> linux()
+            osName.startsWith("Windows", true) -> windows()
             else -> false
         }
     }.getOrDefault(false)
+
+    private fun sendLinux(connect: Boolean): Boolean = linux(
+        connect,
+        queryHandler = {
+            BoundedProcessOutput.run(
+                {
+                    ProcessBuilder("xdg-mime", "query", "default", "x-scheme-handler/karing")
+                        .redirectErrorStream(true)
+                        .start()
+                },
+                3_000,
+                1_024,
+            ).trim()
+        },
+        readDesktop = { readDesktop(it) },
+        launch = { path, uri ->
+            awaitLaunch(
+                ProcessBuilder("gio", "launch", path, uri)
+                    .redirectOutput(ProcessBuilder.Redirect.DISCARD)
+                    .redirectError(ProcessBuilder.Redirect.DISCARD)
+                    .start(),
+            )
+        },
+    )
+
+    private fun sendWindows(connect: Boolean): Boolean = windows(
+        connect,
+        choice = ::windowsChoice,
+        command = { progId ->
+            Advapi32Util.registryGetStringValue(
+                WinReg.HKEY_CLASSES_ROOT,
+                """$progId\shell\open\command""",
+                "",
+            )
+        },
+        fileExists = { Files.isRegularFile(Path.of(it)) },
+        running = ::windowsRunning,
+        launch = { executable, uri ->
+            Shell32.INSTANCE.ShellExecute(null, "open", executable, uri, null, 4).toLong()
+        },
+    )
 
     internal fun linux(
         connect: Boolean,
@@ -100,10 +116,11 @@ internal object KaringScheme {
                     exec = line.removePrefix("Exec=")
                 }
             }
-            val value = exec ?: return false
-            // Desktop Exec is not a shell command. Only accept an exact executable token.
-            val token = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))(?:\s|$)""").find(value)
-                ?.let { it.groupValues[1].ifEmpty { it.groupValues[2] } } ?: return false
+            val value = exec?.trim() ?: return false
+            // Only a single executable and a URI field code are supported.
+            val match = Regex("""^(?:"([^"\\]+)"|([^\\\s"']+))\s+%[uU]$""").matchEntire(value)
+                ?: return false
+            val token = match.groupValues[1].ifEmpty { match.groupValues[2] }
             if (token != "karing" && !(token.startsWith("/") && token.substringAfterLast('/') == "karing")) {
                 return false
             }
@@ -117,6 +134,7 @@ internal object KaringScheme {
         dataDirs: String? = System.getenv("XDG_DATA_DIRS"),
         userHome: String? = System.getProperty("user.home"),
     ): DesktopEntry? {
+        if (handler != "karing.desktop") return null
         val home = dataHome?.takeIf { it.isNotBlank() }
             ?: Path.of(userHome, ".local", "share").toString()
         val dirs = dataDirs?.takeIf { it.isNotBlank() } ?: "/usr/local/share:/usr/share"
@@ -124,7 +142,11 @@ internal object KaringScheme {
             .filter { Path.of(it).isAbsolute }
             .map { Path.of(it, "applications", handler) }
             .firstOrNull { Files.isRegularFile(it) } ?: return null
-        return DesktopEntry(desktop.toString(), Files.readString(desktop))
+        val bytes = Files.newInputStream(desktop).use { it.readNBytes(65_537) }
+        require(bytes.size <= 65_536) { "Karing desktop entry exceeds the size limit" }
+        val content = Charsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString()
+        require('\u0000' !in content) { "Karing desktop entry is invalid" }
+        return DesktopEntry(desktop.toString(), content)
     }
 
     internal fun awaitLaunch(process: Process): Boolean {
@@ -140,6 +162,8 @@ internal object KaringScheme {
         }
         if (!completed) {
             process.destroy()
+            java.util.logging.Logger.getLogger("KaringHandover")
+                .warning("Проверка запуска Karing превысила время ожидания. Проверьте System Scheme Call и ассоциацию karing://.")
             return true
         }
         return process.exitValue() == 0
@@ -299,7 +323,9 @@ internal class KaringHandover(
         if (!onWaiting() || isCancelled()) return DesktopEngineStartOutcome.Cancelled
         validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
         if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
-        return performHandover(failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, start)
+        return performHandover(
+            failure, isCancelled, onRestoreFailed, onStarting, onHandoverReleased, validateBeforeHandover, start,
+        )
     }
 
     private fun startGuard(isCancelled: () -> Boolean): DesktopEngineStartOutcome? = when {
@@ -393,6 +419,7 @@ internal class KaringHandover(
         onRestoreFailed: () -> Unit,
         onStarting: () -> Unit,
         onHandoverReleased: () -> Unit,
+        validateBeforeHandover: () -> String?,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         val job = currentCoroutineContext()[Job] ?: return failure
@@ -416,9 +443,13 @@ internal class KaringHandover(
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
             if (invalid != null) return invalid
             if (!progress.dispatched) {
-                return failure.copy(message = "Не удалось отправить команду отключения Karing.")
+                return failure.copy(
+                    message = KARING_DISPATCH_FAILURE_MESSAGE,
+                )
             }
-            return awaitDisconnectAndRetry(failure, progress, isCancelled, onStarting, onHandoverReleased, start)
+            return awaitDisconnectAndRetry(
+                failure, progress, isCancelled, onStarting, onHandoverReleased, validateBeforeHandover, start,
+            )
         } finally {
             releaseHandover(job, progress, failure, onRestoreFailed)
         }
@@ -430,11 +461,14 @@ internal class KaringHandover(
         isCancelled: () -> Boolean,
         onStarting: () -> Unit,
         onHandoverReleased: () -> Unit,
+        validateBeforeHandover: () -> String?,
         start: suspend () -> DesktopEngineStartOutcome,
     ): DesktopEngineStartOutcome {
         var emptyObservations = 0
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
-        val timeout = failure.copy(message = "Не удалось подтвердить отключение VPN Karing.")
+        val timeout = failure.copy(
+            message = KARING_DISCONNECT_TIMEOUT_MESSAGE,
+        )
         repeat(13) { attempt ->
             if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
             if (System.nanoTime() >= deadline) return timeout
@@ -442,6 +476,8 @@ internal class KaringHandover(
             emptyObservations = if (observed != null && observed.isEmpty()) emptyObservations + 1 else 0
             if (emptyObservations >= 2) {
                 currentCoroutineContext().ensureActive()
+                if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
+                validateBeforeHandover()?.let { return DesktopEngineStartOutcome.Failed(true, it) }
                 onHandoverReleased()
                 onStarting()
                 if (isCancelled()) return DesktopEngineStartOutcome.Cancelled
@@ -531,7 +567,7 @@ internal class KaringHandover(
 
     private fun restoreFailed(): KaringRestoreResult {
         java.util.logging.Logger.getLogger("KaringHandover")
-            .warning("Не удалось подтвердить восстановление подключения Karing.")
+            .warning("Не удалось подтвердить восстановление Karing. Проверьте System Scheme Call и ассоциацию karing://.")
         return KaringRestoreResult.FAILED
     }
 

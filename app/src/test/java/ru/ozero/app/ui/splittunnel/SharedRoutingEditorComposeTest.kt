@@ -1,0 +1,204 @@
+package ru.ozero.app.ui.splittunnel
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertIsOff
+import androidx.compose.ui.test.assertIsOn
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.onNodeWithTag
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.shared.routing.RoutingGroupDraft
+import ru.ozero.shared.routing.RoutingGroupEditor
+import ru.ozero.shared.routing.RoutingRulePreviewCard
+import ru.ozero.shared.routingui.RemoteRuleSet
+import ru.ozero.shared.routingui.RoutingConfig
+import ru.ozero.shared.routingui.RoutingDnsMode
+import ru.ozero.shared.routingui.RoutingGroup
+import ru.ozero.shared.routingui.RoutingGroupAction
+import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RuleSetKind
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class SharedRoutingEditorComposeTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun selectedCatalogAndRemoteListsRemainRemovableDuringSearch() {
+        val group = RoutingGroup(
+            id = "work",
+            name = "Работа",
+            enabled = true,
+            action = RoutingGroupAction.Auto,
+            sources = RoutingGroupSources(
+                ruleSets = listOf("geosite:telegram", "geoip:telegram"),
+                remoteRuleSets = listOf(RemoteRuleSet("work-list", "https://example.org/work.srs", RuleSetKind.DOMAIN)),
+            ),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(draft.value, emptyList(), true, { draft.value = it }, {}, {})
+                }
+            }
+        }
+        compose.onNodeWithTag("routing_catalog_search").performScrollTo().performTextInput("Google")
+        val domain = compose.onNodeWithTag("routing_catalog_geosite:telegram")
+        val ip = compose.onNodeWithTag("routing_catalog_geoip:telegram")
+        val remote = compose.onNodeWithTag("routing_remote_list_work-list")
+        domain.performScrollTo().assertIsOn().performClick().assertIsOff()
+        ip.performScrollTo().assertIsOn().performClick().assertIsOff()
+        remote.performScrollTo().assertIsOn().performClick().assertIsOff()
+        compose.runOnIdle {
+            assertEquals(emptySet<String>(), draft.value.ruleSets)
+            assertEquals(emptySet<String>(), draft.value.remoteRuleSetIds)
+            assertEquals(1, draft.value.remoteRuleSets.size)
+        }
+    }
+
+    @Test
+    fun remoteListValidationAndEditingKeepTheDraftUntilSaved() {
+        val group = RoutingGroup(
+            id = "work",
+            name = "Работа",
+            enabled = true,
+            action = RoutingGroupAction.Auto,
+            sources = RoutingGroupSources(domains = listOf("example.org")),
+        )
+        val draft = mutableStateOf(RoutingGroupDraft(group))
+        var saved: RoutingGroup? = null
+        var cancelled = false
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingGroupEditor(
+                        draft = draft.value,
+                        availableEngineIds = emptyList(),
+                        directAllowed = true,
+                        onDraftChange = { draft.value = it },
+                        onCancel = { cancelled = true },
+                        onSave = { saved = draft.value.toGroup() },
+                    )
+                }
+            }
+        }
+        compose.onNodeWithTag("routing_dns_mode_direct").performScrollTo().performClick().assertIsSelected()
+        compose.runOnIdle { assertEquals(RoutingDnsMode.DIRECT, draft.value.dnsMode) }
+        compose.onNodeWithText("Добавить HTTPS список").performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Применить список").performScrollTo().performClick()
+        compose.onNodeWithText(
+            "ID должен содержать до 128 букв латиницы, цифр, точек, дефисов или подчёркиваний.",
+        ).performScrollTo()
+        compose.onNodeWithText("ID списка").performScrollTo().performTextInput("work-list")
+        compose.onNodeWithText("HTTPS URL").performScrollTo().performTextInput("http://example.org/work.srs")
+        compose.onNodeWithText("Применить список").performScrollTo().performClick()
+        compose.onNodeWithText("Укажите HTTPS URL без учётных данных и фрагмента.").performScrollTo()
+        compose.onNodeWithText("HTTPS URL").performScrollTo().performTextClearance()
+        compose.onNodeWithText("HTTPS URL").performTextInput("https://example.org/work.srs")
+        compose.onNodeWithText("IP-подсети").performScrollTo().performClick()
+        compose.onNodeWithText("Применить список").performScrollTo().performClick()
+        compose.onNodeWithText("Редактировать").performScrollTo().performClick()
+        compose.onNodeWithText("Отмена списка").performScrollTo().performClick()
+        compose.onNodeWithText("Сохранить").performScrollTo().performClick()
+        compose.runOnIdle {
+            assertEquals("work-list", saved?.sources?.remoteRuleSets?.single()?.id)
+            assertFalse(cancelled)
+            assertEquals(emptyList<Any>(), group.sources.remoteRuleSets)
+        }
+    }
+
+    @Test
+    fun previewExplainsInvalidAndMatchingDomainsWithoutChangingPolicy() {
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    id = "work",
+                    name = "Работа",
+                    enabled = true,
+                    action = RoutingGroupAction.Direct,
+                    sources = RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+        )
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    RoutingRulePreviewCard(config)
+                }
+            }
+        }
+        compose.onNodeWithText("Проверить").assertIsNotEnabled()
+        compose.onNodeWithTag("routing_rule_preview_domain").performTextInput("https://example.org/path")
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Введите корректный домен без адреса страницы или IP.").performScrollTo()
+        compose.onNodeWithTag("routing_rule_preview_domain").performTextClearance()
+        compose.onNodeWithTag("routing_rule_preview_domain").performTextInput("example.org")
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Первое совпадение: 1. Работа → Напрямую").performScrollTo()
+    }
+
+    @Test
+    fun previewDoesNotGuessWhenAnEarlierListCannotBeInspected() {
+        val config = RoutingConfig(
+            groups = listOf(
+                RoutingGroup(
+                    id = "lists",
+                    name = "Списки",
+                    enabled = true,
+                    action = RoutingGroupAction.Direct,
+                    sources = RoutingGroupSources(ruleSets = listOf("geosite:telegram")),
+                ),
+                RoutingGroup(
+                    id = "later",
+                    name = "Позднее правило",
+                    enabled = true,
+                    action = RoutingGroupAction.Block,
+                    sources = RoutingGroupSources(domains = listOf("example.org")),
+                ),
+            ),
+        )
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) { RoutingRulePreviewCard(config) }
+            }
+        }
+        compose.onNodeWithTag("routing_rule_preview_domain").performTextInput("example.org")
+        compose.onNodeWithText("Проверить").performClick()
+        compose.waitUntil(5_000) {
+            compose.onAllNodesWithTag("routing_rule_preview_result").fetchSemanticsNodes().isNotEmpty()
+        }
+        compose.onNodeWithText("Группа 1: Списки. Результат не определён", substring = true).performScrollTo()
+        compose.onNodeWithTag("routing_rule_preview_domain").performScrollTo().performTextClearance()
+        compose.onNodeWithTag("routing_rule_preview_result").assertDoesNotExist()
+    }
+}

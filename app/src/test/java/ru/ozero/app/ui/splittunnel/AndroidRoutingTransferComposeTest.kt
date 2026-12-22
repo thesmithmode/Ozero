@@ -1,0 +1,95 @@
+package ru.ozero.app.ui.splittunnel
+
+import android.app.Application
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.junit4.createAndroidComposeRule
+import androidx.compose.ui.test.onNodeWithText
+import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performTextClearance
+import androidx.compose.ui.test.performTextInput
+import org.junit.Assert.assertEquals
+import org.junit.Rule
+import org.junit.Test
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import org.robolectric.annotation.GraphicsMode
+import ru.ozero.app.ui.theme.OzeroTheme
+import ru.ozero.shared.routing.RoutingConfigCodec
+import ru.ozero.shared.routingui.DnsProvider
+import ru.ozero.shared.routingui.RoutingConfig
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34], application = Application::class, qualifiers = "w360dp-h800dp-mdpi")
+@GraphicsMode(GraphicsMode.Mode.NATIVE)
+class AndroidRoutingTransferComposeTest {
+    @get:Rule val compose = createAndroidComposeRule<ComponentActivity>()
+
+    @Test
+    fun importCannotOverwritePolicyChangedWhileConfirmationIsOpen() {
+        val initial = RoutingConfig()
+        val imported = initial.copy(dnsProvider = DnsProvider.QUAD9)
+        val changed = initial.copy(dnsProvider = DnsProvider.GOOGLE)
+        val config = mutableStateOf(initial)
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, true) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performClick()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput(RoutingConfigCodec.toJson(imported))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.runOnIdle { config.value = changed }
+        compose.onNodeWithText("Заменить").assertIsNotEnabled()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.runOnIdle { assertEquals(changed, config.value) }
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle { assertEquals(imported, config.value) }
+    }
+
+    @Test
+    fun importRequiresValidationAndConfirmationAndExportRequiresAcknowledgement() {
+        val initial = RoutingConfig()
+        val next = initial.copy(dnsProvider = DnsProvider.QUAD9)
+        val config = mutableStateOf(initial)
+        val enabled = mutableStateOf(true)
+        compose.setContent {
+            OzeroTheme {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    AndroidRoutingPolicyTransfer(config.value, enabled.value) { config.value = it }
+                }
+            }
+        }
+        compose.onNodeWithText("Импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Проверить импорт").performScrollTo().assertIsNotEnabled()
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextInput("{broken")
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Некорректный или неподдерживаемый формат JSON.").performScrollTo()
+        compose.onNodeWithText("Вставьте JSON правил").performScrollTo().performTextClearance()
+        compose.onNodeWithText("Вставьте JSON правил").performTextInput(RoutingConfigCodec.toJson(next))
+        compose.onNodeWithText("Проверить импорт").performScrollTo().performClick()
+        compose.onNodeWithText("Заменить текущую политику?").assertExists()
+        compose.runOnIdle { assertEquals(initial, config.value) }
+        compose.onNodeWithText("Заменить").performClick()
+        compose.runOnIdle { assertEquals(next, config.value) }
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать JSON правил?").assertExists()
+        compose.onNodeWithText("Отмена").performClick()
+        compose.onNodeWithText("Экспорт").performScrollTo().performClick()
+        compose.onNodeWithText("Показать").performClick()
+        compose.onNodeWithText("Скрыть экспорт").performScrollTo()
+        compose.runOnIdle { enabled.value = false }
+        compose.onNodeWithText("Скрыть экспорт").assertDoesNotExist()
+        compose.onNodeWithText("Импорт").performScrollTo().assertIsNotEnabled()
+    }
+}

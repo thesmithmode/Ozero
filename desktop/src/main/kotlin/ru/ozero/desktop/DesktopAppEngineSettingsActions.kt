@@ -115,8 +115,14 @@ internal val DesktopAppState.disconnectFptn: () -> Unit get() = {
 }
 
 private fun DesktopAppState.refreshFptnAfterDisconnect(disconnect: CompletableFuture<Boolean>) {
-    disconnect.whenComplete { _, _ ->
-        SwingUtilities.invokeLater { fptnSnapshot = fptnConnection.snapshot() }
+    disconnect.whenComplete { stopped, failure ->
+        SwingUtilities.invokeLater {
+            fptnSnapshot = fptnConnection.snapshot()
+            val policy = policyRuntime.snapshot()
+            if ((stopped != true || failure != null) && policy.engineId == "fptn") {
+                fptnConnectionError = policy.errorMessage ?: "Не удалось отключить FPTN. Повторите отключение."
+            }
+        }
     }
 }
 

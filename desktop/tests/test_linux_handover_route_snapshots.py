@@ -93,6 +93,32 @@ class HandoverRouteSnapshotTest(unittest.TestCase):
             with self.subTest(query=query):
                 self.assertIsNone(fixture.restored_dns_answer(query))
 
+    def test_dns_reply_is_discarded_when_tunnel_changes_during_forwarding(self):
+        query = bytes.fromhex("123401000001000000000000") + b"\x05ozero\x04test\0\x00\x01\x00\x01"
+        for after in (None, fixture.INVALID_DNS_STATE, (1, 2, 4)):
+            with (
+                self.subTest(after=after),
+                mock.patch.object(fixture, "dns_state", side_effect=[(1, 2, 3), after]),
+            ):
+                self.assertIsNone(fixture.answer_dns_query(query, Path("unused"), lambda _: query))
+        with mock.patch.object(fixture, "dns_state", side_effect=[(1, 2, 3), (1, 2, 3)]):
+            self.assertEqual(query, fixture.answer_dns_query(query, Path("unused"), lambda _: query))
+
+    def test_dns_reply_rejects_wrong_transaction_and_unavailable_upstream(self):
+        query = bytes.fromhex("123401000001000000000000") + b"\x05ozero\x04test\0\x00\x01\x00\x01"
+        with mock.patch.object(fixture, "dns_state", return_value=(1, 2, 3)):
+            self.assertIsNone(fixture.answer_dns_query(query, Path("unused"), lambda _: b"wrong"))
+            def unavailable(_):
+                raise TimeoutError()
+            self.assertIsNone(fixture.answer_dns_query(query, Path("unused"), unavailable))
+
+    def test_restored_dns_reply_is_discarded_if_tunnel_reappears(self):
+        query = bytes.fromhex("123401000001000000000000") + fixture.RESTORED_NAME + bytes.fromhex("00010001")
+        with mock.patch.object(fixture, "dns_state", side_effect=[None, (1, 2, 3)]):
+            self.assertIsNone(fixture.answer_restored_query(query, Path("unused")))
+        with mock.patch.object(fixture, "dns_state", return_value=None):
+            self.assertEqual(bytes.fromhex("c0000202"), fixture.answer_restored_query(query, Path("unused"))[-4:])
+
     def test_traffic_diagnostics_forward_only_fixed_codes(self):
         output = io.StringIO()
         with contextlib.redirect_stdout(output):

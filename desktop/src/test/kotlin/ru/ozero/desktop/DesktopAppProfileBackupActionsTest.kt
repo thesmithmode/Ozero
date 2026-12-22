@@ -8,6 +8,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -24,14 +25,19 @@ class DesktopAppProfileBackupActionsTest {
                 val cancelled = "cancelled".toCharArray()
                 val entered = CompletableDeferred<Unit>()
 
-                scope.launchWithPassword(success) { assertEquals("success", String(success)) }.join()
-                scope.launchWithPassword(failure) { throw IllegalStateException("write failed") }.join()
+                withTimeout(10_000) {
+                    scope.launchWithPassword(success) { assertEquals("success", String(success)) }.join()
+                    scope.launchWithPassword(failure) { throw IllegalStateException("write failed") }.join()
+                }
                 val running = scope.launchWithPassword(cancelled) {
                     entered.complete(Unit)
                     awaitCancellation()
                 }
-                entered.await()
-                running.cancelAndJoin()
+                try {
+                    withTimeout(10_000) { entered.await() }
+                } finally {
+                    withTimeout(10_000) { running.cancelAndJoin() }
+                }
 
                 listOf(success, failure, cancelled).forEach { password ->
                     assertTrue(password.all { it == '\u0000' })
@@ -49,7 +55,7 @@ class DesktopAppProfileBackupActionsTest {
         val scope = CoroutineScope(Job().also { it.cancel() })
 
         runBlocking {
-            scope.launchWithPassword(password) { error("cancelled scope ran") }.join()
+            withTimeout(10_000) { scope.launchWithPassword(password) { error("cancelled scope ran") }.join() }
         }
 
         assertTrue(password.all { it == '\u0000' })

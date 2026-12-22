@@ -36,7 +36,9 @@ PHASES = ("isolation", "scripts", "topology", "bundle", "handler", "resolver-set
           "application", "cleanup")
 ERROR_CODES = ("os", "process", "archive", "missing", "invalid", "runtime", "unexpected")
 APP_ERRORS = ("guard", "runtime", "bundle", "baseline", "start", "traffic", "restore", "rollback", "takeover",
-              "traffic-routes", "traffic-ipv6", "traffic-dns", "traffic-proxy", "traffic-split", "traffic-policy")
+              "traffic-routes", "traffic-ipv6", "traffic-dns", "traffic-proxy", "traffic-split", "traffic-policy",
+              "takeover-start", "takeover-traffic", "takeover-dispatch", "takeover-owner", "takeover-monitor",
+              "takeover-stop", "takeover-stopped", "takeover-confirm", "takeover-restore")
 APP_DETAILS = ("start-dispatch-failed", "start-disconnect-timeout", "start-route-unverified",
                "start-cleanup-unconfirmed", "start-engine-failed", "start-before-engine",
                "start-engine-exception", "start-handover-exception")

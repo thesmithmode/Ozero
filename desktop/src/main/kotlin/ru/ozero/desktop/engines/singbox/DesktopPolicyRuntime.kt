@@ -69,6 +69,7 @@ internal class DesktopPolicyRuntime(
     private var startupCommitted = false
     private var disconnecting = false
     private var closed = false
+    private var inFlightOperation: CompletableFuture<*>? = null
     private var errorMessage: String? = null
     private var diagnosticFailure: Throwable? = null
 
@@ -288,6 +289,7 @@ internal class DesktopPolicyRuntime(
                 return outcome
             }
             operationPending = true
+            trackOperation(outcome)
             startupCommitted = false
             disconnecting = false
             engineId = activeEngineId ?: targets.firstOrNull()?.engineId ?: targetFactories.first().engineId
@@ -477,6 +479,7 @@ internal class DesktopPolicyRuntime(
             pendingProbe = policySession?.probe
             policySession = null
             operationPending = true
+            trackOperation(result)
             disconnecting = true
             verified = false
             errorMessage = null
@@ -551,7 +554,14 @@ internal class DesktopPolicyRuntime(
         }
         if (alreadyClosed) return@synchronized true
         val stopped = try {
-            disconnect().get(timeoutSeconds, TimeUnit.SECONDS)
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(timeoutSeconds)
+            val pending = synchronized(lock) { inFlightOperation }
+            if (pending != null && !pending.isDone) {
+                cancelConnect()
+                pending.get((deadline - System.nanoTime()).coerceAtLeast(0), TimeUnit.NANOSECONDS)
+            }
+            val remaining = (deadline - System.nanoTime()).coerceAtLeast(0)
+            disconnect().get(remaining, TimeUnit.NANOSECONDS)
         } catch (_: InterruptedException) {
             Thread.currentThread().interrupt()
             false
@@ -569,6 +579,16 @@ internal class DesktopPolicyRuntime(
 
     override fun close() {
         stopAndClose()
+    }
+
+    // Called while holding lock, before the operation can complete.
+    private fun trackOperation(operation: CompletableFuture<*>) {
+        inFlightOperation = operation
+        operation.whenComplete { _, _ ->
+            synchronized(lock) {
+                if (inFlightOperation === operation) inFlightOperation = null
+            }
+        }
     }
 }
 

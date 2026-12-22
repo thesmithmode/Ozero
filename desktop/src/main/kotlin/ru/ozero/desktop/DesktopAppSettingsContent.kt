@@ -1,10 +1,15 @@
 package ru.ozero.desktop
 
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import javax.swing.SwingUtilities
 import ru.ozero.desktop.engines.gfvpn.GfVpnV2Runtime
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
 import ru.ozero.desktop.settings.DEFAULT_DESKTOP_ENGINE_AUTO_PRIORITY
@@ -142,11 +147,22 @@ private fun DesktopAppState.AppSettingsOverview(modifier: Modifier) {
 
 @Composable
 private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
+    var savedPreview by remember { mutableStateOf<SingboxDesktopProfile?>(null) }
+    val hasSubscriptionSelection = hasSelectedSingboxSubscription
+    LaunchedEffect(profile, userPreferences.lastEngineId, userPreferences.selectedServerId, hasSubscriptionSelection) {
+        savedPreview = if (profile == null && userPreferences.lastEngineId != SINGBOX_ENGINE_ID && !hasSubscriptionSelection) {
+            runCatching { singboxProfileStore.load()?.takeIf { canPreviewSavedSingbox(it) } }
+                .onFailure { singboxImportError = "Не удалось безопасно прочитать сохранённый локальный профиль." }
+                .getOrNull()
+        } else {
+            null
+        }
+    }
     SingboxProfileSettingsScreen(
         modifier = modifier,
         scrollState = singboxSettingsScrollState,
-        profile = profile,
-        profileId = profileId,
+        profile = profile ?: savedPreview,
+        profileId = profileId ?: savedPreview?.desktopSelectionId(),
         savedProfileId = savedProfileId,
         importError = singboxImportError,
         preferencesError = profileSaveError,
@@ -199,7 +215,10 @@ private fun DesktopAppState.AppSettingsSingbox(modifier: Modifier) {
             subscriptionError = null
         },
         onImport = importSingboxProfile,
-        onSaveSelection = saveSingboxProfileSelection,
+        onSaveSelection = {
+            val preview = savedPreview
+            if (profile == null && preview != null) saveSavedSingboxPreview(preview) else saveSingboxProfileSelection()
+        },
     )
 }
 

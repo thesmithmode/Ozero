@@ -415,11 +415,7 @@ class DesktopRoutingScreenTest {
         onNodeWithTag(
             DesktopRoutingScreenTags.RULE_SETS,
         ).assertTextEquals("Ещё не обновлялись — используются списки из пакета.")
-        onNodeWithText(
-            "Загружено: 0, из пакета: 0, нет: ${RoutingPresets.russia().let {
-                ruleSets().status(it).size
-            }}"
-        ).assertExists()
+        onNodeWithText(ruleSetSummary(ruleSets().status(state.config))).assertExists()
         onNodeWithText("Обновить").performScrollTo().performClick()
         waitUntil(timeoutMillis = 10_000) {
             onAllNodesWithText("Обновлено списков:", substring = true).fetchSemanticsNodes().isNotEmpty()

@@ -83,6 +83,10 @@ fun RoutingGroupList(
         visibility = visibility.withGroups(groups)
     }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            "Проверка идёт сверху вниз. Первое совпавшее правило задаёт маршрут.",
+            style = MaterialTheme.typography.bodySmall,
+        )
         OutlinedTextField(
             value = visibility.query,
             onValueChange = { visibility = visibility.copy(query = it) },

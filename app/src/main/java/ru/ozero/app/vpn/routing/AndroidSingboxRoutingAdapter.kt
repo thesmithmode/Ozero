@@ -125,6 +125,8 @@ private fun configureAndroidDns(
         .put("inet4_range", "198.18.0.0/15")
     if (ipv6Enabled) fake.put("inet6_range", "fc00::/18")
     servers.put(fake)
+    // Explicit tunnel DNS can return real addresses for domain-based rules.
+    dns.put("reverse_mapping", true)
     if (usesDirectDns) {
         val directDns = if (config.dnsProvider == DnsProvider.ENGINE) {
             JSONObject(tunnelDns.toString()).put("tag", DIRECT_DNS).apply { remove("detour") }
@@ -132,7 +134,6 @@ private fun configureAndroidDns(
             checkNotNull(config.dnsProvider.toSingboxServer(DIRECT_DNS))
         }
         servers.put(directDns)
-        dns.put("reverse_mapping", true)
         for (index in 0 until outbounds.length()) {
             val outbound = outbounds.getJSONObject(index)
             if (outbound.optString("tag") == "direct") outbound.put("domain_resolver", DIRECT_DNS)

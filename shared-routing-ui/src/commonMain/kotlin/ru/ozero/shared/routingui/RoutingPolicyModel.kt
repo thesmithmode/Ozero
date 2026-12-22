@@ -89,7 +89,8 @@ object RoutingPolicyEditorEvents {
         values.size <= RoutingPolicyModelLimits.MAX_VALUES_PER_SELECTOR &&
             values.all {
                 it.isNotBlank() && it == it.trim() && it.length <= RoutingPolicyModelLimits.MAX_SELECTOR_VALUE_LENGTH
-            } && values.distinct().size == values.size
+            } &&
+            values.distinct().size == values.size
 
     fun addRule(policy: RoutingPolicyModel, id: String): RoutingPolicyModel {
         val priority = ((policy.rules.maxOfOrNull { it.priority } ?: 0) + 1)

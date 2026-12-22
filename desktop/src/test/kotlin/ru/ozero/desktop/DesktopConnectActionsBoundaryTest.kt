@@ -102,7 +102,7 @@ internal class DesktopConnectActionsBoundaryTest : MainDesktopActionFixture() {
     }
 
     @ParameterizedTest
-    @ValueSource(strings = ["SINGBOX", "FPTN", "URNETWORK", "OPERA", "MASQUE", "MASTERDNS", "BYEDPI"])
+    @ValueSource(strings = ["SINGBOX", "FPTN", "URNETWORK", "OPERA", "MASQUE", "BYEDPI"])
     fun `unconfigured attempts fail safely with and without handover consent`(id: String) {
         val expected = checkNotNull(desktop.karingStartupSetupFailure(id))
         for (consent in listOf(false, true)) {

@@ -11,6 +11,8 @@ import io.mockk.mockk
 import io.mockk.mockkStatic
 import io.mockk.verify
 import java.io.IOException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
@@ -116,6 +118,32 @@ class OperaTunBindingRollbackTest {
             bridge.stop()
             verify(exactly = 1) { context.unbindService(next.single()) }
             verify(exactly = 1) { remote.startWithConfig(any(), any(), any(), any()) }
+        }
+    }
+
+    @Test
+    fun `timed out readiness queries share the outstanding binder request`() = kotlinx.coroutines.runBlocking {
+        connectImmediately()
+        val shortBridge = OperaTunBridgeImpl(context, readinessRpcTimeoutMs = 100)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        mockkStatic(ParcelFileDescriptor::class) {
+            every { ParcelFileDescriptor.fromFd(61) } returns mockk(relaxed = true)
+            try {
+                assertTrue(shortBridge.start(61, "{}"))
+                every { remote.runtimeRunning() } answers {
+                    entered.countDown()
+                    check(release.await(5, TimeUnit.SECONDS))
+                    true
+                }
+                assertFalse(shortBridge.isRunning())
+                assertTrue(entered.await(5, TimeUnit.SECONDS))
+                assertFalse(shortBridge.isRunning())
+                verify(exactly = 2) { remote.runtimeRunning() }
+            } finally {
+                release.countDown()
+                shortBridge.stop()
+            }
         }
     }
 

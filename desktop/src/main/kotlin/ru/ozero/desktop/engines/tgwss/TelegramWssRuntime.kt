@@ -1,0 +1,286 @@
+package ru.ozero.desktop.engines.tgwss
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.launch
+import okhttp3.Dns
+import org.json.JSONObject
+import ru.ozero.desktop.engines.warp.DesktopWarpConnection
+import ru.ozero.desktop.engines.warp.DesktopWarpProfile
+import ru.ozero.desktop.vpn.core.ProxyEngineSession
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
+import java.net.Inet4Address
+import java.net.UnknownHostException
+import java.util.concurrent.CompletableFuture
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/** Owns the proxy and its physical underlay for exactly the lifetime of the WARP egress lease. */
+internal class TelegramWssRuntime internal constructor(
+    private val egress: Egress,
+    private val proxy: Proxy,
+) {
+    constructor(warp: DesktopWarpConnection) : this(WarpEgress(warp), DesktopProxy())
+
+    internal interface Egress {
+        fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult
+        fun cancel()
+        fun config(): String
+        fun watchLoss(onLoss: () -> Unit): AutoCloseable
+        fun close()
+    }
+
+    internal interface Proxy {
+        fun start(config: String): ProxyEngineSession
+        fun close()
+    }
+
+    internal enum class LeaseResult { ACTIVE, CANCELLED, FAILED, CLEANUP_PENDING, REJECTED }
+    internal enum class State { STOPPED, STARTING, ACTIVE, STOPPING, FAILED }
+    internal sealed interface Result {
+        data object Active : Result
+        data object Cancelled : Result
+        data object Rejected : Result
+        data class Failed(val cleanupComplete: Boolean) : Result
+    }
+
+    private val lock = Any()
+    private val executor = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "ozero-tgwss-owner").apply { isDaemon = true }
+    }
+    @Volatile var state: State = State.STOPPED
+        private set
+    @Volatile var listenPort: Int? = null
+        private set
+    private var cancelled = false
+    private var closed = false
+    private var generation = 0L
+    // Accessed only by the owner executor.
+    private var ownsEgress = false
+    private var ownsProxy = false
+    private var watch: AutoCloseable? = null
+
+    fun start(
+        profile: DesktopWarpProfile,
+        name: String,
+        consent: Boolean,
+        ipv6: Boolean,
+    ): CompletableFuture<Result> = synchronized(lock) {
+        if (closed || state != State.STOPPED) return@synchronized CompletableFuture.completedFuture(Result.Rejected)
+        cancelled = false
+        state = State.STARTING
+        val attempt = ++generation
+        val result = CompletableFuture<Result>()
+        executor.execute {
+            val outcome = try {
+                startOwned(attempt, profile, name, consent, ipv6)
+            } catch (_: Exception) {
+                finishFailed()
+            }
+            result.complete(outcome)
+        }
+        result
+    }
+
+    private fun startOwned(
+        attempt: Long,
+        profile: DesktopWarpProfile,
+        name: String,
+        consent: Boolean,
+        ipv6: Boolean,
+    ): Result {
+        if (isCancelled(attempt)) return finishCancelled()
+        return when (egress.start(profile, name, consent, ipv6)) {
+            LeaseResult.ACTIVE -> {
+                ownsEgress = true
+                startProxy(attempt)
+            }
+            LeaseResult.CANCELLED -> finishCancelled()
+            LeaseResult.REJECTED -> finishRejected()
+            LeaseResult.FAILED -> finishFailed()
+            LeaseResult.CLEANUP_PENDING -> {
+                ownsEgress = true
+                finishFailed()
+            }
+        }
+    }
+
+    private fun startProxy(attempt: Long): Result {
+        if (isCancelled(attempt)) return finishCancelled()
+        val config = egress.config()
+        if (isCancelled(attempt)) return finishCancelled()
+        // A failed proxy start can retain resources for a subsequent close.
+        ownsProxy = true
+        val session = proxy.start(config)
+        watch = egress.watchLoss { onLoss(attempt) }
+        session.onExit?.whenComplete { _, _ -> onLoss(attempt) }
+        val published = synchronized(lock) {
+            if (cancelled || closed || generation != attempt) false else {
+                listenPort = session.port
+                state = State.ACTIVE
+                true
+            }
+        }
+        return if (published) Result.Active else finishCancelled()
+    }
+
+    private fun isCancelled(attempt: Long): Boolean = synchronized(lock) {
+        cancelled || closed || generation != attempt
+    }
+
+    fun cancelStart() {
+        val cancel = synchronized(lock) {
+            if (state != State.STARTING) false else {
+                cancelled = true
+                true
+            }
+        }
+        if (cancel) egress.cancel()
+    }
+
+    fun stop(): CompletableFuture<Boolean> {
+        val cancel: Boolean
+        val result = CompletableFuture<Boolean>()
+        synchronized(lock) {
+            if (state == State.STOPPED) return CompletableFuture.completedFuture(true)
+            if (closed && executor.isShutdown) return CompletableFuture.completedFuture(state == State.STOPPED)
+            cancel = state == State.STARTING
+            cancelled = true
+            state = State.STOPPING
+            executor.execute {
+                val complete = cleanup()
+                synchronized(lock) { state = if (complete) State.STOPPED else State.FAILED }
+                result.complete(complete)
+            }
+        }
+        if (cancel) egress.cancel()
+        return result
+    }
+
+    fun stopAndClose(): Boolean {
+        synchronized(lock) { closed = true }
+        val complete = try {
+            stop().get(30, TimeUnit.SECONDS)
+        } catch (_: Exception) {
+            false
+        }
+        if (complete) executor.shutdown()
+        return complete
+    }
+
+    private fun onLoss(attempt: Long) {
+        synchronized(lock) {
+            if (generation != attempt || state !in setOf(State.STARTING, State.ACTIVE)) return
+            cancelled = true
+            state = State.STOPPING
+            executor.execute {
+                cleanup()
+                synchronized(lock) { state = State.FAILED }
+            }
+        }
+    }
+
+    private fun finishCancelled(): Result {
+        val complete = cleanup()
+        synchronized(lock) {
+            if (state != State.STOPPING) state = if (complete) State.STOPPED else State.FAILED
+        }
+        return if (complete) Result.Cancelled else Result.Failed(false)
+    }
+
+    private fun finishRejected(): Result {
+        synchronized(lock) { if (state != State.STOPPING) state = State.STOPPED }
+        return Result.Rejected
+    }
+
+    private fun finishFailed(): Result {
+        val complete = cleanup()
+        synchronized(lock) { if (state != State.STOPPING) state = State.FAILED }
+        return Result.Failed(complete)
+    }
+
+    private fun cleanup(): Boolean {
+        listenPort = null
+        return try {
+            watch?.close()
+            watch = null
+            if (ownsProxy) {
+                proxy.close()
+                ownsProxy = false
+            }
+            if (ownsEgress) {
+                egress.close()
+                ownsEgress = false
+            }
+            true
+        } catch (_: Exception) {
+            // Keep the remaining resources owned so stop can retry in dependency order.
+            false
+        }
+    }
+
+    private class WarpEgress(private val warp: DesktopWarpConnection) : Egress {
+        override fun start(profile: DesktopWarpProfile, name: String, consent: Boolean, ipv6: Boolean): LeaseResult =
+            when (warp.connectEgressOnly(profile, name, consent, ipv6).join()) {
+                DesktopWarpConnection.StartupAttemptResult.Active -> LeaseResult.ACTIVE
+                DesktopWarpConnection.StartupAttemptResult.Cancelled -> LeaseResult.CANCELLED
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupComplete -> LeaseResult.FAILED
+                DesktopWarpConnection.StartupAttemptResult.FailedCleanupLeasePending -> LeaseResult.CLEANUP_PENDING
+                DesktopWarpConnection.StartupAttemptResult.NotStarted -> LeaseResult.REJECTED
+            }
+
+        override fun cancel() { warp.cancelConnect() }
+        override fun config(): String = warp.createTelegramWssEngineConfig("{}")
+        override fun close() = warp.closeEgressSession()
+
+        override fun watchLoss(onLoss: () -> Unit): AutoCloseable {
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            scope.launch {
+                warp.observedState.collect { snapshot ->
+                    if (snapshot.snapshot.state !in setOf(
+                            DesktopWarpConnection.State.ACTIVE_UNVERIFIED,
+                            DesktopWarpConnection.State.VERIFIED,
+                        )
+                    ) onLoss()
+                }
+            }
+            return AutoCloseable { scope.cancel() }
+        }
+    }
+
+    private class DesktopProxy : Proxy {
+        private var engine: TelegramWssDesktopEngine? = null
+
+        override fun start(config: String): ProxyEngineSession {
+            val settings = JSONObject(config)
+            val dns = DnsOverHttpsUpstreamResolver(
+                socketFactory = WarpSocksSocketFactory(
+                    settings.getInt("warpSocksPort"),
+                    settings.getString("warpSocksUsername"),
+                    settings.getString("warpSocksPassword"),
+                ),
+                ipv4Only = true,
+            ).asOkHttpDns()
+            verifyTelegramWssDns(dns)
+            val current = TelegramWssDesktopEngine(directSocketGuard = { false }, dns = dns)
+            engine = current
+            return current.start(config)
+        }
+
+        override fun close() {
+            engine?.closeOwnedResources()
+            engine = null
+        }
+    }
+}
+
+/** Refuse to publish a listener until its DNS can reach the pinned resolver over WARP. */
+internal fun verifyTelegramWssDns(dns: Dns) {
+    val addresses = dns.lookup(TelegramDestination(1, false).host)
+    if (addresses.none { it is Inet4Address }) {
+        throw UnknownHostException("TGWSS requires secure IPv4 DNS over WARP")
+    }
+}

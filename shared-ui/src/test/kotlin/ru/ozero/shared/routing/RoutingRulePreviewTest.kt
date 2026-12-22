@@ -9,6 +9,7 @@ import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
 import ru.ozero.shared.routingui.RoutingGroupSources
+import ru.ozero.shared.routingui.RoutingNetwork
 import ru.ozero.shared.routingui.RuleSetKind
 
 class RoutingRulePreviewTest {
@@ -35,7 +36,7 @@ class RoutingRulePreviewTest {
             RoutingGroupSources(domains = listOf("www.example.org")),
             RoutingGroupAction.engine("warp"),
         )
-        val disabled = suffix.copy(enabled = false)
+        val disabled = suffix.copy(id = "disabled", enabled = false)
         assertEquals(
             RoutingRulePreviewResult.Match(exact, 2),
             RoutingRulePreview.check(config(disabled, exact, suffix), "WWW.Example.org."),
@@ -127,5 +128,81 @@ class RoutingRulePreviewTest {
         val fallback = RoutingRulePreview.check(RoutingConfig(finalAction = RoutingGroupAction.Direct), "example.org")
         assertTrue(fallback is RoutingRulePreviewResult.Uncertain)
         assertFalse(routingRulePreviewMessage(fallback).contains("Первое совпадение"))
+    }
+
+    @Test
+    fun `all selector kinds report missing connection context`() {
+        val source = RoutingGroupSources(
+            domainRegexes = listOf("^example"),
+            ipCidrs = listOf("192.0.2.0/24"),
+            ports = listOf(443),
+            portRanges = listOf("1000:2000"),
+            networks = listOf(RoutingNetwork.TCP),
+            protocols = listOf("tls"),
+            processNames = listOf("browser"),
+            processPaths = listOf("/bin/browser"),
+            userIds = listOf(1000),
+        )
+        val rule = group("context", source)
+        val result = RoutingRulePreview.check(config(rule), "example.org") as RoutingRulePreviewResult.Uncertain
+        assertEquals(rule, result.group)
+        assertEquals(1, result.priority)
+        assertEquals(
+            listOf("регулярное выражение", "IP-адрес", "порт", "сеть TCP/UDP", "протокол", "приложение", "пользователь"),
+            result.reasons,
+        )
+        assertEquals(null, result.fallback)
+    }
+
+    @Test
+    fun `suffix boundaries and selector combinations follow group semantics`() {
+        val suffix = group("suffix", RoutingGroupSources(domainSuffixes = listOf("example.org")))
+        assertEquals(RoutingRulePreviewResult.Match(suffix, 1), RoutingRulePreview.check(config(suffix), "example.org"))
+        assertEquals(RoutingRulePreviewResult.Match(suffix, 1), RoutingRulePreview.check(config(suffix), "a.example.org"))
+        val mixed = group(
+            "mixed",
+            RoutingGroupSources(domains = listOf("other.org"), domainKeywords = listOf("absent"), userIds = listOf(1)),
+            matchAll = true,
+        )
+        assertEquals(RoutingRulePreviewResult.Default(RoutingGroupAction.Block), RoutingRulePreview.check(config(mixed), "example.org"))
+        val allKnown = group(
+            "known",
+            RoutingGroupSources(domains = listOf("example.org"), domainSuffixes = listOf("example.org")),
+            matchAll = true,
+        )
+        assertEquals(RoutingRulePreviewResult.Match(allKnown, 1), RoutingRulePreview.check(config(allKnown), "example.org"))
+        val noMatch = mixed.copy(matchAll = false, sources = RoutingGroupSources(domainKeywords = listOf("absent")))
+        assertEquals(RoutingRulePreviewResult.Default(RoutingGroupAction.Block), RoutingRulePreview.check(config(noMatch), "example.org"))
+    }
+
+    @Test
+    fun `IP only and mixed catalog lists preserve uncertainty without querying IP as a domain`() {
+        val ip = group("ip", RoutingGroupSources(ruleSets = listOf("geoip:telegram")))
+        var calls = 0
+        val ipResult = RoutingRulePreview.check(config(ip), "example.org") { _, _ -> calls++; false }
+        assertEquals(0, calls)
+        assertEquals(
+            RoutingRulePreviewResult.Uncertain(ip, 1, listOf("списки GeoSite/GeoIP или SRS")),
+            ipResult,
+        )
+        val mixed = group("mixed", RoutingGroupSources(ruleSets = listOf("geosite:telegram", "geoip:telegram")))
+        assertEquals(RoutingRulePreviewResult.Match(mixed, 1), RoutingRulePreview.check(config(mixed), "example.org") { filtered, _ ->
+            assertEquals(listOf("geosite:telegram"), filtered.ruleSets)
+            true
+        })
+        assertTrue(RoutingRulePreview.check(config(mixed), "example.org") { _, _ -> false } is RoutingRulePreviewResult.Uncertain)
+        val remoteIp = group("remote", RoutingGroupSources(remoteRuleSets = listOf(RemoteRuleSet("ip", "https://example.org/ip.srs", RuleSetKind.IP))))
+        assertTrue(RoutingRulePreview.check(config(remoteIp), "example.org") { _, _ -> error("unexpected") } is RoutingRulePreviewResult.Uncertain)
+    }
+
+    @Test
+    fun `private fallback retains final action and disabled groups are skipped`() {
+        val disabled = group("disabled", RoutingGroupSources(domains = listOf("example.org")), enabled = false)
+        val result = RoutingRulePreview.check(RoutingConfig(groups = listOf(disabled), finalAction = RoutingGroupAction.Direct), "example.org")
+        assertEquals(
+            RoutingRulePreviewResult.Uncertain(null, null, listOf("адрес назначения и доступ к локальной сети"), RoutingGroupAction.Direct),
+            result,
+        )
+        assertEquals(RoutingRulePreviewResult.InvalidDomain, RoutingRulePreview.check(config(disabled), ""))
     }
 }

@@ -7,7 +7,6 @@ import java.nio.ByteBuffer
 import java.nio.file.Files
 import java.nio.file.Path
 import java.nio.file.StandardCopyOption
-import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyFactory
 import java.security.KeyPair
 import java.security.KeyPairGenerator
@@ -22,6 +21,8 @@ import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONObject
 import com.sun.jna.ptr.PointerByReference
+import ru.ozero.desktop.settings.DesktopPrivateFiles
+import ru.ozero.desktop.settings.setOwnerOnlyAcl
 
 internal class UrnetworkDesktopAuthBootstrapper(
     private val nativeApi: UrnetworkNativeApi,
@@ -33,7 +34,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
     fun bootstrap(termsAccepted: Boolean): BootstrapResult {
         require(termsAccepted) { "URnetwork terms must be accepted before account bootstrap" }
         Files.createDirectories(storageDirectory)
-        setPrivatePermissions(storageDirectory)
+        DesktopPrivateFiles.restrictOwnedDirectory(storageDirectory)
+        if ("posix" !in storageDirectory.fileSystem.supportedFileAttributeViews()) setOwnerOnlyAcl(storageDirectory)
         val manager = nativeApi.urnet_new_network_space_manager(storageDirectory.toAbsolutePath().toString())
         check(manager != 0L) { "URnetwork network-space manager could not be created" }
         var space = 0L
@@ -79,11 +81,15 @@ internal class UrnetworkDesktopAuthBootstrapper(
             if (activeSpaceSet) {
                 runCatching {
                     nativeApi.urnet_network_space_manager_set_active_network_space(manager, 0L)
-                }
+                }.onFailure { if (it !== failure) failure.addSuppressed(it) }
             }
-            if (space != 0L) closeHandle(nativeApi, space, nativeApi::urnet_network_space_close)
-            closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close)
-            runCatching { nativeApi.urnet_free_memory() }
+            if (space != 0L) {
+                runCatching { closeHandle(nativeApi, space, nativeApi::urnet_network_space_close) }
+                    .onFailure { if (it !== failure) failure.addSuppressed(it) }
+            }
+            runCatching { closeHandle(nativeApi, manager, nativeApi::urnet_network_space_manager_close) }
+                .onFailure { if (it !== failure) failure.addSuppressed(it) }
+            runCatching { nativeApi.urnet_free_memory() }.onFailure { if (it !== failure) failure.addSuppressed(it) }
             throw failure
         }
     }
@@ -105,6 +111,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
         val loginProof = identity.walletAuth(loginMessage)
         try {
             loginWallet(api, loginProof)?.let { return it }
+        } catch (failure: AuthTransportException) {
+            throw failure
         } catch (failure: IllegalStateException) {
             return retryAsGuest(api, failure)
         }
@@ -116,6 +124,8 @@ internal class UrnetworkDesktopAuthBootstrapper(
         val createProof = identity.walletAuth(createMessage)
         return try {
             createWalletNetwork(api, createProof)
+        } catch (failure: AuthTransportException) {
+            throw failure
         } catch (failure: IllegalStateException) {
             retryAsGuest(api, failure)
         }
@@ -139,8 +149,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
         val create = JSONObject(createResult)
         create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork guest network was rejected") }
-        return create.optJSONObject("network")?.optString("by_jwt")
-            ?.takeIf(String::isNotBlank)
+        return create.optJSONObject("network")?.credential("by_jwt")
             ?: throw IllegalStateException("URnetwork guest network returned no credential")
     }
 
@@ -155,7 +164,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
         val login = JSONObject(loginResult)
         login.optJSONObject("error")?.let { throw IllegalStateException("URnetwork wallet sign-in was rejected") }
-        login.optJSONObject("network")?.optString("by_jwt")?.takeIf(String::isNotBlank)?.let { return it }
+        login.optJSONObject("network")?.credential("by_jwt")?.let { return it }
         check(login.has("wallet_auth")) { "URnetwork wallet sign-in did not return a network credential" }
         return null
     }
@@ -175,8 +184,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
         }
         val create = JSONObject(createResult)
         create.optJSONObject("error")?.let { throw IllegalStateException("URnetwork network creation was rejected") }
-        return create.optJSONObject("network")?.optString("by_jwt")
-            ?.takeIf(String::isNotBlank)
+        return create.optJSONObject("network")?.credential("by_jwt")
             ?: throw IllegalStateException("URnetwork network creation returned no credential")
     }
 
@@ -198,8 +206,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
         payload.optJSONObject("error")?.let {
             throw IllegalStateException("URnetwork client authentication was rejected")
         }
-        return payload.optString("by_client_jwt")
-            .takeIf(String::isNotBlank)
+        return payload.credential("by_client_jwt")
             ?: throw IllegalStateException("URnetwork client authentication returned no credential")
     }
 
@@ -211,18 +218,24 @@ internal class UrnetworkDesktopAuthBootstrapper(
             invoke(AUTH_CALLBACK, Pointer.createConstant(token))
             response.get(authTimeoutMillis, TimeUnit.MILLISECONDS)
         } catch (timeout: TimeoutException) {
-            throw IllegalStateException("URnetwork authentication timed out", timeout)
+            throw AuthTransportException("URnetwork authentication timed out", timeout)
         } finally {
             PENDING.remove(token)
         }
-        check(reply.error == null) {
-            "URnetwork authentication request failed: ${reply.error.orEmpty().trim().take(MAX_ERROR_DETAIL)}"
+        if (reply.error != null) {
+            // An explicit bad request is a rejection. Transport failures must not create another network.
+            if (reply.error.startsWith("400 ")) throw IllegalStateException("URnetwork authentication request was rejected")
+            throw AuthTransportException("URnetwork authentication request failed")
         }
         return reply.json?.takeIf(String::isNotBlank)
             ?: throw IllegalStateException("URnetwork authentication returned no response")
     }
 
     private data class AuthResponse(val json: String?, val error: String?)
+
+    private class AuthTransportException(message: String, cause: Throwable? = null) : IllegalStateException(message, cause)
+
+    private fun JSONObject.credential(key: String): String? = (opt(key) as? String)?.takeIf(String::isNotBlank)
 
     internal data class BootstrapResult(
         val managerHandle: Long,
@@ -261,6 +274,7 @@ internal class UrnetworkDesktopAuthBootstrapper(
                         "Stored URnetwork identity is not a regular file"
                     }
                     require(Files.size(path) <= MAX_IDENTITY_FILE_BYTES) { "Stored URnetwork identity is too large" }
+                    DesktopPrivateFiles.requirePrivateOwnedFile(path)
                     val bytes = Files.readAllBytes(path)
                     try {
                         val input = ByteBuffer.wrap(bytes)
@@ -272,12 +286,14 @@ internal class UrnetworkDesktopAuthBootstrapper(
                         val privateBytes = ByteArray(privateLength).also(input::get)
                         val publicBytes = ByteArray(input.remaining()).also(input::get)
                         val factory = KeyFactory.getInstance("Ed25519")
-                        return DeviceIdentity(
-                            KeyPair(
-                                factory.generatePublic(X509EncodedKeySpec(publicBytes)),
-                                factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
-                            ),
-                        ).also {
+                        return try {
+                            DeviceIdentity(
+                                KeyPair(
+                                    factory.generatePublic(X509EncodedKeySpec(publicBytes)),
+                                    factory.generatePrivate(PKCS8EncodedKeySpec(privateBytes)),
+                                ),
+                            )
+                        } finally {
                             privateBytes.fill(0)
                             publicBytes.fill(0)
                         }
@@ -304,14 +320,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
 
             private fun writePrivateAtomically(path: Path, bytes: ByteArray) {
                 Files.createDirectories(path.parent)
-                setPrivatePermissions(path.parent)
-                val temporary = Files.createTempFile(path.parent, ".ozero-urnetwork-key-", ".tmp")
+                DesktopPrivateFiles.restrictOwnedDirectory(path.parent)
+                val temporary = DesktopPrivateFiles.temporary(path.parent, ".ozero-urnetwork-key-", ".tmp")
                 try {
-                    try {
-                        Files.setPosixFilePermissions(temporary, PRIVATE_FILE_PERMISSIONS)
-                    } catch (_: UnsupportedOperationException) {
-                        Unit
-                    }
+                    DesktopPrivateFiles.secureOwnedFile(temporary)
                     Files.write(temporary, bytes)
                     try {
                         Files.move(temporary, path, StandardCopyOption.ATOMIC_MOVE)
@@ -334,7 +346,6 @@ internal class UrnetworkDesktopAuthBootstrapper(
             PENDING[Pointer.nativeValue(context)]?.complete(AuthResponse(json, error))
         }
         const val AUTH_TIMEOUT_SECONDS = 30L
-        const val MAX_ERROR_DETAIL = 200
         const val DEVICE_DESCRIPTION = "Ozero Desktop"
         const val DEVICE_SPEC = "desktop-x86_64"
         const val IDENTITY_FILE = "device-keypair.bin"
@@ -350,19 +361,10 @@ internal class UrnetworkDesktopAuthBootstrapper(
             .put("link_host_name", "ur.io")
             .put("migration_host_name", "bringyour.com")
             .put("wallet", "solana")
-        val PRIVATE_FILE_PERMISSIONS = PosixFilePermissions.fromString("rw-------")
 
         fun newNetworkName(): String = buildString {
             append('n')
             repeat(16) { append("0123456789abcdef".random()) }
-        }
-
-        fun setPrivatePermissions(directory: Path) {
-            try {
-                Files.setPosixFilePermissions(directory, PosixFilePermissions.fromString("rwx------"))
-            } catch (_: UnsupportedOperationException) {
-                Unit
-            }
         }
 
         fun closeHandle(api: UrnetworkNativeApi, handle: Long, close: (Long) -> Unit) {

@@ -21,7 +21,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class SplitTunnelContentControlEdgeMatrixTest {
+abstract class SplitTunnelContentControlEdgeMatrixTest {
     @Test
     fun segmentedControlsExposeSelectedDisabledAndChangeCallbacks() = runComposeUiTest {
         var selectedMode by mutableStateOf("allowlist")

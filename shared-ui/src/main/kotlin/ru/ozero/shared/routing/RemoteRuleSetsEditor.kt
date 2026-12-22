@@ -19,6 +19,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routingui.RuleSetKind
 
@@ -39,7 +40,10 @@ internal fun RemoteRuleSetsEditor(
 ) {
     var error by remember { mutableStateOf<String?>(null) }
     Text("Пользовательские списки правил")
-    Text("HTTPS URL бинарного списка sing-box (.srs).", style = MaterialTheme.typography.bodySmall)
+    Text(
+        "HTTPS URL бинарного списка sing-box (.srs). Снимите отметку, чтобы не использовать список в группе.",
+        style = MaterialTheme.typography.bodySmall,
+    )
     draft.remoteRuleSets.forEach { ruleSet ->
         Column {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -47,6 +51,7 @@ internal fun RemoteRuleSetsEditor(
                     checked = ruleSet.id in draft.remoteRuleSetIds,
                     onCheckedChange = { onDraftChange(draft.toggleRemoteRuleSet(ruleSet.id)) },
                     enabled = form == null,
+                    modifier = Modifier.testTag("routing_remote_list_${ruleSet.id}"),
                 )
                 Text("${ruleSet.id} · ${ruleSet.kind.title()}")
             }

@@ -111,8 +111,8 @@ internal fun SingboxProfileSettingsScreen(
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
         Text(
-            text = "Импортируйте JSON-профиль или добавьте подписку. Ручной JSON хранится только в памяти. " +
-                "Данные подписок сохраняются в приватном файле пользователя.",
+            text = "Импортируйте JSON-профиль или добавьте подписку. При сохранении выбора локальный профиль " +
+                "и данные подписок записываются в приватные файлы пользователя.",
             style = MaterialTheme.typography.bodyMedium,
             color = OzeroDesktopPalette.Text2,
         )
@@ -146,7 +146,7 @@ internal fun SingboxProfileSettingsScreen(
             )
         } else if (savedProfileId != null) {
             ProfileMessageCard(
-                "Ранее выбран профиль sing-box. Для подключения импортируйте JSON снова: ручной профиль не хранится.",
+                "Ранее выбранный профиль sing-box недоступен. Импортируйте JSON или выберите сервер подписки.",
             )
         } else {
             ProfileMessageCard("Поддерживается sing-box с локальным SOCKS-входом на 127.0.0.1.")
@@ -778,9 +778,9 @@ internal fun SingboxProfileSummary(
                 text = if (subscriptionProfile) {
                     "Данные этого сервера хранятся в приватном файле подписок."
                 } else if (selectionSaved) {
-                    "Сохранён только безопасный идентификатор. Для восстановления потребуется повторный импорт JSON."
+                    "Профиль сохранён в приватном файле пользователя."
                 } else {
-                    "Будет сохранён только безопасный идентификатор выбора; JSON и ключи не сохраняются."
+                    "При сохранении выбора профиль и ключи будут записаны в приватный файл пользователя."
                 },
                 style = MaterialTheme.typography.bodySmall,
                 color = OzeroDesktopPalette.Text2,

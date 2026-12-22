@@ -23,6 +23,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import ru.ozero.shared.routingui.DnsProvider
 import ru.ozero.shared.routingui.RoutingDnsMode
@@ -31,6 +33,7 @@ import ru.ozero.shared.routingui.RoutingGroupActionKind
 import ru.ozero.shared.routingui.RoutingModelRules
 import ru.ozero.shared.routingui.RoutingNetwork
 import ru.ozero.shared.routingui.RuleSetCatalog
+import ru.ozero.shared.routingui.RuleSetEntry
 
 /** Shared selectors for the ordered routing policy editor. */
 @OptIn(ExperimentalLayoutApi::class)
@@ -64,6 +67,19 @@ fun RoutingActionSelector(
             )
         }
     }
+    if (selected.kind == RoutingGroupActionKind.AUTO) {
+        Text(
+            "Используется выбранный профиль текущего движка. Если профиль настроен на автоматический выбор " +
+                "сервера, его выбирает сам движок. Правило не выбирает сервер.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+    }
+    if (selected.kind == RoutingGroupActionKind.ENGINE && selected.engineId !in engines) {
+        Text("Выбранный движок недоступен. Выберите доступное действие.", color = MaterialTheme.colorScheme.error)
+    }
+    if (selected.kind == RoutingGroupActionKind.DIRECT && !directAllowed) {
+        Text("Прямой маршрут недоступен в текущем режиме.", color = MaterialTheme.colorScheme.error)
+    }
 }
 
 fun defaultRoutingActionLabel(action: RoutingGroupAction): String = when (action.kind) {
@@ -76,7 +92,7 @@ fun defaultRoutingActionLabel(action: RoutingGroupAction): String = when (action
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun RoutingDnsProviderSelector(provider: DnsProvider, onSelect: (DnsProvider) -> Unit, enabled: Boolean = true) {
-    Text("Защищённый DNS для VPN")
+    Text("DNS-провайдер")
     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         DnsProvider.values().forEach { option ->
             FilterChip(
@@ -89,7 +105,36 @@ fun RoutingDnsProviderSelector(provider: DnsProvider, onSelect: (DnsProvider) ->
         }
     }
     Text(
-        "Защищённые провайдеры используют DNS over HTTPS через VPN.",
+        "Именованные провайдеры используют DNS over HTTPS. При прямом DNS запросы идут вне VPN.",
+        style = MaterialTheme.typography.bodySmall,
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun RoutingGroupDnsSelector(draft: RoutingGroupDraft, directAllowed: Boolean, onSelect: (RoutingDnsMode) -> Unit) {
+    Text("DNS для доменов группы")
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        listOf(
+            RoutingDnsMode.AUTO to "Автоматически",
+            RoutingDnsMode.DIRECT to "Прямой DNS",
+            RoutingDnsMode.TUNNEL to "Через VPN",
+        ).forEach { (mode, title) ->
+            FilterChip(
+                selected = draft.dnsMode == mode,
+                onClick = { onSelect(mode) },
+                enabled = mode != RoutingDnsMode.DIRECT || directAllowed,
+                label = { Text(title) },
+                modifier = Modifier.testTag("routing_dns_mode_${mode.name.lowercase()}"),
+            )
+        }
+    }
+    Text(
+        routingDnsPreferenceLabel(draft.dnsMode, draft.actionKind, directAllowed),
+        style = MaterialTheme.typography.bodySmall,
+    )
+    Text(
+        "Прямой DNS применяется, когда приоритет можно определить по имени. Иначе используется DNS через VPN.",
         style = MaterialTheme.typography.bodySmall,
     )
 }
@@ -156,20 +201,7 @@ fun RoutingGroupEditor(
                 directAllowed,
                 actionText,
             ) { onDraftChange(draft.copy(actionKind = it.kind, engineId = it.engineId)) }
-            Text("DNS для доменов группы")
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf(
-                    RoutingDnsMode.AUTO to "Автоматически",
-                    RoutingDnsMode.DIRECT to "Прямой DNS",
-                    RoutingDnsMode.TUNNEL to "Через VPN",
-                ).forEach { (mode, title) ->
-                    FilterChip(
-                        selected = draft.dnsMode == mode,
-                        onClick = { onDraftChange(draft.copy(dnsMode = mode)) },
-                        label = { Text(title) },
-                    )
-                }
-            }
+            RoutingGroupDnsSelector(draft, directAllowed) { onDraftChange(draft.copy(dnsMode = it)) }
             Text("GeoIP / GeoSite и списки правил")
             OutlinedTextField(
                 value = catalogQuery,
@@ -178,22 +210,8 @@ fun RoutingGroupEditor(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().testTag(tags.catalogSearch),
             )
-            val matches = RuleSetCatalog.search(catalogQuery)
-            val selected = matches.filter { it.id in draft.ruleSets }
-            val unselected = matches.filterNot { it.id in draft.ruleSets }
-            val shown = (selected + unselected).take(12)
-            shown.forEach { entry ->
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = entry.id in draft.ruleSets,
-                        onCheckedChange = { onDraftChange(draft.toggleRuleSet(entry.id)) },
-                        modifier = Modifier.testTag(tags.catalogEntry + entry.id),
-                    )
-                    Text("${entry.title} (${entry.id})", style = MaterialTheme.typography.bodyMedium)
-                }
-            }
-            if (matches.size > shown.size) {
-                Text("Ещё ${matches.size - shown.size} — уточните поиск", style = MaterialTheme.typography.bodySmall)
+            RoutingCatalogPicker(draft, catalogQuery, tags.catalogEntry) { id ->
+                onDraftChange(draft.toggleRuleSet(id))
             }
             RemoteRuleSetsEditor(draft, ruleSetForm, { ruleSetForm = it }, onDraftChange)
             RoutingListField("Домены (точное совпадение)", draft.domains) {
@@ -254,6 +272,51 @@ fun RoutingGroupEditor(
     }
 }
 
+/** Selected entries remain available for removal independently of the search and result limit. */
+@Composable
+private fun RoutingCatalogPicker(
+    draft: RoutingGroupDraft,
+    query: String,
+    tagPrefix: String,
+    onToggle: (String) -> Unit,
+) {
+    val selected = draft.ruleSets.sorted()
+    if (selected.isNotEmpty()) {
+        Text("Выбранные списки", style = MaterialTheme.typography.titleSmall)
+        selected.forEach { id ->
+            CatalogRuleSetRow(id, RuleSetCatalog.find(id), true, tagPrefix, onToggle)
+        }
+    }
+    val matches = RuleSetCatalog.search(query).filterNot { it.id in draft.ruleSets }
+    Text("Каталог", style = MaterialTheme.typography.titleSmall)
+    matches.take(12).forEach { entry ->
+        CatalogRuleSetRow(entry.id, entry, false, tagPrefix, onToggle)
+    }
+    if (matches.size > 12) {
+        Text("Ещё ${matches.size - 12} — уточните поиск", style = MaterialTheme.typography.bodySmall)
+    } else if (matches.isEmpty() && query.isNotBlank()) {
+        Text("Других совпадений нет", style = MaterialTheme.typography.bodySmall)
+    }
+}
+
+@Composable
+private fun CatalogRuleSetRow(
+    id: String,
+    entry: RuleSetEntry?,
+    selected: Boolean,
+    tagPrefix: String,
+    onToggle: (String) -> Unit,
+) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(
+            checked = selected,
+            onCheckedChange = { onToggle(id) },
+            modifier = Modifier.testTag(tagPrefix + id),
+        )
+        Text(entry?.let { "${it.title} ($id)" } ?: id, style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
 @Composable
 fun RoutingListField(label: String, value: String, onChange: (String) -> Unit) {
     OutlinedTextField(
@@ -291,11 +354,13 @@ fun RoutingGroupRow(
             Column(Modifier.weight(1f).padding(end = 8.dp)) {
                 Text(priority, style = MaterialTheme.typography.labelSmall)
                 Text(name, style = MaterialTheme.typography.titleSmall)
-                Text(
-                    summary,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
+                if (summary.isNotEmpty()) {
+                    Text(
+                        summary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
             }
             androidx.compose.material3.Switch(
                 checked = enabled,
@@ -305,8 +370,16 @@ fun RoutingGroupRow(
             )
         }
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            TextButton(onClick = { onMove(-1) }, enabled = editable && canMoveUp) { Text("↑") }
-            TextButton(onClick = { onMove(1) }, enabled = editable && canMoveDown) { Text("↓") }
+            TextButton(
+                onClick = { onMove(-1) },
+                enabled = editable && canMoveUp,
+                modifier = Modifier.semantics { contentDescription = "Повысить приоритет" },
+            ) { Text("↑") }
+            TextButton(
+                onClick = { onMove(1) },
+                enabled = editable && canMoveDown,
+                modifier = Modifier.semantics { contentDescription = "Понизить приоритет" },
+            ) { Text("↓") }
             TextButton(onClick = onEdit, enabled = editable) { Text(editLabel) }
             TextButton(onClick = onRemove, enabled = editable) { Text(removeLabel) }
         }

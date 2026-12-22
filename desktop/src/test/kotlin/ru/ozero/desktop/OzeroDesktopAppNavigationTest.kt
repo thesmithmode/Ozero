@@ -452,7 +452,7 @@ internal class OzeroDesktopAppNavigationTest : OzeroDesktopAppNavigationTestFixt
         withApp {
             clickDock("Настройки")
             clickText("Sing-box")
-            onNodeWithText("Ранее выбран профиль sing-box", substring = true).assertIsDisplayed()
+            onNodeWithText("Импортированный профиль").assertIsDisplayed()
         }
     }
 

@@ -10,7 +10,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class RoutingPolicyEditorSelectorDraftBoundaryMatrixTest {
+abstract class RoutingPolicyEditorSelectorDraftBoundaryMatrixTest {
     @Test
     fun overLimitDraftIsNotAppliedAndCanRecoverWhenReducedToTheLimit() = runComposeUiTest {
         val rule = RoutingPolicyRuleModel(

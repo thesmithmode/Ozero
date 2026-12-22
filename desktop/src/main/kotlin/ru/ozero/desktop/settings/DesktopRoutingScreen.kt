@@ -20,7 +20,6 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -46,13 +45,13 @@ import ru.ozero.desktop.OzeroDesktopPalette
 import ru.ozero.desktop.vpn.routing.DesktopRuleSetStore
 import ru.ozero.desktop.vpn.routing.RoutingCheckResult
 import ru.ozero.desktop.vpn.routing.RuleSetStatus
-import ru.ozero.shared.routing.RoutingActionSelector
-import ru.ozero.shared.routing.RoutingDnsProviderSelector
 import ru.ozero.shared.routing.RoutingGroupEditor
 import ru.ozero.shared.routing.RoutingGroupEditorTags
 import ru.ozero.shared.routing.RoutingGroupList
 import ru.ozero.shared.routing.RoutingGroupRow
 import ru.ozero.shared.routing.RoutingListField
+import ru.ozero.shared.routing.RoutingPolicyDefaults
+import ru.ozero.shared.routing.routingGroupSourceSummary
 import ru.ozero.shared.routingui.RoutingConfig
 import ru.ozero.shared.routingui.RoutingGroup
 import ru.ozero.shared.routingui.RoutingGroupAction
@@ -116,33 +115,9 @@ internal fun routingCheckMessage(result: RoutingCheckResult, config: RoutingConf
 }
 
 internal fun routingGroupSummary(group: RoutingGroup, languageTag: String = "ru"): String {
-    fun label(key: String) = DesktopStrings.get("desktop_route_$key", languageTag)
-    val s = group.sources
-    val parts = buildList {
-        if (s.ruleSets.isNotEmpty() ||
-            s.remoteRuleSets.isNotEmpty()
-        ) {
-            add("${label("sets")}: ${s.ruleSets.size + s.remoteRuleSets.size}")
-        }
-        val domains = s.domains.size + s.domainSuffixes.size + s.domainKeywords.size + s.domainRegexes.size
-        if (domains > 0) add("${label("domains")}: $domains")
-        if (s.ipCidrs.isNotEmpty()) add("${label("subnets")}: ${s.ipCidrs.size}")
-        if (s.ports.isNotEmpty() || s.portRanges.isNotEmpty()) {
-            add("${label("ports")}: ${s.ports.size + s.portRanges.size}")
-        }
-        if (s.processNames.isNotEmpty() ||
-            s.processPaths.isNotEmpty()
-        ) {
-            add("${label("processes")}: ${s.processNames.size + s.processPaths.size}")
-        }
-        if (s.userIds.isNotEmpty()) add("UID: ${s.userIds.size}")
-        if (s.networks.isNotEmpty() ||
-            s.protocols.isNotEmpty()
-        ) {
-            add("${label("protocols")}: ${s.networks.size + s.protocols.size}")
-        }
+    val sources = routingGroupSourceSummary(group) { key ->
+        if (key == "uids") "UID" else DesktopStrings.get("desktop_route_$key", languageTag)
     }
-    val sources = parts.joinToString(", ").ifEmpty { label("empty_source") }
     return "${routingActionLabel(group.action, languageTag)} · $sources"
 }
 
@@ -288,24 +263,19 @@ private fun DefaultRouteCard(state: DesktopRoutingEditorState, availableEngineId
             style = MaterialTheme.typography.bodySmall,
             color = OzeroDesktopPalette.Text2,
         )
-        ActionChips(
-            state.config.finalAction,
-            availableEngineIds,
-            state.directAllowed,
-            tagPrefix = DesktopRoutingScreenTags.FINAL_ACTION,
-        ) {
-            state.setFinal(it)
-        }
-        RoutingDnsProviderSelector(state.config.dnsProvider, { state.setDnsProvider(it) })
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Text(desktopString("desktop_route_private"), modifier = Modifier.weight(1f))
-            Switch(
-                checked = state.config.privateDirect,
-                enabled = state.directAllowed,
-                onCheckedChange = { state.setPrivateDirect(it) },
-                modifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
-            )
-        }
+        val languageTag = LocalDesktopLanguageTag.current
+        RoutingPolicyDefaults(
+            config = state.config,
+            engines = availableEngineIds,
+            directAllowed = state.directAllowed,
+            actionLabel = { routingActionLabel(it, languageTag) },
+            privateLabel = desktopString("desktop_route_private"),
+            onFinalAction = { state.setFinal(it) },
+            onDnsProvider = { state.setDnsProvider(it) },
+            onPrivateDirect = { state.setPrivateDirect(it) },
+            actionModifier = { Modifier.testTag(DesktopRoutingScreenTags.FINAL_ACTION + DesktopRoutingScreenTags.actionKey(it)) },
+            privateModifier = Modifier.testTag(DesktopRoutingScreenTags.PRIVATE_DIRECT),
+        )
         FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (state.directAllowed) {
                 TextButton(onClick = { state.applyRussiaPreset() }) { Text(desktopString("desktop_route_russia")) }
@@ -379,27 +349,6 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
             content()
         }
     }
-}
-
-@Composable
-private fun ActionChips(
-    selected: RoutingGroupAction,
-    engines: List<String>,
-    directAllowed: Boolean,
-    tagPrefix: String? = null,
-    onSelect: (RoutingGroupAction) -> Unit,
-) {
-    val languageTag = LocalDesktopLanguageTag.current
-    RoutingActionSelector(
-        selected = selected,
-        engines = engines,
-        directAllowed = directAllowed,
-        label = { routingActionLabel(it, languageTag) },
-        modifierFor = { action ->
-            tagPrefix?.let { Modifier.testTag(it + DesktopRoutingScreenTags.actionKey(action)) } ?: Modifier
-        },
-        onSelect = onSelect,
-    )
 }
 
 @Composable

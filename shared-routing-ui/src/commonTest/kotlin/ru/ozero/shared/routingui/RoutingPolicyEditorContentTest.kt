@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class RoutingPolicyEditorContentTest {
+abstract class RoutingPolicyEditorContentTest {
     @Test
     fun addingRuleAndExportingReportTheCurrentPolicy() = runComposeUiTest {
         val policy = mutableStateOf(RoutingPolicyModel())

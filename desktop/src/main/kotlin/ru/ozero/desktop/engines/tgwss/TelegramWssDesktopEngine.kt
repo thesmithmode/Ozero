@@ -1,13 +1,13 @@
 package ru.ozero.desktop.engines.tgwss
 
 import okhttp3.Dns
-import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
-import java.net.Socket
 import ru.ozero.desktop.vpn.linux.LinuxTelegramUnderlayRelay
+import ru.ozero.desktop.vpn.routing.DnsOverHttpsUpstreamResolver
 import ru.ozero.desktop.vpn.windows.WindowsTelegramUnderlayRelay
+import java.net.Socket
 import javax.net.SocketFactory
 
 /**
@@ -20,13 +20,24 @@ class TelegramWssDesktopEngine(
     private val directSocketGuard: (Socket) -> Boolean,
     dns: Dns? = null,
 ) : DesktopProxyEngine {
-    private val dns: Dns = dns ?: DnsOverHttpsUpstreamResolver(
-        socketFactory = TelegramSocketFactory(directSocketGuard),
-    ).asOkHttpDns()
+    private val suppliedDns: Dns? = dns
     private var pendingCleanup: TelegramWssOwnedResources? = null
     private var activeResources: TelegramWssOwnedResources? = null
 
     override val id: String = "tgwss"
+
+    /** Retry cleanup after a failed start or a failed session close. */
+    @Synchronized
+    fun closeOwnedResources() {
+        pendingCleanup?.let {
+            it.close()
+            pendingCleanup = null
+        }
+        activeResources?.let {
+            it.close()
+            activeResources = null
+        }
+    }
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
@@ -60,7 +71,10 @@ class TelegramWssDesktopEngine(
                 warpPort = warpPort,
                 warpUsername = warpUsername,
                 warpPassword = warpPassword,
-                dns = dns,
+                dns = suppliedDns ?: DnsOverHttpsUpstreamResolver(
+                    socketFactory = WarpSocksSocketFactory(warpPort, checkNotNull(warpUsername), checkNotNull(warpPassword)),
+                    ipv4Only = true,
+                ).asOkHttpDns(),
                 protectSocket = directSocketGuard,
                 directSocketFactory = directSocketFactory,
             ).also { owned.proxy = it }

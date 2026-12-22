@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import ru.ozero.desktop.engines.masque.MasqueTransport
+import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
 import ru.ozero.desktop.settings.BackupCategory
 import ru.ozero.desktop.settings.DesktopFptnTokenStore
 import ru.ozero.desktop.settings.DesktopMasqueProfileStore
@@ -23,6 +24,7 @@ import ru.ozero.desktop.settings.DesktopByeDpiSettings
 import ru.ozero.desktop.settings.DesktopByeDpiSettingsStore
 import ru.ozero.desktop.settings.DesktopPaths
 import ru.ozero.desktop.settings.DesktopPreferencesStore
+import ru.ozero.desktop.settings.DesktopSingboxProfileStore
 import ru.ozero.desktop.settings.DesktopSubscriptionStore
 import ru.ozero.desktop.settings.DesktopUserPreferences
 import ru.ozero.desktop.settings.DesktopWarpProfileStore
@@ -289,6 +291,227 @@ internal class MainBackupTransactionTest : MainOrchestrationFixture() {
             assertEquals(secondId, DesktopPreferencesStore().load().fptnServerId)
             assertEquals(token, DesktopFptnTokenStore().load()?.rawToken)
         }
+    }
+
+    @Test
+    fun `restored local sing-box profile is available after reopening the app state`() {
+        val json = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"proxy.example","server_port":443}]}
+        """.trimIndent()
+        val profile = SingboxDesktopProfile.parse(json)
+        val preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = profile.desktopSelectionId())
+        val target = home.resolve("local-profile.ozbk")
+        DesktopBackupArchive.write(
+            target,
+            DesktopBackupData(preferences, emptyList(), singboxProfileJson = json),
+            PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+        }
+        assertEquals(json, DesktopSingboxProfileStore().load()?.sourceJson)
+        DesktopAppTestFixture(home).use { fixture ->
+            assertEquals(json, fixture.contentState().profile?.sourceJson)
+        }
+    }
+
+    @Test
+    fun `local profile is persisted only on selection and rolled back if preferences cannot be saved`() {
+        val firstJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"first.example","server_port":443}]}
+        """.trimIndent()
+        val secondJson = firstJson.replace("first.example", "second.example")
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.profile = SingboxDesktopProfile.parse(firstJson)
+            assertNull(DesktopSingboxProfileStore().load())
+            state.saveSingboxProfileSelection()
+            assertNull(state.profileSaveError)
+            assertEquals(firstJson, DesktopSingboxProfileStore().load()?.sourceJson)
+            val savedPreferences = state.userPreferences
+
+            state.profile = SingboxDesktopProfile.parse(secondJson)
+            blockWrites(DesktopPaths.current.preferences()) {
+                state.saveSingboxProfileSelection()
+                assertTrue(state.profileSaveError != null)
+                assertEquals(savedPreferences, state.userPreferences)
+                assertEquals(firstJson, DesktopSingboxProfileStore().load()?.sourceJson)
+            }
+        }
+        DesktopAppTestFixture(home).use { fixture ->
+            assertEquals(firstJson, fixture.contentState().profile?.sourceJson)
+        }
+    }
+
+    @Test
+    fun `selecting a subscription clears the old local profile and switching engines cannot revive it`() {
+        val localJson = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"local.example","server_port":443}]}
+        """.trimIndent()
+        val group = cachedSource("Selected")
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.profile = SingboxDesktopProfile.parse(localJson)
+            state.saveSingboxProfileSelection()
+            assertNull(state.profileSaveError)
+            state.subscriptionGroups = listOf(group)
+            DesktopSubscriptionStore().save(listOf(group))
+            state.selectSubscriptionProfile(group.profiles.first())
+            assertNull(state.profileSaveError)
+            assertEquals(group.profiles.first().profileJson, state.profile?.sourceJson)
+            assertNull(DesktopSingboxProfileStore().load())
+            DesktopPreferencesStore().save(
+                state.userPreferences.copy(lastEngineId = "warp", selectedServerId = "warp-profile-selected"),
+            )
+        }
+        DesktopAppTestFixture(home).use { fixture ->
+            assertNull(fixture.contentState().profile)
+            assertNull(DesktopSingboxProfileStore().load())
+        }
+    }
+
+    @Test
+    fun `restoring an archive does not persist an unselected local sing-box profile`() {
+        val json = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"unused.example","server_port":443}]}
+        """.trimIndent()
+        val target = home.resolve("unselected.ozbk")
+        DesktopBackupArchive.write(
+            target,
+            DesktopBackupData(DesktopUserPreferences(lastEngineId = "warp"), emptyList(), singboxProfileJson = json),
+            PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+        }
+        assertNull(DesktopSingboxProfileStore().load())
+        DesktopAppTestFixture(home).use { fixture -> assertNull(fixture.contentState().profile) }
+    }
+
+    @Test
+    fun `explicit local profile survives backup while WARP remains selected and damaged storage is replaced`() {
+        val json = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"saved.example","server_port":443}]}
+        """.trimIndent()
+        val store = DesktopSingboxProfileStore()
+        store.save(SingboxDesktopProfile.parse(json))
+        val preferences = DesktopUserPreferences(lastEngineId = "warp")
+        DesktopPreferencesStore().save(preferences)
+        val target = home.resolve("saved-local.ozbk")
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            click(EXPORT)
+            awaitMessage("Зашифрованная резервная копия сохранена.")
+        }
+        assertEquals(json, DesktopBackupArchive.read(target, PASSWORD.toCharArray()).localSingboxProfileJson)
+        Files.write(DesktopPaths.current.singboxProfile(), byteArrayOf(0xc3.toByte(), 0x28))
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+        }
+        assertEquals(json, store.load()?.sourceJson)
+        assertEquals(preferences, DesktopPreferencesStore().load())
+        DesktopAppTestFixture(home).use { fixture -> assertNull(fixture.contentState().profile) }
+    }
+
+    @Test
+    fun `selected subscription does not restore an unrelated local profile from an archive`() {
+        val json = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"unused.example","server_port":443}]}
+        """.trimIndent()
+        val group = cachedSource("Selected")
+        val selected = "sb-${group.profiles.first().id}"
+        val target = home.resolve("subscription.ozbk")
+        DesktopBackupArchive.write(
+            target,
+            DesktopBackupData(
+                preferences = DesktopUserPreferences(lastEngineId = "singbox", selectedServerId = selected),
+                warpProfiles = emptyList(),
+                subscriptionGroups = listOf(group),
+                localSingboxProfileJson = json,
+            ),
+            PASSWORD.toCharArray(),
+        )
+        app(SettingsDestination.Backup, DesktopAppTestFixture(home, backupDialogLauncher = Dialogs(target))) {
+            confirmBackupImport()
+            awaitMessage(RESTORED)
+        }
+        assertNull(DesktopSingboxProfileStore().load())
+        assertEquals(selected, DesktopPreferencesStore().load().selectedServerId)
+        DesktopAppTestFixture(home).use { fixture ->
+            assertEquals(group.profiles.first().profileJson, fixture.contentState().profile?.sourceJson)
+        }
+    }
+
+    @Test
+    fun `saved local preview requires an explicit selection after switching engines`() {
+        val json = """
+            {"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+             "outbounds":[{"type":"shadowsocks","server":"saved.example","server_port":443}]}
+        """.trimIndent()
+        val saved = SingboxDesktopProfile.parse(json)
+        DesktopSingboxProfileStore().save(saved)
+        val warp = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = "warp-profile-selected")
+        DesktopPreferencesStore().save(warp)
+        app(SettingsDestination.Singbox) { fixture ->
+            awaitMessage("Импортированный профиль")
+            val state = fixture.contentState()
+            assertNull(state.profile)
+            assertEquals(warp, state.userPreferences)
+            click("Сохранить выбранный профиль")
+            assertEquals(json, state.profile?.sourceJson)
+            assertEquals("singbox", state.userPreferences.lastEngineId)
+        }
+        DesktopAppTestFixture(home).use { fixture -> assertEquals(json, fixture.contentState().profile?.sourceJson) }
+    }
+
+    @Test
+    fun `stale local preview cannot replace a newer saved profile`() {
+        fun profile(host: String) = SingboxDesktopProfile.parse(
+            """{"inbounds":[{"type":"socks","listen":"127.0.0.1","listen_port":1080}],
+                "outbounds":[{"type":"shadowsocks","server":"$host","server_port":443}]}""",
+        )
+        val old = profile("old.example")
+        val newer = profile("new.example")
+        DesktopSingboxProfileStore().save(newer)
+        val warp = DesktopUserPreferences(lastEngineId = "warp")
+        DesktopPreferencesStore().save(warp)
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            state.saveSavedSingboxPreview(old)
+            assertNull(state.profile)
+            assertEquals(warp, state.userPreferences)
+            assertTrue(state.profileSaveError != null)
+        }
+        assertEquals(newer.sourceJson, DesktopSingboxProfileStore().load()?.sourceJson)
+    }
+
+    @Test
+    fun `explicit subscription selection prevents restoring an unrelated local preview`() {
+        val group = cachedSource("Selected")
+        val selected = "sb-${group.profiles.first().id}"
+        val local = SingboxDesktopProfile.parse(group.profiles.first().profileJson.replace("node0.example", "local.example"))
+        DesktopSubscriptionStore().save(listOf(group))
+        DesktopSingboxProfileStore().save(local)
+        val preferences = DesktopUserPreferences(lastEngineId = "warp", selectedServerId = selected)
+        DesktopPreferencesStore().save(preferences)
+        app(SettingsDestination.Singbox) { fixture ->
+            val state = fixture.contentState()
+            assertTrue(onAllNodesWithText("Импортированный профиль").fetchSemanticsNodes().isEmpty())
+            assertNull(state.profile)
+            state.saveSavedSingboxPreview(local)
+            assertNull(state.profile)
+            assertEquals(preferences, state.userPreferences)
+            assertTrue(state.profileSaveError != null)
+        }
+        assertEquals(local.sourceJson, DesktopSingboxProfileStore().load()?.sourceJson)
     }
 
     private companion object {

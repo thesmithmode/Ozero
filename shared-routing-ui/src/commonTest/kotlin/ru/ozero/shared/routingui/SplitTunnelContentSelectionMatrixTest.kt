@@ -23,7 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class SplitTunnelContentSelectionMatrixTest {
+abstract class SplitTunnelContentSelectionMatrixTest {
     @Test
     fun clearAllTruthTableCombinesVisibilitySelectionAndEditability() = runComposeUiTest {
         val cases = listOf(

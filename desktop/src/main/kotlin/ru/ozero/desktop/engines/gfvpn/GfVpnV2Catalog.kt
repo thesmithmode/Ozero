@@ -40,6 +40,13 @@ class GfVpnV2Catalog(
         val sources = settings.subscriptionUrls.filter(String::isNotBlank).map { url -> SUBSCRIPTION + url.trim() }
             .let { if (settings.backendSpec.isNotBlank()) it + BACKEND else it }
         val refreshed = sources.flatMapIndexed { index, source ->
+            if (source != BACKEND) {
+                val validation = runCatching { GfVpnSources.requireHttpUri(source.removePrefix(SUBSCRIPTION)) }
+                if (validation.isFailure) {
+                    errors += "Подписка ${index + 1}: ${validation.exceptionOrNull()?.message}"
+                    return@flatMapIndexed settings.cachedLinks.filter { it.source == source }
+                }
+            }
             try {
                 fetch(source, settings).map { node -> GfVpnCachedLink(node.link, source, node.countryCode) }
             } catch (_: Exception) {

@@ -21,6 +21,7 @@ import ru.ozero.desktop.engines.fptn.FptnDesktopConnection
 import ru.ozero.desktop.engines.singbox.DesktopPolicyRuntime
 import ru.ozero.desktop.engines.singbox.SingboxDesktopConnection
 import ru.ozero.desktop.engines.singbox.SingboxDesktopProfile
+import ru.ozero.desktop.engines.tgwss.TelegramWssRuntime
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
 import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
 import ru.ozero.desktop.engines.warp.DesktopWarpConnection
@@ -87,6 +88,7 @@ internal class DesktopAppTestFixture(
     }
     val connection = singboxEngineFactory?.let(::SingboxDesktopConnection) ?: SingboxDesktopConnection()
     private val byeDpiRuntime = LinuxDesktopVpnRuntime()
+    private val telegramWssRuntime = TelegramWssRuntime(warpConnection)
     val autoConnectCoordinator = DesktopAutoConnectCoordinator()
     val navigationState = DesktopAppNavigationState()
     var singboxProfileFile: File? = null
@@ -105,6 +107,7 @@ internal class DesktopAppTestFixture(
         logStore,
         navigationState,
         initialOnboarding = false,
+        telegramWssRuntime = telegramWssRuntime,
     ).apply {
         takeoverRouteSnapshot = { emptySet() }
         karingHandover = offlineKaringHandover()
@@ -176,6 +179,7 @@ internal class DesktopAppTestFixture(
                     policyRuntime,
                     routingPolicyStore,
                     logStore,
+                    telegramWssRuntime,
                 )
             }
         }
@@ -186,6 +190,7 @@ internal class DesktopAppTestFixture(
         autoConnectCoordinator.close()
         policyRuntime.stopAndClose()
         connection.stopAndClose()
+        telegramWssRuntime.stopAndClose()
         warpConnection.stopAndClose()
         byeDpiRuntime.close()
         fptnConnection.stopAndClose()

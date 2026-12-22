@@ -3,8 +3,12 @@ package ru.ozero.desktop.settings
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.size
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsSelected
+import androidx.compose.ui.test.captureToImage
+import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasAnyAncestor
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
@@ -15,7 +19,11 @@ import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.runComposeUiTest
 import androidx.compose.ui.unit.dp
+import java.awt.image.BufferedImage
+import java.io.File
 import java.nio.file.Path
+import javax.imageio.ImageIO
+import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.io.TempDir
@@ -44,7 +52,7 @@ class DesktopRoutingNarrowLayoutTest {
         val state = DesktopRoutingEditorState(store, "Linux")
         setContent {
             OzeroDesktopTheme {
-                Box(Modifier.size(450.dp, 700.dp)) {
+                Box(Modifier.size(360.dp, 700.dp).testTag("routing_360_capture")) {
                     DesktopRoutingScreen(
                         state, listOf("warp"), DesktopRuleSetStore(root.resolve("ozero/rulesets")),
                         DesktopRoutingChecker { _, _ -> error("Unexpected check") },
@@ -53,6 +61,17 @@ class DesktopRoutingNarrowLayoutTest {
                 }
             }
         }
+        val viewport = onNodeWithTag("routing_360_capture").assertIsDisplayed()
+        assertEquals(360.dp, viewport.getUnclippedBoundsInRoot().width)
+        val image = viewport.captureToImage()
+        val pixels = IntArray(image.width * image.height)
+        image.readPixels(pixels)
+        assertTrue(pixels.any { it != pixels.first() }, "Blank routing viewport")
+        val output = BufferedImage(image.width, image.height, BufferedImage.TYPE_INT_ARGB)
+        output.setRGB(0, 0, image.width, image.height, pixels, 0, image.width)
+        val directory = File("build/reports/ui-screens")
+        directory.mkdirs()
+        assertTrue(ImageIO.write(output, "png", directory.resolve("routing-360.png")))
         onNodeWithText(groups.first().name).performScrollTo()
         val name = onNodeWithText(groups.first().name).fetchSemanticsNode().boundsInRoot
         assertTrue(name.width > 100, "Group name needs usable width")
@@ -61,6 +80,9 @@ class DesktopRoutingNarrowLayoutTest {
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()
+        onNodeWithTag("routing_dns_mode_auto").performScrollTo().assertIsSelected()
+        onNodeWithTag("routing_dns_mode_direct").performScrollTo().performClick().assertIsSelected()
+        onNodeWithTag("routing_dns_mode_tunnel").performScrollTo().performClick().assertIsSelected()
         editFirst.performScrollTo().performClick()
         mainClock.advanceTimeBy(2_000)
         onNode(hasSetTextAction() and hasText(groups.first().name)).assertIsDisplayed()

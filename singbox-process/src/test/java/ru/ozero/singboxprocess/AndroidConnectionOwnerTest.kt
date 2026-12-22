@@ -75,7 +75,10 @@ class AndroidConnectionOwnerTest {
 
     @Test
     fun `non numeric and malformed endpoints never query ownership`() {
-        for (address in listOf("", "localhost", "127.1", "256.0.0.1", "::gg", "::1%", "::1%bad%scope")) {
+        val addresses = listOf(
+            "", "localhost", "127.1", "256.0.0.1", "1234.0.0.1", "1a.0.0.1", "::gg", "::1%", "::1%bad%scope", "::1%bad!",
+        )
+        for (address in addresses) {
             assertTrue(connectionOwnerPackages(context, connectivity, 6, address, 1, "192.0.2.1", 2).isEmpty())
             assertTrue(connectionOwnerPackages(context, connectivity, 6, "192.0.2.1", 1, address, 2).isEmpty())
         }

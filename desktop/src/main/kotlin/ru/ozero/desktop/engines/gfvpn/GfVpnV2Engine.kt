@@ -19,6 +19,7 @@ import org.json.JSONObject
 import ru.ozero.desktop.vpn.core.DesktopLoopbackOnlyProxyEngine
 import ru.ozero.desktop.vpn.core.ProxyEngineSession
 import ru.ozero.desktop.vpn.core.SocksCredentials
+import ru.ozero.desktop.vpn.routing.RouteInputs
 
 /**
  * gfVPN v2: runs the official Xray-core, hysteria2 or sing-box binary as a child process for one node
@@ -34,11 +35,12 @@ class GfVpnV2Engine(
     private val startupTimeoutMs: Long = DEFAULT_STARTUP_TIMEOUT_MS,
     private val shutdownTimeoutMs: Long = DEFAULT_SHUTDOWN_TIMEOUT_MS,
     private val maxAttempts: Int = DEFAULT_MAX_ATTEMPTS,
-    private val ipv4Hosts: Map<String, List<String>>? = null,
+    ipv4Hosts: Map<String, List<String>>? = null,
     private val processStarter: (ProcessBuilder) -> Process = { it.start() },
     private val trafficProbe: (Int, SocksCredentials) -> Boolean = GfVpnTrafficProbe::verify,
 ) : DesktopLoopbackOnlyProxyEngine {
     override val id: String = ID
+    private val ipv4Hosts = ipv4Hosts?.mapValues { (_, addresses) -> addresses.toList() }
 
     @Volatile
     var activeNode: GfVpnNode? = null
@@ -51,7 +53,13 @@ class GfVpnV2Engine(
         require(startupTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN startup timeout" }
         require(shutdownTimeoutMs in 1..MAX_TIMEOUT_MS) { "Invalid gfVPN shutdown timeout" }
         require(maxAttempts >= 1) { "Invalid gfVPN attempt count" }
+        require(ipv4Hosts.orEmpty().values.all { addresses -> addresses.all(::isIpv4Endpoint) }) {
+            "Invalid gfVPN IPv4 endpoint"
+        }
     }
+
+    private fun isIpv4Endpoint(address: String): Boolean =
+        ':' !in address && runCatching { RouteInputs.ip(address).family == 4 }.getOrDefault(false)
 
     @Synchronized
     override fun start(configJson: String): ProxyEngineSession {
@@ -66,13 +74,13 @@ class GfVpnV2Engine(
         for ((node, runtimeNode) in attempts) {
             try {
                 return startNode(node, runtimeNode)
-            } catch (interrupted: InterruptedException) {
+            } catch (_: InterruptedException) {
                 Thread.currentThread().interrupt()
-                throw IllegalStateException("Запуск gfVPN прерван", interrupted)
+                throw IllegalStateException("Запуск gfVPN прерван")
             } catch (failure: GfVpnStopFailure) {
                 throw failure
             } catch (failure: Exception) {
-                checkStartupNotInterrupted(failure)
+                checkStartupNotInterrupted()
                 lastFailure = failure
             }
         }
@@ -84,6 +92,7 @@ class GfVpnV2Engine(
     private fun safeStartReason(failure: Exception?): String {
         val message = failure?.message.orEmpty()
         return when {
+            failure != null && failure.message == null -> "неизвестная ошибка"
             message.matches(Regex("Runtime завершился при запуске: код -?[0-9]+")) -> message
             message.matches(Regex("Runtime (xray|hysteria|singbox) отсутствует в пакете")) -> message
             message == "Истекло время ожидания SOCKS5 gfVPN" -> message
@@ -135,30 +144,29 @@ class GfVpnV2Engine(
             ) {
                 closeOwnedProcess(launched)
             }
-        } catch (failure: InterruptedException) {
+        } catch (_: InterruptedException) {
             try {
-                cleanupFailedStart(process, workDir, failure)
+                cleanupFailedStart(process, workDir)
             } finally {
                 Thread.currentThread().interrupt()
             }
-            throw failure
+            throw IllegalStateException("Запуск gfVPN прерван")
         } catch (failure: Throwable) {
-            cleanupFailedStart(process, workDir, failure)
+            cleanupFailedStart(process, workDir)
             throw failure
         }
     }
 
-    private fun cleanupFailedStart(process: Process?, workDir: Path, failure: Throwable) {
+    private fun cleanupFailedStart(process: Process?, workDir: Path) {
         try {
             if (process != null) closeOwnedProcess() else deleteTree(workDir)
-        } catch (cleanup: Exception) {
-            cleanup.addSuppressed(failure)
-            throw GfVpnStopFailure(cleanup)
+        } catch (_: Exception) {
+            throw GfVpnStopFailure()
         }
     }
 
-    private fun checkStartupNotInterrupted(failure: Exception) {
-        if (Thread.currentThread().isInterrupted) throw IllegalStateException("Запуск gfVPN прерван", failure)
+    private fun checkStartupNotInterrupted() {
+        if (Thread.currentThread().isInterrupted) throw IllegalStateException("Запуск gfVPN прерван")
     }
 
     /** Retains ownership on failure so stopping can be retried before staged files are removed. */
@@ -169,8 +177,8 @@ class GfVpnV2Engine(
         try {
             stopProcess(process)
             ownedDirectory?.let(::deleteTree)
-        } catch (failure: Exception) {
-            throw GfVpnStopFailure(failure)
+        } catch (_: Exception) {
+            throw GfVpnStopFailure()
         }
         activeNode = null
         ownedProcess = null
@@ -223,8 +231,7 @@ class GfVpnV2Engine(
         }
     }
 
-    private class GfVpnStopFailure(cause: Throwable) :
-        IllegalStateException("Не удалось остановить runtime gfVPN", cause)
+    private class GfVpnStopFailure : IllegalStateException("Не удалось остановить runtime gfVPN")
 
     internal fun parseConfig(source: String): Pair<List<GfVpnNode>, String> {
         require(source.length <= MAX_CONFIG_LENGTH) { "Конфигурация gfVPN слишком большая" }

@@ -49,7 +49,10 @@ internal class UrnetworkPacketTunnelBridge(
             }
             return failure
         } catch (startFailure: Throwable) {
-            runCatching { close() }.onFailure(startFailure::addSuppressed)
+            runCatching { close() }.onFailure { cleanupFailure ->
+                val cause = cleanupFailure.cause ?: cleanupFailure
+                if (cause !== startFailure) startFailure.addSuppressed(cause)
+            }
             throw startFailure
         }
     }

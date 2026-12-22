@@ -6,7 +6,6 @@ import java.nio.file.Path
 import org.json.JSONObject
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertNull
-import org.junit.jupiter.api.Assertions.assertSame
 import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
@@ -67,8 +66,8 @@ class GfVpnInputBoundaryTest {
 
     @Test
     @EnabledOnOs(OS.LINUX)
-    fun `startup failure with no diagnostic removes staged credentials and keeps its cause`(@TempDir temp: Path) {
-        val cause = IOException()
+    fun `startup failure removes staged credentials and hides diagnostic causes`(@TempDir temp: Path) {
+        val cause = IOException().apply { addSuppressed(IOException("private-value")) }
         val engine = GfVpnV2Engine(
             binaries = { Path.of("/bin/true") },
             workingRoot = temp,
@@ -81,7 +80,8 @@ class GfVpnInputBoundaryTest {
         val failure = assertThrows(IllegalStateException::class.java) {
             engine.start(GfVpnV2Engine.configJson(listOf("trojan://fixture@edge.example:443")))
         }
-        assertSame(cause, failure.cause)
+        assertNull(failure.cause)
+        assertTrue(failure.suppressed.isEmpty())
         assertTrue(failure.message.orEmpty().endsWith("неизвестная ошибка"))
         assertNull(engine.activeNode)
         assertTrue(Files.list(temp).use { it.findAny().isEmpty })

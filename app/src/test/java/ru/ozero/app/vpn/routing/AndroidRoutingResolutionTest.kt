@@ -204,8 +204,10 @@ class AndroidRoutingResolutionTest {
         assertTrue(route.getBoolean("find_process"))
         assertTrue(unknown >= 0 && app > unknown)
         assertEquals("direct", rules[app].getString("outbound"))
-        assertFalse(root.getJSONObject("dns").getJSONArray("servers").items()
-            .any { it.optString("tag") == "ozero-direct-dns" })
+        assertFalse(
+            root.getJSONObject("dns").getJSONArray("servers").items()
+                .any { it.optString("tag") == "ozero-direct-dns" },
+        )
     }
 
     @Test
@@ -311,6 +313,7 @@ class AndroidRoutingResolutionTest {
             privateDirect = false,
         )
         val dns = config(policy, ipv6 = false, proxy = true).getJSONObject("dns")
+        assertTrue(dns.getBoolean("reverse_mapping"))
         val rules = dns.getJSONArray("rules").items()
         val domain = rules.single { it.has("domain") }
         assertEquals("ozero-tunnel-dns", domain.getString("server"))

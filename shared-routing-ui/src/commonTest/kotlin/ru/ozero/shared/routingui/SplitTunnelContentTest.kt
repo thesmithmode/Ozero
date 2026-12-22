@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class SplitTunnelContentTest {
+abstract class SplitTunnelContentTest {
     @Test
     fun loadingStateShowsOnlyTheProgressIndicator() = runComposeUiTest {
         setContent {

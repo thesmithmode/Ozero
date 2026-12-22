@@ -230,6 +230,14 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
     if (BackupCategory.CORE in categories && loadedSubscriptionGroups.isFailure) {
         desktopBackupMessage = "Не удалось прочитать подписки, поэтому резервная копия не создана."
     } else {
+        val savedLocalProfile = if (BackupCategory.CORE in categories) {
+            runCatching { singboxProfileStore.load() }.getOrElse {
+                desktopBackupMessage = "Не удалось прочитать сохранённый профиль sing-box."
+                return@export
+            }
+        } else {
+            null
+        }
         val target = backupDialogLauncher.chooseBackupFile(save = true)
         if (target != null) {
             val password = backupDialogLauncher.requestPassword(confirm = true)
@@ -242,7 +250,12 @@ internal val DesktopAppState.exportDesktopBackup get() = export@{ categories: Se
                     categories = categories,
                     preferences = userPreferences,
                     warpProfiles = warpProfiles,
-                    singboxProfileJson = profile?.sourceJson,
+                    singboxProfileJson = profile?.takeIf {
+                        userPreferences.lastEngineId == SINGBOX_ENGINE_ID &&
+                            userPreferences.selectedServerId == profileId &&
+                            userPreferences.selectedSingboxSubscriptionId() != null
+                    }?.sourceJson,
+                    localSingboxProfileJson = savedLocalProfile?.sourceJson,
                     masqueProfileJson = masqueSettings.profile?.exportJson(),
                     masqueTransport = masqueSettings.transport.name,
                     fptnToken = fptnRawToken,
@@ -293,6 +306,25 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                         val backup = DesktopBackupArchive.read(source.toPath(), password)
                         val restoredSingboxProfile = backup.singboxProfileJson
                             ?.let { SingboxDesktopProfile.parse(it) }
+                        val explicitLocalProfile = backup.localSingboxProfileJson
+                            ?.let { SingboxDesktopProfile.parse(it) }
+                        val selectedLocalProfile = (explicitLocalProfile ?: restoredSingboxProfile)?.takeIf {
+                            backup.preferences.isLocalSingboxSelection() &&
+                                backup.preferences.selectedServerId == it.desktopSelectionId()
+                        }
+                        val localSingboxProfile = explicitLocalProfile?.takeIf {
+                            backup.preferences.lastEngineId != SINGBOX_ENGINE_ID ||
+                                (backup.preferences.isLocalSingboxSelection() &&
+                                    backup.preferences.selectedServerId == it.desktopSelectionId())
+                        } ?: selectedLocalProfile
+                        val selectedSubscriptionProfile = if (backup.preferences.lastEngineId == SINGBOX_ENGINE_ID) {
+                            val selectedId = backup.preferences.selectedSingboxSubscriptionId()
+                            backup.subscriptionGroups.asSequence().flatMap { it.profiles.asSequence() }
+                                .firstOrNull { it.id == selectedId }
+                                ?.let { SingboxDesktopProfile.parse(it.profileJson) }
+                        } else {
+                            null
+                        }
                         val restoredMasqueSettings = DesktopMasqueSettings(
                             profile = backup.masqueProfileJson?.let { MasqueProfile.parse(it) },
                             transport = MasqueTransport.valueOf(backup.masqueTransport),
@@ -330,7 +362,7 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                         ) {
                             preferences = preferences.copy(selectedServerId = null)
                         } else if (preferences.lastEngineId == SINGBOX_ENGINE_ID &&
-                            restoredSingboxProfile?.desktopSelectionId() != preferences.selectedServerId &&
+                            selectedLocalProfile == null &&
                             backup.subscriptionGroups.none { group ->
                                 group.profiles.any { profile ->
                                     preferences.selectedServerId == SINGBOX_PROFILE_ID_PREFIX + profile.id
@@ -339,10 +371,16 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                         ) {
                             preferences = preferences.copy(selectedServerId = null)
                         }
+                        val originalSingboxProfile = if (BackupCategory.CORE in backup.categories) {
+                            singboxProfileStore.snapshot()
+                        } else {
+                            null
+                        }
                         try {
                             if (BackupCategory.CORE in backup.categories) {
                                 warpProfileStore.save(backup.warpProfiles)
                                 subscriptionStore.save(backup.subscriptionGroups)
+                                singboxProfileStore.save(localSingboxProfile)
                             }
                             if (BackupCategory.MASQUE in backup.categories) {
                                 masqueProfileStore.save(restoredMasqueSettings)
@@ -368,6 +406,7 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                             if (BackupCategory.CORE in backup.categories) {
                                 rollback { warpProfileStore.save(originalProfiles) }
                                 rollback { subscriptionStore.save(originalSubscriptionGroups) }
+                                rollback { singboxProfileStore.restore(originalSingboxProfile) }
                             }
                             if (BackupCategory.MASQUE in backup.categories) {
                                 rollback { masqueProfileStore.save(originalMasqueSettings) }
@@ -394,12 +433,14 @@ internal val DesktopAppState.importDesktopBackup get() = import@{
                                 throw DesktopBackupRollbackException(failure, rollbackFailures.size)
                             }
                             throw failure
+                        } finally {
+                            originalSingboxProfile?.fill(0)
                         }
                         Triple(
                             backup,
                             preferences,
                             Triple(
-                                restoredSingboxProfile,
+                                selectedLocalProfile ?: selectedSubscriptionProfile,
                                 restoredMasqueSettings,
                                 restoredFptnToken,
                             ),

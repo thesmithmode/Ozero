@@ -34,6 +34,13 @@ GROUP_EXPECTED = {
 }
 DIRECT_DNS = "77.88.8.8"
 DIRECT_IP = "203.0.113.9"
+POLICY_DOMAIN_IPS = {
+    b"ozero.test": "203.0.113.10",
+    b"allowed.ozero.test": "203.0.113.11",
+    b"blocked.ozero.test": "203.0.113.12",
+    b"overlap.ozero.test": "203.0.113.13",
+}
+POLICY_IP_DOMAINS = {address: name.decode("ascii") for name, address in POLICY_DOMAIN_IPS.items()}
 RUN = ("/usr/bin/python3", "-I", "-B")
 
 
@@ -64,11 +71,12 @@ def read_destination(stream, header=None):
     return name
 
 
-def dns_nxdomain(packet):
-    # Accept a single uncompressed question only. Never forward a packet off the lab.
+def policy_dns_answer(packet, resolved=None):
+    # Resolve only lab names. The synthetic address is outside the policy IP groups.
     require(len(packet) >= 17 and packet[2] & 0xF8 == 0 and packet[4:6] == b"\x00\x01",
             "Invalid policy DNS query")
     offset = 12
+    labels = []
     while True:
         require(offset < len(packet), "Incomplete policy DNS name")
         length = packet[offset]
@@ -76,19 +84,32 @@ def dns_nxdomain(packet):
         require(length <= 63 and offset + length <= len(packet), "Invalid policy DNS label")
         if length == 0:
             break
+        labels.append(packet[offset:offset + length].lower())
         offset += length
-    require(offset + 4 <= len(packet), "Incomplete policy DNS question")
-    return packet[:2] + bytes.fromhex("81830001000000000000") + packet[12:offset + 4]
+    require(offset + 4 <= len(packet) and offset <= 267, "Incomplete policy DNS question")
+    question = packet[12:offset + 4]
+    qtype = int.from_bytes(packet[offset:offset + 2], "big")
+    qclass = int.from_bytes(packet[offset + 2:offset + 4], "big")
+    address = POLICY_DOMAIN_IPS.get(b".".join(labels))
+    if address is None or qclass != 1:
+        return packet[:2] + bytes.fromhex("81830001000000000000") + question
+    if qtype == 1:
+        if resolved is not None:
+            resolved.add(address)
+        return (packet[:2] + bytes.fromhex("81800001000100000000") + question
+                + bytes.fromhex("c00c00010001000000000004") + socket.inet_aton(address))
+    # The lab has no IPv6 DNS answer for these names.
+    return packet[:2] + bytes.fromhex("81800001000000000000") + question
 
 
-def dns_datagram(packet):
+def dns_datagram(packet, resolved=None):
     import io
     stream = io.BytesIO(packet)
     require(read_exact(stream, 3) == b"\x00\x00\x00", "Invalid SOCKS UDP header or fragmentation")
     kind = read_exact(stream, 1)[0]
     host, port = read_address(stream, kind)
     require((host, port) == (DNS, 53), "Unexpected SOCKS UDP destination")
-    return packet[:stream.tell()] + dns_nxdomain(stream.read())
+    return packet[:stream.tell()] + policy_dns_answer(stream.read(), resolved)
 
 
 def require_dns_association_address(host, port):
@@ -98,7 +119,7 @@ def require_dns_association_address(host, port):
             "Unexpected SOCKS UDP association address")
 
 
-def serve_dns_association(client, stream, kind):
+def serve_dns_association(client, stream, kind, resolved=None):
     # The relay is local, accepts only the configured DNS endpoint and never forwards traffic.
     require_dns_association_address(*read_address(stream, kind))
     with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as relay:
@@ -114,10 +135,10 @@ def serve_dns_association(client, stream, kind):
                 return
             packet, source = relay.recvfrom(4096)
             require(source[0] == client.getpeername()[0], "Unexpected SOCKS UDP source")
-            relay.sendto(dns_datagram(packet), source)
+            relay.sendto(dns_datagram(packet, resolved), source)
 
 
-def serve_marker(listener, client, remaining, ordered=False, lock=None):
+def serve_marker(listener, client, remaining, ordered=False, lock=None, resolved=None):
     client.settimeout(10)
     with client.makefile("rb") as stream:
         try:
@@ -129,7 +150,7 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None):
         client.sendall(b"\x05\x00")
         header = read_exact(stream, 4)
         if header[:3] == b"\x05\x03\x00":
-            serve_dns_association(client, stream, header[3])
+            serve_dns_association(client, stream, header[3], resolved)
             return False
         destination = read_destination(stream, header)
         client.sendall(bytes.fromhex("05000001c00002020439"))
@@ -140,6 +161,13 @@ def serve_marker(listener, client, remaining, ordered=False, lock=None):
         else:
             raise RuntimeError("Malformed HTTP headers")
         with lock or threading.Lock():
+            # sing-box may dial the resolved IP instead of the original SOCKS domain.
+            # Accept either representation only after this lab DNS served its A record.
+            name = POLICY_IP_DOMAINS.get(destination, destination)
+            if name.encode("ascii") in POLICY_DOMAIN_IPS:
+                address = POLICY_DOMAIN_IPS[name.encode("ascii")]
+                require(resolved is not None and address in resolved, "Policy domain was not resolved by lab DNS")
+                destination = name
             require(destination in remaining, "Unexpected or repeated policy destination")
             if ordered:
                 require(destination == next(iter(remaining)), "Policy group order was not respected")
@@ -162,13 +190,14 @@ def peer(groups=False):
         print("ready", flush=True)
         done = threading.Event()
         lock = threading.Lock()
+        resolved = set()
         slots = threading.BoundedSemaphore(16)
         failures = []
 
         def handle(client):
             try:
                 with client:
-                    if serve_marker(listener, client, remaining, ordered=groups, lock=lock):
+                    if serve_marker(listener, client, remaining, ordered=groups, lock=lock, resolved=resolved):
                         done.set()
             except Exception as failure:
                 with lock:

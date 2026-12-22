@@ -48,7 +48,7 @@ internal class DesktopTakeoverActionRevalidationTest : MainDesktopActionFixture(
             connectDesktopEngine()
             awaitUi { !autoConnectPending && profileError != null }
 
-            assertEquals(2, reads.get())
+            assertEquals(1, reads.get())
             assertEquals(0, commands.get())
             assertTrue(checkNotNull(profileError).contains(checkNotNull(karingStartupSetupFailure("OPERA"))))
             assertNull(policyRuntime.currentPolicySession)

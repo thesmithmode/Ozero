@@ -9,6 +9,16 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class KaringSchemeTest {
+    @Test
+    fun `dispatch selects only the platform handler and contains launcher failures`() {
+        val unexpected = { error("Unexpected platform handler") }
+        assertTrue(KaringScheme.dispatch("linux", { true }, unexpected))
+        assertTrue(KaringScheme.dispatch("Windows 11", unexpected, { true }))
+        assertFalse(KaringScheme.dispatch("Darwin", unexpected, unexpected))
+        assertFalse(KaringScheme.dispatch("Linux", { error("Launch failed") }, unexpected))
+        assertFalse(KaringScheme.dispatch("Windows", unexpected, { false }))
+    }
+
     private fun linux(
         exec: String,
         connect: Boolean = true,
@@ -44,6 +54,7 @@ class KaringSchemeTest {
         )
         assertTrue(linux("""Exec="/opt/Karing App/karing" %U""") { _, _ -> true })
         assertTrue(linux("Exec=/usr/bin/karing %U") { _, _ -> true })
+        assertTrue(linux("Exec=karing %u") { _, _ -> true })
     }
 
     @Test
@@ -54,6 +65,11 @@ class KaringSchemeTest {
             "Exec=/usr/bin/other /usr/bin/karing",
             "Exec=notkaring %U",
             "Exec=relative/karing %U",
+            "Exec=karing",
+            "Exec=karing --background %U",
+            "Exec=karing %U --extra",
+            "Exec=karing %F",
+            "Exec=karing %U %u",
             "Exec=other\n[Desktop Action Connect]\nExec=karing %U",
             "Exec=karing\nExec=other",
             "Name=Karing",

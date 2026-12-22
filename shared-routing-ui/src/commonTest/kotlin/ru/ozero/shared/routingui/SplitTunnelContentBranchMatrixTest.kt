@@ -15,7 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 
 @OptIn(ExperimentalTestApi::class)
-class SplitTunnelContentBranchMatrixTest {
+abstract class SplitTunnelContentBranchMatrixTest {
     @Test
     fun applicationModeShowsEmptyStateOrRowsAndNormalizesModeMatching() = runComposeUiTest {
         setContent {

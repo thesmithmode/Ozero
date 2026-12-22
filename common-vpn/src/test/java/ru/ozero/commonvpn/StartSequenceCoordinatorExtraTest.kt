@@ -770,6 +770,27 @@ class StartSequenceCoordinatorExtraTest {
     }
 
     @Test
+    fun `concurrent lockdown owner retains its fd and closes the losing fd`() = runTest {
+        val fixture = startFixture(settings = SettingsModel(trafficMode = TrafficMode.TUN, killswitchEnabled = true))
+        val owner = mockk<ParcelFileDescriptor>(relaxed = true)
+        val losing = mockk<ParcelFileDescriptor>(relaxed = true)
+        val builder = mockk<VpnService.Builder> {
+            every { establish() } answers {
+                fixture.state.lockdownStartupFdRef.set(owner)
+                losing
+            }
+        }
+        every { fixture.tunBuilderHelper.buildTunBuilder(any(), any(), any(), false) } returns builder
+
+        fixture.coordinator.run()
+
+        assertEquals(owner, fixture.state.lockdownStartupFdRef.get())
+        verify(exactly = 1) { losing.close() }
+        verify(exactly = 0) { owner.close() }
+        assertTrue(fixture.stopRequested.get())
+    }
+
+    @Test
     fun `startup propagates cancellation during lockdown establishment`() = runTest {
         val fixture = startFixture(
             settings = SettingsModel(trafficMode = TrafficMode.TUN, killswitchEnabled = true),

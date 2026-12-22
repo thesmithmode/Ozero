@@ -1,0 +1,17 @@
+package ru.ozero.shared.routingui
+
+class DesktopSplitTunnelContentTest : SplitTunnelContentTest()
+
+class DesktopSplitTunnelContentSelectionMatrixTest : SplitTunnelContentSelectionMatrixTest()
+
+class DesktopSplitTunnelContentControlEdgeMatrixTest : SplitTunnelContentControlEdgeMatrixTest()
+
+class DesktopSplitTunnelContentBranchMatrixTest : SplitTunnelContentBranchMatrixTest()
+
+class DesktopRoutingPolicyEditorContentTest : RoutingPolicyEditorContentTest()
+
+class DesktopRoutingPolicyEditorTransitionTest : RoutingPolicyEditorTransitionTest()
+
+class DesktopRoutingPolicyEditorSelectorDraftBoundaryMatrixTest : RoutingPolicyEditorSelectorDraftBoundaryMatrixTest()
+
+class DesktopRoutingPolicyEditorBranchMatrixTest : RoutingPolicyEditorBranchMatrixTest()

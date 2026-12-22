@@ -1,0 +1,74 @@
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.MessageDigest
+import org.gradle.api.tasks.testing.Test
+import org.gradle.api.tasks.testing.TestResult
+
+// Keep the normal single-fork execution. Desktop tests share GUI, ports and process state.
+gradle.rootProject { root ->
+    def directory = System.getenv('OZERO_LINUX_TEST_PROGRESS_DIR')
+    if (!directory) throw new GradleException('Missing Linux test progress directory')
+    def progressDir = new File(directory)
+    if (!progressDir.mkdirs() && !progressDir.isDirectory()) {
+        throw new GradleException('Cannot create Linux test progress directory')
+    }
+    def writeAtomically = { File target, String value ->
+        def temporary = new File(progressDir, target.name + '.tmp')
+        temporary.setText(value, 'UTF-8')
+        Files.move(temporary.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+    }
+    def safeClass = { String name ->
+        name && name.length() <= 240 && name.replace('$', '_') ==~ /[A-Za-z_][A-Za-z0-9_.]*/ ? name : 'unknown'
+    }
+    def methodId = { String name ->
+        // JUnit display names can contain parameter values. Never write them to diagnostics.
+        MessageDigest.getInstance('SHA-256').digest((name ?: '').getBytes('UTF-8')).encodeHex().toString().take(12)
+    }
+    root.allprojects { project ->
+        project.tasks.withType(Test).configureEach { task ->
+            if (!(task.path in [':test', ':shared-routing-ui:jvmTest'])) return
+            def label = task.path == ':test' ? 'desktop' : 'shared-routing'
+            def progress = new File(progressDir, label + '.progress')
+            def completion = new File(progressDir, label + '.completed')
+            def active = [:]
+            long sequence = 0
+            def record = { String state, String owner, String method ->
+                writeAtomically(progress, "${state} class=${owner} method_id=${method} sequence=${sequence}\n")
+            }
+            task.maxParallelForks = 1
+            task.systemProperty('junit.jupiter.execution.timeout.default', '120 s')
+            task.doFirst {
+                Files.deleteIfExists(completion.toPath())
+                record('STARTING', 'unknown', 'unknown')
+            }
+            task.beforeSuite { descriptor ->
+                if (descriptor.className && active.isEmpty()) {
+                    record('SUITE', safeClass(descriptor.className), 'unknown')
+                }
+            }
+            task.beforeTest { descriptor ->
+                sequence++
+                def owner = safeClass(descriptor.className)
+                def method = methodId(descriptor.name)
+                active[owner + ':' + method] = [owner, method]
+                record('RUNNING', owner, method)
+            }
+            task.afterTest { descriptor, result ->
+                def entry = active.remove(safeClass(descriptor.className) + ':' + methodId(descriptor.name))
+                if (active.isEmpty()) {
+                    record('FINISHED', entry?.getAt(0) ?: safeClass(descriptor.className), entry?.getAt(1) ?: 'unknown')
+                }
+            }
+            long total = -1
+            task.afterSuite { descriptor, result ->
+                if (descriptor.parent == null) {
+                    if (result.resultType == TestResult.ResultType.SUCCESS) total = result.testCount
+                }
+            }
+            task.doLast {
+                if (total <= 0 || !active.isEmpty()) throw new GradleException('Incomplete Linux test execution')
+                writeAtomically(completion, "${total}\n")
+            }
+        }
+    }
+}

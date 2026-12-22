@@ -43,7 +43,8 @@ class LinuxPolicyPeerTest(unittest.TestCase):
         header = bytes.fromhex("00000001010101010035")
         query = bytes.fromhex("123401000001000000000000") + b"\x05ozero\x04test\x00\x00\x01\x00\x01"
         answer = self.peer.dns_datagram(header + query)
-        self.assertEqual(answer, header + bytes.fromhex("123481830001000000000000") + query[12:])
+        self.assertEqual(answer, header + bytes.fromhex("123481800001000100000000") + query[12:]
+                         + bytes.fromhex("c00c00010001000000000004cb00710a"))
         for packet in (
             bytes.fromhex("00000101010101010035") + query,  # fragmented
             bytes.fromhex("00000001080808080035") + query,  # another resolver
@@ -53,6 +54,32 @@ class LinuxPolicyPeerTest(unittest.TestCase):
         ):
             with self.subTest(packet=packet), self.assertRaises((RuntimeError, EOFError)):
                 self.peer.dns_datagram(packet)
+
+    def test_policy_dns_resolves_only_lab_names_and_never_fabricates_ipv6(self):
+        prefix = bytes.fromhex("123401000001000000000000")
+        name = b"\x05ozero\x04test\x00"
+        question = name + bytes.fromhex("001c0001")
+        self.assertEqual(self.peer.policy_dns_answer(prefix + question),
+                         bytes.fromhex("123481800001000000000000") + question)
+        unknown = b"\x07unknown\x04test\x00\x00\x01\x00\x01"
+        self.assertEqual(self.peer.policy_dns_answer(prefix + unknown),
+                         bytes.fromhex("123481830001000000000000") + unknown)
+        for malformed in (prefix + b"\xc0\x0c\x00\x01\x00\x01",
+                          prefix + name + b"\x00", prefix + b"\x3fshort"):
+            with self.subTest(malformed=malformed), self.assertRaises(RuntimeError):
+                self.peer.policy_dns_answer(malformed)
+
+    def test_domain_answers_are_distinct_and_direct_names_never_resolve_here(self):
+        prefix = bytes.fromhex("123401000001000000000000")
+        resolved = set()
+        for name, address in self.peer.POLICY_DOMAIN_IPS.items():
+            question = b"".join(bytes([len(label)]) + label for label in name.split(b".")) + b"\x00\x00\x01\x00\x01"
+            answer = self.peer.policy_dns_answer(prefix + question, resolved)
+            self.assertTrue(answer.endswith(socket.inet_aton(address)))
+        self.assertEqual(len(resolved), len(self.peer.POLICY_DOMAIN_IPS))
+        direct = b"\x06direct\x05ozero\x04test\x00\x00\x01\x00\x01"
+        self.assertEqual(self.peer.policy_dns_answer(prefix + direct, resolved)[3], 0x83)
+        self.assertNotIn(self.peer.DIRECT_IP, resolved)
 
     def test_udp_associate_is_dispatched_separately_from_connect(self):
         requester, client = socket.socketpair()
@@ -88,7 +115,7 @@ class LinuxPolicyPeerTest(unittest.TestCase):
                         requester.settimeout(1)
                         requester.sendall(b"\x05\x01\x00\x05\x01\x00" + address + (18080).to_bytes(2, "big")
                                           + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
-                        self.peer.serve_marker(listener, client, remaining)
+                        self.peer.serve_marker(listener, client, remaining, resolved={"203.0.113.10"})
                         client.shutdown(socket.SHUT_WR)
                         with requester.makefile("rb") as stream:
                             response = stream.read()
@@ -96,3 +123,16 @@ class LinuxPolicyPeerTest(unittest.TestCase):
                         self.assertTrue(response.endswith(b"\r\n\r\n" + expected))
                         self.assertEqual(listener.fileno() == -1, not remaining)
         self.assertEqual({}, remaining)
+
+    def test_synthetic_connect_requires_a_matching_lab_dns_answer(self):
+        for address in ("203.0.113.10", "ozero.test", "203.0.113.11", "203.0.113.200"):
+            if address == "ozero.test":
+                encoded = b"\x03\x0aozero.test"
+            else:
+                encoded = b"\x01" + socket.inet_aton(address)
+            requester, client = socket.socketpair()
+            with self.subTest(address=address), requester, client, socket.socket(socket.AF_UNIX) as listener:
+                requester.sendall(b"\x05\x01\x00\x05\x01\x00" + encoded + (18080).to_bytes(2, "big")
+                                  + b"GET /ozero-vpn-smoke HTTP/1.1\r\nHost: ozero.test\r\n\r\n")
+                with self.assertRaises(RuntimeError):
+                    self.peer.serve_marker(listener, client, self.peer.EXPECTED.copy(), resolved=set())

@@ -37,6 +37,34 @@ class DesktopPolicyRuntimeRevisionTest {
     }
 
     @Test
+    fun `a previous session cannot claim probes or disconnect its replacement`() {
+        runtime().use { runtime ->
+            val first = runtime.start { "first" }
+            val startup = Job()
+            assertTrue(runtime.attachProbe(first, startup))
+            assertFalse(runtime.attachProbe(first, Job()))
+            startup.complete()
+            assertTrue(runtime.markVerified(first, result))
+            assertFalse(runtime.attachProbe(first, Job()))
+            assertTrue(runtime.disconnectSession(first).get(5, TimeUnit.SECONDS))
+
+            val second = runtime.start { "second" }
+            assertFalse(runtime.attachProbe(first, Job()))
+            assertFalse(runtime.markVerified(first, result))
+            assertFalse(runtime.recheck(first, Job()))
+            assertFalse(runtime.disconnectSession(first).get(5, TimeUnit.SECONDS))
+            runtime.completeRecheck(first, startup, result)
+            assertEquals(DesktopVpnController.State.ACTIVE_UNVERIFIED, runtime.snapshot().state)
+
+            val nextProbe = Job()
+            assertTrue(runtime.attachProbe(second, nextProbe))
+            nextProbe.complete()
+            assertTrue(runtime.markVerified(second, result))
+            assertEquals(DesktopVpnController.State.VERIFIED, runtime.snapshot().state)
+        }
+    }
+
+    @Test
     fun `a changed revision invalidates proof and late probes cannot restore it`() {
         runtime().use { runtime ->
             var revision: String? = "first"

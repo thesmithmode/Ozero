@@ -121,6 +121,7 @@ class StartSequenceStopBoundaryTest {
         val next = mockk<EnginePlugin>()
         every { first.id } returns EngineId.WARP
         every { next.id } returns EngineId.FPTN
+        every { first.capabilities } returns mockk { every { providesLocalSocksWithoutUpstream } returns true }
         val auto = model.copy(manualEngine = null, engineAutoPriority = listOf(EngineId.WARP, EngineId.FPTN))
         every { settings.settings } returns flowOf(auto)
         coEvery { first.buildManualConfigAwaitingStorage(any()) } coAnswers {
