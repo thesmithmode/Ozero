@@ -64,7 +64,8 @@ class SingboxPolicyDnsOwnershipTest {
     fun `active proxy retains its bypass when the default route blocks traffic`() {
         val active = DesktopPolicyRuntimeTestTarget("masque", 24001, mutableListOf())
         val source = SingboxPolicyTunConfig.build(
-            DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()), active,
+            DesktopRoutingPolicy(DesktopRoutingAction.BLOCK, emptyList()),
+            active,
         )
         val parsed = SingboxPolicyTunConfig.parse(source, active)
         assertEquals(active.upstreamHosts, parsed.upstreamHosts)

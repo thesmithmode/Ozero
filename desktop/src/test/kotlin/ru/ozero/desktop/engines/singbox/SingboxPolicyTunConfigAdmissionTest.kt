@@ -365,7 +365,8 @@ class SingboxPolicyTunConfigAdmissionTest {
             assertEquals(ipv6, config.ipv6Enabled)
             assertEquals("9.9.9.9", config.dnsServerAddress)
             assertEquals(
-                if (action == DesktopRoutingAction.ENGINE) listOf("singbox.example") else emptyList(),
+                // Real DNS uses the active engine for every default routing action.
+                listOf("singbox.example"),
                 config.upstreamHosts,
             )
         }

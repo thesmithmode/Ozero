@@ -95,9 +95,8 @@ internal class SingboxPolicyTunConfig private constructor(
             )
             val routeRules = compiled.routeRules
             val usedTags = compiledOutboundTags(routeRules) + compiled.finalTag
-            val usedBridge = activeTarget.isBridge || targets.any {
-                it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags
-            }
+            val usedBridge = activeTarget.isBridge ||
+                targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             // Real DNS always uses the active target, even when no route selects it.
             val effectiveTags = usedTags + "engine"
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
@@ -228,9 +227,8 @@ internal class SingboxPolicyTunConfig private constructor(
                 DesktopRoutingAction.BLOCK -> "block"
             }
             val usedTags = compiledOutboundTags(routeRules) + finalTag
-            val usedBridge = activeTarget.isBridge || targets.any {
-                it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags
-            }
+            val usedBridge = activeTarget.isBridge ||
+                targets.any { it.isBridge && tagsByEngineId.getValue(it.engineId) in usedTags }
             val effectiveTags = usedTags + "engine"
             val effectiveIpv6Enabled = ipv6Enabled && supportsIpv6(effectiveTags, tagsByEngineId, targets)
             val dns = JSONObject()

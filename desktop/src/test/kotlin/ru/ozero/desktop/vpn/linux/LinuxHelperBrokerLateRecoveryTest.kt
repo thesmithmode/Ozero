@@ -195,7 +195,9 @@ class LinuxHelperBrokerLateRecoveryTest {
             val failure = failures.first() as LinuxHelperBrokerException
             assertTrue(failure.helperDidNotRun)
             assertTrue(failure.discardBroker)
-            val repeatedFailure = assertThrows(LinuxHelperBrokerException::class.java) { client.start(uuid(), payload()) }
+            val repeatedFailure = assertThrows(LinuxHelperBrokerException::class.java) {
+                client.start(uuid(), payload())
+            }
             assertSame(failure, repeatedFailure)
             assertEquals(0, launches.get())
         } finally {

@@ -117,7 +117,8 @@ class DesktopSingboxProcess(
         }
 
         private fun reserveStart(): StartReservation? = synchronized(lock) {
-            if (stopping || startInFlight || startupOperation != null || isProcessAliveOrCleanupPending()) {
+            val startupBusy = startInFlight || startupOperation != null
+            if (stopping || startupBusy || isProcessAliveOrCleanupPending()) {
                 return@synchronized null
             }
             generation += 1
@@ -553,7 +554,7 @@ private fun captureOutput(process: Process) {
 }
 
 private fun configuredProcessBuilder(executable: Path, workingDirectory: Path, vararg command: String): ProcessBuilder {
-    val builder = ProcessBuilder(*parentBoundCommand(command.toList()).toTypedArray())
+    val builder = ProcessBuilder(parentBoundCommand(command.toList()))
         .directory(workingDirectory.toAbsolutePath().normalize().toFile())
         .redirectErrorStream(true)
     if (System.getProperty("os.name").startsWith("Linux", ignoreCase = true)) {
