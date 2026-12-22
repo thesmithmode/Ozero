@@ -1,0 +1,98 @@
+package ru.ozero.desktop
+
+import java.io.IOException
+import java.util.concurrent.TimeUnit
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertNull
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopConnection
+import ru.ozero.desktop.engines.urnetwork.UrnetworkDesktopHostAdapter
+import ru.ozero.desktop.engines.urnetwork.UrnetworkTunnelFactory
+import ru.ozero.desktop.vpn.core.DesktopEngineStartOutcome
+import ru.ozero.desktop.vpn.core.DesktopVpnController.State
+import ru.ozero.desktop.vpn.routing.RouteConfigurator
+import ru.ozero.desktop.vpn.routing.RoutePlan
+
+internal class MainEngineStarterOwnershipTest : MainOrchestrationFixture() {
+    @Test
+    fun `failed URnetwork preparation leaves no policy or retained resources and can be retried`() {
+        var opens = 0
+        val routes = object : RouteConfigurator {
+            override fun activate(plan: RoutePlan): AutoCloseable = error("Routes must not be activated")
+        }
+        val host = UrnetworkDesktopHostAdapter(
+            storageDirectory = home.resolve("urnetwork"),
+            appVersion = "desktop-test",
+            routeConfigurator = routes,
+            tunnelFactory = UrnetworkTunnelFactory {
+                opens++
+                throw IOException("Tunnel unavailable")
+            },
+            endpointResolver = { error("Endpoint resolution must not run") },
+        )
+        val connection = UrnetworkDesktopConnection(host)
+        DesktopAppTestFixture(home, urNetworkConnection = connection).use { fixture ->
+            val state = fixture.contentState()
+            state.userPreferences = state.userPreferences.copy(urNetworkTermsAccepted = true, ipv6Enabled = false)
+            repeat(2) {
+                val outcome = state.startIdleDesktopEngine("URNETWORK", false, null).get(5, TimeUnit.SECONDS)
+                assertTrue(outcome is DesktopEngineStartOutcome.Failed)
+                assertTrue((outcome as DesktopEngineStartOutcome.Failed).cleanupComplete)
+                assertNull(state.policyRuntime.currentPolicySession)
+                assertFalse(connection.snapshot().cleanupPending)
+                assertEquals(UrnetworkDesktopConnection.State.STOPPED, connection.snapshot().state)
+                assertEquals(connection.snapshot(), state.urNetworkSnapshot)
+            }
+        }
+        val linux = System.getProperty("os.name").startsWith("Linux", ignoreCase = true)
+        assertEquals(if (linux) 0 else 2, opens)
+    }
+
+    @Test
+    fun `active owner includes pending and failed sessions until their cleanup completes`() {
+        DesktopAppTestFixture(home).use { fixture ->
+            val state = fixture.contentState()
+            with(state) {
+                val warpStopped = warpConnectionSnapshot
+                val fptnStopped = fptnSnapshot
+                val urStopped = urNetworkSnapshot
+                assertNull(activeEngineId)
+                urNetworkSnapshot = urStopped.copy(state = UrnetworkDesktopConnection.State.FAILED)
+                assertEquals("URNETWORK", activeEngineId)
+                byeDpiState = State.STOPPING
+                assertEquals("BYEDPI", activeEngineId)
+                fptnSnapshot = fptnStopped.copy(state = State.FAILED)
+                assertEquals("FPTN", activeEngineId)
+                warpConnectionSnapshot = warpStopped.copy(sessionPresent = true)
+                assertEquals("WARP", activeEngineId)
+                warpConnectionSnapshot = warpStopped.copy(operationPending = true)
+                assertEquals("WARP", activeEngineId)
+                connectionSnapshot = connectionSnapshot.copy(state = State.STARTING)
+                assertEquals("SINGBOX", activeEngineId)
+                proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.STOPPING, engineId = "byedpi-singbox")
+                assertEquals("BYEDPI", activeEngineId)
+                proxyConnectionSnapshot = proxyConnectionSnapshot.copy(state = State.STOPPED)
+                connectionSnapshot = connectionSnapshot.copy(state = State.STOPPED)
+                warpConnectionSnapshot = warpStopped
+                fptnSnapshot = fptnStopped
+                byeDpiState = State.STOPPED
+                urNetworkSnapshot = urStopped
+                assertNull(activeEngineId)
+            }
+        }
+    }
+
+    @Test
+    fun `handover always requires system VPN while standalone ByeDPI depends on Linux capability`() {
+        for (linux in listOf(false, true)) {
+            for (available in listOf(false, true)) {
+                assertTrue(requiresDesktopSystemVpn("WARP", "warp", linux, available))
+                assertTrue(requiresDesktopSystemVpn("BYEDPI", "byedpi-singbox", linux, available))
+                assertEquals(linux && available, requiresDesktopSystemVpn("BYEDPI", null, linux, available))
+                assertFalse(requiresDesktopSystemVpn("WARP", null, linux, available))
+            }
+        }
+    }
+}
